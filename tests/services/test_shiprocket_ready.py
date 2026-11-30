@@ -127,6 +127,19 @@ async def test_the_order_goes_to_shiprocket_as_a_prepaid_hyperlocal_drop(session
     assert body["weight"] == 1.0
 
 
+async def test_an_order_read_back_from_the_database_can_be_sent(session, customer, kitchen, connected):
+    # The map pin is a Numeric column: read back, it is a Decimal, which JSON
+    # cannot carry. A live order (DST-261129-A9FVW) failed Mark ready on it.
+    import json
+
+    order = await _order(session, customer, kitchen)
+    await session.refresh(order)
+    assert isinstance(order.delivery_latitude, Decimal)
+    body = shiprocket_booking.order_payload(order, kitchen, customer)
+    assert (body["latitude"], body["longitude"]) == (13.085, 80.2101)
+    json.dumps(body)
+
+
 # --- Mark ready ------------------------------------------------------------------------------
 async def test_mark_ready_books_the_cheapest_rider_once(session, customer, kitchen, connected,
                                                         monkeypatch):
@@ -244,6 +257,41 @@ async def test_no_rider_offered_is_said_plainly(session, customer, kitchen, conn
     assert not result.ok and "no rider is available" in result.message
 
 
+async def test_a_crash_while_booking_tells_the_customer_once_and_shows_no_error_page(
+        session, customer, kitchen, connected, monkeypatch):
+    from app.services import order_updates
+
+    fake = FakeShiprocket(monkeypatch)
+    told = []
+
+    async def notify_ready(session, order):
+        told.append(order.order_number)
+        return True
+
+    async def crash(payload):
+        raise TypeError("Object of type Decimal is not JSON serializable")
+
+    monkeypatch.setattr(order_updates, "notify_ready", notify_ready)
+    working = sr.create_order
+    monkeypatch.setattr(sr, "create_order", crash)
+    order = await _order(session, customer, kitchen)
+    client = _admin(session)
+
+    for _ in range(3):                       # the kitchen presses again and again
+        pressed = client.post(f"/dst/admin/orders/{order.order_number}/ready",
+                              data={"back": "http://testserver/dst/admin/deliveries"},
+                              follow_redirects=False)
+        assert pressed.status_code in (302, 303)
+    assert told == [order.order_number]      # Food Ready went once, not per press
+    assert order.ready_at is not None
+    assert "unexpected error" in order.courier["error"] and not order.courier.get("assigned")
+
+    monkeypatch.setattr(sr, "create_order", working)
+    result = await shiprocket_booking.mark_ready(session, order)
+    assert result.ok and order.courier["assigned"] and len(fake.created) == 1
+    assert told == [order.order_number]
+
+
 @pytest.mark.parametrize("problem", ["unpaid", "delivered", "no_pin"])
 async def test_mark_ready_refuses_what_it_cannot_book(session, customer, kitchen, connected,
                                                       monkeypatch, problem):
@@ -301,6 +349,26 @@ async def test_a_wrong_api_user_is_reported(connected, monkeypatch):
                         lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
     with pytest.raises(sr.ShiprocketError, match="sign-in failed.*Invalid email"):
         await sr.pickup_locations()
+
+
+async def test_the_client_sends_decimals_as_numbers(connected, monkeypatch):
+    import json
+
+    bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, json={"token": "tok"})
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"order_id": 1, "shipment_id": 2, "status": "NEW"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(sr.httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    created = await sr.create_order({"latitude": D("13.085000"), "order_items": [
+        {"selling_price": D("60.00")}]})
+    assert created["shipment_id"] == 2
+    assert bodies == [{"latitude": 13.085, "order_items": [{"selling_price": 60.0}]}]
 
 
 def test_answers_are_read_in_either_shape():

@@ -18,6 +18,7 @@ asked for when staff check on the rider.
 from __future__ import annotations
 
 import time
+from decimal import Decimal
 
 import httpx
 
@@ -92,12 +93,25 @@ async def _token(client: httpx.AsyncClient) -> str:
     return token
 
 
+def _plain(value):
+    """The body with every Decimal (money and map pins read from the
+    database) as a plain number, so it can be sent as JSON."""
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
 async def request(method: str, path: str, *, params: dict | None = None,
                   json: dict | None = None):
     """One API call, signed in; a 401 signs in again once."""
     if not configured():
         raise ShiprocketError("Shiprocket is not connected: set DST_SHIPROCKET_EMAIL and "
                               "DST_SHIPROCKET_PASSWORD (an API user) on the server.")
+    json, params = _plain(json), _plain(params)
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             for attempt in (1, 2):

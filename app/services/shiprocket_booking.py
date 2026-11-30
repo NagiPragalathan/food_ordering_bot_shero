@@ -116,6 +116,13 @@ def _money(value) -> float:
     return float(Decimal(str(value or 0)).quantize(Decimal("0.01")))
 
 
+def _coord(value) -> float | None:
+    """A map-pin coordinate as a plain number. The order's pin is a Numeric
+    column, so it comes back from the database as a Decimal, which JSON
+    cannot carry."""
+    return None if value is None else float(value)
+
+
 # --- the kitchen's pickup location ------------------------------------------------------------
 PICKUP_NAME_LIMIT = 36          # Shiprocket's limit on a pickup location's name
 SKID_RE = re.compile(r"SKID[\s-]*(?:IND[\s-]*)?(\d+)\s*([A-Z])?\b", re.I)
@@ -234,8 +241,8 @@ def order_payload(order: Order, outlet: Outlet, customer: Customer | None, *,
         "sub_total": _money(Decimal(str(order.total or 0)) - Decimal(str(delivery))),
         "length": length, "breadth": breadth, "height": height,
         "weight": settings.shiprocket_weight_kg,
-        "latitude": order.delivery_latitude,
-        "longitude": order.delivery_longitude,
+        "latitude": _coord(order.delivery_latitude),
+        "longitude": _coord(order.delivery_longitude),
         "shipping_method": "HL",
     }
 
@@ -285,8 +292,8 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
         try:
             options = await shiprocket.hyperlocal_rates(
                 pickup_postcode=outlet.postal_code, delivery_postcode=order.postal_code or "",
-                lat_from=outlet.latitude, long_from=outlet.longitude,
-                lat_to=order.delivery_latitude, long_to=order.delivery_longitude,
+                lat_from=_coord(outlet.latitude), long_from=_coord(outlet.longitude),
+                lat_to=_coord(order.delivery_latitude), long_to=_coord(order.delivery_longitude),
                 weight=settings.shiprocket_weight_kg)
         except ShiprocketError as exc:
             log.warning("shiprocket_rates_failed", order_number=number, error=exc.message)
@@ -298,11 +305,18 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
             await shiprocket.assign_rider(shipment_id, (choice or {}).get("id")))
         if assigned["error"]:
             raise ShiprocketError(assigned["error"])
-    except ShiprocketError as exc:
-        reason = exc.message
+    except Exception as exc:  # noqa: BLE001 - any failure is the same failed booking
+        # Food Ready is already recorded and the customer told: the press must
+        # end here, kept, and never as an error page. A crash would undo the
+        # ready time, and every press after it would message the customer again.
+        if isinstance(exc, ShiprocketError):
+            reason = exc.message
+            log.error("shiprocket_booking_failed", order_number=number, error=reason)
+        else:
+            reason = f"an unexpected error on our side ({exc.__class__.__name__}); tell the tech team"
+            log.exception("shiprocket_booking_crashed", order_number=number)
         _save(order, provider=PROVIDER, error=reason[:300], failed_at=now.isoformat())
         await session.flush()
-        log.error("shiprocket_booking_failed", order_number=number, error=reason)
         return Result(False, f"Shiprocket could not book a rider for {number}: {reason}")
 
     awb = assigned["awb"]
