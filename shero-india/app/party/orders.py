@@ -57,11 +57,15 @@ async def current(session: AsyncSession, number: str) -> PartyOrder | None:
         .limit(1))).scalars().first()
 
 
-async def by_token(session: AsyncSession, token: str) -> PartyOrder | None:
+async def by_token(session: AsyncSession, token: str, *, lock: bool = False) -> PartyOrder | None:
+    """The order a link is for. `lock` holds its row until the change is
+    committed, where the database has row locks (SQLite has one writer)."""
     if not token or len(token) > 40:
         return None
-    return (await session.execute(
-        select(PartyOrder).where(PartyOrder.token == token))).scalar_one_or_none()
+    query = select(PartyOrder).where(PartyOrder.token == token)
+    if lock:
+        query = query.with_for_update()
+    return (await session.execute(query)).scalar_one_or_none()
 
 
 async def by_number(session: AsyncSession, number: str) -> PartyOrder | None:

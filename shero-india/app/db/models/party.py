@@ -17,7 +17,8 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import (Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String,
+                        Text)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -64,6 +65,11 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     # --- Where ----------------------------------------------------------------
     postal_code: Mapped[str | None] = mapped_column(String(12))
     address: Mapped[str | None] = mapped_column(String(400))
+    # Where the customer put the pin on the party page's map, kept only when
+    # it marks the address they gave (services/delivery_address.py): the
+    # exact door for whoever delivers.
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
     # None until checked; False sends the order to an executive.
     serviceable: Mapped[bool | None] = mapped_column(Boolean)
     outlet_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -19,9 +19,9 @@ business). It is **off** until switched on in its Settings.
 | 2 | WhatsApp | **Their name** (asked once; a returning customer is not asked again). The bot shows the number they write from: **Yes, Proceed / Later / No** |
 | 2a | WhatsApp | **Their email**, only while *Ask for their email* is switched on (Settings). The customer can tap **Skip**. Off: never asked |
 | 3 | WhatsApp | One link: **Open Party Menu** |
-| 4 | Party page | **Event**: type, date, guests, serving time |
-| 5 | Party page | **Location**: PIN code and address, checked against the kitchens' delivery areas. Outside them, the customer can still plan: the order goes to an executive |
-| 6 | Party page | **Menu and cart**: every dish with its price each, any quantity |
+| 4 | Party page | **Event**: type, date, serving time (a 12-hour picker: hour, minute, AM/PM), guests |
+| 5 | Party page | **Location**: a map with a pin. The customer moves the map to the venue, searches it, or taps *Use my location*; the address and PIN code are filled in from the pin and can be corrected. Checked against the kitchens' delivery areas. Outside them, the customer can still plan: the order goes to an executive |
+| 6 | Party page | **Menu and cart**: one cuisine and one section at a time, or a search across all of it; every dish with its price each, any quantity (tap, hold, or type the number) |
 | 7 | Party page | **Review** and **Analyse order**: a standard order shows its bill; a bulk or custom one says it needs a quote |
 | 8 | WhatsApp | *Standard*: the summary with **Pay Now**. *Bulk / custom*: "an executive will send your quote", then the quote with **View & Pay** |
 | 9 | Pay page | The bill and **Pay securely** (Razorpay: UPI, cards, netbanking) |
@@ -32,6 +32,20 @@ Later: the bot asks when (Tomorrow / In 3 days / Next week) and writes then.
 No: closed politely. **help** at any point hands the chat to an executive:
 the bot then says nothing until the chat is handed back on the admin page.
 STOP ends the reminders.
+
+## The map and the pin
+
+The location step's map is Google Maps when the business has a browser key
+(`GOOGLE_MAPS_BROWSER_KEY`) that allows this website, and OpenStreetMap
+otherwise; with neither, the address is typed. The address at the pin and a
+searched place are looked up by the server (Google Geocoding with
+`GOOGLE_MAPS_API_KEY`, else OpenStreetMap), never by the page.
+
+The pin is kept on the order when it marks the address given: within 1.5 km
+of the typed street, or 10 km of the PIN code's centre when only that can be
+found. A pin somewhere else is set aside and the typed address counts. A
+kept pin is what a kitchen that delivers by distance is measured from, and
+the order's page in the dashboard has **Open the pin in Maps**.
 
 ## Standard or bulk
 
@@ -170,9 +184,14 @@ orders as uses), `router.py` (asked by
 conversation), `sending.py`, `web.py` (`/party/<token>`, `/party/pay/<token>`),
 `payments.py` (the Razorpay link; `webhooks_razorpay` hands it a party
 order's events), `nudges.py` (job `party_nudges`, every 5 minutes),
-`admin.py`. Tables `party_orders`, `party_events` (migration
-`0028_party_orders`). Pages `templates/order/party.html`,
+`admin.py`. Tables `party_orders`, `party_events` (migrations
+`0028_party_orders`, `0029_party_order_pin`: the pin's latitude and longitude). Pages `templates/order/party.html`,
 `order/party_pay.html`, `admin/party.html`. Tests `tests/party/`.
 
 The page sends only dish ids and quantities; names, prices and every total
 are worked out on the server, and Confirm re-checks what Analyse showed.
+
+The cart is one list on the order, so its changes take turns: the page
+sends one at a time, and the server holds a lock per order
+(`web._cart_lock`, and the order's row where the database has row locks).
+Two dishes changed in the same moment are both kept.

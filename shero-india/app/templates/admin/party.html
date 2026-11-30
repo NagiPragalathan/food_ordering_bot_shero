@@ -84,7 +84,7 @@
       <dl class="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
         <div><dt class="text-xs uppercase tracking-wide text-stone-500">Event</dt><dd class="mt-0.5 font-medium">{{ event_line or 'Not given yet' }}</dd></div>
         <div><dt class="text-xs uppercase tracking-wide text-stone-500">Delivery</dt>
-          <dd class="mt-0.5 font-medium">{% if order.address %}{{ order.address }} · {{ order.postal_code }}{% else %}Not given yet{% endif %}
+          <dd class="mt-0.5 font-medium">{% if order.address %}{{ order.address }} · {{ order.postal_code }}{% else %}Not given yet{% endif %}{% if order.latitude is not none and order.longitude is not none %} <a href="https://www.google.com/maps?q={{ order.latitude }},{{ order.longitude }}" target="_blank" rel="noopener" class="ml-1 whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline" data-party-pin>Open the pin in Maps</a>{% endif %}
             {% if order.serviceable is sameas true %}<span class="block text-xs font-normal text-emerald-700">Served by {{ order.outlet_name }}</span>{% elif order.serviceable is sameas false %}<span class="block text-xs font-normal text-amber-700">Outside the delivery areas: needs review</span>{% endif %}</dd></div>
         <div><dt class="text-xs uppercase tracking-wide text-stone-500">Order type</dt><dd class="mt-0.5 font-medium">{{ (order.order_type or 'not sent yet') | capitalize }}{% if order.executive_name %} · {{ order.executive_name }}{% endif %}</dd></div>
         <div><dt class="text-xs uppercase tracking-wide text-stone-500">Next, by itself</dt><dd class="mt-0.5 font-medium">{{ next_nudge or 'Nothing scheduled' }}</dd></div>

@@ -294,3 +294,71 @@ async def test_a_second_party_order_starts_fresh_once_the_first_is_paid(
     second = await orders.current(session, NUMBER)
     assert second.number != first.number and second.customer_name == "Priya"
     assert second.items == [] and first.is_paid
+
+
+# --- two quantities at once ------------------------------------------------------------------
+async def test_cart_changes_for_one_order_take_turns():
+    """The lock a cart change holds: one at a time per order, any number of
+    orders at once."""
+    import asyncio
+
+    from app.party import web
+
+    seen = []
+
+    async def change(token, name):
+        async with web._cart_lock(token):
+            seen.append(("in", name))
+            await asyncio.sleep(0.01)
+            seen.append(("out", name))
+
+    await asyncio.gather(change("one", "a"), change("one", "b"), change("two", "c"))
+    order_one = [step for step in seen if step[1] in "ab"]
+    assert order_one == [("in", "a"), ("out", "a"), ("in", "b"), ("out", "b")]
+    assert seen.index(("in", "c")) < seen.index(("out", "a"))          # another order does not wait
+
+
+async def test_two_dishes_set_at_the_same_moment_are_both_kept(tmp_path, cfg):
+    """Two requests, each on its own database session, changing two dishes of
+    one order at once: neither writes the cart back without the other's."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from app.db.base import Base
+    from app.db.models import Category, Cuisine, MenuItem
+    from app.party import orders, web
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'cart.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with factory() as setup:
+        await config.save(setup, cfg.model_dump(), "test")
+        cuisine = Cuisine(name="Chettinad", slug="chettinad", position=0)
+        setup.add(cuisine)
+        await setup.flush()
+        section = Category(cuisine_id=cuisine.id, name="Biryani", slug="biryani", position=0)
+        setup.add(section)
+        await setup.flush()
+        for code, name in (("dish-a", "Chicken Biryani"), ("dish-b", "Mutton Biryani")):
+            setup.add(MenuItem(category_id=section.id, retailer_id=code, name=name,
+                               price=Decimal("200"), currency="INR", is_available=True))
+        order = await orders.create(setup, "919999900009")
+        token = order.token
+        await setup.commit()
+
+    async def request(dish, quantity):
+        async with factory() as own:
+            async with web._cart_lock(token):
+                reply = await web._set_quantity(own, token, {"id": dish, "quantity": quantity})
+                await own.commit()
+            return reply
+
+    replies = await asyncio.gather(request("dish-a", 40), request("dish-b", 25))
+    assert all(reply["ok"] for reply in replies)
+    async with factory() as check:
+        kept = await orders.by_token(check, token)
+        assert {line["retailer_id"]: line["quantity"] for line in kept.items} == {
+            "dish-a": 40, "dish-b": 25}
+    await engine.dispose()

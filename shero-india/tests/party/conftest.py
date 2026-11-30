@@ -90,6 +90,17 @@ def india(monkeypatch):
         return None            # no map lookups: the test kitchen delivers by PIN code list
     from app.services import kitchen as kitchen_service
     monkeypatch.setattr(kitchen_service, "geocode_postal_code", nowhere)
+    # ...nor for the party page's map: a pin stands as given, a search and
+    # the address at a pin find nothing, unless a test says otherwise.
+    from app.party import web as party_web_module
+    from app.services import delivery_address
+
+    async def nothing(*args, **kwargs):
+        return None
+    monkeypatch.setattr(delivery_address, "geocode_postal_code", nowhere)
+    monkeypatch.setattr(delivery_address, "geocode_address", nothing)
+    monkeypatch.setattr(party_web_module, "reverse_geocode", nothing)
+    monkeypatch.setattr(party_web_module, "geocode_address", nothing)
     with tenants.use(tenants.DST):
         yield own
 

@@ -3,7 +3,10 @@
     GET  /party/<token>                the page: event, location, menu, cart, review
     GET  /party/<token>/menu           the party menu, grouped
     POST /party/<token>/event          event type, date, guests, serving time
-    POST /party/<token>/location       PIN code and address: is it in a delivery area?
+    POST /party/<token>/location       PIN code, address and the map's pin: is it in a
+                                       delivery area?
+    GET  /party/<token>/locate         the address at the map's pin
+    GET  /party/<token>/search         a typed place, as a point on the map
     POST /party/<token>/cart           one dish to an exact quantity
     POST /party/<token>/analyse        standard or bulk, and the bill
     POST /party/<token>/confirm        standard: Pay Now goes to WhatsApp;
@@ -22,6 +25,8 @@ browser only ever sends dish ids and quantities.
 
 from __future__ import annotations
 
+import asyncio
+import weakref
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Request
@@ -34,9 +39,11 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import PartyOrder
 from app.db.session import get_session
+from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geocode
 from app.party import config, coupons, flow, orders, payments, rules
 from app.party import content as c
 from app.party.config import PartyConfig
+from app.services import delivery_address
 from app.services import kitchen as kitchen_service
 from app.services import media_thumbs
 from app.services import menu as menu_service
@@ -102,7 +109,8 @@ def state(order: PartyOrder, cfg: PartyConfig) -> dict:
                   "guests": order.guest_count or "", "time": order.serving_time or "",
                   "line": orders.event_line(order)},
         "location": {"postal_code": order.postal_code or "", "address": order.address or "",
-                     "serviceable": order.serviceable, "kitchen": order.outlet_name or ""},
+                     "serviceable": order.serviceable, "kitchen": order.outlet_name or "",
+                     "latitude": order.latitude, "longitude": order.longitude},
         **cart_json(order),
         "notes": order.special_instructions or "",
         "customisation": bool(order.customisation),
@@ -244,7 +252,28 @@ async def page(token: str, request: Request, session: AsyncSession = Depends(get
     return templates.TemplateResponse(
         request=request, name="order/party.html",
         context={"state": state(order, cfg), "base": f"{_root(request)}/party/{token}",
-                 "contact": _contact()})
+                 "contact": _contact(), "maps": await _maps(session, order)})
+
+
+# Where the map opens when the order has no pin yet and there is no kitchen
+# to start from: the whole country.
+COUNTRY_VIEW = {"IN": (22.5, 79.0, 4), "US": (39.8, -98.6, 4)}
+
+
+async def _maps(session: AsyncSession, order: PartyOrder) -> dict:
+    """What the location step's map needs: the browser key (public by design,
+    see google_maps_browser_key in config) and where to open."""
+    if order.latitude is not None and order.longitude is not None:
+        start = (order.latitude, order.longitude, 17)
+    else:
+        kitchen = await kitchen_service.get_kitchen(session)
+        if kitchen is not None and kitchen.latitude is not None and kitchen.longitude is not None:
+            start = (float(kitchen.latitude), float(kitchen.longitude), 12)
+        else:
+            start = COUNTRY_VIEW.get(settings.country_code.upper(), COUNTRY_VIEW["IN"])
+    return {"key": settings.google_maps_browser_key,
+            "start": {"lat": start[0], "lng": start[1], "zoom": start[2]},
+            "country": settings.country_code.upper()}
 
 
 @router.get("/{token}/menu")
@@ -273,6 +302,69 @@ async def menu_json(token: str, session: AsyncSession = Depends(get_session)) ->
             cuisines.append({"name": cuisine.name, "slug": cuisine.slug,
                              "categories": categories})
     return {"ok": True, "cuisines": cuisines}
+
+
+@router.get("/{token}/locate")
+async def locate(token: str, lat: float, lng: float,
+                 session: AsyncSession = Depends(get_session)) -> dict:
+    """The address and PIN code at the map's pin, to fill the form.
+
+    Through the server, not the browser: the geocoding key never reaches the
+    page, and OpenStreetMap's one-identified-caller rule is kept."""
+    order, _ = await _load(session, token)
+    if order is None:
+        return GONE
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return {"ok": False, "error": "That is not a place on the map."}
+    try:
+        point = await reverse_geocode(lat, lng)
+    except Exception as exc:  # noqa: BLE001 - the address can still be typed
+        log.warning("party_locate_failed", number=order.number, error=str(exc))
+        point = None
+    if point is None:
+        return {"ok": False, "error": "We could not find an address there. Please type it."}
+    return {"ok": True, "address": point.address_line or point.street or point.formatted_address,
+            "postal_code": point.postal_code, "city": point.city}
+
+
+@router.get("/{token}/search")
+async def search(token: str, q: str = "",
+                 session: AsyncSession = Depends(get_session)) -> dict:
+    """A typed place (a hall, a street, an area) as a point on the map."""
+    order, _ = await _load(session, token)
+    if order is None:
+        return GONE
+    query = " ".join(q.split())[:200]
+    if len(query) < 3:
+        return {"ok": False, "error": "Type a little more: the hall or street, and the area."}
+    try:
+        point = await geocode_address(query)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("party_search_failed", number=order.number, error=str(exc))
+        point = None
+    if point is None:
+        return {"ok": False, "error": "We could not find that place. Try adding the area or "
+                                      "city, or move the map."}
+    code = point.postal_code
+    if not code:
+        # A hall or a park is found without its PIN code by some map services:
+        # the spot itself has one.
+        try:
+            there = await reverse_geocode(point.latitude, point.longitude)
+            code = there.postal_code if there is not None else ""
+        except Exception as exc:  # noqa: BLE001 - the PIN code can still be typed
+            log.warning("party_search_pin_code_failed", number=order.number, error=str(exc))
+    return {"ok": True, "lat": point.latitude, "lng": point.longitude,
+            "address": point.address_line or point.street or point.formatted_address,
+            "postal_code": code or ""}
+
+
+def _coordinate(raw, limit: float) -> float | None:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if -limit <= value <= limit else None
 
 
 async def _body(request: Request) -> dict:
@@ -335,13 +427,27 @@ async def save_location(token: str, request: Request,
     if len(address) < 6:
         return {"ok": False, "error": "Please enter the delivery address (house, street, area)."}
 
-    # Where the PIN code is, for kitchens that deliver by distance. A lookup
-    # that fails still leaves the kitchens that deliver by PIN code list.
+    # The map's pin is exact, so it is what kitchens that deliver by distance
+    # are measured from - when it marks the address given. A pin somewhere
+    # else is set aside for the typed address or its PIN code. A lookup that
+    # fails still leaves the kitchens that deliver by PIN code list.
+    latitude = _coordinate(body.get("latitude"), 90)
+    longitude = _coordinate(body.get("longitude"), 180)
+    if latitude is None or longitude is None:
+        latitude = longitude = None
     try:
-        point = await kitchen_service.resolve_location(postal_code=code)
+        if latitude is not None:
+            point = await delivery_address.locate(street=address, postal_code=code,
+                                                  latitude=latitude, longitude=longitude)
+        else:
+            point = await kitchen_service.resolve_location(postal_code=code)
     except Exception as exc:  # noqa: BLE001
         log.warning("party_pin_lookup_failed", number=order.number, error=str(exc))
-        point = None
+        # The address could not be looked up to check the pin against: the
+        # pin is still where the customer says the door is.
+        point = (GeoPoint(latitude=latitude, longitude=longitude, postal_code=code, source="pin")
+                 if latitude is not None else None)
+    pin_kept = point is not None and point.source == "pin"
     try:
         check = await kitchen_service.check_service(session, point, postal_code=code)
     except Exception as exc:  # noqa: BLE001 - a check that fails is a review, not an error page
@@ -349,15 +455,33 @@ async def save_location(token: str, request: Request,
         check = None
     served = bool(check and check.is_serviceable and check.kitchen is not None)
     order.postal_code, order.address = code, address
+    order.latitude = latitude if pin_kept else None
+    order.longitude = longitude if pin_kept else None
     order.serviceable = served
     order.outlet_id = check.kitchen.id if served else None
     order.outlet_name = check.kitchen.name if served else None
     orders.touch(order)
     await orders.event(session, order, "page",
-                       f"Location: {code}, " + (f"served by {order.outlet_name}" if served
-                                                 else "outside the delivery areas (needs review)"))
+                       f"Location: {code}" + (" (pin on the map)" if pin_kept else "") + ", "
+                       + (f"served by {order.outlet_name}" if served
+                          else "outside the delivery areas (needs review)"))
     await orders.move(session, order, c.MENU_VIEWED, forward_only=True)
     return {"ok": True, "serviceable": served, "location": state(order, cfg)["location"]}
+
+
+# The cart is one list on the order: a change reads it, sets its own dish
+# and writes the list back. Two changes at once (two dishes tapped within a
+# moment) would each write back a list without the other's dish. So one at a
+# time per order: in this process by a lock, and in the database by the
+# order's row where it has row locks. Each is committed before the next reads.
+_cart_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _cart_lock(token: str) -> asyncio.Lock:
+    lock = _cart_locks.get(token)
+    if lock is None:
+        lock = _cart_locks[token] = asyncio.Lock()
+    return lock
 
 
 @router.post("/{token}/cart")
@@ -365,12 +489,20 @@ async def update_cart(token: str, request: Request,
                       session: AsyncSession = Depends(get_session)) -> dict:
     """Set one dish to an exact quantity (0 removes it). Exact rather than
     one more, so a double tap cannot add a dish twice."""
-    order, cfg = await _load(session, token)
+    body = await _body(request)
+    async with _cart_lock(token):
+        reply = await _set_quantity(session, token, body)
+        await session.commit()
+    return reply
+
+
+async def _set_quantity(session: AsyncSession, token: str, body: dict) -> dict:
+    order = await orders.by_token(session, token, lock=True)
     if order is None:
         return GONE
+    cfg = await config.load(session)
     if not editable(order):
         return LOCKED
-    body = await _body(request)
     retailer_id = str(body.get("id") or body.get("retailer_id") or "").strip()
     try:
         quantity = int(body.get("quantity"))
@@ -380,7 +512,8 @@ async def update_cart(token: str, request: Request,
         return {"ok": False, "error": "No dish was given."}
     if quantity > cfg.max_item_quantity:
         return {"ok": False, "error": f"The most we can take of one dish here is "
-                                      f"{cfg.max_item_quantity}. For more, talk to our team."}
+                                      f"{cfg.max_item_quantity}. For more, talk to our team.",
+                **cart_json(order)}
 
     kept = [line for line in order.items or []
             if isinstance(line, dict) and line.get("retailer_id") != retailer_id]
@@ -388,7 +521,7 @@ async def update_cart(token: str, request: Request,
         # Name and price come from the menu, never from the browser.
         item = (await menu_service.get_by_retailer_ids(session, [retailer_id])).get(retailer_id)
         if item is None:
-            return {"ok": False, "error": "That dish is no longer available."}
+            return {"ok": False, "error": "That dish is no longer available.", **cart_json(order)}
         place = next((i for i, line in enumerate(order.items or [])
                       if isinstance(line, dict) and line.get("retailer_id") == retailer_id),
                      len(kept))
