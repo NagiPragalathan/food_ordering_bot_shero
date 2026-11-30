@@ -142,7 +142,9 @@ async def test_each_business_has_its_own_scheduled_jobs():
     finally:
         scheduler.shutdown_scheduler()
     us = {"payment_reminders", "payment_expiry", "feedback_requests", "courier_dispatch",
-          "kitchen_alerts", "nudges", "menu_photos", "slot_generation", "settings_refresh"}
+          "kitchen_alerts", "nudges", "menu_photos", "slot_generation", "settings_refresh",
+          # Party Orders' follow-ups (app/party/): each business's own; idle while it is off.
+          "party_nudges"}
     others = {f"{t.key}_{name}" for t in tenants.enabled() if not t.is_default for name in us}
     # DST India's own CRM has one job more; Shero US's list is unchanged.
     own = {"dst_crm_outbox"} if tenants.DST in tenants.enabled() else set()

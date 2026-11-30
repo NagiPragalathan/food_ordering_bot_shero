@@ -23,6 +23,7 @@ from app.schemas.inbound import parse_inbound
 from app.services import allowlist, reply_triggers, welcome_menu
 from app.services.conversation.engine import handle_event
 from app.services.nudges import delivery
+from app.party import router as party_router
 from app.sft import router as sft
 
 log = get_logger(__name__)
@@ -102,6 +103,12 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     if delivery.is_status_event(event_name, body):
         updated = await delivery.record(session, body)
         return {"status": "ok" if updated else "ignored", "reason": "delivery status"}
+
+    # Party Orders (app/party/) first: a chat that asks for it, or is part-way
+    # through it. Off, or not Party Orders': it changes nothing here.
+    taken = await party_router.route(session, event)
+    if taken is not None:
+        return taken
 
     # Test mode: answer only the listed numbers. Checked before anything else
     # happens, so another customer gets no record, no reply and no Zoho lead -

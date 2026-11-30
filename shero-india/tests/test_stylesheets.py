@@ -16,6 +16,8 @@ PAGES = {
     "order/location.html": "css/order.css",
     "order/expired.html": "css/order.css",
     "order/sft.html": "css/order.css",
+    "order/party.html": "css/order.css",
+    "order/party_pay.html": "css/order.css",
 }
 
 

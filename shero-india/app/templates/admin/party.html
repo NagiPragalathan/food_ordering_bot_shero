@@ -1,0 +1,418 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Party orders{% endblock %}
+{% block heading %}Party orders{% endblock %}
+{% block subheading %}
+<p class="mt-0.5 text-sm text-stone-500">Event orders by quantity: WhatsApp for the name, the party page for the event, location and menu, Pay Now back on WhatsApp.</p>
+{% endblock %}
+{% block actions %}
+  {% if cfg.mode == 'live' %}{{ ui.badge('Live', 'good') }}{% elif cfg.mode == 'test' %}{{ ui.badge('Test mode', 'warn') }}{% else %}{{ ui.badge('Off') }}{% endif %}
+{% endblock %}
+
+{% macro field(label, name, value, hint=None, type='text', width='w-full') %}
+<label class="block">
+  <span class="text-xs font-medium text-stone-600">{{ label }}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ value }}" class="mt-1 {{ width }} rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+  {% if hint %}<span class="mt-1 block text-xs text-stone-500">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro toggle(label, name, on, hint=None) %}
+<label class="flex items-start gap-3">
+  <input type="checkbox" name="{{ name }}" value="1" {% if on %}checked{% endif %} class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600">
+  <span class="text-sm"><span class="font-medium text-stone-800">{{ label }}</span>{% if hint %}<span class="block text-xs text-stone-500">{{ hint }}</span>{% endif %}</span>
+</label>
+{% endmacro %}
+
+{% macro stage_tone(o) -%}
+  {%- if o.stage in (c.CONFIRMED, c.DELIVERED) %}good{% elif o.stage in (c.BULK_REVIEW, c.EXECUTIVE, c.QUOTE_SENT, c.PAYMENT_PENDING) %}warn{% else %}info{% endif -%}
+{%- endmacro %}
+
+{% block content %}
+
+{# --- Tabs ----------------------------------------------------------------------------- #}
+<div class="mb-5 flex flex-wrap items-center gap-2" data-party-tabs>
+  {% for key, label in tabs.items() %}
+  <a href="{{ url(tab=key if key != 'orders' else '') }}"
+     class="rounded-lg border px-3 py-1.5 text-sm {% if tab == key and not order %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
+  {% endfor %}
+  {% if order is defined and order %}
+  <span class="rounded-lg border border-brand-600 bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700">{{ order.number }}</span>
+  {% endif %}
+</div>
+
+{% if cfg.mode == 'off' and tab != 'settings' %}
+<div class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-party-off>
+  Party Orders is <b>off</b>: nobody gets the party journey. Switch it on (Test first) in <a class="font-semibold underline" href="{{ url(tab='settings') }}">Settings</a>.
+</div>
+{% endif %}
+
+{# ====================================================================================== #}
+{% if order is defined and order %}
+{# --- One order ------------------------------------------------------------------------ #}
+<div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]" data-party-order="{{ order.number }}">
+  <div class="space-y-5">
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-semibold text-stone-900">{{ order.customer_name or order.profile_name or 'Unknown' }}</h2>
+          <p class="text-sm text-stone-500">+{{ order.whatsapp_number }}{% if order.email %} · {{ order.email }}{% endif %}</p>
+        </div>
+        <div class="flex flex-wrap gap-1.5" data-party-tags>
+          {% for tag in tags %}{{ ui.badge(tag, 'info' if loop.first else 'default') }}{% endfor %}
+          {% if order.closed_at %}{{ ui.badge('Closed: ' ~ (order.closed_reason or ''), 'bad') }}{% endif %}
+          {% if order.test_payment %}{{ ui.badge('Test payment', 'warn') }}{% endif %}
+        </div>
+      </div>
+
+      {% if order.needs_executive %}
+      <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-party-task>
+        <b>Needs an executive:</b> {{ order.executive_reason }}
+        <span class="text-xs text-amber-800">· since {{ local(order.executive_since) }}</span>
+      </div>
+      {% endif %}
+
+      <dl class="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+        <div><dt class="text-xs uppercase tracking-wide text-stone-500">Event</dt><dd class="mt-0.5 font-medium">{{ event_line or 'Not given yet' }}</dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-stone-500">Delivery</dt>
+          <dd class="mt-0.5 font-medium">{% if order.address %}{{ order.address }} · {{ order.postal_code }}{% else %}Not given yet{% endif %}
+            {% if order.serviceable is sameas true %}<span class="block text-xs font-normal text-emerald-700">Served by {{ order.outlet_name }}</span>{% elif order.serviceable is sameas false %}<span class="block text-xs font-normal text-amber-700">Outside the delivery areas: needs review</span>{% endif %}</dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-stone-500">Order type</dt><dd class="mt-0.5 font-medium">{{ (order.order_type or 'not sent yet') | capitalize }}{% if order.executive_name %} · {{ order.executive_name }}{% endif %}</dd></div>
+        <div><dt class="text-xs uppercase tracking-wide text-stone-500">Next, by itself</dt><dd class="mt-0.5 font-medium">{{ next_nudge or 'Nothing scheduled' }}</dd></div>
+      </dl>
+      {% if reasons and not order.is_paid %}
+      <p class="mt-3 text-xs text-stone-500">Bulk rules met: {{ reasons | join('; ') }}</p>
+      {% endif %}
+    </section>
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+      <header class="flex items-center justify-between border-b border-stone-100 px-5 py-4">
+        <h2 class="text-sm font-semibold text-stone-900">Dishes and bill</h2>
+        {{ ui.badge(payment_label, 'good' if order.is_paid else ('warn' if order.payment_status == 'link_sent' else 'default')) }}
+      </header>
+      <div class="p-5">
+        {% if lines %}
+        <table class="w-full text-sm">
+          <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="pb-2 font-medium">Dish</th><th class="pb-2 text-right font-medium">Qty</th><th class="pb-2 text-right font-medium">Each</th><th class="pb-2 text-right font-medium">Total</th></tr></thead>
+          <tbody class="divide-y divide-stone-100">
+            {% for line in lines %}
+            <tr><td class="py-2">{{ line.name }}</td><td class="py-2 text-right tabular-nums">{{ line.quantity }}</td><td class="py-2 text-right tabular-nums">{{ show(line.unit_price) }}</td><td class="py-2 text-right tabular-nums">{{ show(line.line_total) }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <div class="mt-3 grid gap-1 border-t border-dashed border-stone-200 pt-3 text-sm sm:ml-auto sm:w-72">
+          <div class="flex justify-between text-stone-500"><span>Menu price of the cart</span><span class="tabular-nums">{{ show(menu_bill.dish_total) }}</span></div>
+          {% if order.total %}
+          <div class="flex justify-between"><span>Food{{ ' (quoted)' if order.quoted_at else '' }}</span><span class="tabular-nums">{{ show(order.dish_total) }}</span></div>
+          <div class="flex justify-between"><span>Delivery</span><span class="tabular-nums">{{ show(order.delivery_fee) }}</span></div>
+          {% if order.discount %}<div class="flex justify-between text-emerald-700" data-party-discount><span>{{ ('Coupon ' ~ order.promo_code) if order.promo_code else 'Discount' }}</span><span class="tabular-nums">−{{ show(order.discount) }}</span></div>{% endif %}
+          <div class="flex justify-between"><span>Taxes ({{ settings.tax_percent | round(2) }}%)</span><span class="tabular-nums">{{ show(order.tax) }}</span></div>
+          <div class="flex justify-between border-t border-stone-200 pt-1 text-base font-semibold"><span>Total</span><span class="tabular-nums" data-party-total>{{ show(order.total) }}</span></div>
+          {% endif %}
+          {% if order.is_paid %}<div class="flex justify-between text-emerald-700"><span>Paid {{ local(order.paid_at) }}</span><span class="tabular-nums">{{ show(order.amount_paid) }}</span></div>{% endif %}
+        </div>
+        {% else %}
+        <p class="text-sm text-stone-500">No dishes chosen yet.</p>
+        {% endif %}
+        {% if order.special_instructions %}<p class="mt-3 rounded-lg bg-stone-50 px-3 py-2 text-sm"><span class="text-xs uppercase tracking-wide text-stone-500">Special instructions</span><br>{{ order.special_instructions }}</p>{% endif %}
+        {% if order.customisation %}<p class="mt-2 text-sm font-medium text-amber-800">Asked for a custom menu or special arrangements.</p>{% endif %}
+        {% if order.quote_note %}<p class="mt-2 text-sm text-stone-600">Quote note: {{ order.quote_note }}</p>{% endif %}
+        <p class="mt-3 break-all text-xs text-stone-500">Party page: <a class="text-brand-700 underline" href="{{ page_url }}" target="_blank" rel="noopener">{{ page_url }}</a>{% if order.total %}<br>Pay page: <a class="text-brand-700 underline" href="{{ pay_url }}" target="_blank" rel="noopener">{{ pay_url }}</a>{% endif %}</p>
+      </div>
+    </section>
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+      <header class="border-b border-stone-100 px-5 py-4"><h2 class="text-sm font-semibold text-stone-900">Timeline</h2></header>
+      <ol class="divide-y divide-stone-100 text-sm" data-party-timeline>
+        {% for row in timeline %}
+        <li class="flex gap-3 px-5 py-2.5">
+          <span class="w-28 shrink-0 text-xs text-stone-500">{{ local(row.at) }}</span>
+          <span class="w-16 shrink-0 text-[11px] font-semibold uppercase tracking-wide {% if row.kind == 'said' %}text-brand-700{% elif row.kind in ('send_failed', 'not_sent') %}text-red-700{% elif row.kind == 'team' %}text-amber-700{% else %}text-stone-400{% endif %}">{{ row.kind | replace('_', ' ') }}</span>
+          <span class="min-w-0 flex-1 whitespace-pre-line break-words text-stone-700">{{ row.detail }}</span>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+
+  {# --- What the team can do ----------------------------------------------------------- #}
+  <aside class="space-y-4">
+    {% set act = url_for('admin_party_action', number=order.number, action='__') | string %}
+    {% macro action(name) %}{{ act | replace('__', name) }}{% endmacro %}
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
+      <h2 class="text-sm font-semibold text-stone-900">The chat</h2>
+      <p class="mt-1 text-xs text-stone-500">{% if order.with_team %}With the team: the bot is silent here.{% else %}The bot is answering this chat.{% endif %}
+        {% if not in_window %}<span class="block text-amber-700">WhatsApp's 24-hour window is closed: an ordinary message will not be delivered until they write again.</span>{% endif %}</p>
+      <div class="mt-3 grid gap-2">
+        {% if not order.closed_at %}
+        <form method="post" action="{{ action('assign') }}" class="flex gap-2">
+          <input name="name" placeholder="Executive (you, if empty)" value="{{ order.executive_name or '' }}" class="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm">
+          <button class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700">Take it</button>
+        </form>
+        {% endif %}
+        {% if order.with_team %}
+        <form method="post" action="{{ action('handback') }}"><button class="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Hand back to the bot</button></form>
+        {% elif order.needs_executive %}
+        <form method="post" action="{{ action('resolve') }}"><button class="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Close the task</button></form>
+        {% endif %}
+        {% if not order.closed_at and not order.is_paid %}
+        <form method="post" action="{{ action('link') }}"><button class="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Send the party page link again</button></form>
+        {% endif %}
+      </div>
+    </section>
+
+    {% if not order.is_paid and not order.closed_at %}
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-quote>
+      <h2 class="text-sm font-semibold text-stone-900">Send a quote</h2>
+      <p class="mt-1 text-xs text-stone-500">The customer gets the quote on WhatsApp with a Pay button. Taxes ({{ settings.tax_percent | round(2) }}%) are added to the food amount after the discount.</p>
+      {% if order.promo_code %}<p class="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800" data-party-coupon>Coupon <b>{{ order.promo_code }}</b> applied by the customer{% if coupon_saving %}: it takes {{ show(coupon_saving) }} off the menu price{% endif %}. Keep or change the discount below.</p>{% endif %}
+      <form method="post" action="{{ action('quote') }}" class="mt-3 grid gap-3">
+        <div class="grid grid-cols-3 gap-3">
+          {{ field('Food (' ~ locale.symbol() ~ ')', 'food', order.dish_total if order.quoted_at else menu_bill.dish_total) }}
+          {{ field('Discount (' ~ locale.symbol() ~ ')', 'discount', order.discount if (order.quoted_at or order.discount) else coupon_saving) }}
+          {{ field('Delivery (' ~ locale.symbol() ~ ')', 'delivery', order.delivery_fee if order.quoted_at else menu_bill.delivery_fee) }}
+        </div>
+        <label class="block"><span class="text-xs font-medium text-stone-600">Note to the customer (optional)</span>
+          <textarea name="note" rows="2" maxlength="600" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ order.quote_note or '' }}</textarea></label>
+        <button class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700">Send quote with Pay Now</button>
+      </form>
+      {% if order.total %}
+      <form method="post" action="{{ action('pay_link') }}" class="mt-2"><button class="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">{% if order.payment_status == 'not_started' %}Approve at this total: send Pay Now ({{ show(order.total) }}){% else %}Send Pay Now again ({{ show(order.total) }}){% endif %}</button></form>
+      {% endif %}
+      {% if not can_pay %}<p class="mt-2 text-xs text-amber-700">Razorpay is not set up: Pay Now cannot be sent yet.</p>{% elif is_test %}<p class="mt-2 text-xs text-amber-700">A test number: its payment charges nobody.</p>{% endif %}
+    </section>
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
+      <h2 class="text-sm font-semibold text-stone-900">Paid outside the bot</h2>
+      <form method="post" action="{{ action('paid') }}" class="mt-3 grid gap-3">
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="sure" value="1" class="mt-0.5 h-4 w-4 rounded border-stone-300"> I have received {{ show(order.total) }} (bank transfer, cash)</label>
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Mark as paid</button>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if order.is_paid %}
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-fulfil>
+      <h2 class="text-sm font-semibold text-stone-900">Kitchen and delivery updates</h2>
+      <p class="mt-1 text-xs text-stone-500">Each one is sent to the customer on WhatsApp. Now: <b>{{ c.FULFILMENT.get(order.fulfilment, 'Confirmed') }}</b></p>
+      <div class="mt-3 grid gap-2">
+        {% for key, label in c.FULFILMENT.items() %}
+        <form method="post" action="{{ action('fulfil') }}"><input type="hidden" name="status" value="{{ key }}">
+          <button class="w-full rounded-lg border px-3 py-2 text-left text-sm font-medium {% if order.fulfilment == key %}border-brand-600 bg-brand-50 text-brand-700{% else %}border-stone-300 bg-white hover:bg-stone-50{% endif %}">{{ label }}</button></form>
+        {% endfor %}
+      </div>
+      {% if order.feedback_rating or order.feedback_text %}<p class="mt-3 text-sm">Feedback: <b>{{ c.RATINGS.get(order.feedback_rating, '') }}</b> {{ order.feedback_text or '' }}</p>{% endif %}
+    </section>
+    {% endif %}
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
+      <h2 class="text-sm font-semibold text-stone-900">Note</h2>
+      <form method="post" action="{{ action('note') }}" class="mt-3 grid gap-2">
+        <textarea name="note" rows="2" placeholder="A note for the team (not sent to the customer)" class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"></textarea>
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Add note</button>
+      </form>
+    </section>
+
+    {% if not order.is_paid and not order.closed_at %}
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
+      <h2 class="text-sm font-semibold text-stone-900">Close without an order</h2>
+      <form method="post" action="{{ action('close') }}" class="mt-3 grid gap-3">
+        <input name="reason" placeholder="Reason (lost, duplicate, not serviceable...)" class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="tell" value="1" class="mt-0.5 h-4 w-4 rounded border-stone-300"> Tell the customer on WhatsApp</label>
+        <button class="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Close this party order</button>
+      </form>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+
+{# ====================================================================================== #}
+{% elif tab == 'orders' %}
+<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-kpis>
+  {{ ui.stat('Open leads', kpis.open) }}
+  {{ ui.stat('Needs an executive', kpis.executive, tone='warn' if kpis.executive else 'default') }}
+  {{ ui.stat('Waiting for payment', kpis.pending) }}
+  {{ ui.stat('Confirmed orders', kpis.confirmed, tone='good') }}
+  {{ ui.stat('Revenue', kpis.revenue, 'paid, without test payments') }}
+</div>
+
+<div class="mb-4 flex flex-wrap items-center gap-2">
+  {% for key, label in views.items() %}
+  <a href="{{ url(view=key) }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
+  {% endfor %}
+  <form method="get" action="{{ url() }}" class="ml-auto flex gap-2">
+    {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
+    <input name="q" value="{{ query }}" placeholder="Name, number or PO-..." class="w-52 rounded-lg border border-stone-300 px-3 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+    <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Find</button>
+    <a href="{{ url_for('admin_party_export') }}?view={{ view or 'all' }}" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">CSV</a>
+  </form>
+</div>
+
+<div class="mb-4 flex flex-wrap gap-1.5 text-xs" data-party-stages>
+  {% for stage, count in stages.items() %}{% if count %}
+  <a href="{{ url(view=stage) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if view == stage %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ c.STAGES[stage] }} <b>{{ count }}</b></a>
+  {% endif %}{% endfor %}
+</div>
+
+{% if rows %}
+<div class="overflow-hidden rounded-xl border border-stone-200 bg-white">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm" data-party-list>
+      <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr><th class="px-4 py-2.5 font-medium">Party order</th><th class="px-4 py-2.5 font-medium">Customer</th><th class="px-4 py-2.5 font-medium">Event</th><th class="px-4 py-2.5 text-right font-medium">Items / value</th><th class="px-4 py-2.5 font-medium">Stage and tags</th><th class="px-4 py-2.5 font-medium">Next</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for o in rows %}
+        <tr class="hover:bg-stone-50">
+          <td class="px-4 py-3"><a class="font-semibold text-brand-700 hover:underline" href="{{ url(order=o.number) }}">{{ o.number }}</a>
+            <span class="block text-xs text-stone-500">{{ local(o.created_at) }}</span></td>
+          <td class="px-4 py-3">{{ o.customer_name or o.profile_name or 'Unknown' }}<span class="block text-xs text-stone-500">***{{ o.whatsapp_number[-4:] }}</span></td>
+          <td class="px-4 py-3">{{ o.event_type or '—' }}<span class="block text-xs text-stone-500">{% if o.event_date %}{{ o.event_date.strftime('%d %b %Y') }}{% endif %}{% if o.guest_count %} · {{ o.guest_count }} guests{% endif %}</span></td>
+          <td class="px-4 py-3 text-right tabular-nums">{{ o.quantity or '—' }}<span class="block text-xs text-stone-500">{{ show(o.total if o.total else subtotals[o.number]) if (o.total or subtotals[o.number]) else '' }}</span></td>
+          <td class="px-4 py-3"><div class="flex flex-wrap gap-1">{{ ui.badge(c.STAGES.get(o.stage, o.stage), stage_tone(o)) }}
+            {% if o.order_type == 'bulk' %}{{ ui.badge('Bulk', 'warn') }}{% endif %}
+            {% if o.needs_executive %}{{ ui.badge('Executive', 'bad') }}{% endif %}
+            {% if o.response_tag %}{{ ui.badge(o.response_tag) }}{% endif %}
+            {% if o.closed_at %}{{ ui.badge('Closed', 'bad') }}{% endif %}</div></td>
+          <td class="px-4 py-3 text-xs text-stone-600">{{ o.executive_reason if o.needs_executive else next_nudges[o.number] }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% if pages > 1 %}
+<div class="mt-4 flex items-center justify-between text-sm text-stone-600">
+  <span>{{ total }} party orders · page {{ page }} of {{ pages }}</span>
+  <span class="flex gap-2">
+    {% if page > 1 %}<a class="rounded-lg border border-stone-300 bg-white px-3 py-1.5" href="{{ url(view=view, q=query, page=page - 1) }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="rounded-lg border border-stone-300 bg-white px-3 py-1.5" href="{{ url(view=view, q=query, page=page + 1) }}">Next</a>{% endif %}
+  </span>
+</div>
+{% endif %}
+{% else %}
+<div class="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center text-sm text-stone-500" data-party-empty>
+  No party orders here yet. A customer starts one by sending <b>{{ cfg.keywords[0] | title }}</b> on WhatsApp.
+</div>
+{% endif %}
+
+{# ====================================================================================== #}
+{% elif tab == 'settings' %}
+{% if ready %}
+<div class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-party-ready>
+  <b>Before going live:</b>
+  <ul class="mt-1 list-disc pl-5">{% for item in ready %}<li>{{ item }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+<form method="post" action="{{ url_for('admin_party_settings') }}" class="grid gap-5 lg:grid-cols-2" data-party-settings>
+
+  {% call ui.card('Who it answers', 'Off by default. Test it with your own numbers before everyone.') %}
+  <div class="grid gap-4">
+    <div class="grid gap-2">
+      {% for key, label in modes.items() %}
+      <label class="flex items-start gap-3 text-sm"><input type="radio" name="mode" value="{{ key }}" {% if cfg.mode == key %}checked{% endif %} class="mt-0.5 h-4 w-4 border-stone-300 text-brand-600"> {{ label }}</label>
+      {% endfor %}
+    </div>
+    <label class="block"><span class="text-xs font-medium text-stone-600">Test numbers (with country code, one per line)</span>
+      <textarea name="test_numbers" rows="3" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.test_numbers | join('\n') }}</textarea></label>
+    {{ toggle('Test payments for the test numbers', 'test_payments', cfg.test_payments, 'In Test mode their Pay Now charges nobody. Live mode always takes real payments.') }}
+    <label class="block"><span class="text-xs font-medium text-stone-600">What starts it (keywords, one per line)</span>
+      <textarea name="keywords" rows="3" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.keywords | join('\n') }}</textarea>
+      <span class="mt-1 block text-xs text-stone-500">A message (or a welcome-menu button) with one of these starts a party order.</span></label>
+  </div>
+  {% endcall %}
+
+  {% call ui.card('Questions on WhatsApp', 'The name is always asked. Everything about the event is on the party page.') %}
+  <div class="grid gap-4">
+    {{ toggle('Ask for their email', 'ask_email', cfg.ask_email, 'On: the bot asks for an email after the name (the customer can tap Skip). Off: it is never asked.') }}
+    {{ toggle('Ask "Shall we plan your event?"', 'ask_proceed', cfg.ask_proceed, 'Shows their number with Yes, Proceed / Later / No. Off: the link goes right after the name.') }}
+  </div>
+  {% endcall %}
+
+  {% call ui.card('The party page', 'What the customer fills in after tapping Open Party Menu.') %}
+  <div class="grid gap-4">
+    <label class="block"><span class="text-xs font-medium text-stone-600">Event types (one per line)</span>
+      <textarea name="event_types" rows="5" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.event_types | join('\n') }}</textarea></label>
+    <div class="grid grid-cols-2 gap-3">
+      {{ field('Notice needed (days)', 'min_lead_days', cfg.min_lead_days, 'An event sooner than this goes to an executive.', 'number') }}
+      {{ field('Book up to (days ahead)', 'max_days_ahead', cfg.max_days_ahead, None, 'number') }}
+    </div>
+    {{ field('Most of one dish the page accepts', 'max_item_quantity', cfg.max_item_quantity, None, 'number') }}
+    <label class="block"><span class="text-xs font-medium text-stone-600">Cuisines on the party menu (one per line)</span>
+      <textarea name="cuisines" rows="2" placeholder="Empty: every cuisine on the Menu page" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.cuisines | join('\n') }}</textarea></label>
+  </div>
+  {% endcall %}
+
+  {% call ui.card('Bulk order rules', 'Reaching any one of these sends the order to an executive for a quote. 0 switches a rule off.') %}
+  <div class="grid grid-cols-2 gap-3">
+    {{ field('One dish, quantity from', 'bulk_item_quantity', cfg.bulk_item_quantity, None, 'number') }}
+    {{ field('All dishes, quantity from', 'bulk_total_quantity', cfg.bulk_total_quantity, None, 'number') }}
+    {{ field('Guests from', 'bulk_guest_count', cfg.bulk_guest_count, None, 'number') }}
+    {{ field('Cart value from (' ~ locale.symbol() ~ ')', 'bulk_cart_value', cfg.bulk_cart_value) }}
+  </div>
+  <div class="mt-4">{{ toggle('A custom menu or special request goes to an executive', 'bulk_on_customisation', cfg.bulk_on_customisation) }}</div>
+  {% endcall %}
+
+  {% call ui.card('Delivery and payment', 'For a standard order. An executive sets these on a quote.') %}
+  <div class="grid grid-cols-2 gap-3">
+    {{ field('Delivery charge (' ~ locale.symbol() ~ ')', 'delivery_charge', cfg.delivery_charge) }}
+    {{ field('Free delivery from (' ~ locale.symbol() ~ ')', 'free_delivery_above', cfg.free_delivery_above, '0: never free') }}
+    {{ field('Pay Now stays open (hours)', 'payment_link_hours', cfg.payment_link_hours, None, 'number') }}
+  </div>
+  <p class="mt-3 text-xs text-stone-500">Taxes: {{ settings.tax_percent | round(2) }}% on the food (the business's tax setting).</p>
+  {% endcall %}
+
+  {% call ui.card('The party team', 'Told on WhatsApp when an order needs an executive, and when one is paid.') %}
+  <label class="block"><span class="text-xs font-medium text-stone-600">WhatsApp numbers (with country code, one per line)</span>
+    <textarea name="team_numbers" rows="3" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.team_numbers | join('\n') }}</textarea>
+    <span class="mt-1 block text-xs text-stone-500">WhatsApp delivers these alerts to a number that wrote to the business number in the last 24 hours. The Orders tab shows every task either way.</span></label>
+  {% endcall %}
+
+  <div class="lg:col-span-2">
+  {% call ui.card('Follow-ups', 'Reminders when a customer goes quiet at a stage, then an executive takes over.') %}
+  <div class="grid gap-4">
+    {{ toggle('Send the reminders', 'nudges_on', cfg.nudges_on) }}
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="pb-2 font-medium">Stage</th><th class="pb-2 font-medium">Reminders after (hours)</th><th class="pb-2 font-medium">To an executive after (hours, 0 = never)</th></tr></thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for key, label in c.NUDGE_RULES.items() %}
+          <tr><td class="py-2 pr-3">{{ label }}</td>
+            <td class="py-2 pr-3"><input name="nudge_{{ key }}" value="{{ nudge_text[key] }}" class="w-40 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td>
+            <td class="py-2"><input name="escalate_{{ key }}" value="{{ escalate_text[key] }}" class="w-24 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="grid grid-cols-3 gap-3">
+      {{ field('Timezone', 'timezone', cfg.timezone) }}
+      {{ field('Send from (hour)', 'send_from_hour', cfg.send_from_hour, None, 'number') }}
+      {{ field('Until (hour)', 'send_until_hour', cfg.send_until_hour, None, 'number') }}
+    </div>
+    <p class="text-xs text-stone-500">WhatsApp delivers an ordinary message only within 24 hours of the customer's last one. A reminder due after that is not sent; the order still goes to an executive on time.</p>
+  </div>
+  {% endcall %}
+  </div>
+
+  <div class="lg:col-span-2"><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save settings</button></div>
+</form>
+
+{# ====================================================================================== #}
+{% elif tab == 'messages' %}
+<form method="post" action="{{ url_for('admin_party_messages') }}" class="space-y-4" data-party-messages>
+  <p class="text-sm text-stone-600">Everything the bot says. Change the words and keep the placeholders in braces (such as <code>{first}</code>, <code>{number}</code>, <code>{total}</code>); *stars* make bold. Empty a box to get the default back.</p>
+  <div class="grid gap-4 lg:grid-cols-2">
+    {% for key, label, default, own in texts %}
+    <label class="block rounded-2xl border border-stone-200/70 bg-white p-4 shadow-card">
+      <span class="flex items-center justify-between gap-2 text-sm font-semibold text-stone-900">{{ label }}{% if own %}{{ ui.badge('Your wording', 'info') }}{% endif %}</span>
+      <textarea name="text_{{ key }}" rows="{{ [3, ((own or default) | length // 60) + 2] | max }}" class="mt-2 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ own or default }}</textarea>
+    </label>
+    {% endfor %}
+  </div>
+  <button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save messages</button>
+</form>
+{% endif %}
+
+{% endblock %}

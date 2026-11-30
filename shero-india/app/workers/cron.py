@@ -7,7 +7,8 @@ which jobs are due on each call, keeping the same rhythm as the scheduler:
 
     every minute     payment reminders, payment expiry, SFT leads to Zoho
     every 5 minutes  feedback requests, courier booking, kitchen alerts, nudges,
-                     menu photos still linked from the ERP, SFT follow-ups
+                     menu photos still linked from the ERP, SFT follow-ups,
+                     Party Orders follow-ups
     daily            delivery slot top-up
 
 A minute Vercel skips simply delays the 5-minute jobs to the next multiple
@@ -25,7 +26,7 @@ log = get_logger(__name__)
 
 EVERY_MINUTE = ("payment_reminders", "payment_expiry", "sft_crm", "sft_platform")
 EVERY_5_MINUTES = ("feedback_requests", "courier_dispatch", "kitchen_alerts", "nudges",
-                   "menu_photos", "sft_nudges")
+                   "menu_photos", "sft_nudges", "party_nudges")
 DAILY = ("slot_generation",)
 
 

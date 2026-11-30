@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  {% if view == 'pending' %}<meta http-equiv="refresh" content="5">{% endif %}
+  <title>Pay for your party order · Shero Home Food</title>
+  <link rel="stylesheet" href="{{ static_url('css/order.css') }}">
+  {% include "_brand.html" %}
+</head>
+<body class="min-h-screen bg-mist-100 text-ink-900 antialiased">
+
+<header class="bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 text-white">
+  <div class="mx-auto flex max-w-xl items-center justify-between gap-3 px-4 py-4">
+    <div class="flex items-center gap-3">
+      <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="44" height="44"
+           class="h-11 w-11 rounded-xl bg-white shadow-sm">
+      <div class="leading-tight">
+        <p class="text-[15px] font-semibold">Shero Party Orders</p>
+        <p class="text-[11px] text-white/75">Secure payment</p>
+      </div>
+    </div>
+    {% if order %}
+    <span class="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold ring-1 ring-white/25">{{ order.number }}</span>
+    {% endif %}
+  </div>
+</header>
+
+{% if order and test and view == 'pay' %}
+<div class="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900" data-party-test>
+  Test mode: this payment charges nobody.
+</div>
+{% endif %}
+
+<main class="mx-auto max-w-xl px-4 py-6">
+  <div class="overflow-hidden rounded-2xl border border-mist-200 bg-white shadow-card" data-party-pay="{{ view }}">
+
+    {% if view == 'missing' or not order %}
+    <div class="p-8 text-center">
+      <h1 class="text-lg font-semibold">This payment link isn't valid</h1>
+      <p class="mt-2 text-sm text-stone-600">Message us on WhatsApp and we'll send you a new one.</p>
+    </div>
+
+    {% else %}
+    <div class="border-b border-mist-200 bg-mist-50 px-5 py-4">
+      {% if view == 'paid' %}
+      <p class="text-xs font-semibold uppercase tracking-widest text-herb-700">Payment received</p>
+      <h1 class="mt-1 text-lg font-semibold">Your party order is confirmed 🎉</h1>
+      {% elif view == 'pending' %}
+      <p class="text-xs font-semibold uppercase tracking-widest text-brand-700">Confirming your payment</p>
+      <h1 class="mt-1 text-lg font-semibold">One moment…</h1>
+      {% elif view == 'expired' %}
+      <p class="text-xs font-semibold uppercase tracking-widest text-amber-800">Link expired</p>
+      <h1 class="mt-1 text-lg font-semibold">This payment link has expired</h1>
+      {% elif view == 'closed' %}
+      <p class="text-xs font-semibold uppercase tracking-widest text-stone-500">Closed</p>
+      <h1 class="mt-1 text-lg font-semibold">This party order is closed</h1>
+      {% elif view == 'not_ready' %}
+      <p class="text-xs font-semibold uppercase tracking-widest text-stone-500">Not ready yet</p>
+      <h1 class="mt-1 text-lg font-semibold">There is nothing to pay yet</h1>
+      {% else %}
+      <p class="text-xs font-semibold uppercase tracking-widest text-brand-700">{{ 'Your quote' if order.quoted_at else 'Order summary' }}</p>
+      <h1 class="mt-1 text-lg font-semibold">{% if first and first != 'there' %}{{ first }}, your{% else %}Your{% endif %} party order</h1>
+      {% endif %}
+      {% if event_line %}<p class="mt-1 text-sm text-stone-600">{{ event_line }}</p>{% endif %}
+    </div>
+
+    <div class="px-5 py-4 text-sm">
+      {% if view == 'pending' %}
+      <p class="text-stone-600">We're confirming your payment with Razorpay. This page updates by itself, and you'll get a WhatsApp message as soon as it's done (usually within a minute).</p>
+      {% elif view == 'expired' %}
+      <p class="text-stone-600">Payment links stay open for a limited time. Message us on WhatsApp and our party team will send you a new one.</p>
+      {% elif view == 'closed' %}
+      <p class="text-stone-600">Send <strong>Party Order</strong> to us on WhatsApp to plan a new event.</p>
+      {% elif view == 'not_ready' %}
+      <p class="text-stone-600">Finish your party order first, and the payment link will be sent to you on WhatsApp.</p>
+      <a href="{{ page_url }}" class="mt-4 flex w-full items-center justify-center rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white">Open my party order</a>
+      {% else %}
+
+      <div class="divide-y divide-mist-200">
+        {% for line in lines %}
+        <div class="flex items-center justify-between gap-3 py-2">
+          <span>{{ line.quantity }} × {{ line.name }}</span>
+          {% if not order.quoted_at %}<span class="tabular-nums text-stone-600">{{ show(line.line_total) }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="mt-3 space-y-1.5 border-t border-dashed border-mist-200 pt-3">
+        <div class="flex items-center justify-between"><span class="text-stone-600">Food{{ ' (quoted)' if order.quoted_at else '' }}</span><span class="tabular-nums">{{ show(order.dish_total) }}</span></div>
+        {% if order.delivery_fee %}<div class="flex items-center justify-between"><span class="text-stone-600">Delivery</span><span class="tabular-nums">{{ show(order.delivery_fee) }}</span></div>{% endif %}
+        {% if order.discount %}<div class="flex items-center justify-between text-herb-700" data-party-discount><span>{{ ('Coupon ' ~ order.promo_code) if order.promo_code else 'Discount' }}</span><span class="tabular-nums">−{{ show(order.discount) }}</span></div>{% endif %}
+        {% if order.tax %}<div class="flex items-center justify-between"><span class="text-stone-600">Taxes</span><span class="tabular-nums">{{ show(order.tax) }}</span></div>{% endif %}
+        <div class="flex items-end justify-between border-t border-dashed border-mist-200 pt-2">
+          <span class="font-semibold">{{ 'Amount paid' if view == 'paid' else 'Total to pay' }}</span>
+          <span class="text-2xl font-bold tabular-nums text-brand-700" data-party-total>{{ paid if view == 'paid' else total }}</span>
+        </div>
+      </div>
+      {% if order.quote_note %}<p class="mt-3 rounded-lg bg-mist-50 px-3 py-2 text-xs text-stone-600">{{ order.quote_note }}</p>{% endif %}
+      {% if order.address %}<p class="mt-3 text-xs text-stone-500">Delivery to: {{ order.address }}{% if order.postal_code %} · {{ order.postal_code }}{% endif %}</p>{% endif %}
+
+      {% if message %}<p class="mt-4 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" data-party-error>{{ message }}</p>{% endif %}
+
+      {% if view == 'pay' %}
+      <form method="post" action="{{ test_url if test else go_url }}" class="mt-5">
+        <button type="submit" data-party-pay-button class="flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700 active:scale-[.99]">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+          {% if test %}Pay {{ total }} (test){% else %}Pay {{ total }} securely{% endif %}
+        </button>
+      </form>
+      <p class="mt-3 text-[11px] leading-relaxed text-stone-500">
+        {% if test %}A test payment: no card is asked for and nobody is charged.
+        {% else %}Payment is processed by Razorpay (UPI, cards, netbanking). Your payment details go straight to Razorpay and never reach Shero.{% endif %}
+      </p>
+      {% elif view == 'unavailable' %}
+      <p class="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900" data-party-unavailable>Online payment isn't available right now. Our party team will contact you on WhatsApp to complete your order.</p>
+      {% elif view == 'paid' %}
+      <p class="mt-4 text-stone-600">Party Order ID: <b class="text-ink-900">{{ order.number }}</b>. We'll keep you posted on WhatsApp as your order moves along.</p>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if contact %}
+  <a href="{{ contact }}" class="mt-3 flex items-center justify-center gap-2 rounded-xl border border-mist-200 bg-white px-4 py-3 text-sm font-medium shadow-card">
+    Questions? Chat with us on WhatsApp
+  </a>
+  {% endif %}
+</main>
+</body>
+</html>

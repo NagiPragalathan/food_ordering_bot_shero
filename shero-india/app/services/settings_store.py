@@ -229,6 +229,11 @@ async def load_overrides(session: AsyncSession) -> dict[str, str]:
     return overrides
 
 
+# Rows of app_settings that are a module's own settings, read by that module
+# (app/party/config.py), not overrides of an environment variable.
+MODULE_SETTINGS = frozenset({"PARTY_CONFIG"})
+
+
 async def apply_overrides(session: AsyncSession) -> int:
     """Copy stored overrides onto the live settings singleton.
 
@@ -251,6 +256,8 @@ async def apply_overrides(session: AsyncSession) -> int:
         field = key.lower()
         # A value saved for a key the page no longer edits (the service keys
         # moved to .env only) is ignored, so .env is the one place to look.
+        if key in MODULE_SETTINGS:
+            continue
         if key not in EDITABLE_KEYS:
             log.warning("setting_not_editable_ignored", key=key)
             continue

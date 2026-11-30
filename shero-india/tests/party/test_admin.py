@@ -1,0 +1,218 @@
+"""The Party orders admin page: the list, one order and what the team can do
+with it (take it, quote, updates, mark paid, close), the settings (the email
+question's switch, the bulk rules) and the bot's wording."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from app.party import config, orders, payments
+from app.party import content as c
+from tests.party.conftest import NUMBER, say, to_link
+from tests.party.test_web import _planned
+
+PAGE = "/dst/admin/party"
+
+
+def _settings_form(cfg, **changes) -> dict:
+    form = {
+        "mode": cfg.mode, "test_numbers": "\n".join(cfg.test_numbers),
+        "keywords": "\n".join(cfg.keywords), "event_types": "\n".join(cfg.event_types),
+        "cuisines": "", "min_lead_days": "2", "max_days_ahead": "365",
+        "max_item_quantity": "5000", "bulk_item_quantity": "100", "bulk_total_quantity": "300",
+        "bulk_guest_count": "100", "bulk_cart_value": "25000", "delivery_charge": "0",
+        "free_delivery_above": "0", "payment_link_hours": "24", "team_numbers": "",
+        "timezone": "Asia/Kolkata", "send_from_hour": "9", "send_until_hour": "21",
+        "test_payments": "1", "ask_proceed": "1", "bulk_on_customisation": "1", "nudges_on": "1",
+        "nudge_details": "1, 24", "escalate_details": "26",
+    }
+    form.update(changes)
+    return {k: v for k, v in form.items() if v is not None}
+
+
+@pytest.mark.parametrize("tab", ["orders", "settings", "messages"])
+def test_every_tab_opens(client, tab):
+    page = client.get(f"{PAGE}?tab={tab}")
+    assert page.status_code == 200, page.text[:400]
+    assert "Party orders" in page.text and "data-party-tabs" in page.text
+    assert "Party Orders is <b>off</b>" in page.text or tab == "settings"
+
+
+def test_party_orders_is_in_the_dashboards_menu(client):
+    page = client.get(PAGE).text
+    assert 'href="http://testserver/dst/admin/party"' in page
+
+
+async def test_the_email_question_is_switched_on_and_off_on_the_settings_tab(
+        session, cfg, rec, client):
+    page = client.get(f"{PAGE}?tab=settings").text
+    assert "Ask for their email" in page and 'name="ask_email" value="1" checked' not in page
+
+    saved = client.post(f"{PAGE}/settings", data=_settings_form(cfg, ask_email="1"))
+    assert saved.status_code == 303
+    assert (await config.load(session, fresh=True)).ask_email is True
+    assert 'name="ask_email" value="1" checked' in client.get(f"{PAGE}?tab=settings").text
+    await say(session, await config.load(session), "party order")
+    await say(session, await config.load(session), button="party:start")
+    await say(session, await config.load(session), "Priya")
+    assert await say(session, await config.load(session), button="party:yes") == "asked email"
+
+    client.post(f"{PAGE}/settings", data=_settings_form(cfg))          # the box unticked
+    assert (await config.load(session, fresh=True)).ask_email is False
+
+
+async def test_the_settings_keep_the_bulk_rules_and_refuse_a_bad_number(session, cfg, client):
+    client.post(f"{PAGE}/settings", data=_settings_form(
+        cfg, bulk_guest_count="60", bulk_cart_value="₹15,000", nudge_details="2, 20",
+        escalate_details="30", mode="live"))
+    saved = await config.load(session, fresh=True)
+    assert saved.bulk_guest_count == 60 and saved.bulk_cart_value == Decimal("15000")
+    assert saved.nudge_hours["details"] == [2, 20] and saved.escalate_hours["details"] == 30
+    assert saved.mode == "live" and saved.nudge_hours["cart"] == [3, 24]      # untouched
+
+    client.post(f"{PAGE}/settings", data=_settings_form(cfg, test_numbers="12345"))
+    assert (await config.load(session, fresh=True)).mode == "live"            # nothing changed
+
+
+async def test_the_bots_wording_can_be_changed_and_reset(session, cfg, rec, client):
+    client.post(f"{PAGE}/messages", data={"text_welcome": "Vanakkam! Plan your party with us."})
+    assert (await config.load(session, fresh=True)).texts == {
+        "welcome": "Vanakkam! Plan your party with us."}
+    await say(session, await config.load(session), "party order")
+    assert rec.last()[1] == "Vanakkam! Plan your party with us."
+    client.post(f"{PAGE}/messages", data={"text_welcome": ""})
+    assert (await config.load(session, fresh=True)).texts == {}
+
+
+async def test_the_list_shows_each_order_with_its_stage_and_tags(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client, guests=150)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    page = client.get(PAGE).text
+    assert order.number in page and "Priya" in page and "Bulk review" in page
+    assert "150 guests" in page and "Executive" in page
+    assert order.number in client.get(f"{PAGE}?view=executive").text
+    assert order.number not in client.get(f"{PAGE}?view=paid").text
+    assert order.number in client.get(f"{PAGE}?q=priya").text
+    assert order.number in client.get(f"{PAGE}?view={c.BULK_REVIEW}").text
+
+
+async def test_an_executive_takes_a_bulk_order_quotes_it_and_the_customer_pays(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client, guests=150)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    detail = client.get(f"{PAGE}?order={order.number}").text
+    assert "Needs an executive" in detail and "150 guests (large event)" in detail
+    assert "50" in detail and "Chicken Biryani" in detail and "data-party-quote" in detail
+    assert c.BULK_REVIEW in detail and c.RT_BULK in detail             # the tags
+
+    client.post(f"{PAGE}/order/{order.number}/assign", data={"name": "Meena"})
+    assert order.executive_name == "Meena" and order.stage == c.EXECUTIVE
+
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/quote",
+                data={"food": "8,000", "delivery": "500", "note": "10% off for 150 guests"})
+    kind, body, (url, label) = rec.last()
+    assert kind == "link" and label == "View & Pay" and url.endswith(f"/party/pay/{order.token}")
+    assert "here is the quote" in body and "₹8,900" in body and "10% off" in body
+    assert (order.dish_total, order.delivery_fee, order.tax, order.total) == (
+        Decimal("8000.00"), Decimal("500.00"), Decimal("400.00"), Decimal("8900.00"))
+    assert order.stage == c.QUOTE_SENT and order.quoted_by == "Ops"
+    assert not order.needs_executive and not order.with_team          # the bot answers again
+
+    page = client.get(f"/dst/party/pay/{order.token}").text
+    assert "Your quote" in page and "Pay ₹8,900 (test)" in page and "10% off" in page
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+    assert order.is_paid and order.amount_paid == Decimal("8900.00")
+
+
+async def test_kitchen_and_delivery_updates_reach_the_customer_then_feedback(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    refused = client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "preparing"})
+    assert refused.status_code == 303 and order.fulfilment is None      # not paid yet
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "allocated"})
+    assert "assigned to Shero Anna Nagar" in rec.last()[1]
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "dispatched"})
+    assert "on the way" in rec.last()[1]
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "delivered"})
+    assert order.stage == c.DELIVERED and order.step == c.FEEDBACK
+    kind, body, buttons = rec.last()
+    assert "How was your party order" in body
+    assert buttons[0] == (f"party:rate:great:{order.number}", "Great")
+
+    await say(session, cfg, button=f"party:rate:great:{order.number}", title="Great")
+    assert order.feedback_rating == "great" and order.closed_reason == "completed"
+    assert rec.buttons() == ["Plan next event"]
+    assert await orders.current(session, NUMBER) is None
+
+
+async def test_poor_feedback_goes_to_an_executive(session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "delivered"})
+    await say(session, cfg, button=f"party:rate:poor:{order.number}", title="Poor")
+    assert order.feedback_rating == "poor" and order.needs_executive
+    assert "Poor feedback" in order.executive_reason and "sorry" in rec.last()[1]
+
+
+async def test_an_order_paid_outside_the_bot_is_marked_paid_only_when_confirmed(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client, guests=150)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    client.post(f"{PAGE}/order/{order.number}/paid", data={})
+    assert not order.is_paid                                            # the box was not ticked
+    client.post(f"{PAGE}/order/{order.number}/paid", data={"sure": "1"})
+    assert order.is_paid and order.stage == c.CONFIRMED
+    assert "Payment received" in rec.last()[1]
+
+
+async def test_handing_back_lets_the_bot_answer_again(session, cfg, rec, client):
+    order = await to_link(session, cfg)
+    await say(session, cfg, "help")
+    assert order.with_team
+    client.post(f"{PAGE}/order/{order.number}/handback")
+    assert not order.with_team and not order.needs_executive
+    assert await say(session, cfg, "ok") == "link sent"
+
+
+async def test_closing_an_order_can_tell_the_customer(session, cfg, rec, client):
+    order = await to_link(session, cfg)
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/close", data={"reason": "duplicate", "tell": "1"})
+    assert order.closed_at is not None and order.closed_reason == "duplicate"
+    assert "has been closed" in rec.last()[1]
+    assert order.number in client.get(f"{PAGE}?view=closed").text
+    assert '"view": "closed"' in client.get(f"/dst/party/{order.token}").text
+
+
+async def test_a_note_and_the_link_again(session, cfg, rec, client):
+    order = await to_link(session, cfg)
+    client.post(f"{PAGE}/order/{order.number}/note", data={"note": "Prefers a call after 6"})
+    assert "Prefers a call after 6" in client.get(f"{PAGE}?order={order.number}").text
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/link")
+    assert rec.last()[0] == "link"
+
+
+async def test_the_csv_carries_the_crm_fields(session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={"notes": "No onion"})
+    rows = client.get(f"{PAGE}/export.csv").text.splitlines()
+    assert rows[0].startswith("Party Order ID,Customer name,WhatsApp number")
+    assert "Journey stage tag" in rows[0] and "Retargeting tag" in rows[0]
+    line = rows[1]
+    assert order.number in line and "Priya" in line and "Birthday" in line
+    assert "50 x Chicken Biryani @ 180.00" in line and c.PAYMENT_PENDING in line
+    assert "No onion" in line and "600001" in line and payments.LINK_SENT in line
+
+
+def test_an_unknown_order_goes_back_to_the_list(client):
+    assert client.get(f"{PAGE}?order=PO-000000-XXXXX").status_code == 303

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.party import admin as party_admin
 from app.sft import admin as sft_admin
 
 from app.admin.routes import (auth, bot_replies, customers, dashboard, deliveries, feedback,
@@ -25,6 +26,8 @@ router.include_router(settings.router)
 router.include_router(order_alerts.router)
 router.include_router(nudges.router)
 router.include_router(feedback.router)
+# Party Orders: /admin/party, in each business (app/party/admin.py).
+router.include_router(party_admin.router)
 # Shero Food Training: /admin/sft, its own tab beside the businesses (app/sft/admin.py).
 router.include_router(sft_admin.router)
 

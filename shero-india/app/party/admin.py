@@ -1,0 +1,425 @@
+"""Party Orders' admin page: /admin/party (each business's own).
+
+    Orders       every party order: who needs an executive, by stage, search;
+                 one order's page - the event, the dishes, the bill, the tags,
+                 the timeline - with what the team can do: take it, send a
+                 quote, send the link or Pay Now again, hand the chat back to
+                 the bot, kitchen / packing / delivery updates, mark it paid,
+                 close it; and the CRM fields as a CSV
+    Settings     on / test / live, what starts it, the questions on WhatsApp
+                 (the email question's switch), the party page, the bulk-order
+                 limits, delivery and payment, the team's numbers, the nudges
+    Messages     everything the bot says, editable
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admin.deps import redirect, render, require_admin
+from app.core import locale
+from app.core.config import settings
+from app.core.exceptions import PaymentError
+from app.core.logging import get_logger
+from app.db.models import AdminUser, PartyOrder
+from app.db.session import get_session
+from app.party import config, flow, nudges, orders, payments, rules, sending
+from app.party import content as c
+from app.party.config import MODES, PartyConfigError
+from app.services import promotions
+
+log = get_logger(__name__)
+router = APIRouter(prefix="/party", tags=["admin"])
+
+TABS = {"orders": "Orders", "settings": "Settings", "messages": "Messages"}
+VIEWS = {"": "All open", "executive": "Needs an executive", "team": "With the team",
+         "later": "Later", "paid": "Confirmed", "closed": "Closed", "all": "Everything"}
+PAGE_SIZE = 50
+
+
+def _url(request: Request, **query) -> str:
+    params = urlencode({k: v for k, v in query.items() if v})
+    return f"{request.url_for('admin_party')}" + (f"?{params}" if params else "")
+
+
+def _local(cfg, when) -> str:
+    when = orders.aware(when)
+    return when.astimezone(cfg.tz).strftime("%d %b, %I:%M %p") if when else ""
+
+
+def _filter(view: str):
+    open_ = PartyOrder.closed_at.is_(None)
+    unpaid = PartyOrder.paid_at.is_(None)
+    if view == "executive":
+        return [open_, PartyOrder.needs_executive.is_(True)]
+    if view == "team":
+        return [open_, PartyOrder.with_team.is_(True)]
+    if view == "later":
+        return [open_, PartyOrder.followup_at.is_not(None)]
+    if view == "paid":
+        return [PartyOrder.paid_at.is_not(None)]
+    if view == "closed":
+        return [PartyOrder.closed_at.is_not(None), unpaid]
+    if view == "all":
+        return []
+    if view in c.STAGES:
+        return [open_, PartyOrder.stage == view]
+    return [open_]
+
+
+async def _count(session, *conditions) -> int:
+    return await session.scalar(
+        select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
+
+
+@router.get("", name="admin_party")
+async def party_page(request: Request, tab: str = "orders", order: str = "", view: str = "",
+                     q: str = "", page: int = 1,
+                     session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    cfg = await config.load(session, fresh=True)
+    tab = tab if tab in TABS else "orders"
+    context = {"current_user": current_user, "cfg": cfg, "tab": tab, "tabs": TABS,
+               "modes": MODES, "c": c, "show": rules.show, "url": lambda **kw: _url(request, **kw),
+               "local": lambda when: _local(cfg, when), "ready": readiness(cfg)}
+
+    if order:
+        found = await orders.by_number(session, order)
+        if found is None:
+            return redirect(_url(request), flash=("error", f"No party order {order}."))
+        # What the customer's coupon would take off the menu price: where the
+        # quote's discount starts.
+        promotion = (await promotions.find_by_code(session, found.promo_code)
+                     if found.promo_code else None)
+        context.update(
+            coupon_saving=rules.totals(found, cfg, promotion).discount,
+            tab="orders", order=found, lines=rules.lines(found),
+            event_line=orders.event_line(found), tags=orders.tags(found),
+            timeline=await orders.timeline(session, found),
+            next_nudge=nudges.next_nudge(found, cfg), reasons=rules.bulk_reasons(found, cfg),
+            menu_bill=rules.totals(found, cfg), page_url=sending.page_url(found),
+            pay_url=sending.pay_url(found), in_window=sending.in_window(found),
+            payment_label=payments.STATUSES.get(found.payment_status, found.payment_status),
+            can_pay=payments.can_pay(found, cfg), is_test=payments.is_test(found, cfg))
+        return render(request, "admin/party.html", context)
+
+    if tab == "orders":
+        where = _filter(view)
+        if q.strip():
+            term = f"%{q.strip()}%"
+            where.append(or_(PartyOrder.number.ilike(term), PartyOrder.customer_name.ilike(term),
+                             PartyOrder.whatsapp_number.like(f"%{orders.digits(q) or q}%")))
+        total = await _count(session, *where)
+        page = max(1, page)
+        rows = (await session.execute(
+            select(PartyOrder).where(*where)
+            .order_by(PartyOrder.needs_executive.desc(), PartyOrder.last_activity_at.desc())
+            .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE))).scalars().all()
+        open_ = PartyOrder.closed_at.is_(None)
+        revenue = await session.scalar(
+            select(func.coalesce(func.sum(PartyOrder.amount_paid), 0))
+            .where(PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False))) or 0
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage)
+                  for stage in c.STAGES}
+        context.update(
+            rows=rows, total=total, page=page, pages=max(1, -(-total // PAGE_SIZE)),
+            view=view, views=VIEWS, query=q, stages=stages,
+            next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
+            subtotals={row.number: rules.subtotal(row) for row in rows},
+            kpis={
+                "open": await _count(session, open_, PartyOrder.paid_at.is_(None)),
+                "executive": await _count(session, open_, PartyOrder.needs_executive.is_(True)),
+                "pending": await _count(session, open_, PartyOrder.paid_at.is_(None),
+                                        PartyOrder.payment_status == payments.LINK_SENT),
+                "confirmed": await _count(session, PartyOrder.paid_at.is_not(None)),
+                "revenue": rules.show(revenue),
+            })
+    elif tab == "settings":
+        context.update(
+            nudge_text={key: ", ".join(format(h, "g") for h in cfg.nudge_hours.get(key, []))
+                        for key in c.NUDGE_RULES},
+            escalate_text={key: format(cfg.escalate_hours.get(key, 0), "g")
+                           for key in c.NUDGE_RULES})
+    elif tab == "messages":
+        context.update(texts=[(key, label, default, (cfg.texts or {}).get(key, ""))
+                              for key, (label, default) in c.TEXTS.items()])
+    return render(request, "admin/party.html", context)
+
+
+def readiness(cfg) -> list[str]:
+    """What is missing before Party Orders can run for real customers."""
+    missing = []
+    if not payments.gateway_ready():
+        missing.append("Razorpay keys: until they are set, only test payments work and a real "
+                       "customer's order goes to an executive instead of Pay Now")
+    if "localhost" in settings.public_base_url:
+        missing.append("PUBLIC_BASE_URL: the party page's link needs the public address")
+    if not cfg.team_numbers:
+        missing.append("The team's WhatsApp numbers (Settings), to be told when an order "
+                       "needs an executive")
+    return missing
+
+
+# --- settings -----------------------------------------------------------------------------
+def _decimal(raw, default: str = "0") -> Decimal:
+    try:
+        return Decimal(locale.amount_text(str(raw or "")) or default)
+    except (InvalidOperation, ValueError):
+        raise PartyConfigError(f"{raw!r} is not an amount") from None
+
+
+def _int(raw, name: str) -> int:
+    try:
+        return int(str(raw or "0").strip() or 0)
+    except ValueError:
+        raise PartyConfigError(f"{name}: {raw!r} is not a whole number") from None
+
+
+@router.post("/settings", name="admin_party_settings")
+async def save_settings(request: Request, session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    form = await request.form()
+    cfg = await config.load(session, fresh=True)
+    back = _url(request, tab="settings")
+    try:
+        data = {
+            **cfg.model_dump(),
+            "mode": str(form.get("mode") or cfg.mode),
+            "test_numbers": str(form.get("test_numbers") or ""),
+            "test_payments": form.get("test_payments") == "1",
+            "keywords": str(form.get("keywords") or ""),
+            "ask_email": form.get("ask_email") == "1",
+            "ask_proceed": form.get("ask_proceed") == "1",
+            "event_types": str(form.get("event_types") or ""),
+            "cuisines": str(form.get("cuisines") or ""),
+            "min_lead_days": _int(form.get("min_lead_days"), "Lead days"),
+            "max_days_ahead": _int(form.get("max_days_ahead"), "Days ahead"),
+            "max_item_quantity": _int(form.get("max_item_quantity"), "Most of one dish"),
+            "bulk_item_quantity": _int(form.get("bulk_item_quantity"), "One dish's quantity"),
+            "bulk_total_quantity": _int(form.get("bulk_total_quantity"), "Total quantity"),
+            "bulk_guest_count": _int(form.get("bulk_guest_count"), "Guest count"),
+            "bulk_cart_value": _decimal(form.get("bulk_cart_value")),
+            "bulk_on_customisation": form.get("bulk_on_customisation") == "1",
+            "delivery_charge": _decimal(form.get("delivery_charge")),
+            "free_delivery_above": _decimal(form.get("free_delivery_above")),
+            "payment_link_hours": _int(form.get("payment_link_hours"), "Payment link hours"),
+            "team_numbers": str(form.get("team_numbers") or ""),
+            "timezone": str(form.get("timezone") or cfg.timezone).strip(),
+            "send_from_hour": _int(form.get("send_from_hour"), "Send from"),
+            "send_until_hour": _int(form.get("send_until_hour"), "Send until"),
+            "nudges_on": form.get("nudges_on") == "1",
+            "nudge_hours": {key: str(form.get(f"nudge_{key}") or "")
+                            for key in c.NUDGE_RULES if f"nudge_{key}" in form},
+            "escalate_hours": {key: str(form.get(f"escalate_{key}") or "0")
+                               for key in c.NUDGE_RULES if f"escalate_{key}" in form},
+        }
+        saved = await config.save(session, data, current_user.email)
+    except (PartyConfigError, ValueError) as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    log.info("party_settings_saved", mode=saved.mode, ask_email=saved.ask_email,
+             by=current_user.email)
+    asks = "asks for the email" if saved.ask_email else "does not ask for the email"
+    return redirect(back, flash=("success", f"Saved. Party Orders is {saved.mode}, and "
+                                            f"{asks}."))
+
+
+@router.post("/messages", name="admin_party_messages")
+async def save_messages(request: Request, session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """The bot's wording: a message left empty (or as the default) says the default."""
+    form = await request.form()
+    cfg = await config.load(session, fresh=True)
+    texts = {}
+    for key, (_, default) in c.TEXTS.items():
+        said = str(form.get(f"text_{key}") or "").replace("\r\n", "\n").strip()
+        if said and said != default:
+            texts[key] = said[:1500]
+    await config.save(session, {**cfg.model_dump(), "texts": texts}, current_user.email)
+    return redirect(_url(request, tab="messages"),
+                    flash=("success", f"Saved. {len(texts)} of {len(c.TEXTS)} messages use "
+                                      "your own wording."))
+
+
+# --- one order's actions --------------------------------------------------------------------
+@router.post("/order/{number}/{action}", name="admin_party_action")
+async def order_action(number: str, action: str, request: Request,
+                       session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    order = await orders.by_number(session, number)
+    if order is None:
+        return redirect(_url(request), flash=("error", f"No party order {number}."))
+    cfg = await config.load(session, fresh=True)
+    form = await request.form()
+    who = current_user.name or current_user.email
+    back = _url(request, order=order.number)
+    try:
+        message = await _act(session, order, cfg, action, form, who)
+    except (PartyConfigError, PaymentError, ValueError) as exc:
+        return redirect(back, flash=("error", str(exc)))
+    log.info("party_admin_action", number=order.number, action=action, by=current_user.email)
+    return redirect(back, flash=("success", message))
+
+
+async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> str:
+    if action == "note":
+        note = str(form.get("note") or "").strip()
+        if not note:
+            raise ValueError("Write the note first.")
+        await orders.event(session, order, "note", f"{who}: {note}")
+        return "Note added."
+
+    if action == "assign":
+        order.executive_name = str(form.get("name") or "").strip()[:120] or who
+        order.with_team = True
+        # The journey stage changes only on the bulk path: someone who asked
+        # for help early keeps planning on the page afterwards.
+        if order.stage == c.BULK_REVIEW:
+            await orders.move(session, order, c.EXECUTIVE, f"taken by {order.executive_name}")
+        await orders.event(session, order, "team", f"Assigned to {order.executive_name}")
+        return f"Assigned to {order.executive_name}. The bot stays silent in this chat."
+
+    if action == "handback":
+        order.with_team = False
+        await orders.resolve(session, order, "handed back to the bot", by=who)
+        await orders.event(session, order, "team", f"Handed back to the bot by {who}")
+        return "Handed back: the bot answers this chat again."
+
+    if action == "resolve":
+        await orders.resolve(session, order, str(form.get("outcome") or "done").strip()[:120],
+                             by=who)
+        return "Task closed."
+
+    if order.closed_at is not None and action not in ("paid",):
+        raise ValueError("This party order is closed.")
+
+    if action == "link":
+        await flow.send_link(session, order, cfg, "link_again")
+        return "The party page's link was sent again."
+
+    if action == "quote":
+        if order.is_paid:
+            raise ValueError("This order is already paid.")
+        food = _decimal(form.get("food"))
+        if food <= 0:
+            raise ValueError("Enter the food amount of the quote.")
+        bill = rules.quoted(food, _decimal(form.get("delivery")), _decimal(form.get("discount")))
+        # Checked before anything is saved: a refused quote changes nothing.
+        if not payments.can_pay(order, cfg):
+            raise ValueError("Razorpay is not set up, so Pay Now cannot be sent. Add the "
+                             "Razorpay keys, or take the payment yourself and mark it paid.")
+        rules.apply(order, bill)
+        # A discount kept on a customer's coupon is a use of that code.
+        promotion = (await promotions.find_by_code(session, order.promo_code)
+                     if order.promo_code and bill.discount > 0 else None)
+        order.promotion_id = promotion.id if promotion else None
+        order.promo_title = promotion.title if promotion else None
+        if promotion is None:
+            order.promo_code = None
+        order.order_type = order.order_type or rules.BULK
+        order.submitted_at = order.submitted_at or orders.now()
+        order.quoted_at, order.quoted_by = orders.now(), who
+        order.quote_note = str(form.get("note") or "").strip()[:600] or None
+        order.executive_name = order.executive_name or who
+        # The customer has the quote: the bot answers them again (Pay Now, help).
+        order.with_team = False
+        await orders.resolve(session, order, f"quote sent: {order.currency} {bill.total}", by=who)
+        sent = await payments.request(session, order, cfg, quote=True)
+        return (f"Quote of {rules.show(bill.total)} sent with Pay Now." if sent else
+                f"Quote of {rules.show(bill.total)} saved, but WhatsApp did not accept the "
+                "message. Share the pay link below with the customer.")
+
+    if action == "pay_link":
+        if order.is_paid:
+            raise ValueError("This order is already paid.")
+        if order.total <= 0:
+            raise ValueError("There is no total yet: send a quote first.")
+        if not payments.can_pay(order, cfg):
+            raise ValueError("Razorpay is not set up, so Pay Now cannot be sent.")
+        # An order under review, approved at this total: the bot answers again.
+        order.with_team = False
+        order.submitted_at = order.submitted_at or orders.now()
+        await orders.resolve(session, order, "Pay Now sent", by=who)
+        sent = await payments.request(session, order, cfg, quote=order.quoted_at is not None)
+        return (f"Pay Now for {rules.show(order.total)} was sent." if sent else
+                "WhatsApp did not accept the message. Share the pay link below with the customer.")
+
+    if action == "paid":
+        if form.get("sure") != "1":
+            raise ValueError("Tick the box to confirm the payment was received.")
+        if order.total <= 0:
+            raise ValueError("There is no total yet: send a quote first.")
+        if not await payments.mark_paid(session, order, cfg, by=who):
+            raise ValueError("This order is already paid.")
+        return "Marked as paid. The customer has the confirmation."
+
+    if action == "fulfil":
+        status = str(form.get("status") or "")
+        if status not in c.FULFILMENT:
+            raise ValueError("Choose the update to send.")
+        if not order.is_paid:
+            raise ValueError("Only a confirmed (paid) order has kitchen and delivery updates.")
+        await flow.fulfilment(session, order, cfg, status, by=who)
+        return f"{c.FULFILMENT[status]}: the customer was told."
+
+    if action == "close":
+        if order.is_paid:
+            raise ValueError("A paid order cannot be closed here.")
+        reason = str(form.get("reason") or "").strip()[:100] or "closed by the team"
+        await payments._cancel_link(order)
+        if form.get("tell") == "1":
+            await sending.text(session, order, c.say(cfg, "closed", number=order.number),
+                               what="closed")
+        await orders.close(session, order, reason, by=who)
+        return "Closed."
+
+    raise ValueError("Unknown action.")
+
+
+# --- the CRM fields ---------------------------------------------------------------------------
+CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "Event type",
+               "Event date", "Guest count", "Serving time", "Delivery address", "PIN code",
+               "Serviceable", "Items (quantity x name @ unit price)", "Cart value",
+               "Order type", "Customisation", "Special instructions", "Journey stage tag",
+               "Response tag", "Retargeting tag", "Executive", "Intervention reason",
+               "Next follow-up", "Follow-ups sent", "Payment status", "Coupon", "Discount",
+               "Total", "Amount paid",
+               "Fulfilment", "Feedback", "Marketing opt-out", "Created", "Last activity")
+
+
+@router.get("/export.csv", name="admin_party_export")
+async def export(view: str = "all", session: AsyncSession = Depends(get_session),
+                 current_user: AdminUser = Depends(require_admin)):
+    cfg = await config.load(session)
+    rows = (await session.execute(
+        select(PartyOrder).where(*_filter(view)).order_by(PartyOrder.created_at.desc())
+        .limit(5000))).scalars().all()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(CSV_COLUMNS)
+    for o in rows:
+        writer.writerow([
+            o.number, o.customer_name or "", f"+{o.whatsapp_number}", o.email or "",
+            o.event_type or "", o.event_date.isoformat() if o.event_date else "",
+            o.guest_count or "", o.serving_time or "", o.address or "", o.postal_code or "",
+            {True: "yes", False: "no"}.get(o.serviceable, ""),
+            "; ".join(f"{l['quantity']} x {l['name']} @ {l['unit_price']}"
+                      for l in rules.lines(o)),
+            rules.subtotal(o), o.order_type or "", "yes" if o.customisation else "no",
+            o.special_instructions or "", o.stage, o.response_tag or "", o.retarget_tag or "",
+            o.executive_name or "", o.executive_reason or "", _local(cfg, o.followup_at),
+            sum(v for k, v in (o.nudges_sent or {}).items() if ":" not in k),
+            o.payment_status, o.promo_code or "", o.discount if o.discount else "",
+            o.total, o.amount_paid if o.amount_paid is not None else "",
+            o.fulfilment or "", o.feedback_rating or "", "yes" if o.opted_out else "no",
+            _local(cfg, o.created_at), _local(cfg, o.last_activity_at)])
+    return StreamingResponse(
+        iter([out.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="party-orders.csv"'})

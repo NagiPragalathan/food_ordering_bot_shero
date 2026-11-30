@@ -29,6 +29,7 @@ from app.db.models import Customer, Order, PaymentStatus
 from app.db.session import get_session
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
+from app.party import payments as party_payments
 from app.services import orders as order_service
 from app.services import payments
 
@@ -65,6 +66,11 @@ async def razorpay_webhook(
     body = event.get("payload") or {}
     link = (body.get("payment_link") or {}).get("entity") or {}
     payment = (body.get("payment") or {}).get("entity") or {}
+
+    # A party order's link (app/party/payments.py) is not an ordering-bot order.
+    party = await party_payments.handle_webhook(session, kind, link, payment)
+    if party is not None:
+        return party
 
     order = await find_order(session, link)
     if order is None:

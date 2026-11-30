@@ -7,9 +7,9 @@ Shero-India runs on the same EC2 server as Shero-US (54.89.20.13), apart from it
 | | Shero-US | Shero-India |
 |---|---|---|
 | Code | `shero-us/` | `shero-india/` |
-| On the server | `~/shero-bot` | `~/shero-india/shero-india` (a clone that checks out only this folder) |
+| On the server | `~/shero-us/shero-us` (a clone that checks out only that folder) | `~/shero-india/shero-india` (a clone that checks out only this folder) |
 | Container | `deploy-api-1` | `shero-india-api` (512 MB cap) |
-| Settings | `~/shero-bot/.env` | `~/shero-india/shero-india/.env` |
+| Settings | `~/shero-us/shero-us/.env` | `~/shero-india/shero-india/.env` |
 | Databases | `~/shero-bot/data` | `~/shero-india/shero-india/data` |
 | Address | https://smo.shero.us | https://india.shero.in |
 | HTTPS | Caddy (`deploy-caddy-1`) | the same Caddy: the `india.shero.in` block in Shero-US's `deploy/Caddyfile` |
@@ -34,10 +34,12 @@ Back up `data/*.db` and `.env` first, as for Shero-US.
 
 ## HTTPS for india.shero.in
 
-DNS: an A record `india` -> 54.89.20.13 on shero.in (GoDaddy). Shero-US's Caddy
-then needs the new Caddyfile (`shero-us/deploy/Caddyfile`): it mounts that one file, so after a pull on
-Shero-US's side restart it (`docker restart deploy-caddy-1`: smo.shero.us pauses
-for a few seconds).
+Live since 30 Nov 2026: the A record `india` -> 54.89.20.13 on shero.in
+(GoDaddy), and the `india.shero.in` block in Shero-US's Caddyfile
+(`shero-us/deploy/Caddyfile`), whose Caddy gets and renews the certificate by
+itself. Caddy mounts that one file, so a later change to it needs
+`docker restart deploy-caddy-1` after the pull (smo.shero.us pauses for a few
+seconds).
 
 ## Before it has a domain
 

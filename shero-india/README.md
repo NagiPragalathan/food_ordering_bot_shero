@@ -110,6 +110,7 @@ app/
 ├── static/brand/   Shero logo and favicon
 ├── static/css/     the pages' built stylesheets (from tailwind/, see below)
 ├── api/routes/     webhooks, payment redirect, ops API, health
+├── party/          Party Orders: event food by quantity (docs/party-orders.md)
 ├── sft/            Shero Food Training's WhatsApp journey (docs/sft-bot.md)
 └── workers/        scheduled jobs
 alembic/            migrations

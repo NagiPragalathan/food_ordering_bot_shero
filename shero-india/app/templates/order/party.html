@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Party Orders · Shero Home Food</title>
+  <link rel="stylesheet" href="{{ static_url('css/order.css') }}">
+  {% include "_brand.html" %}
+</head>
+<body class="min-h-screen bg-mist-100 text-ink-900 antialiased">
+
+{# --- Header ------------------------------------------------------------------------- #}
+<header class="bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 text-white">
+  <div class="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-4">
+    <div class="flex items-center gap-3">
+      <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="44" height="44"
+           class="h-11 w-11 rounded-xl bg-white shadow-sm">
+      <div class="leading-tight">
+        <p class="text-[15px] font-semibold">Shero Party Orders</p>
+        <p class="text-[11px] text-white/75">Home-cooked food for your event</p>
+      </div>
+    </div>
+    {% if state %}
+    <span class="rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold ring-1 ring-white/25" data-party-number>{{ state.number }}</span>
+    {% endif %}
+  </div>
+</header>
+
+{% if not state %}
+{# --- A link we do not know ------------------------------------------------------------ #}
+<main class="mx-auto max-w-md px-4 py-10">
+  <div class="rounded-2xl border border-mist-200 bg-white p-8 text-center shadow-card" data-party-missing>
+    <h1 class="text-lg font-semibold">This party link isn't valid</h1>
+    <p class="mt-2 text-sm text-stone-600">Send <strong>Party Order</strong> to us on WhatsApp and we'll send you a fresh link.</p>
+    {% if contact %}
+    <a href="{{ contact }}?text=Party%20Order" class="mt-6 flex w-full items-center justify-center rounded-xl bg-[#25D366] py-3 text-sm font-semibold text-white">Open WhatsApp</a>
+    {% endif %}
+  </div>
+</main>
+{% else %}
+
+<main class="mx-auto max-w-3xl px-4 pb-36 pt-4" id="app">
+
+  {# --- Planning: event, location, menu, review ------------------------------------------ #}
+  <section id="view-plan" class="hidden">
+    <nav class="flex items-center gap-1.5 overflow-x-auto pb-3" id="stepper" aria-label="Steps"></nav>
+
+    {# 1. Event #}
+    <div id="panel-event" class="hidden rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+      <h1 class="text-lg font-semibold" id="event-hello">Tell us about your event</h1>
+      <p class="mt-1 text-sm text-stone-600">We'll plan the food around it.</p>
+
+      <p class="mt-5 text-xs font-semibold uppercase tracking-wide text-stone-500">Type of event</p>
+      <div class="mt-2 flex flex-wrap gap-2" id="event-types"></div>
+
+      <div class="mt-5 grid gap-4 sm:grid-cols-2">
+        <label class="block">
+          <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Event date</span>
+          <input type="date" id="event-date" class="mt-1.5 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        </label>
+        <label class="block">
+          <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Serving time</span>
+          <input type="time" id="event-time" class="mt-1.5 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        </label>
+      </div>
+      <p id="event-urgent" class="mt-2 hidden rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900"></p>
+
+      <label class="mt-4 block">
+        <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Number of guests</span>
+        <input type="number" id="event-guests" inputmode="numeric" min="1" placeholder="e.g. 50" class="mt-1.5 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+      </label>
+      <div class="mt-2 flex flex-wrap gap-2" id="guest-chips"></div>
+
+      <p class="mt-3 hidden text-sm font-medium text-red-700" data-error="event"></p>
+      <button type="button" id="event-save" class="mt-5 flex w-full items-center justify-center rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:opacity-60">Continue</button>
+    </div>
+
+    {# 2. Location #}
+    <div id="panel-location" class="hidden rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+      <h1 class="text-lg font-semibold">Where should we deliver?</h1>
+      <p class="mt-1 text-sm text-stone-600">Enter the venue's <span data-postal-label></span> to check delivery.</p>
+
+      <label class="mt-5 block">
+        <span class="text-xs font-semibold uppercase tracking-wide text-stone-500" data-postal-label></span>
+        <input type="text" id="loc-pin" inputmode="numeric" autocomplete="postal-code" class="mt-1.5 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] tracking-widest outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+      </label>
+      <label class="mt-4 block">
+        <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Delivery address</span>
+        <textarea id="loc-address" rows="3" autocomplete="street-address" placeholder="House / hall name, street, area, landmark" class="mt-1.5 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
+      </label>
+
+      <div id="loc-result" class="mt-4 hidden rounded-xl px-4 py-3 text-sm"></div>
+      <p class="mt-3 hidden text-sm font-medium text-red-700" data-error="location"></p>
+      <button type="button" id="loc-save" class="mt-5 flex w-full items-center justify-center rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:opacity-60">Check delivery</button>
+      <button type="button" id="loc-next" class="mt-3 hidden w-full items-center justify-center rounded-xl border border-brand-600 py-3.5 text-[15px] font-semibold text-brand-700">Continue to the menu</button>
+    </div>
+
+    {# 3. Menu #}
+    <div id="panel-menu" class="hidden">
+      <div class="sticky top-0 z-10 -mx-4 bg-mist-100 px-4 pb-2 pt-1">
+        <p class="pb-2 text-sm text-stone-600" id="menu-for"></p>
+        <input type="search" id="menu-search" placeholder="Search dishes" class="w-full rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 text-[15px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        <div class="mt-2 flex gap-2 overflow-x-auto pb-1" id="menu-tabs"></div>
+      </div>
+      <div id="menu-list" class="mt-2 space-y-6"></div>
+      <p id="menu-empty" class="hidden rounded-2xl border border-mist-200 bg-white p-6 text-center text-sm text-stone-600"></p>
+    </div>
+
+    {# 4. Review #}
+    <div id="panel-review" class="hidden space-y-4">
+      <div class="rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Event</p>
+            <p class="mt-1 text-sm font-medium" id="rv-event"></p>
+          </div>
+          <button type="button" class="text-sm font-semibold text-brand-700" data-goto="event">Edit</button>
+        </div>
+        <div class="mt-4 flex items-start justify-between gap-3 border-t border-mist-200 pt-4">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Delivery</p>
+            <p class="mt-1 text-sm font-medium" id="rv-location"></p>
+            <p class="mt-1 text-xs" id="rv-served"></p>
+          </div>
+          <button type="button" class="text-sm font-semibold text-brand-700" data-goto="location">Edit</button>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+        <div class="flex items-center justify-between">
+          <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Your dishes</p>
+          <button type="button" class="text-sm font-semibold text-brand-700" data-goto="menu">Add more</button>
+        </div>
+        <div id="rv-lines" class="mt-3 divide-y divide-mist-200"></div>
+        <div class="mt-3 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm">
+          <span class="text-stone-600">Food total</span>
+          <span class="font-semibold tabular-nums" id="rv-subtotal"></span>
+        </div>
+      </div>
+
+      {# Offers and coupon codes: the business's own Offers page #}
+      <div class="rounded-2xl border border-mist-200 bg-white p-5 shadow-card" id="rv-coupon-card">
+        <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Offers and coupon</p>
+        <div id="rv-applied" class="mt-3 hidden items-center justify-between gap-3 rounded-xl bg-herb-500/10 px-4 py-3 text-sm"></div>
+        <div id="rv-offers" class="mt-3 space-y-2"></div>
+        <div class="mt-3 flex gap-2">
+          <input type="text" id="rv-code" autocapitalize="characters" autocomplete="off" maxlength="32" placeholder="Have a coupon code?" class="min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 text-[15px] uppercase tracking-wide outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button type="button" id="rv-apply" class="rounded-xl border border-brand-600 px-4 py-2.5 text-sm font-semibold text-brand-700 disabled:opacity-60">Apply</button>
+        </div>
+        <p class="mt-2 hidden text-sm font-medium text-red-700" data-error="coupon"></p>
+      </div>
+
+      <div class="rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+        <label class="block">
+          <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Special instructions (optional)</span>
+          <textarea id="rv-notes" rows="3" maxlength="1000" placeholder="Spice level, packing, anything we should know" class="mt-1.5 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
+        </label>
+        <label class="mt-3 flex items-start gap-3 text-sm">
+          <input type="checkbox" id="rv-custom" class="mt-0.5 h-5 w-5 rounded border-mist-200 text-brand-600">
+          <span>I need a custom menu, substitutions or special arrangements <span class="block text-xs text-stone-500">Our party team will call you and prepare a quote.</span></span>
+        </label>
+      </div>
+
+      <div id="rv-result" class="hidden rounded-2xl border border-mist-200 bg-white p-5 shadow-card"></div>
+      <p class="hidden text-sm font-medium text-red-700" data-error="review"></p>
+      <button type="button" id="rv-analyse" class="flex w-full items-center justify-center rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:opacity-60">Analyse order</button>
+    </div>
+  </section>
+
+  {# --- After sending ------------------------------------------------------------------------ #}
+  <section id="view-done" class="hidden">
+    <div class="rounded-2xl border border-mist-200 bg-white p-6 text-center shadow-card">
+      <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-herb-500/10 text-herb-600" id="done-icon">
+        <svg class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+      </div>
+      <h1 class="mt-4 text-lg font-semibold" id="done-title"></h1>
+      <p class="mt-2 text-sm text-stone-600" id="done-text"></p>
+      <p class="mt-3 text-sm font-medium" id="done-event"></p>
+      <div id="done-lines" class="mt-4 divide-y divide-mist-200 text-left text-sm"></div>
+      <div id="done-bill" class="mt-3 space-y-1.5 border-t border-dashed border-mist-200 pt-3 text-left text-sm"></div>
+      <a id="done-pay" href="#" class="mt-5 hidden w-full items-center justify-center rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white shadow-sm hover:bg-brand-700">Pay now</a>
+      <a id="done-whatsapp" href="#" class="mt-3 hidden w-full items-center justify-center rounded-xl bg-[#25D366] py-3.5 text-[15px] font-semibold text-white">Open WhatsApp</a>
+      <button type="button" id="done-change" class="mt-4 hidden text-sm font-semibold text-brand-700">Change my order</button>
+    </div>
+  </section>
+</main>
+
+{# The cart bar under the menu #}
+<div id="cart-bar" class="fixed inset-x-0 bottom-0 z-20 hidden border-t border-mist-200 bg-white/95 px-4 py-3 backdrop-blur" style="padding-bottom: max(.75rem, env(safe-area-inset-bottom))">
+  <div class="mx-auto flex max-w-3xl items-center justify-between gap-3">
+    <div class="leading-tight">
+      <p class="text-sm font-semibold" id="bar-count"></p>
+      <p class="text-xs text-stone-500" id="bar-total"></p>
+    </div>
+    <button type="button" id="bar-review" class="rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-50">Review order</button>
+  </div>
+</div>
+
+<div id="toast" class="pointer-events-none fixed inset-x-0 top-4 z-30 mx-auto hidden w-fit max-w-[90%] rounded-xl bg-ink-900 px-4 py-2.5 text-sm text-white shadow-card"></div>
+
+<script id="party-state" type="application/json">{{ state | tojson }}</script>
+<script>
+(function () {
+  'use strict';
+  var BASE = {{ base | tojson }};
+  var S = JSON.parse(document.getElementById('party-state').textContent);
+  var CFG = S.config, SYM = CFG.symbol;
+  var STEPS = [['event', 'Event'], ['location', 'Location'], ['menu', 'Menu'], ['review', 'Review']];
+  var step = 'event', menu = null, cuisine = '', query = '', analysed = null;
+  var qty = {};                       // dish id -> quantity, as the page shows it
+  var timers = {}, seq = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (ch) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+    });
+  }
+  function money(value) {
+    var n = Number(value || 0);
+    return SYM + n.toLocaleString('en-IN', {minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2});
+  }
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text;
+    show(el, true);
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { show(el, false); }, 3500);
+  }
+  function fail(where, text) {
+    var el = document.querySelector('[data-error="' + where + '"]');
+    el.textContent = text || '';
+    show(el, !!text);
+  }
+  function post(path, body) {
+    return fetch(BASE + path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      if (data && (data.gone || data.locked)) { location.reload(); }
+      return data;
+    }).catch(function () {
+      return {ok: false, error: 'We could not reach the server. Please check your connection and try again.'};
+    });
+  }
+  function busy(button, on, label) {
+    button.disabled = on;
+    if (label) { button.textContent = label; }
+  }
+
+  // --- which screen ---------------------------------------------------------------------
+  function render() {
+    S.cart.forEach(function (line) { qty[line.id] = line.quantity; });
+    var planning = S.view === 'plan';
+    show($('view-plan'), planning);
+    show($('view-done'), !planning);
+    if (planning) { go(firstOpenStep()); } else { show($('cart-bar'), false); drawDone(); }
+  }
+  function firstOpenStep() {
+    if (!S.event.date || !S.event.type || !S.event.guests || !S.event.time) { return 'event'; }
+    if (!S.location.postal_code || !S.location.address) { return 'location'; }
+    return S.cart.length ? 'review' : 'menu';
+  }
+  function reached(name) {
+    var order = STEPS.map(function (s) { return s[0]; });
+    return order.indexOf(name) <= order.indexOf(firstOpenStep());
+  }
+  function go(name) {
+    step = name;
+    STEPS.forEach(function (s) { show($('panel-' + s[0]), s[0] === name); });
+    drawStepper();
+    show($('cart-bar'), name === 'menu');
+    if (name === 'event') { drawEvent(); }
+    if (name === 'location') { drawLocation(); }
+    if (name === 'menu') { drawMenu(); drawBar(); }
+    if (name === 'review') { drawReview(); }
+    window.scrollTo(0, 0);
+  }
+  function drawStepper() {
+    $('stepper').innerHTML = STEPS.map(function (s, i) {
+      var on = s[0] === step, open = reached(s[0]);
+      return '<button type="button" data-step="' + s[0] + '" ' + (open ? '' : 'disabled') +
+        ' class="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ' +
+        (on ? 'bg-brand-600 text-white' : open ? 'bg-white text-brand-700 ring-1 ring-brand-200'
+            : 'bg-white text-stone-400 ring-1 ring-mist-200') + '">' +
+        '<span class="flex h-4 w-4 items-center justify-center rounded-full text-[10px] ' +
+        (on ? 'bg-white/25' : 'bg-mist-100') + '">' + (i + 1) + '</span>' + s[1] + '</button>';
+    }).join('');
+  }
+  $('stepper').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-step]');
+    if (button && !button.disabled) { go(button.dataset.step); }
+  });
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest('[data-goto]');
+    if (link) { go(link.dataset.goto); }
+  });
+
+  // --- 1. the event -----------------------------------------------------------------------
+  var picked = '';
+  function drawEvent() {
+    picked = picked || S.event.type;
+    if (S.first) { $('event-hello').textContent = 'Hi ' + S.first + '! Tell us about your event'; }
+    $('event-types').innerHTML = CFG.event_types.map(function (name) {
+      var on = name === picked;
+      return '<button type="button" data-type="' + esc(name) + '" class="rounded-full px-3.5 py-2 text-sm font-medium ' +
+        (on ? 'bg-brand-600 text-white' : 'bg-mist-100 text-ink-800 ring-1 ring-mist-200') + '">' + esc(name) + '</button>';
+    }).join('');
+    var date = $('event-date');
+    date.min = CFG.min_date; date.max = CFG.max_date;
+    if (!date.value) { date.value = S.event.date; }
+    if (!$('event-time').value) { $('event-time').value = S.event.time; }
+    if (!$('event-guests').value) { $('event-guests').value = S.event.guests; }
+    $('guest-chips').innerHTML = [25, 50, 100, 150, 200].map(function (n) {
+      return '<button type="button" data-guests="' + n + '" class="rounded-full bg-mist-100 px-3 py-1.5 text-xs font-medium text-ink-800 ring-1 ring-mist-200">' + n + '</button>';
+    }).join('');
+    urgentNote();
+  }
+  function urgentNote() {
+    var value = $('event-date').value, el = $('event-urgent');
+    var soon = value && value < CFG.standard_from;
+    el.textContent = soon ? 'That is very soon. You can still continue: our party team will check that we can make it and confirm with you.' : '';
+    show(el, !!soon);
+  }
+  $('event-types').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-type]');
+    if (button) { picked = button.dataset.type; drawEvent(); }
+  });
+  $('guest-chips').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-guests]');
+    if (button) { $('event-guests').value = button.dataset.guests; }
+  });
+  $('event-date').addEventListener('change', urgentNote);
+  $('event-save').addEventListener('click', function () {
+    var button = this;
+    fail('event', '');
+    busy(button, true, 'Saving…');
+    post('/event', {type: picked, date: $('event-date').value, guests: $('event-guests').value,
+                    time: $('event-time').value}).then(function (data) {
+      busy(button, false, 'Continue');
+      if (!data.ok) { return fail('event', data.error); }
+      S.event = data.event; analysed = null;
+      go(S.location.postal_code && S.location.address ? (S.cart.length ? 'review' : 'menu') : 'location');
+    });
+  });
+
+  // --- 2. the location ----------------------------------------------------------------------
+  function drawLocation() {
+    document.querySelectorAll('[data-postal-label]').forEach(function (el) { el.textContent = CFG.postal_label; });
+    var pin = $('loc-pin');
+    pin.maxLength = CFG.postal_digits;
+    pin.placeholder = CFG.postal_digits + ' digits';
+    if (!pin.value) { pin.value = S.location.postal_code; }
+    if (!$('loc-address').value) { $('loc-address').value = S.location.address; }
+    show($('loc-result'), false); show($('loc-next'), false); $('loc-next').classList.remove('flex');
+  }
+  $('loc-save').addEventListener('click', function () {
+    var button = this;
+    fail('location', '');
+    busy(button, true, 'Checking…');
+    post('/location', {postal_code: $('loc-pin').value, address: $('loc-address').value}).then(function (data) {
+      busy(button, false, 'Check delivery');
+      if (!data.ok) { return fail('location', data.error); }
+      S.location = data.location; analysed = null;
+      if (data.serviceable) { toast('We deliver to ' + S.location.postal_code); return go(S.cart.length ? 'review' : 'menu'); }
+      var box = $('loc-result');
+      box.className = 'mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900';
+      box.innerHTML = '<b>' + esc(S.location.postal_code) + ' is outside our usual delivery area.</b> ' +
+        'You can still plan your order: our party team will review the delivery and confirm with you.';
+      $('loc-next').classList.remove('hidden'); $('loc-next').classList.add('flex');
+    });
+  });
+  $('loc-next').addEventListener('click', function () { go(S.cart.length ? 'review' : 'menu'); });
+
+  // --- 3. the menu --------------------------------------------------------------------------
+  function drawMenu() {
+    $('menu-for').textContent = S.event.line ? 'Planning for: ' + S.event.line : '';
+    if (menu) { return drawDishes(); }
+    $('menu-list').innerHTML = '<p class="py-10 text-center text-sm text-stone-500">Loading the menu…</p>';
+    fetch(BASE + '/menu').then(function (r) { return r.json(); }).then(function (data) {
+      menu = (data && data.cuisines) || [];
+      cuisine = menu.length ? menu[0].slug : '';
+      drawDishes();
+    }).catch(function () {
+      $('menu-list').innerHTML = '<p class="py-10 text-center text-sm text-red-700">The menu could not be loaded. Please reload the page.</p>';
+    });
+  }
+  function stepper(id) {
+    var n = qty[id] || 0;
+    if (!n) {
+      return '<button type="button" data-add="' + esc(id) + '" class="rounded-lg border border-brand-600 px-4 py-1.5 text-sm font-semibold text-brand-700">Add</button>';
+    }
+    return '<div class="flex items-center overflow-hidden rounded-lg border border-brand-600">' +
+      '<button type="button" data-less="' + esc(id) + '" aria-label="Less" class="h-9 w-9 text-lg font-semibold text-brand-700">−</button>' +
+      '<input type="number" inputmode="numeric" min="0" max="' + CFG.max_quantity + '" value="' + n + '" data-qty="' + esc(id) + '" aria-label="Quantity" class="h-9 w-14 border-x border-brand-200 bg-white text-center text-sm font-semibold tabular-nums outline-none">' +
+      '<button type="button" data-more="' + esc(id) + '" aria-label="More" class="h-9 w-9 text-lg font-semibold text-brand-700">+</button></div>';
+  }
+  function drawDishes() {
+    $('menu-tabs').innerHTML = menu.length > 1 ? menu.map(function (c) {
+      var on = c.slug === cuisine && !query;
+      return '<button type="button" data-cuisine="' + esc(c.slug) + '" class="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium ' +
+        (on ? 'bg-brand-600 text-white' : 'bg-white text-ink-800 ring-1 ring-mist-200') + '">' + esc(c.name) + '</button>';
+    }).join('') : '';
+    var needle = query.trim().toLowerCase(), html = '', found = 0;
+    menu.forEach(function (c) {
+      if (!needle && c.slug !== cuisine) { return; }
+      c.categories.forEach(function (cat) {
+        var items = cat.items.filter(function (item) {
+          return !needle || (item.name + ' ' + item.description).toLowerCase().indexOf(needle) >= 0;
+        });
+        if (!items.length) { return; }
+        found += items.length;
+        html += '<div><h2 class="text-sm font-semibold uppercase tracking-wide text-stone-500">' + esc(cat.name) +
+          (needle ? ' · ' + esc(c.name) : '') + '</h2><div class="mt-2 grid gap-2 sm:grid-cols-2">' +
+          items.map(function (item) {
+            var detail = [item.pack_size, item.serves ? 'Serves ' + item.serves : ''].filter(Boolean).join(' · ');
+            return '<div class="flex gap-3 rounded-xl border border-mist-200 bg-white p-3 shadow-card">' +
+              (item.thumb_url ? '<img src="' + esc(item.thumb_url) + '" alt="" loading="lazy" width="64" height="64" class="h-16 w-16 shrink-0 rounded-lg object-cover">'
+                : '<div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-xl">🍲</div>') +
+              '<div class="min-w-0 flex-1"><p class="text-sm font-semibold leading-snug">' + esc(item.name) + '</p>' +
+              (detail ? '<p class="mt-0.5 text-xs text-stone-500">' + esc(detail) + '</p>' : '') +
+              '<div class="mt-2 flex items-center justify-between gap-2"><p class="text-sm font-semibold tabular-nums">' + money(item.price) +
+              ' <span class="text-xs font-normal text-stone-500">each</span></p><div data-stepper="' + esc(item.id) + '">' + stepper(item.id) + '</div></div></div></div>';
+          }).join('') + '</div></div>';
+      });
+    });
+    $('menu-list').innerHTML = html;
+    var empty = $('menu-empty');
+    empty.textContent = !menu.length ? 'The party menu is being prepared. Please message us on WhatsApp and our team will help you plan.'
+      : 'No dishes match "' + query + '".';
+    show(empty, !found);
+  }
+  function price(id) {
+    var hit = null;
+    (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
+      if (item.id === id) { hit = item; }
+    }); }); });
+    if (hit) { return {name: hit.name, price: hit.price}; }
+    var line = S.cart.filter(function (l) { return l.id === id; })[0];
+    return line ? {name: line.name, price: line.price} : {name: '', price: 0};
+  }
+  function setQty(id, value) {
+    var n = Math.max(0, Math.min(CFG.max_quantity, parseInt(value, 10) || 0));
+    qty[id] = n; analysed = null;
+    document.querySelectorAll('[data-stepper="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]').forEach(function (el) {
+      var input = el.querySelector('[data-qty]');
+      if (input && n && document.activeElement === input) { return; }   // do not redraw under their typing
+      el.innerHTML = stepper(id);
+    });
+    drawBar(); drawReviewTotals();
+    clearTimeout(timers[id]);
+    timers[id] = setTimeout(function () {
+      var mine = ++seq;
+      post('/cart', {id: id, quantity: n}).then(function (data) {
+        if (!data.ok) { toast(data.error || 'That could not be saved.'); }
+        if (data.cart && mine === seq) {
+          S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal;
+          if (!data.ok) { qty = {}; S.cart.forEach(function (l) { qty[l.id] = l.quantity; }); if (step === 'menu') { drawDishes(); } }
+          drawBar();
+          if (step === 'review') { drawReview(); }
+        }
+      });
+    }, 350);
+  }
+  function localLines() {
+    var seen = {}, lines = [];
+    S.cart.forEach(function (line) {
+      seen[line.id] = true;
+      if (qty[line.id]) { lines.push({id: line.id, name: line.name, price: line.price, quantity: qty[line.id]}); }
+    });
+    Object.keys(qty).forEach(function (id) {
+      if (!seen[id] && qty[id]) { var p = price(id); lines.push({id: id, name: p.name, price: p.price, quantity: qty[id]}); }
+    });
+    return lines;
+  }
+  function localTotals() {
+    var count = 0, total = 0;
+    localLines().forEach(function (line) { count += line.quantity; total += line.quantity * line.price; });
+    return {count: count, total: total};
+  }
+  function drawBar() {
+    var t = localTotals();
+    $('bar-count').textContent = t.count ? t.count + (t.count === 1 ? ' item' : ' items') : 'Your cart is empty';
+    $('bar-total').textContent = t.count ? money(t.total) + ' food total' : 'Add dishes and quantities';
+    $('bar-review').disabled = !t.count;
+  }
+  document.addEventListener('click', function (e) {
+    var add = e.target.closest('[data-add]'), less = e.target.closest('[data-less]'), more = e.target.closest('[data-more]');
+    if (add) { setQty(add.dataset.add, 1); }
+    if (less) { setQty(less.dataset.less, (qty[less.dataset.less] || 0) - 1); }
+    if (more) { setQty(more.dataset.more, (qty[more.dataset.more] || 0) + 1); }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('[data-qty]')) { setQty(e.target.dataset.qty, e.target.value); e.target.blur(); }
+  });
+  $('menu-tabs').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-cuisine]');
+    if (button) { cuisine = button.dataset.cuisine; query = ''; $('menu-search').value = ''; drawDishes(); }
+  });
+  $('menu-search').addEventListener('input', function () { query = this.value; drawDishes(); });
+  $('bar-review').addEventListener('click', function () { go('review'); });
+
+  // --- 4. the review ------------------------------------------------------------------------
+  function drawReview() {
+    $('rv-event').textContent = S.event.line;
+    $('rv-location').textContent = S.location.address + ' · ' + S.location.postal_code;
+    var served = $('rv-served');
+    served.textContent = S.location.serviceable ? 'We deliver here' : 'Outside our usual delivery area: our team will review';
+    served.className = 'mt-1 text-xs ' + (S.location.serviceable ? 'text-herb-700' : 'text-amber-800');
+    if (document.activeElement !== $('rv-notes') && !$('rv-notes').value) { $('rv-notes').value = S.notes; }
+    $('rv-custom').checked = $('rv-custom').checked || S.customisation;
+    var lines = localLines();
+    $('rv-lines').innerHTML = lines.length ? lines.map(function (line) {
+      return '<div class="flex items-center justify-between gap-3 py-3"><div class="min-w-0"><p class="text-sm font-medium leading-snug">' + esc(line.name) +
+        '</p><p class="text-xs text-stone-500">' + money(line.price) + ' each · <span data-line-total="' + esc(line.id) + '">' + money(line.price * line.quantity) +
+        '</span></p></div><div data-stepper="' + esc(line.id) + '">' + stepper(line.id) + '</div></div>';
+    }).join('') : '<p class="py-4 text-sm text-stone-500">Your cart is empty.</p>';
+    drawReviewTotals();
+    drawResult();
+    loadOffers();
+  }
+
+  // --- offers and coupon codes ------------------------------------------------------------
+  var offersNow = [], appliedNow = null, offersSeq = 0;
+  function loadOffers() {
+    var mine = ++offersSeq;
+    // After a quantity still on its way has landed, so the hints match the cart.
+    setTimeout(function () {
+      fetch(BASE + '/offers').then(function (r) { return r.json(); }).then(function (data) {
+        if (mine !== offersSeq || !data || !data.ok) { return; }
+        offersNow = data.offers || []; appliedNow = data.applied || null;
+        S.coupon_code = data.coupon_code || '';
+        if (data.notice) { toast(data.notice); analysed = null; drawResult(); }
+        drawOffers();
+      }).catch(function () {});
+    }, 400);
+  }
+  function drawOffers() {
+    var applied = $('rv-applied');
+    if (appliedNow) {
+      applied.innerHTML = '<div class="min-w-0"><p class="font-semibold text-herb-700">' + esc(appliedNow.code) + ' applied</p>' +
+        '<p class="text-xs text-stone-600">' + esc(appliedNow.applied ? appliedNow.headline + ': you save ' + money(appliedNow.saving)
+          : (appliedNow.message || appliedNow.headline)) + '</p></div>' +
+        '<button type="button" id="rv-remove" class="shrink-0 text-sm font-semibold text-brand-700">Remove</button>';
+    }
+    applied.classList.toggle('hidden', !appliedNow); applied.classList.toggle('flex', !!appliedNow);
+    $('rv-offers').innerHTML = offersNow.filter(function (o) { return !appliedNow || o.code !== appliedNow.code; }).map(function (o) {
+      return '<div class="flex items-center justify-between gap-3 rounded-xl border border-dashed border-brand-200 px-4 py-3">' +
+        '<div class="min-w-0"><p class="text-sm font-semibold">' + esc(o.tag) + ' <span class="font-normal text-stone-500">· ' + esc(o.code) + '</span></p>' +
+        '<p class="text-xs text-stone-600">' + esc(o.description || o.headline) + (o.terms && o.terms.length ? ' · ' + esc(o.terms.join(' · ')) : '') + '</p>' +
+        (o.hint ? '<p class="mt-0.5 text-xs text-amber-800">' + esc(o.hint) + '</p>' : '') + '</div>' +
+        '<button type="button" data-offer="' + esc(o.code) + '" class="shrink-0 rounded-lg border border-brand-600 px-3 py-1.5 text-sm font-semibold text-brand-700">Apply</button></div>';
+    }).join('');
+  }
+  function applyCoupon(code) {
+    var button = $('rv-apply');
+    fail('coupon', '');
+    if (!String(code || '').trim()) { return fail('coupon', 'Enter a coupon code.'); }
+    busy(button, true);
+    post('/coupon', {code: code}).then(function (data) {
+      busy(button, false);
+      if (!data.ok) { return fail('coupon', data.error); }
+      $('rv-code').value = ''; S.coupon_code = data.coupon_code;
+      appliedNow = data.coupon; analysed = null;
+      drawOffers(); drawResult();
+      toast(data.coupon.applied ? data.coupon.code + ' applied: you save ' + money(data.coupon.saving)
+        : (data.coupon.message || data.coupon.code + ' applied'));
+    });
+  }
+  $('rv-apply').addEventListener('click', function () { applyCoupon($('rv-code').value); });
+  $('rv-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCoupon(this.value); } });
+  $('rv-coupon-card').addEventListener('click', function (e) {
+    var offer = e.target.closest('[data-offer]');
+    if (offer) { return applyCoupon(offer.dataset.offer); }
+    if (e.target.closest('#rv-remove')) {
+      post('/coupon/remove').then(function (data) {
+        if (data.ok) { S.coupon_code = ''; appliedNow = null; analysed = null; drawOffers(); drawResult(); }
+      });
+    }
+  });
+
+  function drawReviewTotals() {
+    if (step !== 'review') { return; }
+    $('rv-subtotal').textContent = money(localTotals().total);
+    localLines().forEach(function (line) {
+      document.querySelectorAll('[data-line-total="' + (window.CSS && CSS.escape ? CSS.escape(line.id) : line.id) + '"]').forEach(function (el) {
+        el.textContent = money(line.price * line.quantity);
+      });
+    });
+    if (!analysed) { drawResult(); }
+  }
+  function row(label, value, strong) {
+    return '<div class="flex items-center justify-between gap-3' + (strong ? ' border-t border-dashed border-mist-200 pt-2 text-base font-semibold' : '') + '"><span' +
+      (strong ? '' : ' class="text-stone-600"') + '>' + label + '</span><span class="tabular-nums">' + value + '</span></div>';
+  }
+  function billRows(bill) {
+    return row('Food', money(bill.dish_total)) +
+      (bill.delivery_fee ? row('Delivery', money(bill.delivery_fee)) : '') +
+      (bill.discount ? '<div class="flex items-center justify-between gap-3 text-herb-700"><span>' + esc(bill.discount_label || 'Discount') +
+        '</span><span class="tabular-nums">−' + money(bill.discount) + '</span></div>' : '') +
+      (bill.tax ? row('Taxes', money(bill.tax)) : '') + row('Total', money(bill.total), true);
+  }
+  function drawResult() {
+    var box = $('rv-result'), button = $('rv-analyse');
+    if (!analysed) {
+      show(box, false);
+      button.textContent = 'Analyse order';
+      button.dataset.mode = 'analyse';
+      return;
+    }
+    show(box, true);
+    if (analysed.kind === 'standard') {
+      box.innerHTML = '<p class="text-xs font-semibold uppercase tracking-wide text-herb-700">Standard order: ready to confirm</p>' +
+        '<div class="mt-3 space-y-1.5 text-sm">' + billRows(analysed.bill) + '</div>' +
+        '<p class="mt-3 text-xs text-stone-500">Your payment link will be sent to you on WhatsApp.</p>';
+      button.textContent = 'Confirm & get payment link on WhatsApp';
+    } else {
+      box.innerHTML = '<p class="text-xs font-semibold uppercase tracking-wide text-amber-800">This order needs a quick review</p>' +
+        '<p class="mt-2 text-sm text-stone-700">Our party team will check it and send your quote on WhatsApp.</p>' +
+        '<ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-stone-700">' + analysed.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' +
+        '<div class="mt-3 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm"><span class="text-stone-600">Menu estimate (food)</span><span class="font-semibold tabular-nums">' +
+        money(analysed.bill.dish_total) + '</span></div>';
+      button.textContent = 'Send to our party team for a quote';
+    }
+    button.dataset.mode = 'confirm';
+  }
+  ['rv-notes', 'rv-custom'].forEach(function (id) {
+    $(id).addEventListener('change', function () { analysed = null; drawResult(); });
+  });
+  $('rv-analyse').addEventListener('click', function () {
+    var button = this, confirming = button.dataset.mode === 'confirm' && analysed;
+    var body = {notes: $('rv-notes').value, customisation: $('rv-custom').checked};
+    fail('review', '');
+    if (confirming) { body.kind = analysed.kind; body.total = analysed.bill.total; }
+    busy(button, true, confirming ? 'Sending…' : 'Checking…');
+    // Let a quantity still on its way to the server land first.
+    setTimeout(function () {
+      post(confirming ? '/confirm' : '/analyse', body).then(function (data) {
+        button.disabled = false;
+        if (data.cart) { S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; }
+        if (!data.ok) {
+          analysed = null; drawReview();
+          return fail('review', data.error);
+        }
+        if (confirming) { S = data.state; analysed = null; return render(); }
+        S.notes = body.notes; S.customisation = body.customisation;
+        analysed = data;
+        S.coupon_code = data.coupon_code || '';
+        if (data.coupon_notice) { toast(data.coupon_notice); }
+        else if (data.coupon && !data.coupon.applied && data.coupon.message) { toast(data.coupon.message); }
+        if (data.removed && data.removed.length) { toast('No longer available: ' + data.removed.join(', ')); }
+        drawReview();
+      });
+    }, 450);
+  });
+
+  // --- after sending ------------------------------------------------------------------------
+  function drawDone() {
+    var title = '', text = '', pay = false, change = false;
+    if (S.view === 'pay') {
+      title = S.bill.quoted ? 'Your quote is ready' : 'Your payment link is on WhatsApp';
+      text = 'Party order ' + S.number + ': pay ' + money(S.bill.total) + ' to confirm your order.';
+      pay = true; change = S.order_type === 'standard';
+    } else if (S.view === 'review') {
+      title = 'Sent to our party team';
+      text = 'Party order ' + S.number + ' is being reviewed. An executive will send your quote on WhatsApp shortly.';
+    } else if (S.view === 'confirmed') {
+      title = 'Your party order is confirmed 🎉';
+      text = 'Party Order ID: ' + S.number + '. We will keep you posted on WhatsApp.';
+    } else {
+      title = 'This party order is closed';
+      text = 'Send Party Order to us on WhatsApp to plan a new event.';
+    }
+    $('done-title').textContent = title;
+    $('done-text').textContent = text;
+    $('done-event').textContent = S.event.line;
+    $('done-lines').innerHTML = S.cart.map(function (line) {
+      return '<div class="flex items-center justify-between gap-3 py-2"><span>' + line.quantity + ' × ' + esc(line.name) +
+        '</span><span class="tabular-nums text-stone-600">' + money(line.line_total) + '</span></div>';
+    }).join('');
+    $('done-bill').innerHTML = S.bill.total ? billRows(S.bill) + (S.bill.note ? '<p class="pt-1 text-xs text-stone-500">' + esc(S.bill.note) + '</p>' : '') : '';
+    show($('done-bill'), !!S.bill.total && S.view !== 'review');
+    var payLink = $('done-pay'), wa = $('done-whatsapp');
+    payLink.href = S.pay_url; payLink.textContent = 'Pay ' + money(S.bill.total);
+    payLink.classList.toggle('hidden', !pay); payLink.classList.toggle('flex', pay);
+    wa.href = S.whatsapp_url || '#';
+    var chat = !!S.whatsapp_url && S.view !== 'closed' || (!!S.whatsapp_url && S.view === 'closed');
+    wa.classList.toggle('hidden', !chat); wa.classList.toggle('flex', chat);
+    show($('done-change'), change);
+  }
+  $('done-change').addEventListener('click', function () {
+    var button = this;
+    busy(button, true);
+    post('/reopen').then(function (data) {
+      busy(button, false);
+      if (data.ok) { S = data.state; render(); } else { toast(data.error); }
+    });
+  });
+
+  render();
+})();
+</script>
+{% endif %}
+</body>
+</html>
