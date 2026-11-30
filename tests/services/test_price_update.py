@@ -168,7 +168,10 @@ def test_the_import_page_checks_then_updates(session, menu):
         email="ops@shero.test", name="Ops", password_hash="x", is_active=True)
     client = TestClient(app, follow_redirects=False)
 
-    assert "Bulk price update" in client.get("/admin/import").text
+    page = client.get("/admin/import").text
+    assert "Bulk price update" in page
+    # Each cuisine's dish count, not the dict's .items method.
+    assert "built-in method" not in page and "3 items" in page
     csv_text = "\n".join(",".join(f'"{c}"' for c in row) for row in US_TAB)
     checked = client.post("/admin/import/prices", files={
         "file": ("Chettinad.csv", csv_text.encode(), "text/csv")})

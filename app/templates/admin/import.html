@@ -285,7 +285,7 @@
               <div class="text-sm font-medium">{{ c.name }}</div>
               <div class="text-xs text-stone-500">
                 {{ counts[c.slug].categories }} categories ·
-                {{ counts[c.slug].items }} items
+                {{ counts[c.slug]['items'] }} items
               </div>
             </div>
             {% if c.is_active %}{{ ui.badge('live', 'good') }}{% else %}{{ ui.badge('hidden', 'warn') }}{% endif %}
