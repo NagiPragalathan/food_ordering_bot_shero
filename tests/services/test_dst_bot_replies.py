@@ -234,7 +234,7 @@ def admin(session):
 def test_the_dst_page_shows_the_bot_is_off(admin, channels):
     page = admin.get("/dst/admin/bot-replies")
     assert page.status_code == 200
-    assert "Off: answering nobody on the DST India number" in page.text
+    assert "Off: answering nobody on the SMO India number" in page.text
     assert "Nobody (off)" in page.text and "Our Gallabox bot flow sends it" in page.text
     assert 'value="Hungry Now? Order Food"' in page.text
 

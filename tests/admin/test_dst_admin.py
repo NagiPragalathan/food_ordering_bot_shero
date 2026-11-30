@@ -38,14 +38,14 @@ def tabs(html: str) -> list[tuple[str, str, bool]]:
 def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
     us = admin.get("/admin/orders")
     assert us.status_code == 200
-    assert tabs(us.text) == [("/admin/orders", "Shero US", True),
-                             ("/dst/admin/orders", "DST India", False),
+    assert tabs(us.text) == [("/admin/orders", "SMO US", True),
+                             ("/dst/admin/orders", "SMO India", False),
                              ("/admin/sft", "Shero Food Training", False)]
 
     dst = admin.get("/dst/admin/orders")
     assert dst.status_code == 200
-    assert tabs(dst.text) == [("/admin/orders", "Shero US", False),
-                              ("/dst/admin/orders", "DST India", True),
+    assert tabs(dst.text) == [("/admin/orders", "SMO US", False),
+                              ("/dst/admin/orders", "SMO India", True),
                               ("/admin/sft", "Shero Food Training", False)]
 
 
@@ -56,7 +56,7 @@ def test_every_link_on_a_dst_page_stays_in_dst(admin):
     sidebar = re.findall(r'href="(?:https?://[^/"]+)?(/(?!static/)[^"]*admin[^"]*)"',
                          page.split("data-business-tabs")[0])
     assert len(sidebar) > 10 and all(link.startswith("/dst/admin") for link in sidebar)
-    assert "DST India Admin" in page
+    assert "SMO India Admin" in page
 
 
 @pytest.mark.parametrize("section", ["", "menu", "orders", "promotions", "loyalty", "nudges",

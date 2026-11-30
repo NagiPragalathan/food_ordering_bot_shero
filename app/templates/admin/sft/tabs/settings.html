@@ -70,7 +70,7 @@
       </div>
     {% endcall %}
 
-    {% call ui.card('Payments', 'Shero US\'s Stripe account and webhook') %}
+    {% call ui.card('Payments', 'SMO US\'s Stripe account and webhook') %}
       <div class="flex items-center gap-2 text-sm">
         {% if stripe_live %}{{ ui.badge('Stripe connected', 'good') }}<span class="text-stone-600">Real checkouts; SFT's are marked "Shero Food Training (SFT)".</span>
         {% else %}{{ ui.badge('No Stripe key', 'warn') }}<span class="text-stone-600">Every pay link opens a test checkout that charges nobody.</span>{% endif %}
@@ -83,7 +83,7 @@
       <p class="mt-2 text-[11px] text-stone-500">When the team takes over at each stage is on the <a class="font-semibold text-brand-700" href="{{ url('nudges') }}">Nudges</a> page.</p>
     {% endcall %}
 
-    {% call ui.card('Zoho CRM', 'Shero US\'s Zoho: ' ~ ('connected' if zoho_connected else 'not connected')) %}
+    {% call ui.card('Zoho CRM', 'SMO US\'s Zoho: ' ~ ('connected' if zoho_connected else 'not connected')) %}
       <div class="space-y-3">
         <input type="hidden" name="has_zoho_sync" value="1"><input type="hidden" name="has_zoho_tasks" value="1">
         {{ sft.check('Sync SFT leads to Zoho', 'zoho_sync', cfg.zoho_sync, 'Lead Source "SFT - <source>", Lead Status "SFT - <stage>" (the funnel), the timeline as notes, and tags where your Zoho plan has them.') }}

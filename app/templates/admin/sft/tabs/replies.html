@@ -11,7 +11,7 @@
     {% set wa_number = settings.whatsapp_business_number if settings is defined else '' %}
     {% set wa_channel = cfg.channel_id or (settings.gallabox_channel_id if settings is defined else '') %}
     <p class="mb-2 text-xs text-stone-600" data-sft-number>WhatsApp number:
-      <b class="font-mono text-stone-800">{% if cfg.channel_id %}SFT's own number{% else %}{{ ('+' ~ wa_number) if wa_number else "Shero US's number" }}{% endif %}</b>
+      <b class="font-mono text-stone-800">{% if cfg.channel_id %}SFT's own number{% else %}{{ ('+' ~ wa_number) if wa_number else "SMO US's number" }}{% endif %}</b>
       {% if wa_channel %}· Gallabox channel <span class="font-mono">{{ wa_channel }}</span>{% endif %}
       {% if not cfg.channel_id %}<span class="text-stone-400">(shared with the ordering bot: SFT takes only its keywords, codes, ads and buttons)</span>{% endif %}</p>
     {% if cfg.mode == 'off' %}
@@ -148,7 +148,7 @@
     <div class="space-y-4 p-5">
       <div>
         <h2 class="text-sm font-semibold text-stone-900">Trigger keywords</h2>
-        <p class="mt-0.5 text-xs text-stone-500">On the shared Shero US number a chat only starts SFT when the message
+        <p class="mt-0.5 text-xs text-stone-500">On the shared SMO US number a chat only starts SFT when the message
           matches one of these (whole words, capitals ignored). Everything else stays with the ordering bot.</p>
       </div>
       <div class="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
@@ -221,7 +221,7 @@
       </div>
       {{ sft.area('Source codes', 'source_codes', cfg.source_codes.items() | map('join', '=') | join('\n'), 'code=Source, one per line. A lead who writes "SFT IG" (or taps a wa.me link with that text) is filed under Instagram. Ads are filed as Meta Ad.', 5) }}
       {{ sft.area('SFT ad ids', 'ad_ids', cfg.ad_ids | join(', '), 'Click-to-WhatsApp ads whose chats start the journey (an ad whose headline says SFT does anyway).', 2) }}
-      {{ sft.field('SFT\'s own WhatsApp channel id (Gallabox)', 'channel_id', cfg.channel_id, 'Empty: SFT runs on Shero US\'s shared number with the keywords above. Set: every message on that number is SFT\'s, and the shared number is left alone.') }}
+      {{ sft.field('SFT\'s own WhatsApp channel id (Gallabox)', 'channel_id', cfg.channel_id, 'Empty: SFT runs on SMO US\'s shared number with the keywords above. Set: every message on that number is SFT\'s, and the shared number is left alone.') }}
     </div>
     <div class="flex border-t border-stone-200 bg-stone-50 px-5 py-3">
       <button class="ml-auto rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save</button>

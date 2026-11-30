@@ -46,7 +46,7 @@ def test_shero_food_training_is_a_tab_of_the_dashboard(admin):
     assert tabs(admin.get("/dst/admin/orders").text)[-1] == (*sft, False)
     # On SFT's pages the same tabs, SFT open; the businesses open their dashboards.
     assert tabs(admin.get("/admin/sft?tab=leads").text) == [
-        ("/admin/", "Shero US", False), ("/dst/admin/", "DST India", False), (*sft, True)]
+        ("/admin/", "SMO US", False), ("/dst/admin/", "SMO India", False), (*sft, True)]
 
 
 async def test_bot_replies_switches_test_payments(admin, session):

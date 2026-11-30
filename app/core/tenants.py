@@ -51,8 +51,10 @@ class Tenant:
         return f"{self.url_prefix}{path}"
 
 
-US = Tenant(key="us", name="Shero US", url_prefix="", env_prefix="")
-DST = Tenant(key="dst", name="DST India", url_prefix="/dst", env_prefix="DST_")
+# The names are the dashboard's own (tabs, titles); what customers read is
+# each business's settings.business_name.
+US = Tenant(key="us", name="SMO US", url_prefix="", env_prefix="")
+DST = Tenant(key="dst", name="SMO India", url_prefix="/dst", env_prefix="DST_")
 
 ALL: tuple[Tenant, ...] = (US, DST)
 DEFAULT = US

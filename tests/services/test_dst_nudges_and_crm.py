@@ -203,7 +203,7 @@ async def test_dst_stages_go_to_its_crm_and_nothing_to_zoho(session, customer, d
 
 async def test_push_to_zoho_says_it_is_not_connected(session, customer, dst, zoho_untouched):
     problems = await crm_sync.push_customer(customer, details={}, orders=[])
-    assert problems == ["Zoho is not connected for DST India: connect it on the Settings "
+    assert problems == ["Zoho is not connected for SMO India: connect it on the Settings "
                         "page first."]
 
 

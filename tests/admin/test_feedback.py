@@ -144,7 +144,7 @@ async def test_copy_for_ai_names_the_exact_files_and_element(session, users):
                    "Shero US under /admin and DST India under /dst/admin"):
         assert needed in ai, needed
     # The plain copy reads like a message: no file paths or selectors.
-    assert text.startswith("Orders page (Shero US) - /admin/orders?status=paid")
+    assert text.startswith("Orders page (SMO US) - /admin/orders?status=paid")
     assert "Boss: Show the full address on one line" in text
     assert "app/templates" not in text and "CSS selector" not in text
 
@@ -176,7 +176,7 @@ async def test_a_comment_on_a_dst_page_belongs_to_dst_india(session, users):
                          json={**COMMENT, "path": "/dst/admin/menu", "query": "",
                                "page_title": "Menu · DST India Admin"}).json()["thread"]
     assert made["business"] == "dst"
-    assert "Menu page (DST India) - /dst/admin/menu" in made["copy"]["text"]
+    assert "Menu page (SMO India) - /dst/admin/menu" in made["copy"]["text"]
     listed = reviewer.get("/admin/feedback?business=dst").text
     assert "Show the full address on one line" in listed
 

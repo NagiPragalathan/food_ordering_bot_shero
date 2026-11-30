@@ -235,7 +235,7 @@
     {% endfor %}
   </ul>
   <form method="post" action="{{ url_for('admin_sft_templates') }}" class="flex flex-wrap items-center gap-3 border-t border-stone-100 bg-stone-50 px-5 py-4">
-    <span class="text-xs text-stone-500">On {{ 'SFT\'s own number' if cfg.channel_id else 'Shero US\'s number' }}. Meta usually decides within a day.</span>
+    <span class="text-xs text-stone-500">On {{ 'SFT\'s own number' if cfg.channel_id else 'SMO US\'s number' }}. Meta usually decides within a day.</span>
     <button class="{{ button }} ml-auto">Submit the missing ones to WhatsApp</button>
   </form>
 </section>
