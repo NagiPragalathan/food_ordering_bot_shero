@@ -94,11 +94,11 @@ class Settings(BaseSettings):
     app_env: Environment = "development"
     log_level: str = "INFO"
     enable_scheduler: bool = True
-    # A dashboard for one part of the bot only. "party": only SMO India's Party
-    # orders and the pages it needs (Menu, Kitchens, Offers, Settings); the
-    # other business, Shero Food Training and the ordering bot's own pages
-    # are left out of the menu. Blank: everything (app/admin/deps.py).
-    dashboard_only: Literal["", "party"] = ""
+    # One dashboard per country: this server's dashboard is one business's
+    # alone. "dst": only SMO India, with all its pages (Party orders among
+    # them); the SMO US and Shero Food Training tabs are gone and their
+    # addresses open SMO India's. Blank: every business (app/admin/deps.py).
+    dashboard_only: Literal["", "us", "dst"] = ""
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
 

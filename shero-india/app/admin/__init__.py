@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from app.admin.deps import keep_to_party
+from app.admin.deps import keep_to_one_business
 from app.party import admin as party_admin
 from app.sft import admin as sft_admin
 
@@ -10,9 +10,9 @@ from app.admin.routes import (auth, bot_replies, customers, dashboard, deliverie
                                imports, kitchens, loyalty, menu, nudges, order_alerts, orders,
                                payouts, promotions, settings)
 
-# keep_to_party: with DASHBOARD_ONLY=party, the pages outside Party Orders'
-# own lead to Party orders (app/admin/deps.py). Otherwise it does nothing.
-router = APIRouter(prefix="/admin", dependencies=[Depends(keep_to_party)])
+# keep_to_one_business: with DASHBOARD_ONLY set, another business's pages
+# open this one's (app/admin/deps.py). Otherwise it does nothing.
+router = APIRouter(prefix="/admin", dependencies=[Depends(keep_to_one_business)])
 router.include_router(auth.router)
 router.include_router(dashboard.router)
 router.include_router(menu.router)
