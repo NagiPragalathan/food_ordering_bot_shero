@@ -1,0 +1,213 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Payouts{% endblock %}
+{% block heading %}Payouts{% endblock %}
+{% block subheading %}<p class="text-xs text-stone-500">What each kitchen partner and Shero get from every paid order</p>{% endblock %}
+{% block actions %}
+  <a href="{{ url_for('admin_payouts_csv') }}{% if query %}?{{ query | urlencode }}{% endif %}"
+     class="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-50">
+    <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"/></svg>
+    Download CSV
+  </a>
+{% endblock %}
+
+{% macro usd(v) -%}
+  {%- if v is not none and v < 0 -%}<span class="text-red-700">−{{ locale.money(-v) }}</span>
+  {%- else -%}{{ locale.money(v) }}{%- endif -%}
+{%- endmacro %}
+{% macro pct(v) %}{{ '%g' | format(v) }}%{% endmacro %}
+
+{% block content %}
+{% set field = 'rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20' %}
+
+<section class="mb-5 rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  {# --- Which orders ------------------------------------------------------- #}
+  <form method="get" class="flex flex-wrap items-end gap-3 border-b border-stone-100 p-4">
+    <label class="text-xs font-medium text-stone-500">Dates
+      <select name="period" onchange="this.form.requestSubmit()" class="mt-1 block {{ field }} pr-8">
+        {% for key, label in periods.items() %}<option value="{{ key }}" {% if span.key == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if span.key == 'custom' %}
+    <label class="text-xs font-medium text-stone-500">From<input type="date" name="start" value="{{ span.start or '' }}" class="mt-1 block {{ field }}"></label>
+    <label class="text-xs font-medium text-stone-500">To<input type="date" name="end" value="{{ span.end or '' }}" class="mt-1 block {{ field }}"></label>
+    {% endif %}
+    <label class="min-w-[14rem] flex-1 text-xs font-medium text-stone-500">Kitchen
+      <select name="kitchen" onchange="this.form.requestSubmit()" class="mt-1 block w-full {{ field }} pr-8">
+        <option value="">All kitchens</option>
+        {% for k in kitchens %}<option value="{{ k.id }}" {% if kitchen_id == k.id %}selected{% endif %}>{{ k.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50">Show</button>
+    <span class="ml-auto text-right text-sm text-stone-600">{{ span.label }}<span class="block text-xs text-stone-400">by the date the customer paid</span></span>
+  </form>
+
+  {# --- The split ---------------------------------------------------------- #}
+  <form method="post" action="{{ url_for('admin_payouts_split_save') }}" class="p-4" id="split-form">
+    {% for k, v in query.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <div class="flex flex-wrap items-end gap-x-5 gap-y-3">
+      <label class="flex items-center gap-2 self-center text-sm font-medium text-stone-800">
+        <input type="checkbox" name="same_for_all" id="same-for-all" {% if split.same_for_all %}checked{% endif %}
+               class="h-4 w-4 rounded border-stone-300 text-brand-600">
+        Same split for every kitchen
+      </label>
+      <div id="shared-split" class="flex flex-wrap items-end gap-3">
+        <label class="text-xs font-medium text-stone-500">Kitchen partner gets
+          <span class="mt-1 flex items-center gap-1"><input type="number" name="kitchen_percent" id="kp" min="0" max="100" step="0.01" required value="{{ '%g' | format(split.kitchen_percent) }}" class="w-24 {{ field }} text-right tabular-nums"><span class="text-sm text-stone-600">%</span></span></label>
+        <label class="text-xs font-medium text-stone-500">Shero gets
+          <span class="mt-1 flex items-center gap-1"><input type="number" id="sp" min="0" max="100" step="0.01" value="{{ '%g' | format(split.shero_percent) }}" class="w-24 {{ field }} text-right tabular-nums"><span class="text-sm text-stone-600">%</span></span></label>
+      </div>
+      <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">Save split</button>
+      <p class="basis-full text-xs text-stone-500" id="split-example"></p>
+    </div>
+
+    <div id="per-kitchen" class="mt-4 {% if split.same_for_all %}hidden{% endif %}">
+      <p class="mb-2 text-xs text-stone-500">Each kitchen's own split. A kitchen left empty uses the percentage above.</p>
+      <div class="overflow-x-auto rounded-xl border border-stone-200">
+        <table class="w-full text-sm">
+          <thead class="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+            <tr><th class="px-3 py-2 font-medium">Kitchen</th><th class="px-3 py-2 font-medium">Kitchen partner gets</th><th class="px-3 py-2 font-medium">Shero gets</th></tr>
+          </thead>
+          <tbody class="divide-y divide-stone-100">
+            {% for k in kitchens %}
+            {% set own = split.kitchens.get(k.id) %}
+            <tr>
+              <td class="px-3 py-2 text-stone-800">{{ k.name }}</td>
+              <td class="px-3 py-2"><span class="flex items-center gap-1"><input type="number" name="kitchen_percent_{{ k.id }}" data-k min="0" max="100" step="0.01" value="{{ '%g' | format(own) if own is not none else '' }}" placeholder="{{ '%g' | format(split.kitchen_percent) }}" class="w-24 {{ field }} text-right tabular-nums"><span class="text-stone-600">%</span></span></td>
+              <td class="px-3 py-2"><span class="flex items-center gap-1"><input type="number" data-s min="0" max="100" step="0.01" class="w-24 {{ field }} text-right tabular-nums"><span class="text-stone-600">%</span></span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </form>
+</section>
+
+{# --- The totals -------------------------------------------------------------- #}
+<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+  {{ ui.stat('Customers paid', usd(totals.paid), '%d order%s' | format(totals.orders, '' if totals.orders == 1 else 's')) }}
+  {{ ui.stat('Kitchens get', usd(totals.kitchen), 'of food ' ~ usd(totals.food), 'good') }}
+  {{ ui.stat('Shero gets', usd(totals.shero), 'after coupons, delivery, fees and tax') }}
+  {{ ui.stat('Delivery, fees and tax', usd(totals.passed_on), 'passed on to Uber and tax, not split' if tenant_settings.delivery_provider == 'uber' else 'delivery and tax, not split') }}
+</div>
+
+{% if not kitchen_id and per_kitchen | length > 1 %}
+<section class="mb-5 overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-3 text-sm font-semibold text-stone-900">By kitchen</header>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr><th class="px-4 py-2 font-medium">Kitchen</th><th class="px-4 py-2 text-right font-medium">Orders</th><th class="px-4 py-2 text-right font-medium">Customers paid</th><th class="px-4 py-2 text-right font-medium">Kitchen gets</th><th class="px-4 py-2 text-right font-medium">Shero gets</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for outlet_id, t in per_kitchen.items() %}
+        <tr>
+          <td class="px-4 py-2"><a class="text-brand-700 hover:underline" href="{{ url_with(kitchen=outlet_id, page=None) }}">{{ names.get(outlet_id, 'No kitchen') }}</a>
+            <span class="block text-xs text-stone-500">Kitchen {{ pct(split.percent_for(outlet_id)) }} · Shero {{ pct(100 - split.percent_for(outlet_id)) }}</span></td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ t.orders }}</td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ usd(t.paid) }}</td>
+          <td class="px-4 py-2 text-right font-semibold tabular-nums text-emerald-700">{{ usd(t.kitchen) }}</td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ usd(t.shero) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+{# --- Every order -------------------------------------------------------------- #}
+<section class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-3">
+    <h2 class="text-sm font-semibold text-stone-900">Orders</h2>
+    <p class="text-xs text-stone-500">The kitchen gets its percentage of the food. Shero gets what the customer paid, less the kitchen's amount and the delivery, fees and tax. A cancelled or refunded order gives the kitchen nothing.</p>
+  </header>
+  {% if items %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr>
+          <th class="px-4 py-2 font-medium">Order</th>
+          <th class="px-4 py-2 font-medium">Kitchen</th>
+          <th class="px-4 py-2 text-right font-medium">Customer paid</th>
+          <th class="px-4 py-2 text-right font-medium">Food</th>
+          <th class="px-4 py-2 text-right font-medium">Delivery, fees, tax</th>
+          <th class="px-4 py-2 text-right font-medium">Kitchen gets</th>
+          <th class="px-4 py-2 text-right font-medium">Shero gets</th>
+          <th class="px-4 py-2 font-medium">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for s in items %}
+        {% set o = s.order %}
+        <tr class="align-top">
+          <td class="px-4 py-2.5">
+            <span class="font-mono text-xs font-semibold text-stone-900">{{ o.order_number }}</span>
+            <span class="block text-xs text-stone-500">{{ local(o.paid_at) }}</span>
+            <span class="block max-w-xs text-xs text-stone-500">{% for i in o.items or [] %}{{ i.quantity }} × {{ i.name }}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+          </td>
+          <td class="px-4 py-2.5 text-stone-700">{{ names.get(s.outlet_id, '—') }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums">{{ usd(s.paid) }}
+            {% if s.discounts %}<span class="block text-xs text-stone-500">coupon −{{ usd(s.discounts) }}</span>{% endif %}
+            {% if s.refunded %}<span class="block text-xs text-red-700">refunded {{ usd(s.refunded) }}</span>{% endif %}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums">{{ usd(s.food) }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums text-stone-600">{{ usd(s.passed_on) }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums"><b class="text-emerald-700">{{ usd(s.kitchen) }}</b><span class="block text-xs text-stone-500">{{ '0%' if s.cancelled else pct(s.percent) }}</span></td>
+          <td class="px-4 py-2.5 text-right tabular-nums"><b class="text-stone-900">{{ usd(s.shero) }}</b><span class="block text-xs text-stone-500">{{ pct(s.shero_percent) }}</span></td>
+          <td class="px-4 py-2.5">{{ ui.stage_badge(o.stage) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="border-t-2 border-stone-200 bg-stone-50 font-semibold">
+        <tr>
+          <td class="px-4 py-2.5" colspan="2">Total · {{ totals.orders }} order{{ '' if totals.orders == 1 else 's' }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums">{{ usd(totals.paid) }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums">{{ usd(totals.food) }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums">{{ usd(totals.passed_on) }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums text-emerald-700">{{ usd(totals.kitchen) }}</td>
+          <td class="px-4 py-2.5 text-right tabular-nums">{{ usd(totals.shero) }}</td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {{ ui.pager(page, url_with) }}
+  {% else %}
+  {{ ui.empty('No paid orders for these dates' ~ (' at this kitchen' if kitchen_id else '') ~ '.') }}
+  {% endif %}
+</section>
+
+<script>
+(() => {
+  const kp = document.getElementById('kp'), sp = document.getElementById('sp');
+  const same = document.getElementById('same-for-all'), per = document.getElementById('per-kitchen');
+  const example = document.getElementById('split-example');
+  const CUR = {{ locale.symbol() | tojson }};
+  const EXAMPLE_FOOD = {{ 100 if locale.currency() == 'USD' else 1000 }};
+  const rest = (v) => (v === '' || isNaN(+v)) ? '' : String(Math.round((100 - +v) * 100) / 100);
+  const describe = () => {
+    const k = +kp.value || 0;
+    // In the business's currency: $100 of food for Shero US, ₹1000 for DST India.
+    const food = EXAMPLE_FOOD, part = food * k / 100;
+    example.textContent = `Example: ${CUR}${food} of food - kitchen partner ${CUR}${part.toFixed(2)}, Shero ${CUR}${(food - part).toFixed(2)} (plus delivery, fees and tax, passed on).`;
+    // Kitchens left empty follow the shared percentage.
+    per.querySelectorAll('tr').forEach((row) => {
+      const ki = row.querySelector('[data-k]'), si = row.querySelector('[data-s]');
+      if (ki && ki.value === '') { ki.placeholder = kp.value; si.value = ''; si.placeholder = rest(kp.value); }
+    });
+  };
+  kp.addEventListener('input', () => { sp.value = rest(kp.value); describe(); });
+  sp.addEventListener('input', () => { kp.value = rest(sp.value); describe(); });
+  per.querySelectorAll('tr').forEach((row) => {
+    const ki = row.querySelector('[data-k]'), si = row.querySelector('[data-s]');
+    if (!ki) return;
+    si.value = rest(ki.value);
+    ki.addEventListener('input', () => { si.value = rest(ki.value); if (ki.value === '') describe(); });
+    si.addEventListener('input', () => { ki.value = rest(si.value); });
+  });
+  same.addEventListener('change', () => per.classList.toggle('hidden', same.checked));
+  describe();
+})();
+</script>
+{% endblock %}

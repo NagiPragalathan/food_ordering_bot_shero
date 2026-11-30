@@ -10,3 +10,6 @@ data/
 __pycache__/
 .pytest_cache/
 .playwright-mcp/
+
+# Shero-India is deployed on its own (shero-india/deploy/INDIA.md).
+shero-india/

@@ -1,0 +1,206 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Customers{% endblock %}
+{% block heading %}Customers{% endblock %}
+{% block subheading %}
+<p class="text-xs text-stone-500">Everyone who has messaged the bot.</p>
+{% endblock %}
+
+{% block actions %}
+{% if unsynced and zoho_connected %}
+<form method="post" action="{{ url_for('admin_customers_push_all') }}" data-busy="Pushing…">
+  <button class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold
+                 text-white shadow-sm hover:bg-brand-700">
+    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M12 16V4m0 0-4 4m4-4 4 4M4 20h16"/></svg>
+    Push {{ unsynced }} to Zoho
+  </button>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+
+  {# --- Numbers ---------------------------------------------------------- #}
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    {{ ui.stat('Customers', stats.total, 'everyone who has messaged',
+               icon='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8') }}
+    {{ ui.stat('Paying', stats.paying, 'have paid at least once', tone='good',
+               icon='M20 6 9 17l-5-5') }}
+    {{ ui.stat('New this week', stats.new, 'first message in 7 days', tone='accent',
+               icon='M12 5v14M5 12h14') }}
+    {{ ui.stat('Not in Zoho', stats.unlinked, 'no Lead or Contact yet', tone='warn' if stats.unlinked else 'default',
+               icon='M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0') }}
+  </div>
+
+  {# --- Search and filters ---------------------------------------------- #}
+  <form method="get" action="{{ url_for('admin_customers') }}"
+        class="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-card lg:flex-row lg:items-center">
+    {{ ui.search('q', query, 'Search name, number or email') }}
+    <div class="flex flex-wrap items-center gap-2 lg:ml-auto">
+      <label class="flex items-center gap-2 text-xs text-stone-500">
+        <span class="hidden font-medium sm:inline">Stage</span>
+        <select name="stage" onchange="this.form.requestSubmit()" aria-label="Stage"
+                class="rounded-lg border border-stone-300 bg-white py-2 pl-3 pr-8 text-sm text-stone-700 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <option value="">All stages</option>
+          {% for s in stages %}<option value="{{ s }}" {% if s == filters.stage %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </label>
+      {{ ui.select('activity', filters.activity or '', [('', 'Any orders')] + activity_options.items() | list, 'Orders') }}
+      {{ ui.select('zoho', filters.zoho or '', [('', 'Zoho: any')] + zoho_options.items() | list, 'Zoho') }}
+      {{ ui.select('sort', sort, sort_options.items() | list, 'Sort') }}
+      <button class="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800">Search</button>
+      {% if filtering %}
+      <a href="{{ url_for('admin_customers') }}" class="px-1 text-xs font-semibold text-stone-500 hover:text-stone-800">Clear all</a>
+      {% endif %}
+    </div>
+  </form>
+
+  {# --- List -------------------------------------------------------------- #}
+  <div class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">
+  {% if rows %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="border-b border-stone-200 bg-stone-50/80 text-left text-[11px] uppercase tracking-wide text-stone-500">
+          <tr>
+            <th class="px-4 py-3 font-semibold">Customer</th>
+            <th class="px-4 py-3 font-semibold">Stage</th>
+            <th class="px-4 py-3 font-semibold">Orders</th>
+            <th class="px-4 py-3 font-semibold">Zoho</th>
+            <th class="px-4 py-3 font-semibold">Last active</th>
+            <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for row in rows %}
+          {% set c = row.customer %}
+          <tr class="group transition hover:bg-brand-50/30">
+            <td class="px-4 py-3">
+              <div class="flex items-center gap-3">
+                {{ ui.avatar(c.name, c.whatsapp_number) }}
+                <div class="min-w-0">
+                  <div class="truncate font-semibold text-stone-900">{{ c.name or 'No name yet' }}</div>
+                  <div class="flex flex-wrap items-center gap-x-2 text-xs text-stone-500">
+                    <a href="https://wa.me/{{ c.whatsapp_number }}" target="_blank" rel="noopener"
+                       class="inline-flex items-center gap-1 font-mono hover:text-emerald-700" title="Open in WhatsApp">
+                      +{{ c.whatsapp_number }}
+                      <svg class="h-3 w-3 opacity-0 transition group-hover:opacity-100" viewBox="0 0 24 24" fill="none"
+                           stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+                    </a>
+                    {% if c.email %}<span class="truncate">{{ c.email }}</span>{% endif %}
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td class="px-4 py-3">
+              {{ ui.badge(c.lead_stage, 'good' if c.is_converted else ('bad' if c.lead_stage == 'Not Serviceable' else 'default')) }}
+              {% if row.step %}<div class="mt-1 text-[11px] text-stone-400">chat: {{ row.step | replace('_', ' ') }}</div>{% endif %}
+            </td>
+            <td class="px-4 py-3">
+              <div class="text-sm font-semibold tabular-nums text-stone-800">{{ row.orders }}
+                {% if row.paid_orders %}<span class="text-xs font-medium text-emerald-700">· {{ row.paid_orders }} paid</span>{% endif %}
+              </div>
+              <div class="text-[11px] text-stone-400">{{ row.addresses }} address{{ '' if row.addresses == 1 else 'es' }}</div>
+            </td>
+            <td class="px-4 py-3">
+              {# Checked against Zoho on every load - never just the saved id. #}
+              {% if row.zoho_state == 'offline' %}{{ ui.badge('Not connected') }}
+              {% elif row.in_zoho %}{{ ui.badge(row.zoho_label, 'good') }}
+              {% elif row.zoho_state == 'ok' %}{{ ui.badge(row.unsynced_orders ~ ' to push', 'warn') }}
+              {% elif row.zoho_state == 'missing' %}{{ ui.badge('Deleted in Zoho', 'warn') }}
+              {% elif row.zoho_state == 'unverified' %}{{ ui.badge(row.zoho_label ~ ' (unchecked)') }}
+              {% else %}{{ ui.badge('Not in Zoho', 'warn') }}{% endif %}
+            </td>
+            <td class="whitespace-nowrap px-4 py-3">
+              {% set seen = c.last_seen_at or c.created_at %}
+              <div class="text-xs font-medium text-stone-700">{{ ago(seen) }}</div>
+              <div class="text-[11px] text-stone-400">{{ seen.strftime('%d %b, %H:%M') }}</div>
+            </td>
+            <td class="px-4 py-3">
+              <div class="flex justify-end gap-1.5">
+                {% if zoho_connected %}
+                <form method="post" action="{{ url_for('admin_customer_push', customer_id=c.id) }}" data-busy="Pushing…">
+                  <button class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-50">
+                    {{ 'Push again' if row.in_zoho else 'Push to Zoho' }}
+                  </button>
+                </form>
+                <form method="post" action="{{ url_for('admin_customer_forget', customer_id=c.id) }}" data-busy="Forgetting…"
+                      data-confirm="Forget {{ c.name or ('+' ~ c.whatsapp_number) }} completely? This deletes all their chats, addresses and orders here AND their Lead/Contact in Zoho (kept in Zoho's Recycle Bin for 60 days). The bot will treat their next message as a brand-new customer.">
+                  <button title="Forget completely (here and in Zoho)"
+                          class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-50">
+                    Forget
+                  </button>
+                </form>
+                {% endif %}
+                <form method="post" action="{{ url_for('admin_customer_delete', customer_id=c.id) }}" data-busy="Deleting…"
+                      data-confirm="Delete {{ c.name or ('+' ~ c.whatsapp_number) }} and all their chats, addresses and orders here? Zoho is not changed. This cannot be undone.">
+                  <button title="Delete" aria-label="Delete {{ c.name or c.whatsapp_number }}"
+                          class="rounded-lg p-1.5 text-stone-400 ring-1 ring-inset ring-stone-200 hover:bg-red-50 hover:text-red-600 hover:ring-red-200">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg>
+                  </button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ ui.pager(page, url_with) }}
+  {% else %}
+    {{ ui.empty('No customers match these filters.' if filtering else 'Nobody has messaged the bot yet.') }}
+    {% if filtering %}<p class="-mt-6 pb-8 text-center"><a href="{{ url_for('admin_customers') }}" class="text-xs font-semibold text-brand-700 underline">Clear the filters</a></p>{% endif %}
+  {% endif %}
+  </div>
+
+  {% if not zoho_connected %}
+  <p class="text-xs font-medium text-amber-800">
+    Zoho is not connected, so nothing here can be checked or pushed.
+    <a href="{{ url_for('admin_settings') }}" class="underline">Connect it in Settings.</a>
+  </p>
+  {% endif %}
+
+  <details class="group rounded-2xl border border-stone-200 bg-white text-xs text-stone-600">
+    <summary class="flex cursor-pointer list-none items-center justify-between px-4 py-3 font-semibold text-stone-700">
+      How the Zoho column and the buttons work
+      <svg class="h-4 w-4 transition group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </summary>
+    <div class="space-y-1.5 border-t border-stone-100 px-4 py-3">
+      <p>The Zoho column is checked against Zoho on every load: a record deleted there shows as
+        <b>Deleted in Zoho</b> and its link is dropped, so the next push recreates it.</p>
+      <p><b>Push to Zoho</b> sends the customer's details, address and Bot Stage to their Lead
+        (their Contact once they have paid), converts a paid customer still held as a Lead, and
+        files any paid order Zoho does not have yet.</p>
+      <p><b>Delete</b> removes the customer here only - use it to clear test data; their next
+        WhatsApp message starts from the beginning. Zoho still knows them, so the bot greets
+        them by name ("Welcome back").</p>
+      <p><b>Forget</b> is Delete plus their Lead and Contact in Zoho (moved to Zoho's Recycle
+        Bin), so the bot treats their next message as a brand-new customer - use it to test
+        the first-time welcome on your own number. Their orders stay in Zoho.</p>
+    </div>
+  </details>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Confirm deletes, and show a spinner on the pressed button: a Zoho push
+  // can take a few seconds and a button that does nothing reads as broken.
+  document.querySelectorAll('form[data-busy]').forEach(form => {
+    form.addEventListener('submit', event => {
+      if (form.dataset.confirm && !confirm(form.dataset.confirm)) {
+        event.preventDefault();
+        return;
+      }
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.classList.add('opacity-70', 'cursor-wait');
+      button.innerHTML = '<span class="inline-flex items-center gap-1.5">' +
+        '<span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 ' +
+        'border-current border-t-transparent"></span>' + form.dataset.busy + '</span>';
+    });
+  });
+</script>
+{% endblock %}

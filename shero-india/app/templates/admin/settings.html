@@ -1,0 +1,333 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block subheading %}
+  <p class="text-xs text-stone-500">Connect your accounts. Saved values take effect immediately.</p>
+{% endblock %}
+
+{% block content %}
+
+{% if not secrets_enabled %}
+<div class="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+  <strong>Secret fields are disabled.</strong>
+  <code>SETTINGS_ENCRYPTION_KEY</code> is not set, so secrets cannot be stored
+  safely. Non-secret fields still save. Generate a key with:
+  <code class="mt-1 block rounded bg-red-100 px-2 py-1 text-xs">python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"</code>
+</div>
+{% endif %}
+
+{% set test_map = {
+  'Zoho CRM': 'zoho',
+} %}
+
+<!-- Zoho connects by OAuth, so it sits outside the main form: a browser
+     cannot nest one form inside another. -->
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white">
+  <header class="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">Zoho CRM</h2>
+      {% if zoho.connected %}{{ ui.badge('connected', 'good') }}
+      {% else %}{{ ui.badge('not connected', 'warn') }}{% endif %}
+    </div>
+    <div class="flex items-center gap-2">
+      {% if zoho.connected %}
+        <form method="post" action="{{ url_for('admin_settings_test', service='zoho') }}">
+          <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs
+                         font-medium hover:bg-stone-100">Test connection</button>
+        </form>
+        <form method="post" action="{{ url_for('admin_zoho_disconnect') }}"
+              onsubmit="return confirm('Disconnect Zoho? The stored refresh token is deleted.')">
+          <button class="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs
+                         font-medium text-red-700 hover:bg-red-50">Disconnect</button>
+        </form>
+      {% endif %}
+    </div>
+  </header>
+
+  {# One button: the data centre (com, in, eu, ...) is read from Zoho's reply.
+     Shero US's client id and secret come from .env; a business with its own
+     Zoho CRM (DST India) enters its client here, stored encrypted. #}
+  <form method="post" action="{{ url_for('admin_zoho_connect') }}" class="p-5">
+    {% if zoho.client_fields %}
+      <div data-zoho-client>
+        <p class="text-sm text-stone-600">
+          {{ tenant.name }} connects its <strong>own</strong> Zoho CRM: its new leads and every
+          ordering step go there, kept apart from the other business's CRM.
+        </p>
+        <ol class="mt-3 list-decimal space-y-1 pl-5 text-xs text-stone-600">
+          <li>In the Zoho API Console of that CRM's domain (api-console.zoho.in for zoho.in,
+            api-console.zoho.com for zoho.com) add a client: <em>Server-based Applications</em>.</li>
+          <li>Set its <em>Authorized Redirect URI</em> to exactly:
+            <code class="mt-1 block break-all rounded-lg bg-stone-100 px-3 py-2 font-mono text-[11px] text-stone-800"
+                  data-zoho-redirect>{{ zoho.redirect_uri }}</code></li>
+          <li>Paste its Client ID and Client Secret below, pick the domain and press Connect Zoho.</li>
+        </ol>
+        <div class="mt-4 grid gap-3 sm:grid-cols-2">
+          <label class="block text-xs font-medium text-stone-600">Client ID
+            <input name="zoho_client_id" value="{{ zoho.client_id }}" autocomplete="off" spellcheck="false"
+                   placeholder="1000.XXXXXXXXXXXXXXXX"
+                   class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 font-mono text-sm outline-none
+                          focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          </label>
+          <label class="block text-xs font-medium text-stone-600">Client Secret
+            <input name="zoho_client_secret" type="password" autocomplete="new-password" spellcheck="false"
+                   placeholder="{% if zoho.secret_set %}saved - leave blank to keep it{% else %}from the API Console{% endif %}"
+                   class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 font-mono text-sm outline-none
+                          focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          </label>
+        </div>
+      </div>
+    {% endif %}
+    {% if zoho.client_ready or zoho.client_fields %}
+      <div class="flex flex-wrap items-center gap-2{% if zoho.client_fields %} mt-4{% endif %}">
+        <select name="zoho_data_center" aria-label="Zoho domain"
+                class="rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm outline-none
+                       focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          {% for value, label in zoho.centres %}
+            <option value="{{ value }}" {% if zoho.data_centre == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white
+                       hover:bg-brand-700">
+          {% if zoho.connected %}Reconnect Zoho{% else %}Connect Zoho{% endif %}
+        </button>
+      </div>
+      <p class="mt-2 text-[11px] text-stone-400">
+        Pick the domain your Zoho CRM opens on (crm.zoho.com, crm.zoho.in, ...).
+      </p>
+    {% else %}
+      <p class="text-sm text-stone-600">
+        Add <code class="font-mono text-xs">{{ zoho.env_prefix }}ZOHO_CLIENT_ID</code> and
+        <code class="font-mono text-xs">{{ zoho.env_prefix }}ZOHO_CLIENT_SECRET</code> to <code class="font-mono text-xs">.env</code>
+        to enable Connect Zoho.
+      </p>
+    {% endif %}
+  </form>
+</section>
+
+{% if razorpay %}
+{# Payments for a business on Razorpay (DST India). The keys live in .env,
+   like every service key; this card says whether they are there and what to
+   register in the Razorpay dashboard. #}
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-razorpay-card>
+  <header class="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">Razorpay payments</h2>
+      {% if razorpay.keys_set %}
+        {{ ui.badge('keys set', 'good') }}
+        {% if razorpay.mode == 'test' %}{{ ui.badge('test mode', 'warn') }}{% else %}{{ ui.badge('live', 'good') }}{% endif %}
+      {% else %}{{ ui.badge('not connected', 'warn') }}{% endif %}
+      {% if razorpay.test_payments %}{{ ui.badge('test payments on', 'warn') }}{% endif %}
+    </div>
+    {% if razorpay.keys_set %}
+      <form method="post" action="{{ url_for('admin_settings_test', service='razorpay') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs
+                       font-medium hover:bg-stone-100">Test connection</button>
+      </form>
+    {% endif %}
+  </header>
+  <div class="space-y-3 p-5 text-sm text-stone-600">
+    {# Test payments: the bot's test numbers skip Razorpay, to try the rest of the flow. #}
+    <form method="post" action="{{ url_for('admin_test_payments') }}" data-test-payments
+          class="rounded-lg border px-4 py-3 {{ 'border-amber-300 bg-amber-50' if razorpay.test_payments else 'border-stone-200 bg-stone-50' }}">
+      <input type="hidden" name="on" value="{{ '0' if razorpay.test_payments else '1' }}">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p class="font-medium text-stone-800">Test payments {{ 'are ON' if razorpay.test_payments else 'are off' }}</p>
+          <p class="mt-0.5 text-xs text-stone-500">
+            When on, the bot's test numbers skip Razorpay: Pay Now opens a test page whose
+            <b>Simulate successful payment</b> marks the order paid (kitchen alert, messages, delivery and
+            Mark ready all run as usual). Nobody is charged. Everyone else still pays through Razorpay.
+          </p>
+          <p class="mt-1 text-xs text-stone-500">Test numbers (Bot replies):
+            {{ razorpay.test_numbers | join(', ') if razorpay.test_numbers else 'none yet - add them on Bot replies' }}</p>
+        </div>
+        <button class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm
+                       {{ 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100' if razorpay.test_payments
+                          else 'bg-amber-600 text-white hover:bg-amber-700' }}">
+          {{ 'Turn off test payments' if razorpay.test_payments else 'Turn on test payments' }}</button>
+      </div>
+    </form>
+    {% if not razorpay.keys_set %}
+      <p>
+        Add <code class="font-mono text-xs">{{ razorpay.env.RAZORPAY_KEY_ID }}</code> and
+        <code class="font-mono text-xs">{{ razorpay.env.RAZORPAY_KEY_SECRET }}</code> to
+        <code class="font-mono text-xs">.env</code> (Razorpay Dashboard &rarr; Account &amp; Settings &rarr; API Keys).
+        Until then Pay Now opens a test payment page and nothing is charged.
+      </p>
+    {% endif %}
+    <div>
+      <p class="mb-1.5 flex items-center gap-2 font-medium text-stone-700">
+        Webhook
+        {% if razorpay.webhook_secret_set %}{{ ui.badge('secret set', 'good') }}
+        {% else %}{{ ui.badge('secret not set', 'warn') }}{% endif %}
+      </p>
+      <p>In Razorpay Dashboard &rarr; Account &amp; Settings &rarr; Webhooks, add this URL with the event
+        <code class="font-mono text-xs">{{ razorpay.events }}</code>:</p>
+      <code class="mt-1.5 block break-all rounded bg-stone-100 px-2 py-1.5 font-mono text-xs text-stone-800">{{ razorpay.webhook_url }}</code>
+      <p class="mt-1.5 text-xs text-stone-500">Put the secret you choose there in
+        <code class="font-mono">{{ razorpay.env.RAZORPAY_WEBHOOK_SECRET }}</code> in <code class="font-mono">.env</code>.
+        Without it payments are not confirmed.</p>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+{% if dst_crm %}
+{# DST India's own CRM (its Lead Pipeline & Tracker): every step of an
+   ordering customer goes there through an outbox (services/dst_crm.py). #}
+{% set crm = dst_crm.state %}
+<section id="dst-crm" class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-dst-crm-card>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">DST CRM &middot; Lead Pipeline &amp; Tracker</h2>
+      {% if crm.connected %}{{ ui.badge('connected', 'good') }}{% else %}{{ ui.badge('not connected', 'warn') }}{% endif %}
+    </div>
+    {% if crm.connected %}
+      <div class="flex gap-2">
+        <form method="post" action="{{ url_for('admin_dst_crm', action='check') }}">
+          <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Check connection</button>
+        </form>
+        <form method="post" action="{{ url_for('admin_dst_crm', action='send') }}">
+          <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Send now</button>
+        </form>
+      </div>
+    {% endif %}
+  </header>
+  <div class="space-y-3 p-5 text-sm text-stone-600">
+    <p>Every Order Now customer has a lead in the CRM's <strong>Order Now</strong> vertical: each step of
+      their order moves it along the pipeline (Welcome &rarr; Requirement Capture &rarr; Order Confirmed
+      &rarr; Delivery Status), nudges add RNR follow-ups, and a paid order adds the contact and the
+      order with its dishes.</p>
+    {% if crm.connected %}
+      <dl class="grid grid-cols-3 gap-3 text-center" data-dst-crm-counts>
+        <div class="rounded-lg bg-stone-50 p-3"><dt class="text-xs text-stone-500">Waiting</dt><dd class="text-lg font-semibold text-stone-900">{{ crm.pending }}</dd></div>
+        <div class="rounded-lg bg-stone-50 p-3"><dt class="text-xs text-stone-500">Sent</dt><dd class="text-lg font-semibold text-stone-900">{{ crm.sent }}</dd></div>
+        <div class="rounded-lg bg-stone-50 p-3"><dt class="text-xs text-stone-500">Refused</dt><dd class="text-lg font-semibold {% if crm.failed %}text-red-700{% else %}text-stone-900{% endif %}">{{ crm.failed }}</dd></div>
+      </dl>
+      <p class="text-xs text-stone-500">To <code class="font-mono">{{ crm.url }}</code>{% if crm.last_sent_at %} &middot; last sent {{ crm.last_sent_at.strftime('%d %b, %H:%M') }} UTC{% endif %}.
+        Sent every minute, in order; the CRM being down only delays them.</p>
+      {% if crm.last_error %}
+        <p class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-dst-crm-error>Last problem: {{ crm.last_error }}</p>
+      {% endif %}
+      {% if crm.failed %}
+        <form method="post" action="{{ url_for('admin_dst_crm', action='retry') }}">
+          <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Send the refused ones again</button>
+        </form>
+      {% endif %}
+    {% else %}
+      <p>Add <code class="font-mono text-xs">{{ dst_crm.env.CRM_API_URL }}</code> (the CRM's address) and
+        <code class="font-mono text-xs">{{ dst_crm.env.CRM_API_TOKEN }}</code> (its ORDERING_BOT_TOKEN) to
+        <code class="font-mono text-xs">.env</code>. Until then nothing is sent to the CRM.</p>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+{# The read-only integration API (api/routes/integration.py): the catalogue and
+   the orders for this business's own systems (DST India's CRM). #}
+<section id="integration-api" class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-integration-card>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">Integration API &middot; read-only</h2>
+      {% if integration.on %}{{ ui.badge('on', 'good') }}{% else %}{{ ui.badge('off') }}{% endif %}
+    </div>
+    <div class="flex gap-2">
+      <form method="post" action="{{ url_for('admin_integration_key', action='generate') }}">
+        <button class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">{{ 'Generate a new key' if integration.on else 'Switch on: generate a key' }}</button>
+      </form>
+      {% if integration.on %}
+      <form method="post" action="{{ url_for('admin_integration_key', action='off') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Switch off</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  <div class="space-y-3 p-5 text-sm text-stone-600">
+    {% if new_integration_key %}
+    <div class="rounded-lg border border-emerald-300 bg-emerald-50 p-3" data-integration-new-key>
+      <p class="text-xs font-semibold text-emerald-900">Your new key. Copy it now: it is not shown again.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <code class="block flex-1 break-all rounded bg-white px-2 py-1.5 font-mono text-xs text-stone-900 ring-1 ring-emerald-200" id="integration-key-value">{{ new_integration_key }}</code>
+        <button type="button" class="shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('integration-key-value').textContent.trim()); this.textContent='Copied';">Copy</button>
+      </div>
+      <p class="mt-2 text-[11px] text-emerald-900">Send it to the developer privately (not inside the PDF or a group chat). The previous key, if any, has stopped working.</p>
+    </div>
+    {% endif %}
+    <p>Lets another system (DST&rsquo;s CRM) read this business&rsquo;s <strong>kitchens, cuisines, menu</strong> and
+      <strong>orders with their dishes</strong>. It can&rsquo;t change anything.</p>
+    <p class="text-xs">Base address <code class="rounded bg-stone-100 px-1.5 py-0.5 font-mono">{{ integration.base_url }}</code>,
+      the key in the <code class="font-mono">X-Api-Key</code> header. Endpoints:
+      <code class="font-mono">/kitchens</code>, <code class="font-mono">/cuisines</code>, <code class="font-mono">/menu</code>,
+      <code class="font-mono">/orders</code>, <code class="font-mono">/orders/&lt;number&gt;</code>.</p>
+  </div>
+</section>
+
+{% include "admin/_order_alerts.html" %}
+
+<form method="post" action="{{ url_for('admin_settings_save') }}" class="space-y-5">
+  {# Zoho is rendered above as its own OAuth card. #}
+  {% for group in groups if group.title != 'Zoho CRM' %}
+  <section class="overflow-hidden rounded-xl border border-stone-200 bg-white">
+    <header class="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-5 py-3">
+      <h2 class="text-sm font-semibold">{{ group.title }}</h2>
+      {% if test_map.get(group.title) %}
+        <button type="submit" formmethod="post" formnovalidate
+                formaction="{{ url_for('admin_settings_test', service=test_map[group.title]) }}"
+                class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs
+                       font-medium hover:bg-stone-100">
+          Test connection
+        </button>
+      {% endif %}
+    </header>
+
+    <div class="grid gap-4 p-5 sm:grid-cols-2">
+      {% for field in group.fields %}
+      <div>
+        <label for="{{ field.key }}" class="mb-1.5 flex items-center gap-2 text-sm font-medium text-stone-700">
+          {{ field.label }}
+          {% if field.is_secret and field.is_set %}{{ ui.badge('set', 'good') }}{% endif %}
+          {% if field.from_database %}{{ ui.badge('saved here', 'info') }}{% endif %}
+          {% if not field.is_set and not field.is_secret %}{{ ui.badge('empty', 'warn') }}{% endif %}
+          {% if not field.is_set and field.is_secret %}{{ ui.badge('not set', 'warn') }}{% endif %}
+        </label>
+        <input id="{{ field.key }}" name="{{ field.key }}"
+               type="{{ 'password' if field.is_secret else 'text' }}"
+               value="{{ field.value }}"
+               autocomplete="off" spellcheck="false"
+               {% if field.is_secret %}
+                 placeholder="{{ 'Leave blank to keep the current value' if field.is_set else 'Not set' }}"
+                 {% if not secrets_enabled %}disabled{% endif %}
+               {% endif %}
+               class="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs outline-none
+                      focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20
+                      disabled:bg-stone-100 disabled:text-stone-400">
+        <p class="mt-1 text-[11px] text-stone-400">{{ field.key }}</p>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+
+  <div class="sticky bottom-4 flex items-center justify-between rounded-xl border border-stone-200
+              bg-white/95 px-5 py-3 shadow-lg backdrop-blur">
+    <p class="text-xs text-stone-500">
+      Secrets are encrypted before they are stored and are never shown again.
+    </p>
+    <button type="submit"
+            class="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+      Save settings
+    </button>
+  </div>
+</form>
+
+<!-- Kitchens moved to their own page -->
+<section class="mt-6 rounded-xl border border-stone-200 bg-white p-5">
+  <h2 class="text-sm font-semibold">Kitchens &amp; delivery areas</h2>
+  <p class="mt-1 text-xs text-stone-500">Kitchen addresses, phone numbers, delivery radius and opening hours
+    are on the <a class="font-semibold text-brand-700 underline" href="{{ url_for('admin_kitchens') }}">Kitchens</a> page.</p>
+</section>
+
+{% endblock %}

@@ -1,0 +1,48 @@
+# Shero-India on the same EC2 server as Shero-US, fully separate from it:
+# its own code (this shero-india/ folder), .env, databases (data/) and
+# container. Shero-US's Caddy (~/shero-bot/deploy) serves HTTPS for both.
+#
+#   india-api  the India bot (FastAPI). Migrations, then serves on :8000.
+#
+# It joins Shero-US's network (deploy_default) so that Caddy can reach it as
+# shero-india-api:8000. The service is NOT called "api": on that shared
+# network the name is an address, and "api" is Shero-US's - two containers
+# answering to it would split Shero-US's traffic between the two bots.
+#
+# Run from ~/shero-india/shero-india (see deploy/INDIA.md):
+#   docker compose -f deploy/docker-compose.india.yml --env-file .env up -d --build
+name: shero-india
+
+services:
+  india-api:
+    build: ..
+    image: shero-india-api
+    container_name: shero-india-api
+    env_file: ../.env
+    restart: unless-stopped
+    # As Shero-US: migrations first (both businesses' databases), then serve.
+    command: ["sh", "-c", "alembic upgrade head && { alembic -x tenant=dst upgrade head || echo 'DST migration failed - starting anyway' >&2; } && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+    volumes:
+      - ../data:/app/data
+    expose:
+      - "8000"
+    # Reachable from the server itself (ssh tunnel) before it has a domain.
+    ports:
+      - "127.0.0.1:8100:8000"
+    # Never more than this, so Shero-US always has room on the same server.
+    mem_limit: 512m
+    networks:
+      default:
+      edge:
+        aliases:
+          - shero-india-api
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+networks:
+  edge:
+    external: true
+    name: deploy_default

@@ -1,0 +1,143 @@
+{# Shared UI bits, so cards and badges look the same on every page. #}
+
+{# `icon` is an SVG path (24x24, stroked), shown in a tinted square. #}
+{% macro stat(label, value, sub=None, tone='default', icon=None) %}
+<div class="group rounded-2xl border border-stone-200/70 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:shadow-lg sm:p-5">
+  <div class="flex items-start justify-between gap-3">
+    <div class="text-xs font-medium uppercase tracking-wide text-stone-500">{{ label }}</div>
+    {% if icon %}
+    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl
+      {% if tone == 'good' %}bg-emerald-50 text-emerald-600{% elif tone == 'warn' %}bg-amber-50 text-amber-600
+      {% elif tone == 'accent' %}bg-accent-50 text-accent-600{% else %}bg-brand-50 text-brand-600{% endif %}">
+      <svg class="h-[18px] w-[18px]" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+           stroke-linejoin="round" viewBox="0 0 24 24"><path d="{{ icon }}"/></svg>
+    </span>
+    {% endif %}
+  </div>
+  <div class="mt-1 text-2xl font-semibold tabular-nums sm:text-[1.7rem]
+    {% if tone == 'good' %}text-emerald-700{% elif tone == 'warn' %}text-amber-700{% else %}text-stone-900{% endif %}">
+    {{ value }}
+  </div>
+  {% if sub %}<div class="mt-0.5 text-xs text-stone-500">{{ sub }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro badge(text, tone='default') %}
+<span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset
+  {% if tone == 'good' %}bg-emerald-50 text-emerald-700 ring-emerald-600/20
+  {% elif tone == 'warn' %}bg-amber-50 text-amber-800 ring-amber-600/20
+  {% elif tone == 'bad' %}bg-red-50 text-red-700 ring-red-600/20
+  {% elif tone == 'info' %}bg-brand-50 text-brand-700 ring-brand-600/20
+  {% else %}bg-stone-100 text-stone-600 ring-stone-500/15{% endif %}"><span class="h-1.5 w-1.5 rounded-full bg-current opacity-70"></span>{{ text }}</span>
+{% endmacro %}
+
+{% macro stage_badge(stage) %}
+  {% if stage in ('Delivered',) %}{{ badge(stage, 'good') }}
+  {% elif stage in ('Out for Delivery', 'Sent to Kitchen') %}{{ badge(stage, 'info') }}
+  {% elif stage in ('Paid & Slot Booked',) %}{{ badge(stage, 'good') }}
+  {% elif stage in ('Cancelled', 'Refunded') %}{{ badge(stage, 'bad') }}
+  {% elif stage in ('Pending Payment',) %}{{ badge(stage, 'warn') }}
+  {% else %}{{ badge(stage) }}{% endif %}
+{% endmacro %}
+
+{% macro payment_badge(status) %}
+  {% if status == 'paid' %}{{ badge('Paid', 'good') }}
+  {% elif status == 'failed' %}{{ badge('Failed', 'bad') }}
+  {% elif status == 'expired' %}{{ badge('Expired', 'warn') }}
+  {% elif status == 'refunded' %}{{ badge('Refunded', 'bad') }}
+  {% elif status == 'link_sent' %}{{ badge('Awaiting payment', 'warn') }}
+  {% else %}{{ badge('Not started') }}{% endif %}
+{% endmacro %}
+
+{% macro card(title, subtitle=None) %}
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-4">
+    <h2 class="text-sm font-semibold text-stone-900">{{ title }}</h2>
+    {% if subtitle %}<p class="mt-0.5 text-xs text-stone-500">{{ subtitle }}</p>{% endif %}
+  </header>
+  <div class="p-5">{{ caller() }}</div>
+</section>
+{% endmacro %}
+
+{% macro empty(message) %}
+<div class="flex flex-col items-center py-10 text-center text-sm text-stone-400">
+  <span class="mb-2 flex h-10 w-10 items-center justify-center rounded-full bg-stone-100">
+    <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+         viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h7"/></svg>
+  </span>
+  {{ message }}
+</div>
+{% endmacro %}
+
+{# --- List screens: search, tabs, pager (with app/admin/listing.py) ------- #}
+
+{# A search box inside a GET form; Escape clears it. #}
+{% macro search(name, value, placeholder) %}
+<div class="relative min-w-0 flex-1 sm:max-w-sm">
+  <svg class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" viewBox="0 0 24 24"
+       fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <input type="search" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" autocomplete="off"
+         class="w-full rounded-lg border border-stone-300 bg-white py-2 pl-9 pr-3 text-sm outline-none transition
+                placeholder:text-stone-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+</div>
+{% endmacro %}
+
+{# A filter drop-down that applies as soon as it changes. `options` is a list
+   of (value, label). #}
+{% macro select(name, value, options, label) %}
+<label class="flex items-center gap-2 text-xs text-stone-500">
+  <span class="hidden whitespace-nowrap font-medium sm:inline">{{ label }}</span>
+  <select name="{{ name }}" onchange="this.form.requestSubmit()" aria-label="{{ label }}"
+          class="rounded-lg border border-stone-300 bg-white py-2 pl-3 pr-8 text-sm text-stone-700 outline-none
+                 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+    {% for v, l in options %}<option value="{{ v }}" {% if v == value %}selected{% endif %}>{{ l }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}
+
+{# Tabs with counts. `items`: (label, count, url, active, tone). #}
+{% macro tabs(items) %}
+<nav class="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" aria-label="Filter">
+  {% for label, count, url, active, tone in items %}
+  <a href="{{ url }}" {% if active %}aria-current="page"{% endif %}
+     class="inline-flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium transition
+            {{ 'bg-stone-900 text-white shadow-sm' if active else 'bg-white text-stone-600 ring-1 ring-inset ring-stone-200 hover:bg-stone-50' }}">
+    {{ label }}
+    <span class="rounded-full px-1.5 text-[11px] font-semibold tabular-nums
+      {% if active %}bg-white/20 text-white
+      {% elif tone == 'bad' and count %}bg-red-100 text-red-700
+      {% elif tone == 'warn' and count %}bg-amber-100 text-amber-800
+      {% elif tone == 'good' and count %}bg-emerald-100 text-emerald-700
+      {% else %}bg-stone-100 text-stone-500{% endif %}">{{ count }}</span>
+  </a>
+  {% endfor %}
+</nav>
+{% endmacro %}
+
+{# "Showing 26-50 of 312" with Previous / Next. #}
+{% macro pager(page, url_with) %}
+{% if page.total %}
+<div class="flex items-center justify-between gap-3 border-t border-stone-100 px-4 py-3 text-xs text-stone-500">
+  <span>Showing <b class="text-stone-700">{{ page.first }}-{{ page.last }}</b> of <b class="text-stone-700">{{ page.total }}</b></span>
+  {% if page.pages > 1 %}
+  <div class="flex items-center gap-1">
+    <a {% if page.has_prev %}href="{{ url_with(page=page.number - 1) }}"{% endif %}
+       class="rounded-lg px-3 py-1.5 font-semibold ring-1 ring-inset ring-stone-200 {{ 'text-stone-700 hover:bg-stone-50' if page.has_prev else 'pointer-events-none text-stone-300' }}">Previous</a>
+    <span class="px-2 tabular-nums">Page {{ page.number }} of {{ page.pages }}</span>
+    <a {% if page.has_next %}href="{{ url_with(page=page.number + 1) }}"{% endif %}
+       class="rounded-lg px-3 py-1.5 font-semibold ring-1 ring-inset ring-stone-200 {{ 'text-stone-700 hover:bg-stone-50' if page.has_next else 'pointer-events-none text-stone-300' }}">Next</a>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Initials in a tinted circle, coloured by the name so it stays the same. #}
+{% macro avatar(name, fallback) %}
+{% set text = (name or fallback or '?').strip() %}
+{% set parts = text.split() %}
+{% set initials = ((parts[0][0] ~ (parts[1][0] if parts | length > 1 else '')) if parts else '?') | upper %}
+{% set tones = ['bg-brand-100 text-brand-800', 'bg-amber-100 text-amber-800', 'bg-sky-100 text-sky-800',
+                'bg-rose-100 text-rose-800', 'bg-violet-100 text-violet-800', 'bg-emerald-100 text-emerald-800'] %}
+<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold {{ tones[(text | length) % 6] }}">{{ initials }}</span>
+{% endmacro %}

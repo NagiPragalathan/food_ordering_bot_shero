@@ -1,0 +1,57 @@
+# Production on one AWS EC2 server - see docs/aws-hosting-guide.pdf.
+#
+#   api    the bot (FastAPI). Applies database migrations, then serves.
+#   caddy  HTTPS in front of it. Gets and renews the TLS certificate for
+#          $DOMAIN by itself (ports 80 and 443 must be open to the internet).
+#
+# The databases are SQLite files on this server's disk: data/shero.db for
+# Shero US (DATABASE_URL=sqlite+aiosqlite:////app/data/shero.db in .env) and
+# data/shero_dst.db beside it for DST India (made by its first migration).
+#
+# Run from the project root:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build
+services:
+  api:
+    build: ..
+    env_file: ../.env
+    restart: unless-stopped
+    # Migrations first, so a new version never serves against an old schema:
+    # Shero US's database, then DST India's (data/shero_dst.db beside it).
+    # Shero US still starts if DST India's migration fails (it is logged):
+    # a problem in the second business must never take the first one down.
+    # --proxy-headers: links the bot builds use https://$DOMAIN, not the
+    # internal http address Caddy forwards to. Kept as one line on purpose:
+    # a line break inside the sh -c string ends the command there, and the
+    # flags after it were silently dropped (forms then posted to http://).
+    command: ["sh", "-c", "alembic upgrade head && { alembic -x tenant=dst upgrade head || echo 'DST India migration failed - Shero US starts anyway' >&2; } && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"]
+    volumes:
+      # The database file (shero.db) and the dish photos (media/) live on the
+      # server's disk, so restarts and new versions keep them. Owned by uid
+      # 10001, the container's user.
+      - ../data:/app/data
+    expose:
+      - "8000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. order.sherohomefood.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

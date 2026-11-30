@@ -1,0 +1,178 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% import "admin/_rider.html" as rd with context %}
+{% block title %}Orders{% endblock %}
+{% block heading %}Orders{% endblock %}
+
+{% block content %}
+
+<div class="mb-5 flex flex-wrap items-center gap-2">
+  <a href="{{ url_for('admin_orders') }}?kitchen_id={{ selected_kitchen }}"
+     class="rounded-lg border px-3 py-1.5 text-sm
+       {% if not selected_stage %}border-brand-600 bg-brand-50 font-semibold text-brand-700
+       {% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">
+    All
+  </a>
+  {% for stage in stages %}
+    {% if counts[stage] %}
+    <a href="{{ url_for('admin_orders') }}?stage={{ stage | urlencode }}{% if selected_kitchen %}&amp;kitchen_id={{ selected_kitchen }}{% endif %}"
+       class="rounded-lg border px-3 py-1.5 text-sm
+         {% if selected_stage == stage %}border-brand-600 bg-brand-50 font-semibold text-brand-700
+         {% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">
+      {{ stage }}
+      <span class="ml-1 text-xs text-stone-400">{{ counts[stage] }}</span>
+    </a>
+    {% endif %}
+  {% endfor %}
+
+  <form method="get" action="{{ url_for('admin_orders') }}" class="ml-auto flex gap-2">
+    {% if selected_stage %}<input type="hidden" name="stage" value="{{ selected_stage }}">{% endif %}
+    <select name="kitchen_id" aria-label="Kitchen partner" class="rounded-lg border border-stone-300 px-3 py-1.5 text-sm">
+      <option value="">All kitchen partners</option>
+      {% for kitchen in kitchens %}<option value="{{ kitchen.id }}" {% if selected_kitchen == kitchen.id|string %}selected{% endif %}>{{ kitchen.name }}</option>{% endfor %}
+    </select>
+    <input name="q" value="{{ query }}" placeholder="Order number..."
+           class="w-44 rounded-lg border border-stone-300 px-3 py-1.5 text-sm outline-none
+                  focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+    <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">
+      Find
+    </button>
+  </form>
+</div>
+
+{% if rows %}
+<div class="overflow-hidden rounded-xl border border-stone-200 bg-white">
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr>
+          <th class="px-4 py-2.5 font-medium">Order</th>
+          <th class="px-4 py-2.5 font-medium">Items</th>
+          <th class="px-4 py-2.5 font-medium">Customer and address</th>
+          <th class="px-4 py-2.5 font-medium">Slot</th>
+          <th class="px-4 py-2.5 text-right font-medium">Total</th>
+          <th class="px-4 py-2.5 font-medium">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in rows %}
+        <tr class="align-top hover:bg-stone-50/70 [&>td]:align-top">
+          <td class="px-4 py-3">
+            <div class="whitespace-nowrap font-medium">{{ row.order.order_number }}</div>
+            <div class="whitespace-nowrap text-xs text-stone-500">
+              {{ row.order.created_at.strftime('%d %b, %H:%M') }} ·
+              {{ row.order.item_count }} item(s)
+            </div>
+          </td>
+          <td class="min-w-[16rem] px-4 py-3">
+            <ul class="space-y-1">
+              {% for item in row.order.items or [] %}
+              <li class="flex gap-1.5 leading-snug">
+                <span class="shrink-0 font-semibold tabular-nums text-stone-700">{{ item.quantity }} ×</span>
+                <span>{{ item.name }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+          </td>
+          <td class="min-w-[14rem] max-w-[18rem] px-4 py-3" data-order-address>
+            <div class="font-medium text-stone-900">{{ row.customer.name or '—' if row.customer else '—' }}</div>
+            {% set phone = row.order.contact_number or (row.customer.whatsapp_number if row.customer else '') %}
+            {% if phone %}<div class="font-mono text-[11px] text-stone-500">+{{ phone | replace('+', '') }}</div>{% endif %}
+            {% if row.order.delivery_address %}
+              <div class="mt-1.5 text-xs leading-snug text-stone-700">
+                {{ row.order.delivery_address }}{% if row.order.apartment_unit %}, {{ row.order.apartment_unit }}{% endif %}{% if row.order.postal_code and row.order.postal_code not in row.order.delivery_address %}, {{ row.order.postal_code }}{% endif %}
+              </div>
+            {% else %}
+              <div class="mt-1.5 text-xs text-stone-400">No address yet</div>
+            {% endif %}
+            {% if row.order.delivery_instructions %}
+              <div class="mt-1 text-[11px] italic text-stone-500">Note: “{{ row.order.delivery_instructions }}”</div>
+            {% endif %}
+            {% if row.order.delivery_latitude and row.order.delivery_longitude %}
+              <a href="https://www.google.com/maps/search/?api=1&query={{ row.order.delivery_latitude }},{{ row.order.delivery_longitude }}"
+                 target="_blank" rel="noopener"
+                 class="mt-1 inline-block text-[11px] font-semibold text-brand-700 hover:underline">Open in Maps</a>
+            {% endif %}
+          </td>
+          <td class="min-w-[11rem] px-4 py-3 text-xs text-stone-600">
+            {{ row.order.slot_label or '—' }}
+            {% if row.outlet %}<div class="text-stone-500">{{ row.outlet.name }}</div>{% endif %}
+            {# Kitchen notification: provider acceptance is not a read receipt. #}
+            {% if row.order.kitchen_notified_at %}
+              <div class="mt-1 text-stone-500">WhatsApp alert accepted {{ row.order.kitchen_notified_at.strftime('%d %b %H:%M') }} UTC</div>
+            {% elif row.order.kitchen_notify_at and row.order.stage == 'Paid & Slot Booked' %}
+              <div class="mt-1 text-stone-500">Alert pending / retrying since {{ row.order.kitchen_notify_at.strftime('%d %b %H:%M') }} UTC</div>
+            {% endif %}
+            {% if row.outlet %}
+              <div class="mt-1 text-stone-500">Kitchen WhatsApp: {{ row.outlet.kitchen_whatsapp or 'Not configured' }}</div>
+            {% endif %}
+            {% if row.order.payment_status == 'paid' and row.order.stage == 'Paid & Slot Booked' and not row.order.kitchen_notified_at %}
+              <form method="post" action="{{ url_for('admin_order_notify_kitchen', order_number=row.order.order_number) }}">
+                <button class="mt-1 text-brand-700 underline">Retry kitchen alert</button>
+              </form>
+            {% endif %}
+            {# Courier: booked 2 hours before the slot (services/dispatch.py). #}
+            {% if row.order.uber_delivery_id %}
+              <div class="mt-1 text-emerald-700">
+                {{ 'Uber' if tenant_settings.delivery_provider == 'uber' else 'Courier' }} booked{% if row.order.uber_delivery_status %} · {{ row.order.uber_delivery_status }}{% endif %}
+                {% if row.order.uber_tracking_url %}<a href="{{ row.order.uber_tracking_url }}" target="_blank" rel="noopener" class="underline">track</a>{% endif %}
+              </div>
+            {% elif row.order.uber_dispatch_error %}
+              <div class="mt-1 text-red-700" title="{{ row.order.uber_dispatch_error }}">{{ 'Uber' if tenant_settings.delivery_provider == 'uber' else 'Courier' }} not booked - retrying</div>
+            {% endif %}
+          </td>
+          <td class="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">
+            {{ locale.money(row.order.total) }}
+            {% if row.order.discount and row.order.discount > 0 %}
+              <div class="mt-0.5 whitespace-nowrap text-[11px] font-medium text-emerald-700"
+                   title="{{ row.order.promo_title or '' }}">
+                {{ row.order.promo_code }} −{{ locale.money(row.order.discount) }}
+              </div>
+            {% endif %}
+            {% if row.split %}
+              <a href="{{ url_for('admin_payouts') }}?period=all&amp;kitchen={{ row.order.outlet_id or '' }}"
+                 class="mt-0.5 block whitespace-nowrap text-[11px] font-normal text-stone-500 hover:text-brand-700"
+                 title="{{ row.split.rule }}">Kitchen {{ locale.money(row.split.kitchen) }} · Shero {{ locale.money(row.split.shero) }}</a>
+            {% endif %}
+          </td>
+          {# Payment, stage and the next step in one column, so the whole row
+             fits on the screen without scrolling sideways. #}
+          <td class="w-48 px-4 py-3" data-order-status>
+            <div class="flex flex-col items-start gap-1.5">
+              {{ ui.payment_badge(row.order.payment_status) }}
+              {{ ui.stage_badge(row.order.stage) }}
+            </div>
+            {% if row.order.loyalty_points %}<div class="mt-1 text-xs text-stone-500">{{ row.order.loyalty_points }} points / {{ row.order.loyalty_state }}</div>{% endif %}
+            {% if row.order.loyalty_earned %}<div class="mt-1 text-xs text-emerald-700">Earned {{ row.order.loyalty_earned }} points</div>{% endif %}
+            {# The food is prepared: Mark ready books a Shiprocket rider. #}
+            {{ rd.rider(row.order, shiprocket, back, row.outlet and row.outlet.shiprocket_pickup) }}
+            {# One button per step: while it waits for its rider, Mark ready is the step. #}
+            {% if row.next_label and not awaits_rider(row.order) %}
+            <form method="post" class="mt-2"
+                  action="{{ url_for('admin_order_advance', order_number=row.order.order_number) }}">
+              <button class="whitespace-nowrap rounded-lg bg-brand-600 px-3 py-1.5 text-xs
+                             font-semibold text-white hover:bg-brand-700">
+                {{ row.next_label }}
+              </button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="mt-3 text-xs text-stone-500">
+  The customer hears on WhatsApp at three steps: <b>Food ready</b> (or Mark ready),
+  <b>Out for delivery</b>, and <b>Mark delivered</b>, which carries their invoice - the
+  invoice goes only once the order is delivered. Each step also updates the stage in
+  the CRM. Settings &gt; Send delivery updates switches the messages off.
+</p>
+{% else %}
+  <div class="rounded-xl border border-dashed border-stone-300 bg-white py-16 text-center">
+    <p class="text-sm text-stone-500">No orders match.</p>
+  </div>
+{% endif %}
+
+{% endblock %}

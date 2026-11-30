@@ -1,0 +1,70 @@
+{% extends "admin/sft/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% import "admin/sft/_bits.html" as sft %}
+{% set intro = {
+  'overview': 'How the course\'s WhatsApp leads are doing, and who is waiting for the team.',
+  'leads': 'Everyone who started the SFT journey, and where each one is.',
+  'customers': 'Everyone who paid: revenue, each payment and receipt, course access, and who is still to pay.',
+  'nudges': 'The automated WhatsApp follow-ups: when they go, who is in which flow, what was sent.',
+  'offers': 'Codes and launch prices for the course. A lead pays the best offer that applies.',
+  'replies': 'Who SFT answers, what starts it, and everything the bot says.',
+  'chat': 'Try the journey as a lead would. Nothing is sent on WhatsApp.',
+  'settings': 'The course, the team\'s numbers and Zoho.',
+} %}
+{% block title %}{{ tabs[tab] }}{% endblock %}
+{% block heading %}{{ tabs[tab] }}{% endblock %}
+{% block subheading %}
+  <p class="text-xs text-stone-500">{{ intro[tab] }}</p>
+{% endblock %}
+{% block actions %}
+  {% if tab in ('leads', 'customers') %}
+  {% set export_q = {'what': tab} %}
+  {% for k in ('view', 'q', 'source') if q.get(k) %}{% set _ = export_q.update({k: q.get(k)}) %}{% endfor %}
+  {% set _ = export_q.update(rng.query()) %}
+  <a href="{{ url_for('admin_sft_export') }}?{{ export_q | urlencode }}" data-sft-export
+     class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+    Download CSV</a>
+  {% endif %}
+  {% if cfg.mode == 'live' %}{{ ui.badge('SFT live', 'good') }}
+  {% elif cfg.mode == 'test' %}{{ ui.badge('SFT test mode', 'warn') }}
+  {% else %}{{ ui.badge('SFT off') }}{% endif %}
+{% endblock %}
+
+{% block content %}
+{% set notices = tab in ('overview', 'settings', 'replies') and (cfg.mode == 'off' or missing) %}
+{% if notices %}<div class="mb-5 space-y-3">{% endif %}
+{% if cfg.mode == 'off' and tab in ('overview', 'settings', 'replies') %}
+<div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  SFT is <b>off</b>: it answers nobody, and the ordering bot works exactly as before. Walk the journey in
+  <a class="font-semibold underline" href="{{ url('chat') }}">Test chat</a>, then switch it to Test or Live in
+  <a class="font-semibold underline" href="{{ url('replies') }}">Bot replies</a>.
+</div>
+{% endif %}
+{% if missing and tab in ('overview', 'settings', 'replies') %}
+<div class="rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
+  Before going live: {{ missing | join('; ') }}.
+</div>
+{% endif %}
+{% if notices %}</div>{% endif %}
+
+{% if ranged and not (tab == 'nudges' and q.get('section', 'rules') in ('rules', 'templates')) %}
+  {{ sft.range_bar(rng, presets, tab, {'view': q.get('view', ''), 'q': q.get('q', ''), 'source': q.get('source', ''),
+                                         'layout': q.get('layout', ''), 'section': q.get('section', ''),
+                                         'flow': q.get('flow', ''), 'access': q.get('access', '')}) }}
+{% endif %}
+
+{% include "admin/sft/tabs/" ~ tab ~ ".html" %}
+{% endblock %}
+
+{% block scripts %}
+{% if tab == 'chat' %}
+<script>
+  // Newest message in view, as in WhatsApp.
+  (function () { var chat = document.querySelector('[data-sft-chat]'); if (chat) chat.scrollTop = chat.scrollHeight; })();
+  // Ready to type on a computer; on a phone, no jump to the bottom and no keyboard popping up.
+  (function () { var say = document.querySelector('[data-sft-say]');
+    if (say && window.matchMedia('(min-width: 1024px)').matches) say.focus({preventScroll: true}); })();
+</script>
+{% endif %}
+{% endblock %}
