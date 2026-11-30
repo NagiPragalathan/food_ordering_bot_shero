@@ -8,12 +8,20 @@
 # Shero US (DATABASE_URL=sqlite+aiosqlite:////app/data/shero.db in .env) and
 # data/shero_dst.db beside it for DST India (made by its first migration).
 #
-# Run from the project root:
+# Run from shero-us/ (the repository holds shero-us/ and shero-india/):
 #   docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --build
+#
+# SHERO_ENV_FILE / SHERO_DATA_DIR (absolute paths, set in that .env) point at
+# a .env and data/ kept elsewhere on the server; unset, they are shero-us/'s.
+#
+# "deploy" is this stack's name from before shero-us/ existed: it keeps the
+# same certificate volume and the network Shero-India's container joins.
+name: deploy
+
 services:
   api:
     build: ..
-    env_file: ../.env
+    env_file: ${SHERO_ENV_FILE:-../.env}
     restart: unless-stopped
     # Migrations first, so a new version never serves against an old schema:
     # Shero US's database, then DST India's (data/shero_dst.db beside it).
@@ -28,7 +36,7 @@ services:
       # The database file (shero.db) and the dish photos (media/) live on the
       # server's disk, so restarts and new versions keep them. Owned by uid
       # 10001, the container's user.
-      - ../data:/app/data
+      - ${SHERO_DATA_DIR:-../data}:/app/data
     expose:
       - "8000"
     logging:

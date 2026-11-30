@@ -1,12 +1,12 @@
 # Shero-India deployment
 
-Shero-India is the `shero-india/` folder of the food_ordering_bot_shero
-repository; the repository's root is Shero-US. They share nothing at run time.
+The food_ordering_bot_shero repository holds two separate bots, `shero-us/`
+and `shero-india/` (this one). They share nothing at run time.
 Shero-India runs on the same EC2 server as Shero-US (54.89.20.13), apart from it:
 
 | | Shero-US | Shero-India |
 |---|---|---|
-| Code | repository root | `shero-india/` |
+| Code | `shero-us/` | `shero-india/` |
 | On the server | `~/shero-bot` | `~/shero-india/shero-india` (a clone that checks out only this folder) |
 | Container | `deploy-api-1` | `shero-india-api` (512 MB cap) |
 | Settings | `~/shero-bot/.env` | `~/shero-india/shero-india/.env` |
@@ -35,8 +35,8 @@ Back up `data/*.db` and `.env` first, as for Shero-US.
 ## HTTPS for india.shero.in
 
 DNS: an A record `india` -> 54.89.20.13 on shero.in (GoDaddy). Shero-US's Caddy
-then needs the new Caddyfile: it mounts that one file, so after `git pull` in
-`~/shero-bot` restart it (`docker restart deploy-caddy-1`: smo.shero.us pauses
+then needs the new Caddyfile (`shero-us/deploy/Caddyfile`): it mounts that one file, so after a pull on
+Shero-US's side restart it (`docker restart deploy-caddy-1`: smo.shero.us pauses
 for a few seconds).
 
 ## Before it has a domain
