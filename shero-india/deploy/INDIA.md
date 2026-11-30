@@ -14,12 +14,27 @@ Shero-India runs on the same EC2 server as Shero-US (54.89.20.13), apart from it
 | Address | https://smo.shero.us | https://india.shero.in |
 | HTTPS | Caddy (`deploy-caddy-1`) | the same Caddy: the `india.shero.in` block in Shero-US's `deploy/Caddyfile` |
 
-## Standby until switched on
+## What it runs today: Party Orders only
 
-It starts with empty databases, its scheduler off (`ENABLE_SCHEDULER=false`) and
-no WhatsApp, payment, Shiprocket, Zoho or CRM keys in its `.env`: it cannot
-message anyone or change anything outside itself. Shero-US keeps serving both
-SMO US and SMO India (`/dst`) until India is moved here.
+Since 30 Nov 2026 this bot runs **Party Orders for SMO India** and nothing
+else (`shero-india/docs/party-orders.md`):
+
+- `DASHBOARD_ONLY=party` in its `.env`: the dashboard shows only SMO India's
+  Party orders, Menu, Kitchens, Offers and Settings. SMO US, Shero Food
+  Training and the ordering bot's pages are left out, and the dashboard's
+  home opens Party orders. Remove the line to see every page again.
+- It has the Gallabox keys and the **Indian number's channel**
+  (`DST_GALLABOX_CHANNEL_ID`, `DST_WHATSAPP_BUSINESS_NUMBER`) and SMO India's
+  Razorpay keys, the same ones Shero-US uses. `GALLABOX_CHANNEL_ID` is
+  deliberately a channel no number has (24 zeros): this bot has no US number,
+  and with that line its "SMO US" side never treats a message as its own.
+- The ordering bot answers nobody here (SMO India's Bot replies is off, as on
+  a new install). Shero-US keeps answering SMO India's everyday orders
+  (`/dst` on smo.shero.us) until India is moved here. A WhatsApp message
+  reaches this bot only for Party Orders, and only once Party Orders is
+  switched to Test or Live in its Settings.
+- Its scheduler is off (`ENABLE_SCHEDULER=false`), so Party Orders'
+  follow-up reminders do not go out yet. No Shiprocket, Zoho or CRM keys.
 
 ## Deploy
 

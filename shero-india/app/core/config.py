@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     app_env: Environment = "development"
     log_level: str = "INFO"
     enable_scheduler: bool = True
+    # A dashboard for one part of the bot only. "party": only SMO India's Party
+    # orders and the pages it needs (Menu, Kitchens, Offers, Settings); the
+    # other business, Shero Food Training and the ordering bot's own pages
+    # are left out of the menu. Blank: everything (app/admin/deps.py).
+    dashboard_only: Literal["", "party"] = ""
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
 
@@ -487,7 +492,7 @@ class DstSettings(Settings):
 # What a second business takes from Shero US unless its own DST_ variable is
 # set: one Gallabox account, one admin sign-in, one server.
 SHARED_FIELDS: tuple[str, ...] = (
-    "app_env", "log_level", "enable_scheduler", "vercel", "cron_secret",
+    "app_env", "log_level", "enable_scheduler", "dashboard_only", "vercel", "cron_secret",
     "blob_read_write_token", "media_dir",
     "gallabox_api_key", "gallabox_api_secret", "gallabox_account_id",
     "gallabox_base_url", "gallabox_webhook_token",

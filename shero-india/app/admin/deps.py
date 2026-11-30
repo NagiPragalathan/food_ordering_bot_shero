@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,46 @@ FLASH_COOKIE = "shero_flash"
 
 class NotAuthenticated(Exception):
     """Raised by `require_admin`; the app turns it into a redirect to login."""
+
+
+# DASHBOARD_ONLY=party: a dashboard for Party Orders alone. These pages, in
+# this order, are its whole menu - Party orders and what it needs (the
+# dishes, the delivery areas, the coupons, the keys). Every other page is
+# still there (nothing is deleted); it is only left out.
+PARTY_ONLY_PAGES = ("admin_party", "admin_menu", "admin_kitchens", "admin_promotions",
+                    "admin_settings")
+
+
+def only_party() -> bool:
+    return settings.dashboard_only == "party"
+
+
+def party_business() -> tenants.Tenant:
+    """The business a Party-Orders-only dashboard is for: the second one
+    (SMO India) where there is one."""
+    for tenant in tenants.enabled():
+        if not tenant.is_default:
+            return tenant
+    return tenants.DEFAULT
+
+
+async def keep_to_party(request: Request) -> None:
+    """On a Party-Orders-only dashboard, the other business's pages and the
+    dashboard's home lead to Party orders. Signing in and out stay put, and
+    so does everything a page sends (only opening a page is redirected)."""
+    if request.method != "GET" or not only_party():
+        return
+    here, home = tenants.current(), party_business()
+    root = request.scope.get("root_path", "")
+    page = request.url.path
+    inner = "/" + (page[len(root):] if root and page.startswith(root) else page).strip("/")
+    if inner in ("/admin/login", "/admin/logout"):
+        return
+    if here == home and inner != "/admin":
+        return
+    outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
+    raise HTTPException(status.HTTP_303_SEE_OTHER,
+                        headers={"Location": f"{outer}{home.url_prefix}/admin/party"})
 
 
 async def require_admin(
@@ -66,6 +106,8 @@ def render(request: Request, template: str, context: dict[str, Any] | None = Non
         # The business tabs at the top of every page.
         "tenant": tenants.current(),
         "tenant_tabs": tenant_tabs(request),
+        # A Party-Orders-only dashboard's menu (empty: every page).
+        "nav_only": PARTY_ONLY_PAGES if only_party() else (),
         **(context or {}),
     }
     payload["page_comments"] = _comment_mode(request, template, payload.get("current_user"))
@@ -96,7 +138,11 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
 
     A tab keeps you in the same section of the other business (Orders ->
     Orders), since every business has every page; not on one record, which
-    belongs to one business only."""
+    belongs to one business only.
+
+    None on a Party-Orders-only dashboard: it is one business's."""
+    if only_party():
+        return []
     here = tenants.current()
     root = request.scope.get("root_path", "")
     page = request.url.path
