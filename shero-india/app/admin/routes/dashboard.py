@@ -9,8 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin.deps import render, require_admin
-from app.core import locale
+from app.admin.deps import render, require_admin, whatsapp_channel
 from app.core.config import settings
 from app.db.models import (
     AdminUser,
@@ -24,6 +23,8 @@ from app.db.models import (
     PaymentStatus,
 )
 from app.db.session import get_session
+from app.party import config as party_config
+from app.party import content as party_content
 
 router = APIRouter(tags=["admin"])
 
@@ -107,18 +108,11 @@ async def dashboard(
         "active_orders": list(active.scalars()),
         "recent_orders": list(recent.scalars()),
         "missing_credentials": settings.missing_credentials(),
-        "channel": _channel(),
+        "channel": whatsapp_channel(),
+        # Party Orders runs on the same number: its name and whether it is on.
+        "party": {"name": party_content.title(),
+                  "mode": (await party_config.load(session)).mode},
     })
-
-
-def _channel() -> dict:
-    """This business's WhatsApp number and Gallabox channel, for the banner."""
-    digits = "".join(ch for ch in settings.whatsapp_business_number if ch.isdigit())
-    return {
-        "number": locale.phone_display(digits),
-        "chat_url": f"https://wa.me/{digits}" if digits else "",
-        "channel_id": settings.gallabox_channel_id.strip(),
-    }
 
 
 async def _funnel_counts(session: AsyncSession) -> list[dict]:

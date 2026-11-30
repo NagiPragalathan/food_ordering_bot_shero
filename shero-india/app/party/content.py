@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.core.config import settings
+
 # --- Journey stage tags (where the lead is) -----------------------------------------
 NEW = "PO_NEW_LEAD"
 LINK_SENT = "PO_MENU_LINK_SENT"
@@ -252,3 +254,12 @@ def say(cfg, key: str, **values) -> str:
     except (ValueError, IndexError):
         # A stray brace in the team's wording: say the default.
         return TEXTS[key][1].format_map(_Safe(values))
+
+
+# What the dashboard calls it, with the country it serves: "Party Orders India".
+COUNTRIES = {"IN": "India", "US": "US"}
+
+
+def title() -> str:
+    country = COUNTRIES.get((settings.country_code or "").upper(), "")
+    return f"Party Orders {country}".strip()

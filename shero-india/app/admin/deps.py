@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import templating
 from app.admin.auth import SESSION_COOKIE, get_user, read_session
-from app.core import tenants
+from app.core import locale, tenants
 from app.core.config import settings
 from app.db.models import AdminUser
 from app.db.session import get_primary_session
@@ -161,6 +161,17 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
         tabs.append({"key": "sft", "name": "Shero Food Training", "active": on_sft,
                      "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
     return tabs
+
+
+def whatsapp_channel() -> dict:
+    """This business's WhatsApp number and Gallabox channel, as the pages
+    show them (the dashboard's banner, Party orders' heading)."""
+    digits = "".join(ch for ch in settings.whatsapp_business_number if ch.isdigit())
+    return {
+        "number": locale.phone_display(digits),
+        "chat_url": f"https://wa.me/{digits}" if digits else "",
+        "channel_id": settings.gallabox_channel_id.strip(),
+    }
 
 
 def redirect(url: str, *, flash: tuple[str, str] | None = None) -> RedirectResponse:

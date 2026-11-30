@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin.deps import redirect, render, require_admin
+from app.admin.deps import redirect, render, require_admin, whatsapp_channel
 from app.core import locale
 from app.core.config import settings
 from app.core.exceptions import PaymentError
@@ -89,7 +89,9 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
     tab = tab if tab in TABS else "orders"
     context = {"current_user": current_user, "cfg": cfg, "tab": tab, "tabs": TABS,
                "modes": MODES, "c": c, "show": rules.show, "url": lambda **kw: _url(request, **kw),
-               "local": lambda when: _local(cfg, when), "ready": readiness(cfg)}
+               "local": lambda when: _local(cfg, when), "ready": readiness(cfg),
+               # "Party Orders India" and the WhatsApp number it runs on.
+               "party_name": c.title(), "channel": whatsapp_channel()}
 
     if order:
         found = await orders.by_number(session, order)

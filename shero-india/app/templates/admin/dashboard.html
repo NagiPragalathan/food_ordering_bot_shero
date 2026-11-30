@@ -33,6 +33,15 @@
           <code class="font-mono text-xs font-normal text-white/75">{{ tenant.env_prefix }}WHATSAPP_BUSINESS_NUMBER</code>
         </span>
         {% endif %}
+        {# Party Orders runs on this number too: its name and whether it is on. #}
+        {% if party is defined %}
+        <a href="{{ url_for('admin_party') }}" title="Open Party orders" data-party-pill
+           class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 21l2.5-11L17 15.5zM14 4l.7 1.6L16.3 6l-1.6.7L14 8.3l-.7-1.6L11.7 6l1.6-.4zM19 9l.5 1 1 .5-1 .5-.5 1-.5-1-1-.5 1-.5z"/></svg>
+          {{ party.name }}
+          <span class="text-white/70 font-normal">{{ {'live': 'Live', 'test': 'Test mode'}.get(party.mode, 'Off') }}</span>
+        </a>
+        {% endif %}
         {% if channel.channel_id %}
         <span class="text-xs text-white/65">Gallabox channel <code class="font-mono">{{ channel.channel_id }}</code></span>
         {% endif %}

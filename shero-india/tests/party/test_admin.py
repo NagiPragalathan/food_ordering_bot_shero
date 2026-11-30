@@ -216,3 +216,33 @@ async def test_the_csv_carries_the_crm_fields(session, cfg, rec, client, dishes,
 
 def test_an_unknown_order_goes_back_to_the_list(client):
     assert client.get(f"{PAGE}?order=PO-000000-XXXXX").status_code == 303
+
+
+def test_the_page_is_named_party_orders_india_with_its_whatsapp_number(client, india, monkeypatch):
+    """The heading says what it is and which number it runs on."""
+    monkeypatch.setattr(india, "whatsapp_business_number", "919360056005")
+    page = client.get(PAGE).text
+    assert "Party Orders India" in page
+    number = page.split("data-party-number", 1)[1].split("</p>", 1)[0]
+    assert "+91 93600 56005" in number and "https://wa.me/919360056005" in number
+
+
+async def test_the_dashboard_names_party_orders_india_and_its_mode(client, session, cfg, india,
+                                                                    monkeypatch):
+    """The dashboard's banner: Party Orders India beside the number, with
+    whether it is off, in test or live."""
+    monkeypatch.setattr(india, "whatsapp_business_number", "919360056005")
+    banner = client.get("/dst/admin/").text.split("data-channel", 1)[1].split("</div>", 1)[0]
+    assert "+91 93600 56005" in banner
+    pill = banner.split("data-party-pill", 1)[1]
+    assert "Party Orders India" in pill and 'href="http://testserver/dst/admin/party"' in banner
+
+    def mode() -> str:
+        text = client.get("/dst/admin/").text.split("data-party-pill", 1)[1].split("</a>", 1)[0]
+        return next(word for word in ("Test mode", "Live", "Off") if word in text)
+
+    seen = [mode()]
+    for wanted in ("test", "live", "off"):
+        await config.save(session, {**cfg.model_dump(), "mode": wanted}, "test")
+        seen.append(mode())
+    assert seen[1:] == ["Test mode", "Live", "Off"]

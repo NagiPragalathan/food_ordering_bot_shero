@@ -1,9 +1,17 @@
 {% extends "admin/base.html" %}
 {% import "admin/_macros.html" as ui %}
-{% block title %}Party orders{% endblock %}
-{% block heading %}Party orders{% endblock %}
+{% block title %}{{ party_name | default('Party orders') }}{% endblock %}
+{% block heading %}{{ party_name | default('Party orders') }}{% endblock %}
 {% block subheading %}
-<p class="mt-0.5 text-sm text-stone-500">Event orders by quantity: WhatsApp for the name, the party page for the event, location and menu, Pay Now back on WhatsApp.</p>
+{% if channel is defined and channel.number %}
+<p class="mt-1 text-sm" data-party-number>
+  <a href="{{ channel.chat_url }}" target="_blank" rel="noopener" title="Open this number in WhatsApp"
+     class="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-3 py-1 font-semibold text-stone-800 hover:bg-stone-50">
+    <span class="font-normal text-stone-500">WhatsApp</span> {{ channel.number }}
+  </a>
+</p>
+{% endif %}
+<p class="mt-1 text-sm text-stone-500">Event orders by quantity: WhatsApp for the name, the party page for the event, location and menu, Pay Now back on WhatsApp.</p>
 {% endblock %}
 {% block actions %}
   {% if cfg.mode == 'live' %}{{ ui.badge('Live', 'good') }}{% elif cfg.mode == 'test' %}{{ ui.badge('Test mode', 'warn') }}{% else %}{{ ui.badge('Off') }}{% endif %}
