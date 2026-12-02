@@ -10,5 +10,17 @@
 # india.shero.in -> this server.
 india.shero.in {
 	encode gzip
-	reverse_proxy shero-india-api:8000
+
+	# SMO India's address for the Shero POS (channel shero-smo). Until SMO
+	# India's ordering moves to Shero-India, Shero-US serves it under /dst, so
+	# these calls are passed to Shero-US unchanged: same path, method, body and
+	# headers. Not a redirect: the POS never sees smo.shero.us. At the move,
+	# delete this handle and Shero-India answers the same address.
+	handle /dst/pos/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy shero-india-api:8000
+	}
 }

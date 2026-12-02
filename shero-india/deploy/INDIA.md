@@ -60,6 +60,11 @@ itself. Caddy mounts that one file, so a later change to it needs
 `docker restart deploy-caddy-1` after the pull (smo.shero.us pauses for a few
 seconds).
 
+The block also passes `/dst/pos/*` to Shero-US: that is SMO India's address for
+the Shero POS (`docs/SMO-India-POS-Channel-Details.pdf`), served by Shero-US
+until SMO India moves here. It is a pass-through, not a redirect, so the POS
+keeps one address for good.
+
 ## Before it has a domain
 
 ```sh
@@ -68,8 +73,11 @@ ssh -L 8100:127.0.0.1:8100 ubuntu@54.89.20.13   # then open http://localhost:810
 
 ## Moving SMO India here (later)
 
-1. Make India the main business in this code (its pages at `/`, not `/dst`).
+1. Keep SMO India under `/dst`: the Gallabox webhook, Party Orders' links and
+   the POS address (`https://india.shero.in/dst/pos`) already use it.
 2. Copy SMO India's data (`shero_dst.db`, dish photos) from Shero-US.
 3. Put India's own keys in `.env`; `ENABLE_SCHEDULER=true`.
 4. Point India's Gallabox webhook, Razorpay webhook and CRM at india.shero.in.
-5. Turn SMO India off in Shero-US.
+5. Delete the `/dst/pos/*` handle in Shero-US's Caddyfile, so the POS calls
+   reach this bot (the POS changes nothing).
+6. Turn SMO India off in Shero-US.
