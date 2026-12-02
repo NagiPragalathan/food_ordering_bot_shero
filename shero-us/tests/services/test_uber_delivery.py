@@ -154,7 +154,7 @@ async def test_uber_down_is_unavailable(outlet, quotes):
 async def test_no_price_is_never_a_zero_delivery_charge(session, outlet, quotes, monkeypatch):
     monkeypatch.setattr(settings, "app_env", "development")          # in any setup
 
-    async def one_line(session_, items):
+    async def one_line(session_, items, **_):
         return [pricing.PricedLine("x", "Sambar", 1, Decimal("10.00"), Decimal("10.00"))]
 
     monkeypatch.setattr(pricing, "_price_lines", one_line)
@@ -171,7 +171,7 @@ def page(session, customer, outlet, quotes, monkeypatch):
     monkeypatch.setattr(order_web, "_clean_cart", lambda lines: [{"retailer_id": "x",
                                                                   "quantity": 1}])
 
-    async def one_line(session_, items):
+    async def one_line(session_, items, **_):
         return [pricing.PricedLine("x", "Sambar", 1, Decimal("10.00"), Decimal("10.00"))]
 
     monkeypatch.setattr(pricing, "_price_lines", one_line)

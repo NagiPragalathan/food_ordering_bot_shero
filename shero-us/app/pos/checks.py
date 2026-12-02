@@ -271,10 +271,14 @@ def menu(body: dict) -> tuple[dict, list[dict], list[dict]]:
             reason = "not offered: not for delivery"
         if reason:
             skipped.append(problem("item", code, reason))
+        image = text(item.get("imageUrl"), 500)
         items.append({"code": code, "name": name, "price": price.quantize(Decimal("0.01")),
                       "in_stock": item["inStock"], "food_type": food, "category_id": category,
                       "tax_ids": tax_ids, "charge_ids": charge_ids, "offered": reason is None,
-                      "not_offered_reason": reason, "sort_order": whole(item.get("sortOrder")) or 0})
+                      "not_offered_reason": reason, "sort_order": whole(item.get("sortOrder")) or 0,
+                      "description": text(item.get("description"), 500) or None,
+                      # Only a secure link: the ordering page is served over https.
+                      "image_url": image if image.lower().startswith("https://") else None})
 
     kept = {"cuisine": text(restaurant.get("cuisine"), 60) or None,
             "min_prep_minutes": prep_minutes,

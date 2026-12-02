@@ -146,6 +146,12 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     # and link, status, any error (services/shiprocket_booking.py).
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     courier: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # Shero POS (SMO India, app/pos/): the store the order was sent to (set when
+    # it is queued), the POS's own id for it, and the last kitchen status.
+    pos_store_code: Mapped[str | None] = mapped_column(String(60))
+    pos_order_id: Mapped[str | None] = mapped_column(String(40))
+    pos_status: Mapped[str | None] = mapped_column(String(40))
+    pos_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # --- Feedback (spec step 19) ---------------------------------------------
     feedback_rating: Mapped[str | None] = mapped_column(String(20))

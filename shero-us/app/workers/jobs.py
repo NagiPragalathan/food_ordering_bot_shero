@@ -198,6 +198,19 @@ async def send_crm_events() -> int:
     return counts["sent"]
 
 
+async def send_pos_calls() -> int:
+    """SMO India: send the calls waiting for the Shero POS - paid orders and
+    their later steps (app/pos/outbound.py). Nothing until its address and
+    token are set."""
+    from app.pos import outbound as pos_outbound
+
+    if not pos_outbound.connected():
+        return 0
+    async with session_scope() as session:
+        counts = await pos_outbound.flush(session)
+    return counts["sent"]
+
+
 async def send_sft_nudges() -> int:
     """Shero Food Training's follow-ups and team tasks (app/sft/nudges.py).
     Shero US only; nothing while SFT is off."""
@@ -322,6 +335,7 @@ ALL_JOBS = {
     "slot_generation": generate_upcoming_slots,
     "menu_photos": store_menu_photos,
     "crm_outbox": send_crm_events,
+    "pos_outbox": send_pos_calls,
     "sft_nudges": send_sft_nudges,
     "sft_crm": sync_sft_crm,
     "sft_platform": make_sft_accounts,

@@ -86,8 +86,93 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         "dst_crm": await dst_crm_card(session) if dst_crm.in_use() else None,
         # The read-only integration API (api/routes/integration.py).
         "integration": integration_card(),
+        # SMO India's Shero POS switch and connection (app/pos/).
+        "pos": await pos_card(session) if tenants.current() == tenants.DST else None,
         **extra,
     })
+
+
+async def pos_card(session: AsyncSession) -> dict:
+    """The Shero POS card: the switch, how ready the POS is, the connection."""
+    from sqlalchemy import func, select
+
+    from app.db.models.pos import PosStore, PosStoreItem
+    from app.pos import live as pos_live
+    from app.pos import outbound as pos_outbound
+
+    stores = int(await session.scalar(select(func.count()).select_from(PosStore)
+                                      .where(PosStore.menu_pushed_at.is_not(None))) or 0)
+    open_now = int(await session.scalar(select(func.count()).select_from(PosStore)
+                                        .where(pos_live.open_store())) or 0)
+    dishes = int(await session.scalar(
+        select(func.count(func.distinct(PosStoreItem.menu_item_id)))
+        .join(PosStore, PosStore.id == PosStoreItem.store_id)
+        .where(pos_live.sellable(), pos_live.open_store())) or 0)
+    return {
+        "on": settings.pos_sync_on,
+        "stores": stores, "open": open_now, "dishes": dishes,
+        "base_url": "" if is_unset(settings.pos_base_url) else settings.pos_base_url,
+        "token_set": not is_unset(settings.pos_api_token),
+        "share_phone": settings.pos_share_phone_on,
+        "test_orders": settings.pos_test_orders_on,
+        "outbox": await pos_outbound.status(session, limit=0),
+    }
+
+
+@router.post("/pos/switch", name="admin_pos_switch")
+async def pos_switch(request: Request, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """Turn POS mode on or off. On: the dishes the POS sells that we do not
+    have are added to our menu straight away (hidden while it is off)."""
+    url = str(request.url_for("admin_settings")) + "#shero-pos"
+    if tenants.current() != tenants.DST:
+        return redirect(url, flash=("error", "The Shero POS is SMO India's only."))
+    from app.pos import live as pos_live
+
+    on = (await request.form()).get("on") == "1"
+    await save_many(session, {"POS_SYNC": "on" if on else "off"},
+                    updated_by=current_user.email, allow_blank={"POS_SYNC"})
+    log.info("pos_sync_switched", on=on, by=current_user.email)
+    if not on:
+        return redirect(url, flash=("success", "POS mode off: SMO India uses its own menu, kitchens "
+                                               "and hours again. The POS's calls are still recorded."))
+    added = await pos_live.adopt(session)
+    card = await pos_card(session)
+    message = (f"POS mode on: {card['open']} of {card['stores']} POS stores take orders, with "
+               f"{card['dishes']} dishes on sale" + (f" ({added} new dishes added to our menu)" if added else "")
+               + ". Paid orders now go to the POS.")
+    if not card["open"]:
+        return redirect(url, flash=("warning", message + " No store is open yet, so SMO India takes no "
+                                               "orders until the POS sends a menu."))
+    return redirect(url, flash=("success", message))
+
+
+@router.post("/pos", name="admin_pos_settings")
+async def pos_settings(request: Request, session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """The POS's address and token, and what we send it."""
+    url = str(request.url_for("admin_settings")) + "#shero-pos"
+    if tenants.current() != tenants.DST:
+        return redirect(url, flash=("error", "The Shero POS is SMO India's only."))
+    form = await request.form()
+    address = str(form.get("base_url") or "").strip().rstrip("/")
+    if address and not address.startswith("https://"):
+        return redirect(url, flash=("error", "The POS address must start with https://."))
+    values = {"POS_BASE_URL": address,
+              "POS_SHARE_PHONE": "on" if form.get("share_phone") else "off",
+              "POS_TEST_ORDERS": "on" if form.get("test_orders") else "off"}
+    token = str(form.get("api_token") or "").strip()
+    if token:   # blank: keep the one saved
+        values["POS_API_TOKEN"] = token
+    try:
+        await save_many(session, values, updated_by=current_user.email,
+                        allow_blank={"POS_BASE_URL", "POS_SHARE_PHONE", "POS_TEST_ORDERS"})
+    except SecretsUnavailable:
+        return redirect(url, flash=("error", "SETTINGS_ENCRYPTION_KEY is not set, so the token "
+                                             "can't be stored safely."))
+    log.info("pos_settings_saved", by=current_user.email, address_set=bool(address),
+             token_changed=bool(token))
+    return redirect(url, flash=("success", "Shero POS connection saved."))
 
 
 def integration_card() -> dict:

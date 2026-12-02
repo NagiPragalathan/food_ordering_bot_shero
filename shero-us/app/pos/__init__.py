@@ -16,12 +16,18 @@ call carries our key in a `key` header (made on the dashboard's Shero POS
 page, kept only as a hash) and gets {"success": ..., "message": ...} back,
 with "data" listing anything per resource.
 
-Version 1 checks every call exactly as agreed and records what it says
-(models/pos.py, the dashboard's Shero POS page), but changes nothing in live
-ordering: not the menu, the kitchens or the orders. The POS team tests against
-production (there is no staging yet), and the per-store menu and the order
-calls to the POS come after their answers. SMO India only: under Shero US's
-own address these paths answer 404.
+Every call is checked exactly as agreed and recorded (models/pos.py, the
+dashboard's Shero POS page). What happens next depends on the Settings page's
+Shero POS switch (POS_SYNC):
+
+    on   the POS runs live ordering (live.py): the menu, stock, prices, tax and
+         packaging, which stores take orders and their hours come from what it
+         pushed; its order statuses act on the order; paid orders and their
+         later steps are sent to it (outbound.py)
+    off  our own database only, exactly as before; the POS's calls are only
+         recorded
+
+SMO India only: under Shero US's own address these paths answer 404.
 """
 
 # The address the POS was given for good (the PDF above).

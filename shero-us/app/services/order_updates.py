@@ -154,6 +154,10 @@ async def record_ready(session: AsyncSession, order: Order) -> bool:
     if order.ready_at is not None:
         return False
     order.ready_at = datetime.now(timezone.utc)
+    if order.pos_store_code:
+        # Our team marked it ready: the Shero POS hears READY_FOR_PICKUP.
+        from app.pos import outbound as pos_outbound
+        pos_outbound.ready(order)
     await session.flush()
     log.info("order_food_ready", order_number=order.order_number)
     return await notify_ready(session, order)

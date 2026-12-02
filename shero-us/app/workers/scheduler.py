@@ -97,6 +97,13 @@ def start_scheduler() -> AsyncIOScheduler:
         id="crm_outbox", only={"dst"}, max_instances=1, coalesce=True,
         misfire_grace_time=120,
     )
+    # SMO India's Shero POS: paid orders and their later steps, sent in order
+    # (app/pos/outbound.py). Often, as the kitchen waits for the order.
+    add(
+        jobs.send_pos_calls, IntervalTrigger(seconds=20),
+        id="pos_outbox", only={"dst"}, max_instances=1, coalesce=True,
+        misfire_grace_time=60,
+    )
     # Shero Food Training (app/sft/): its follow-ups and team tasks, and its
     # leads to Zoho. Shero US only; both do nothing while SFT is off.
     add(

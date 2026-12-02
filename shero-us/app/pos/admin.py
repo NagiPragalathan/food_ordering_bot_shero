@@ -1,7 +1,8 @@
 """The dashboard's Shero POS page: /dst/admin/pos (SMO India only).
 
-The key the POS sends (made here, shown once), the stores the POS has told us
-about, and the sync log of every call.
+The key the POS sends (made here, shown once), whether POS mode is on (the
+switch is on the Settings page), the stores the POS has told us about, the
+sync log of every call it made, and the calls we make to it.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from app.db.models import AdminUser, Outlet
 from app.db.models.pos import PosCall, PosStore, PosStoreItem
 from app.db.session import get_session
 from app.pos import POS_ADDRESS, keys
+from app.pos import outbound as pos_outbound
 from app.pos.checks import DAYS
 
 log = get_logger(__name__)
@@ -57,6 +59,26 @@ async def pos_key(request: Request, action: str, session: AsyncSession = Depends
     key = await keys.generate(session, current_user.email)
     log.info("pos_key_generated", by=current_user.email)
     return await _page(request, session, current_user, new_key=key)
+
+
+@router.post("/outbox/{action}", name="admin_pos_outbox")
+async def pos_outbox(request: Request, action: str, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """Send what is waiting now, or put the refused calls back in the queue."""
+    url = _here(request) + "#pos-outbox"
+    if tenants.current() != tenants.DST:
+        return redirect(str(request.url_for("admin_dashboard")))
+    if action == "retry":
+        count = await pos_outbound.retry_failed(session)
+        log.info("pos_outbox_retry", count=count, by=current_user.email)
+        return redirect(url, flash=("success", f"{count} call(s) back in the queue; they go within a minute."))
+    if action != "send":
+        return redirect(url, flash=("error", f"Unknown action '{action}'."))
+    if not pos_outbound.connected():
+        return redirect(url, flash=("error", "Set the POS address and token on the Settings page first."))
+    counts = await pos_outbound.flush(session)
+    return redirect(url, flash=("success", f"Sent {counts['sent']}, to try again {counts['retry']}, "
+                                           f"refused {counts['failed']}."))
 
 
 def _local(moment: datetime | None, zone: ZoneInfo) -> str:
@@ -114,5 +136,7 @@ async def _page(request: Request, session: AsyncSession, current_user: AdminUser
         "address": POS_ADDRESS, "endpoints": ENDPOINTS, "stores": stores, "calls": calls,
         "totals": totals, "failed": failed, "active_kitchens": active,
         "local": lambda moment: _local(moment, zone),
+        "pos_mode": settings.pos_sync_on,
+        "outbox": await pos_outbound.status(session, limit=50),
     })
 

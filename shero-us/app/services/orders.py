@@ -144,6 +144,7 @@ def set_stage(order: Order, stage: OrderStage) -> bool:
     if order.stage == str(stage):
         return False
 
+    previous = order.stage
     order.stage = str(stage)
     now = datetime.now(timezone.utc)
     order.stage_timestamps = {**(order.stage_timestamps or {}), str(stage): _now_iso()}
@@ -162,6 +163,11 @@ def set_stage(order: Order, stage: OrderStage) -> bool:
             order.cancelled_at = order.cancelled_at or now
 
     log.info("order_stage_changed", order_number=order.order_number, stage=str(stage))
+    # An order the Shero POS has (SMO India): it hears of a cancellation on our
+    # side, the pick-up and the delivery (app/pos/outbound.py).
+    if order.pos_store_code:
+        from app.pos import outbound as pos_outbound
+        pos_outbound.stage_changed(order, stage, previous)
     return True
 
 

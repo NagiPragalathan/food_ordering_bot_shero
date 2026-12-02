@@ -77,7 +77,13 @@ def on_sale():
     """A dish customers can order: switched on. For a business that requires
     a price (PRICE_REQUIRED: DST India, whose ERP rows can have no Mrp) also
     priced above zero, so nothing is sold at nothing even if switched on by
-    mistake. Shero US sells every switched-on dish, as it always has."""
+    mistake. Shero US sells every switched-on dish, as it always has.
+
+    In Shero POS mode (SMO India, Settings page) the POS decides instead: a
+    dish is on sale when an open store has it in stock (app/pos/live.py)."""
+    from app.pos import live as pos_live
+    if pos_live.enabled():
+        return pos_live.on_sale_clause()
     available = MenuItem.is_available.is_(True)
     return available & (MenuItem.price > 0) if settings.price_required else available
 
@@ -131,7 +137,20 @@ async def list_items(session: AsyncSession, cuisine_slug: str,
                on_sale())
         .order_by(MenuItem.position, MenuItem.name)
     )
-    return [_to_option(item) for item in rows.scalars()]
+    return await _options(session, list(rows.scalars()))
+
+
+async def _options(session: AsyncSession, items: list[MenuItem], *,
+                   outlet=None) -> list[ItemOption]:
+    """Dishes as options, at our price - or, in Shero POS mode, at the POS's:
+    the chosen kitchen's when there is one (dishes it does not sell now are
+    left out), else the lowest of the open stores."""
+    from app.pos import live as pos_live
+    if not pos_live.enabled():
+        return [_to_option(item) for item in items]
+    price = await pos_live.prices(session, [item.id for item in items],
+                                  outlet_id=outlet.id if outlet is not None else None)
+    return [_to_option(item, price[item.id]) for item in items if item.id in price]
 
 
 async def cuisine_slug_for(session: AsyncSession, retailer_id: str) -> str | None:
@@ -144,9 +163,12 @@ async def cuisine_slug_for(session: AsyncSession, retailer_id: str) -> str | Non
     )).scalar_one_or_none()
 
 
-async def get_by_retailer_ids(session: AsyncSession,
-                              retailer_ids: list[str]) -> dict[str, ItemOption]:
-    """Look up cart lines. Unavailable items are deliberately excluded."""
+async def get_by_retailer_ids(session: AsyncSession, retailer_ids: list[str], *,
+                              outlet=None) -> dict[str, ItemOption]:
+    """Look up cart lines. Unavailable items are deliberately excluded.
+
+    `outlet`: the kitchen the order goes to. Only Shero POS mode uses it: its
+    prices, and only what it sells now."""
     if not retailer_ids:
         return {}
     rows = await session.execute(
@@ -155,7 +177,8 @@ async def get_by_retailer_ids(session: AsyncSession,
             on_sale(),
         )
     )
-    return {item.retailer_id: _to_option(item) for item in rows.scalars()}
+    options = await _options(session, list(rows.scalars()), outlet=outlet)
+    return {option.retailer_id: option for option in options}
 
 
 async def names_for(session: AsyncSession,
@@ -194,7 +217,7 @@ async def search_items(session: AsyncSession, term: str, *,
         query = query.where(Cuisine.slug == cuisine_slug)
 
     rows = await session.execute(query.order_by(MenuItem.name).limit(limit))
-    return [_to_option(item) for item in rows.scalars()]
+    return await _options(session, list(rows.scalars()))
 
 
 def paginate(options: list, page: int) -> tuple[list, bool]:
@@ -205,11 +228,11 @@ def paginate(options: list, page: int) -> tuple[list, bool]:
     return window, len(options) > start + PAGE_SIZE
 
 
-def _to_option(item: MenuItem) -> ItemOption:
+def _to_option(item: MenuItem, price: Decimal | None = None) -> ItemOption:
     return ItemOption(
         retailer_id=item.retailer_id,
         name=item.name,
-        price=Decimal(item.price),
+        price=Decimal(item.price if price is None else price),
         currency=item.currency,
         pack_size=item.pack_size,
         serves=item.serves,

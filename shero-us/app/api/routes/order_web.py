@@ -345,7 +345,8 @@ async def check_address(request: Request, token: str,
     except addresses.AddressError as exc:
         return {"ok": False, "error": str(exc)}
 
-    check, point = await _serving(session, address)
+    _, stored = await cart_service.for_customer(session, customer)
+    check, point = await _serving(session, address, _dishes(_clean_cart(stored)))
     if not check.is_serviceable:
         return await _refuse(customer, address, check)
 
@@ -421,14 +422,16 @@ def _when(moment, tz) -> str:
     return f"{local.strftime('%a %d %b')}, {_clock(local)}"
 
 
-async def _serving(session: AsyncSession, address) -> tuple[ServiceCheck, GeoPoint | None]:
+async def _serving(session: AsyncSession, address, dishes: list[str] | None = None
+                   ) -> tuple[ServiceCheck, GeoPoint | None]:
     """Which kitchen delivers to this address, measured from the address itself
     against every active kitchen; the nearest one in range wins.
 
     Run at every step that uses the address - check, quote and confirm - so
     an address switched after a good one was checked cannot reach payment.
     The typed street and ZIP decide where that is; a map pin counts only when
-    it sits at them (delivery_address.locate).
+    it sits at them (delivery_address.locate). `dishes`, the cart: in Shero
+    POS mode only a kitchen that has them all can take the order.
     """
     point = await delivery_address.locate(
         street=address.address_line1,
@@ -437,7 +440,7 @@ async def _serving(session: AsyncSession, address) -> tuple[ServiceCheck, GeoPoi
         longitude=address.longitude,
     )
     check = await kitchen_service.check_service(session, point, require_capacity=True,
-                                               postal_code=address.postal_code)
+                                               postal_code=address.postal_code, dishes=dishes)
     return check, point
 
 
@@ -517,7 +520,7 @@ async def quote(request: Request, token: str,
         return {"ok": False, "error": str(exc)}
 
     # Checked again here, on the address being priced.
-    check, point = await _serving(session, address)
+    check, point = await _serving(session, address, _dishes(cart))
     if not check.is_serviceable:
         return await _refuse(customer, address, check)
     kitchen = check.kitchen
@@ -600,7 +603,7 @@ async def confirm(request: Request, token: str,
 
     # Checked again here, on the address being ordered to: nothing reaches
     # payment unless a kitchen delivers to it.
-    check, point = await _serving(session, address)
+    check, point = await _serving(session, address, _dishes(cart))
     if not check.is_serviceable:
         return await _refuse(customer, address, check)
     kitchen = check.kitchen
@@ -730,6 +733,10 @@ async def _release(session: AsyncSession, order) -> None:
         log.exception("web_order_cleanup_failed",
                       order_number=getattr(order, "order_number", "?"))
 
+
+
+def _dishes(cart: list[dict]) -> list[str]:
+    return [str(line.get("retailer_id")) for line in cart if line.get("retailer_id")]
 
 
 def _clean_cart(raw) -> list[dict]:

@@ -324,6 +324,10 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
           fee=(choice or {}).get("rate"), booked_at=now.isoformat(), error=None,
           status="Rider assigned" if awb else "Assigning a rider",
           tracking_url=f"https://shiprocket.co/tracking/{awb}" if awb else None)
+    if order.pos_store_code:
+        # The Shero POS's kitchen app shows who is coming (app/pos/outbound.py).
+        from app.pos import outbound as pos_outbound
+        pos_outbound.rider(order, "RIDER_ASSIGNED", name=details(order).get("courier_name"))
     await session.flush()
     # The dispatch event: DST's CRM moves the lead to Delivery Status.
     await dst_crm.record_dispatch(customer, order, booked=True)
@@ -358,6 +362,9 @@ async def cancel_booking(session: AsyncSession, order: Order) -> Result:
     _save(order, cancelled=history, assigned=False, order_id=None, shipment_id=None, awb=None,
           courier_name=None, fee=None, tracking_url=None, rider=None, eta=None, error=None,
           status="Cancelled on Shiprocket", cancelled_at=now)
+    if order.pos_store_code:
+        from app.pos import outbound as pos_outbound
+        pos_outbound.rider(order, "RIDER_CANCELLED")
     await session.flush()
     await dst_crm.record_dispatch(await session.get(Customer, order.customer_id), order, booked=False)
     log.info("shiprocket_booking_cancelled", order_number=number, order_id=history[-1]["order_id"],

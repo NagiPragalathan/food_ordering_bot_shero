@@ -330,7 +330,7 @@ def admin(session):
 async def test_the_page_makes_a_key_once_and_shows_the_log(admin, session, outlet):
     page = admin.get("/dst/admin/pos")
     assert page.status_code == 200 and "Switch on: generate a key" in page.text
-    assert "https://india.shero.in/dst/pos/api/v1/" in page.text and "Test stage" in page.text
+    assert "https://india.shero.in/dst/pos/api/v1/" in page.text and "POS mode is off" in page.text
 
     made = admin.post("/dst/admin/pos/key/generate")
     key = made.text.split('id="pos-key-value">', 1)[1].split("<", 1)[0]

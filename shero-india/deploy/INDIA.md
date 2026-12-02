@@ -79,8 +79,12 @@ ssh -L 8100:127.0.0.1:8100 ubuntu@54.89.20.13   # then open http://localhost:810
 3. Put India's own keys in `.env`; `ENABLE_SCHEDULER=true`.
 4. Point India's Gallabox webhook, Razorpay webhook and CRM at india.shero.in.
 5. Bring the Shero POS channel over first: `app/pos/`, its tables (Shero-US
-   migration `0028_pos_channel`, renumbered after this folder's own), the
-   Shero POS page and its tests. Copy the `pos_*` tables from `shero_dst.db`.
+   migrations `0028_pos_channel` and `0029_pos_sync`, renumbered after this
+   folder's own), its hooks in services (menu, pricing, kitchen, slots,
+   orders, payments, order_updates, shiprocket_booking, order_web), the
+   `pos_outbox` job, the Settings page's Shero POS card, the Shero POS page
+   and its tests. Copy the `pos_*` tables and the orders' `pos_*` columns from
+   `shero_dst.db`, and the `POS_*` settings (POS mode, address, token).
    Then delete the `/dst/pos/*` handle in Shero-US's Caddyfile, so the POS
    calls reach this bot (the POS changes nothing).
 6. Turn SMO India off in Shero-US.

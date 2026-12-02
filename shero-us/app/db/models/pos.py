@@ -1,11 +1,12 @@
-"""What the Shero POS has told us about SMO India's stores (app/pos/).
+"""What the Shero POS has told us about SMO India's stores, and what we send it
+(app/pos/).
 
 The POS is SMO India's kitchen system. It calls us (channel `shero-smo`) to
 push a store's menu, switch dishes in or out of stock, open or close a store,
-set its hours, and report what the kitchen did with an order.
-
-Version 1 checks and records those calls here; it does not change the live
-menu, kitchens or orders yet (see app/pos/__init__.py).
+set its hours, and report what the kitchen did with an order. Those calls are
+always checked and recorded here. They run live ordering only while the
+Settings page's Shero POS switch is on (app/pos/live.py); then paid orders and
+their later steps go to the POS too, through PosOutbox (app/pos/outbound.py).
 """
 
 from __future__ import annotations
@@ -68,6 +69,9 @@ class PosStoreItem(Base, UUIDPrimaryKey, Timestamps):
     offered: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     not_offered_reason: Mapped[str | None] = mapped_column(String(80))
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # As pushed; used for a dish we did not have and add to our menu.
+    description: Mapped[str | None] = mapped_column(String(500))
+    image_url: Mapped[str | None] = mapped_column(String(500))
     # Our own dish with the same code, when there is one.
     menu_item_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("menu_items.id", ondelete="SET NULL"), index=True)
@@ -89,3 +93,31 @@ class PosCall(Base, UUIDPrimaryKey):
     http_status: Mapped[int] = mapped_column(Integer, nullable=False)
     message: Mapped[str] = mapped_column(String(300), nullable=False)
     details: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+
+OUT_PENDING, OUT_SENT, OUT_FAILED = "pending", "sent", "failed"
+
+
+class PosOutbox(Base, UUIDPrimaryKey, Timestamps):
+    """One call we make to the POS: an order, a status of ours, a rider step.
+
+    Written in the same transaction as the change it reports, then sent by the
+    `pos_outbox` job, in order for each order, until the POS takes it."""
+
+    __tablename__ = "pos_outbox"
+
+    # order | order-status | rider-status: the path after {pos}/api/external/shero-smo/.
+    endpoint: Mapped[str] = mapped_column(String(20), nullable=False)
+    order_number: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    # What it says, for the page: "order", "CANCELLED", "OUT_FOR_DELIVERY"...
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # To the microsecond: an order's calls go in this order.
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(12), default=OUT_PENDING, nullable=False, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    # The POS's message, or why it could not be sent.
+    result: Mapped[str | None] = mapped_column(String(300))
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

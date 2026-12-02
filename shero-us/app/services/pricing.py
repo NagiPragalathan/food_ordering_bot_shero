@@ -74,6 +74,11 @@ class PricedLine:
     # order was priced: the partner's order message shows it, never the MRP.
     # Kept on the order only; customers, Stripe and Razorpay never see it.
     unit_ppp: Decimal | None = None
+    # Shero POS mode: the line's GST (its own rate), its share of the
+    # discount, and the tax's name, as the order sent to the POS carries them.
+    tax: Decimal | None = None
+    discount: Decimal | None = None
+    tax_name: str | None = None
 
     def as_dict(self) -> dict:
         line = {
@@ -85,6 +90,10 @@ class PricedLine:
         }
         if self.unit_ppp is not None:
             line["unit_ppp"] = str(self.unit_ppp)
+        if self.tax is not None:
+            line["tax"] = str(self.tax)
+            line["discount"] = str(self.discount or Decimal("0.00"))
+            line["tax_name"] = self.tax_name or ""
         return line
 
 
@@ -113,6 +122,9 @@ class PricedOrder:
     loyalty_points: int = 0
     loyalty_policy: dict = field(default_factory=dict)
     loyalty_view: dict = field(default_factory=dict)
+    # Shero POS mode: the chosen store's GST and packaging per dish
+    # (app/pos/live.Bill). None: one tax rate for everything, as always.
+    pos_bill: object | None = field(default=None, repr=False)
 
     @property
     def promo_code(self) -> str | None:
@@ -127,6 +139,11 @@ class PricedOrder:
     def total_without_coupon(self) -> Decimal:
         """What this order would cost with no coupon: a dish discount also
         lowers the tax, so this is more than total + discount when tax is on."""
+        if self.pos_bill is not None:
+            full_tax = money(sum((line.line_total * self.pos_bill.rates.get(line.retailer_id, Decimal("0"))
+                                  / Decimal("100") for line in self.lines), Decimal("0"))
+                             + _packaging_tax(self))
+            return money(self.dish_total + self.delivery_fee + self.extra_fees + full_tax)
         full_tax = money(self.dish_total * Decimal(str(settings.tax_percent)) / Decimal("100"))
         return money(self.dish_total + self.delivery_fee + self.extra_fees + full_tax)
 
@@ -161,13 +178,19 @@ async def price_cart(
     `promotion` is a coupon already checked for this customer
     (promotions.resolve); whether this cart qualifies is decided here.
     """
-    lines = await _price_lines(session, cart_items)
+    lines = await _price_lines(session, cart_items, outlet=outlet)
     dish_total = money(sum((line.line_total for line in lines), Decimal("0.00")))
     currency = settings.stripe_currency.upper()
 
     priced = PricedOrder(
         lines=lines, dish_total=dish_total, currency=currency,
     )
+    # Shero POS mode: the store's own GST per dish and its packaging charges.
+    from app.pos import live as pos_live
+    priced.pos_bill = await pos_live.bill_for(session, outlet, [line.retailer_id for line in lines])
+    if priced.pos_bill is not None:
+        priced.extra_fees = money(sum((priced.pos_bill.charges.get(line.retailer_id, Decimal("0"))
+                                       * line.quantity for line in lines), Decimal("0")))
 
     # Delivery quote needs a destination and an outlet to quote from.
     if outlet is not None and dropoff_address is not None and live_rider_price():
@@ -304,16 +327,48 @@ def _settle(priced: PricedOrder) -> None:
     if promotions.comes_off_dishes(priced.promotion):
         taxable = max(Decimal("0.00"), priced.dish_total - priced.discount)
     taxable = max(Decimal("0.00"), taxable - priced.loyalty_discount)
-    priced.tax = money(taxable * Decimal(str(settings.tax_percent)) / Decimal("100"))
+    if priced.pos_bill is not None:
+        _settle_pos(priced, priced.dish_total - taxable)
+    else:
+        priced.tax = money(taxable * Decimal(str(settings.tax_percent)) / Decimal("100"))
     priced.total = money(
         priced.dish_total + priced.delivery_fee + priced.extra_fees + priced.tax
         - priced.discount - priced.loyalty_discount
     )
 
 
+def _packaging_tax(priced: PricedOrder) -> Decimal:
+    """GST on the store's packaging charges (Shero POS mode)."""
+    bill = priced.pos_bill
+    return sum((bill.charge_tax.get(line.retailer_id, Decimal("0")) * line.quantity
+                for line in priced.lines), Decimal("0"))
 
-async def _price_lines(session, cart_items: list[dict]) -> list[PricedLine]:
-    """Look every cart line up in the menu and price it there."""
+
+def _settle_pos(priced: PricedOrder, dish_discount: Decimal) -> None:
+    """Shero POS mode: each dish's GST at its own rate, on the dish less its
+    share of the discount, plus GST on packaging. Each line keeps its tax and
+    share, for the order sent to the POS."""
+    bill = priced.pos_bill
+    weights = [line.line_total for line in priced.lines]
+    whole = sum(weights, Decimal("0"))
+    discount = money(max(Decimal("0"), min(dish_discount, whole)))
+    shares = [money(discount * w / whole) if whole > 0 else Decimal("0.00") for w in weights]
+    if shares:
+        shares[-1] += discount - sum(shares, Decimal("0"))
+    tax = Decimal("0.00")
+    for line, share in zip(priced.lines, shares):
+        rate = bill.rates.get(line.retailer_id, Decimal("0"))
+        line.discount = share
+        line.tax = money(max(Decimal("0"), line.line_total - share) * rate / Decimal("100"))
+        line.tax_name = bill.tax_names.get(line.retailer_id) or f"GST {rate.normalize():f}%"
+        tax += line.tax
+    priced.tax = money(tax + _packaging_tax(priced))
+
+
+
+async def _price_lines(session, cart_items: list[dict], *, outlet=None) -> list[PricedLine]:
+    """Look every cart line up in the menu and price it there (in Shero POS
+    mode, at the kitchen's POS price: services/menu.get_by_retailer_ids)."""
     if not cart_items:
         raise ItemUnavailableError(
             "cart is empty",
@@ -322,7 +377,7 @@ async def _price_lines(session, cart_items: list[dict]) -> list[PricedLine]:
 
     retailer_ids = [str(item.get("retailer_id")) for item in cart_items
                     if item.get("retailer_id")]
-    catalogue = await menu_service.get_by_retailer_ids(session, retailer_ids)
+    catalogue = await menu_service.get_by_retailer_ids(session, retailer_ids, outlet=outlet)
     # The partner's price, kept on the order for its message (never on the
     # customer's ItemOption, which the storefront shows).
     ppp = dict((await session.execute(

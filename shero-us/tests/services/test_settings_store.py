@@ -223,7 +223,10 @@ def test_every_grouped_field_is_editable():
                       "BOT_REPLY_TRIGGER", "BOT_TRIGGER_KEYWORDS", "BOT_WELCOME_MENU",
                       "ORDER_ALERT_NUMBERS", "ASK_CUSTOMER_EMAIL", "TEST_PAYMENTS",
                       "INTEGRATION_API_KEY",             # the Integration API card
-                      "SFT_PLATFORM_WEBHOOK_SECRET"}     # SFT Settings' course platform card
+                      "SFT_PLATFORM_WEBHOOK_SECRET",     # SFT Settings' course platform card
+                      # SMO India Settings' Shero POS card
+                      "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN", "POS_SHARE_PHONE",
+                      "POS_TEST_ORDERS"}
 
 
 def test_every_editable_key_is_a_real_setting():

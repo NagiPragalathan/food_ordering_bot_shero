@@ -95,6 +95,12 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("INTEGRATION_API_KEY", "Read-only integration API key", True),
     # Pasted on SFT's Settings page (Shero Training course platform card).
     ("SFT_PLATFORM_WEBHOOK_SECRET", "Shero Training course platform webhook secret", True),
+    # The Settings page's Shero POS card (SMO India; app/pos/).
+    ("POS_SYNC", "Shero POS runs the menu, stores and orders (on / off)", False),
+    ("POS_BASE_URL", "Shero POS address ({pos})", False),
+    ("POS_API_TOKEN", "Shero POS x-api-token", True),
+    ("POS_SHARE_PHONE", "Send the customer's own number to the kitchen app (on / off)", False),
+    ("POS_TEST_ORDERS", "Send test-payment orders to the POS (on / off)", False),
 ]
 
 # Shown only to the business that delivers that way (DELIVERY_PROVIDER).

@@ -278,6 +278,20 @@ class Settings(BaseSettings):
     # paid, nobody is charged. Everyone else still pays. Settings page only.
     test_payments: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_TEST_PAYMENTS")
 
+    # --- Shero POS (SMO India only; app/pos/) ----------------------------
+    # "on": the POS runs the menu, stock, prices, stores and hours, and paid
+    # orders go to it (app/pos/live.py, outbound.py). Anything else: our own
+    # database only, as before. Settings page only.
+    pos_sync: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_SYNC")
+    # The POS's base URL ({pos}) and the x-api-token it gave us, for the calls
+    # we make to it. .env or the Settings page.
+    pos_base_url: str = ""
+    pos_api_token: str = ""
+    # "on": the kitchen app gets the customer's own number; otherwise ours.
+    pos_share_phone: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_SHARE_PHONE")
+    # "on": orders paid with a test payment are sent to the POS too, marked TEST.
+    pos_test_orders: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
+
     # --- Team alerts -----------------------------------------------------
     # WhatsApp numbers told about every paid order, "number|name,...". Set on
     # the admin Settings page (Order alerts) only. See services/order_alerts.py.
@@ -354,6 +368,19 @@ class Settings(BaseSettings):
     def test_payments_on(self) -> bool:
         """The bot's test numbers skip the payment gateway (Settings page)."""
         return self.test_payments.strip().lower() == "on"
+
+    @property
+    def pos_sync_on(self) -> bool:
+        """The Shero POS runs SMO India's menu, stores and orders (Settings page)."""
+        return self.pos_sync.strip().lower() == "on"
+
+    @property
+    def pos_share_phone_on(self) -> bool:
+        return self.pos_share_phone.strip().lower() == "on"
+
+    @property
+    def pos_test_orders_on(self) -> bool:
+        return self.pos_test_orders.strip().lower() == "on"
 
     @property
     def meta_graph_url(self) -> str:
@@ -477,6 +504,9 @@ class DstSettings(Settings):
     test_payments: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_TEST_PAYMENTS")
     order_alert_numbers: str = Field(default="",
                                      validation_alias="DST_ADMIN_PAGE_ONLY_ORDER_ALERT_NUMBERS")
+    pos_sync: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SYNC")
+    pos_share_phone: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SHARE_PHONE")
+    pos_test_orders: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
 
     @classmethod
     def settings_customise_sources(cls, settings_cls, init_settings, env_settings,

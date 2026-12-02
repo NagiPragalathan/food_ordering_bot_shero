@@ -144,6 +144,7 @@ async def list_available_slots(
     # The window starts at the earliest bookable time, so a 24-hour lead
     # still leaves `days_ahead` days of choice rather than eating one.
     await ensure_slots(session, outlet, days_ahead=days_ahead + _lead_days())
+    hours = await _pos_hours(session, outlet)
 
     now = datetime.now(timezone.utc)
     earliest = earliest_bookable(now)
@@ -161,11 +162,18 @@ async def list_available_slots(
             DeliverySlot.reserved_count < DeliverySlot.capacity,
         )
         .order_by(DeliverySlot.starts_at)
-        .limit(limit)
+        # With the POS's hours, slots made under the kitchen's own are skipped
+        # below, so the limit is applied after.
+        .limit(None if hours is not None else limit)
     )
     tz = _outlet_tz(outlet)
+    fits = _fitter(outlet, tz, hours)
     options = []
     for slot in result.scalars():
+        if not fits(slot):
+            continue
+        if len(options) >= limit:
+            break
         current = is_now(slot.starts_at, slot.ends_at, now)
         options.append(SlotOption(
             slot_id=str(slot.id),
@@ -199,9 +207,36 @@ async def now_slot(session: AsyncSession, outlet: Outlet) -> DeliverySlot | None
             DeliverySlot.reserved_count < DeliverySlot.capacity,
         )
         .order_by(DeliverySlot.starts_at)
-        .limit(1)
     )
-    return result.scalar_one_or_none()
+    fits = _fitter(outlet, _outlet_tz(outlet), await _pos_hours(session, outlet))
+    return next((slot for slot in result.scalars() if fits(slot)), None)
+
+
+async def _pos_hours(session: AsyncSession, outlet: Outlet) -> dict | None:
+    """The Shero POS's hours for this kitchen (POS mode, once sent), else None."""
+    from app.pos import live as pos_live
+    return await pos_live.hours_for(session, outlet)
+
+
+def _fitter(outlet: Outlet, tz, hours: dict | None):
+    """A test: is this slot one of the windows of `hours`? Always yes without
+    them, as every slot was made from the kitchen's own hours."""
+    if hours is None:
+        return lambda slot: True
+    windows: dict = {}
+
+    def day_windows(day) -> set:
+        if day not in windows:
+            windows[day] = {(a.astimezone(timezone.utc), b.astimezone(timezone.utc))
+                            for a, b in _windows_for_day(outlet, day, tz, hours)}
+        return windows[day]
+
+    def fits(slot) -> bool:
+        start, end = as_utc(slot.starts_at), as_utc(slot.ends_at)
+        day = start.astimezone(tz).date()
+        # The day before too: a window that runs past midnight.
+        return (start, end) in day_windows(day) | day_windows(day - timedelta(days=1))
+    return fits
 
 
 async def hold_slot(
@@ -357,6 +392,7 @@ async def ensure_slots(session: AsyncSession, outlet: Outlet, *,
     """
     tz = _outlet_tz(outlet)
     today = datetime.now(tz).date()
+    hours = await _pos_hours(session, outlet)
 
     # Orders for now book the window already under way, so one that started
     # up to its own length ago is still made.
@@ -376,7 +412,7 @@ async def ensure_slots(session: AsyncSession, outlet: Outlet, *,
     created = 0
     for offset in range(days_ahead + 1):
         day = today + timedelta(days=offset)
-        for start, end in _windows_for_day(outlet, day, tz):
+        for start, end in _windows_for_day(outlet, day, tz, hours):
             # A window already under way is never offered. Older ones are not
             # in `existing`, so making them again duplicated today's past slots
             # on every call.
@@ -447,10 +483,14 @@ async def rebuild_future(session: AsyncSession, outlet: Outlet) -> int:
     return removed
 
 
-def _windows_for_day(outlet: Outlet, day, tz) -> list[tuple[datetime, datetime]]:
-    """Split one day of operating hours into fixed-length delivery windows."""
+def _windows_for_day(outlet: Outlet, day, tz, hours: dict | None = None
+                     ) -> list[tuple[datetime, datetime]]:
+    """Split one day of operating hours into fixed-length delivery windows.
+
+    `hours`: the week to use instead of the kitchen's own (the Shero POS's, in
+    POS mode: app/pos/live.hours_for)."""
     key = WEEKDAY_KEYS[day.weekday()]
-    ranges = (outlet.operating_hours or {}).get(key) or []
+    ranges = ((outlet.operating_hours if hours is None else hours) or {}).get(key) or []
     length = timedelta(minutes=outlet.slot_length_minutes or 60)
 
     windows: list[tuple[datetime, datetime]] = []

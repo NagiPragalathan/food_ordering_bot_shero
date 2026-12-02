@@ -1,8 +1,11 @@
 """The five endpoints the Shero POS calls (app/pos/__init__.py).
 
 Each one: SMO India only, the `key` header, a JSON body, an answer in the
-POS's envelope, and a line in the sync log (pos_calls). Version 1 records what
-the POS says and changes nothing in live ordering.
+POS's envelope, and a line in the sync log (pos_calls). What the POS says is
+always checked and recorded. With POS mode on (Settings page, app/pos/live.py)
+it also runs live ordering: the menu, stock, stores and hours are read from
+what is recorded here, a menu push adds the dishes we did not have, and the
+kitchen's order statuses act on the order. Off, nothing else happens.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from app.core.logging import get_logger
 from app.db.models import MenuItem, Order, OrderStage, Outlet, PaymentStatus
 from app.db.models.pos import PosCall, PosStore, PosStoreItem
 from app.db.session import get_session
-from app.pos import checks, keys
+from app.pos import checks, keys, live
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/pos/api/v1", tags=["pos"], include_in_schema=False)
@@ -153,13 +156,16 @@ async def _menu(session: AsyncSession, body: dict) -> Answer:
         store.menu_pushed_at = _now()
         if kept["hours"] is not None:
             store.operating_hours, store.hours_at = kept["hours"], _now()
+        await session.flush()
+        # POS mode: a dish the POS sells that we do not have joins our menu.
+        added = await live.adopt(session, store) if live.enabled() else 0
         await session.commit()
     items = kept["items"]
     return Answer(200, "Menu updated", data=skipped, store=code, details={
         "items": len(items), "offered": sum(1 for i in items if i["offered"]),
         "in_stock": sum(1 for i in items if i["offered"] and i["in_stock"]),
         "matched": sum(1 for i in items if i["code"].lower() in ours),
-        "categories": len(kept["categories"])})
+        "added": added, "categories": len(kept["categories"])})
 
 
 async def _our_dishes(session: AsyncSession, codes: list[str]) -> dict:
@@ -303,7 +309,39 @@ async def _order_status(session: AsyncSession, body: dict) -> Answer:
         return answer(200, "Order status already up to date")
     if status == last or (status == "RESTAURANT_ACCEPTED" and last == "FOOD_READY"):
         return answer(200, "Order status already up to date")
-    return answer(200, "Order status recorded")
+    if not live.enabled():
+        return answer(200, "Order status recorded")
+    return await _apply(session, order, status, reason, answer)
+
+
+async def _apply(session: AsyncSession, order: Order, status: str, reason: str | None,
+                 answer) -> Answer:
+    """POS mode: the kitchen's status acts on the order, as our own buttons do.
+
+        RESTAURANT_ACCEPTED   recorded: the kitchen is preparing it
+        FOOD_READY            Mark ready: a Shiprocket rider is booked and the
+                              customer told the food is ready
+        RESTAURANT_CANCELLED  cancelled, any rider released, the customer told
+                              and refunded in full
+
+    What the POS sent is not sent back to it (live.from_pos)."""
+    from app.services import order_updates
+    from app.services import orders as order_service
+
+    order.pos_status, order.pos_status_at = status, _now()
+    done = "recorded"
+    with live.from_pos():
+        if status in ("RESTAURANT_ACCEPTED", "FOOD_READY") and order.stage == OrderStage.PAID_SLOT_BOOKED:
+            order_service.set_stage(order, OrderStage.SENT_TO_KITCHEN)
+        if status == "FOOD_READY":
+            done = (await order_updates.mark_ready(session, order)).message
+        elif status == "RESTAURANT_CANCELLED":
+            done = await live.cancel_by_restaurant(session, order, reason)
+    await session.flush()
+    result = answer(200, "Order status updated")
+    result.details["done"] = done[:300]
+    log.info("pos_order_status_applied", order_number=order.order_number, status=status, done=done)
+    return result
 
 
 async def _last_status(session: AsyncSession, number: str) -> str | None:

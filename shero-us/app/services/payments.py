@@ -303,6 +303,13 @@ async def handle_payment_success(session: AsyncSession, order: Order,
     except Exception as exc:  # noqa: BLE001 - the order is paid and on the dashboard
         log.error("order_alerts_failed", order_number=order.order_number, error=str(exc))
 
+    # Shero POS mode (SMO India): the order goes to the store's kitchen app.
+    try:
+        from app.pos import outbound as pos_outbound
+        await pos_outbound.order_paid(session, order, customer)
+    except Exception as exc:  # noqa: BLE001 - a paid order must never be undone by this
+        log.error("pos_order_queue_failed", order_number=order.order_number, error=str(exc))
+
     # Notify the assigned partner independently from team-wide alert numbers.
     try:
         await kitchen_alerts.send_alert(session, order)

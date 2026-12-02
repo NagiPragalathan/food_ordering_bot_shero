@@ -38,9 +38,17 @@
       ({% for e in endpoints %}<code class="font-mono">{{ e }}</code>{{ ', ' if not loop.last }}{% endfor %}),
       with this key in a <code class="font-mono">key</code> header.
       {% if key.on %}The key ends in <code class="font-mono">&hellip;{{ key.hint }}</code>.{% else %}Without a key every call answers 503.{% endif %}</p>
-    <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      <strong>Test stage.</strong> Every call is checked and recorded below, but nothing in live ordering changes yet:
-      not the menu, the kitchens&rsquo; hours or open/closed state, or the orders.</p>
+    {% if pos_mode %}
+    <p class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900" data-pos-mode>
+      <strong>POS mode is on.</strong> The menu, stock, prices, stores and hours customers see come from these calls;
+      the kitchen&rsquo;s order statuses act on the order, and paid orders go to the POS (below).
+      <a class="underline" href="{{ url_for('admin_settings') }}#shero-pos">Switch on the Settings page</a>.</p>
+    {% else %}
+    <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-pos-mode>
+      <strong>POS mode is off.</strong> Every call is checked and recorded below, but SMO India uses its own menu,
+      kitchens and hours, and nothing is sent to the POS.
+      <a class="underline" href="{{ url_for('admin_settings') }}#shero-pos">Switch on the Settings page</a>.</p>
+    {% endif %}
   </div>
 </section>
 
@@ -107,6 +115,52 @@
   </div>
   {% else %}
   {{ ui.empty('No calls yet.') }}
+  {% endif %}
+</section>
+
+<section id="pos-outbox" class="mt-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-pos-outbox>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div>
+      <h2 class="text-sm font-semibold">Our calls to the POS</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Orders, our cancellations, Ready and rider steps.
+        Sent: {{ outbox.sent }} &middot; waiting: {{ outbox.pending }} &middot; refused: {{ outbox.failed }}
+        {% if not outbox.connected %}&middot; <span class="text-amber-800">set the POS address and token on the Settings page</span>{% endif %}</p>
+    </div>
+    <div class="flex gap-2">
+      <form method="post" action="{{ url_for('admin_pos_outbox', action='send') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Send now</button>
+      </form>
+      {% if outbox.failed %}
+      <form method="post" action="{{ url_for('admin_pos_outbox', action='retry') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Send the refused ones again</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  {% if outbox.recent %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr><th class="px-4 py-2 font-medium">Queued</th><th class="px-4 py-2 font-medium">Call</th>
+            <th class="px-4 py-2 font-medium">Order</th><th class="px-4 py-2 font-medium">State</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in outbox.recent %}
+        <tr>
+          <td class="whitespace-nowrap px-4 py-2 text-xs text-stone-600">{{ local(row.queued_at) }}</td>
+          <td class="px-4 py-2 font-mono text-xs">{{ row.endpoint }} <span class="text-stone-500">{{ row.kind }}</span></td>
+          <td class="px-4 py-2 font-mono text-xs text-stone-600">{{ row.order_number }}</td>
+          <td class="px-4 py-2 text-xs">{{ ui.badge(row.status, 'good' if row.status == 'sent' else ('bad' if row.status == 'failed' else 'warn')) }}
+            {% if row.http_status %}<span class="text-stone-500">{{ row.http_status }}</span>{% endif %}
+            {% if row.result %}<span class="text-stone-700">{{ row.result }}</span>{% endif %}
+            {% if row.status == 'pending' and row.attempts %}<span class="text-stone-500">&middot; tried {{ row.attempts }}x</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ ui.empty('Nothing sent to the POS yet.') }}
   {% endif %}
 </section>
 {% endblock %}

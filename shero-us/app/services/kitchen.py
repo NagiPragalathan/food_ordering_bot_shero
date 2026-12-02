@@ -85,9 +85,16 @@ async def kitchen_for(session: AsyncSession, customer: Customer,
         except ValueError:
             log.warning("kitchen_id_invalid", value=str(candidate))
             continue
-        if found is not None and found.is_active:
+        if found is not None and (found.is_active or await _pos_open(session, found)):
             return found
     return await get_kitchen(session)
+
+
+async def _pos_open(session: AsyncSession, outlet: Outlet) -> bool:
+    """In Shero POS mode a kitchen takes orders when its POS store is open,
+    whatever the Kitchens page's on/off says (app/pos/live.py)."""
+    from app.pos import live as pos_live
+    return pos_live.enabled() and await pos_live.takes_orders(session, outlet)
 
 
 async def resolve_location(
@@ -118,14 +125,25 @@ async def resolve_location(
 
 async def check_service(session: AsyncSession, point: GeoPoint | None, *,
                         postal_code: str | None = None,
-                        require_capacity: bool = False) -> ServiceCheck:
+                        require_capacity: bool = False,
+                        dishes: list[str] | None = None) -> ServiceCheck:
     """Find a covering kitchen, optionally requiring a bookable delivery slot.
 
     Geographic-only callers retain the coverage check. Customer ordering and
     the admin address checker pass require_capacity=True for live allocation.
+
+    In Shero POS mode (SMO India) the kitchens are the POS's open stores, and
+    with `dishes` (the cart's retailer ids) only one that has every dish in
+    stock can take the order (app/pos/live.py).
     """
-    kitchens = await active_kitchens(session)
+    from app.pos import live as pos_live
+    pos_mode = pos_live.enabled()
+    kitchens = await (pos_live.serving_kitchens(session) if pos_mode else active_kitchens(session))
     if not kitchens:
+        if pos_mode:
+            log.warning("pos_no_store_open")
+            return ServiceCheck(False, None, "Our kitchens are not taking orders right now. "
+                                             "Please try again a little later.")
         log.error("no_kitchen_configured")
         return ServiceCheck(False, None,
                             "No kitchen has been set up yet in the admin dashboard.")
@@ -133,6 +151,14 @@ async def check_service(session: AsyncSession, point: GeoPoint | None, *,
     zip_code = postal_code or (point.postal_code if point else "") or ""
     checks = coverage(kitchens, point, zip_code)
     serving = [c for c in checks if c.is_serviceable]
+    wanted = [d for d in dict.fromkeys(dishes or []) if d]
+    if pos_mode and wanted and serving:
+        stocked = await pos_live.stocked(session, [c.kitchen.id for c in serving], wanted)
+        full = [c for c in serving if set(wanted) <= stocked.get(c.kitchen.id, set())]
+        if not full:
+            # Not an area problem: no kitchen name, so no out-of-area message.
+            return ServiceCheck(False, None, await pos_live.missing_message(session, wanted, stocked))
+        serving = full
     # Nearest first; a kitchen with no distance (ZIP-only match) goes last.
     # sorted() is stable, so equal distances keep the primary kitchen first.
     if require_capacity and serving:
