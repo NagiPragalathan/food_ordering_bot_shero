@@ -31,6 +31,16 @@
 </select>
 {% endmacro %}
 
+{# The values beyond the first name a message fills in (SMO India's stage
+   follow-ups: dish, slot, payment link...), filled from the customer's own
+   cart and orders when it goes; skipped when one can't be. #}
+{% macro fills_in(text) -%}
+  {%- set extra = fields_of(text) | reject('equalto', 'name') | list -%}
+  {%- if extra -%}
+  <span class="mt-1 block text-[11px] text-amber-800">Fills in {% for f in extra %}{{ field_names[f] }}{{ ' and ' if loop.revindex == 2 else (', ' if not loop.last) }}{% endfor %} for each customer. Skipped for anyone without {{ 'it' if extra | length == 1 else 'them' }}.</span>
+  {%- endif -%}
+{%- endmacro %}
+
 {% macro switch(name, on) %}
 <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-stone-700">
   <input type="checkbox" name="{{ name }}" {% if on %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
@@ -242,6 +252,7 @@
           <span class="font-mono text-xs font-semibold text-stone-800">{{ m.name }}</span>
           <span class="mt-1 block whitespace-pre-line text-xs text-stone-600 max-h-[4.6rem] overflow-hidden">{{ m.text }}</span>
           <span class="mt-1 block text-[11px] text-stone-400">{% if m.buttons %}Buttons: {{ m.buttons | join(' · ') }}{% else %}No buttons: the customer sends ORDER FOOD{% endif %}</span>
+          {{ fills_in(m.text) }}
         </span>
       </label>
       {% endfor %}
@@ -287,6 +298,7 @@
           {% if long %}<button type="button" class="mt-1 text-[11px] font-medium text-brand-700 hover:underline"
             onclick="const p = this.previousElementSibling; const open = !p.classList.toggle('max-h-[5.6rem]'); this.textContent = open ? 'Show less' : 'Show the full message'">Show the full message</button>{% endif %}
           <div class="mt-1.5 flex flex-wrap gap-1.5">{% for b in m.button_labels %}<span class="rounded-md border border-stone-200 px-2 py-0.5 text-[11px] text-sky-700">{{ b }}</span>{% else %}<span class="text-[11px] text-stone-400">No buttons: the customer sends ORDER FOOD, or types later / no</span>{% endfor %}</div>
+          {{ fills_in(m.text) }}
           <p class="mt-1.5 text-xs text-stone-500">{% if used %}Used by: {{ used | join(', ') }}{% else %}Not used yet{% endif %}</p>
         </div>
         {% if not used %}

@@ -71,15 +71,17 @@ async def test_dst_s_follow_up_templates_can_be_added(dst, gallabox_rows):
                              "with Shero Home Food."),
         # Needs the quotation link: not a nudge.
         _row("dst_quotation_party", "Hi {{1}}, your quotation is ready: {{2}}", "UTILITY"),
-        # Shero US's own, and the ordering catalogue's DST copy: not DST's nudges.
+        # On DST's own number (only its channel is read): its smo_ stage
+        # follow-ups join (tests/services/test_smo_india_stage_nudges.py).
         _row("smo_hello", "Order your Shero meal today."),
+        # The ordering catalogue's DST copy: not a nudge.
         _row("dst_shero_feedback", "How was your Shero meal today? Rate order #{{1}} below.",
              buttons=("Great", "Good", "Poor")),
         _row("dst_nudge_cart", "Your cart is waiting. Order today?",
              buttons=("Order Food", "Later", "No")),
     ]
     found = {m["name"]: m for m in await messages.addable(set())}
-    assert sorted(found) == ["dst_nudge_cart", "dst_rnr_1", "dst_win_back"]
+    assert sorted(found) == ["dst_nudge_cart", "dst_rnr_1", "dst_win_back", "smo_hello"]
     assert found["dst_rnr_1"]["text"].startswith("Hi {name}, just checking in")
     # Kept as a message, it sends the first name as {{1}}, as approved.
     spec = messages.spec(Message(**found["dst_rnr_1"]))

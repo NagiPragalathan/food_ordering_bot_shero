@@ -43,6 +43,25 @@ MAX_HOURS = 24 * 90
 NAME_RE = re.compile(r"^[a-z0-9_]{3,100}$")
 # The buttons on a message written on the Nudges page (services/nudges/replies.py).
 BUTTONS = ("Order Food", "Later", "No")
+# What a message's text may hold, each filled per customer when it is sent
+# (services/nudges/fill.py), and how the page names it. A message written on
+# the page has only {name}; the others come with approved WhatsApp templates
+# that need them (SMO India's stage follow-ups, nudges/messages.VALUES).
+FIELDS: dict[str, str] = {
+    "name": "first name",
+    "dish": "a dish from their cart or last order",
+    "slot": "their delivery slot",
+    "link": "their payment link",
+    "time": "when their slot hold ends",
+    "area": "their pin code",
+}
+PLACEHOLDER = re.compile(r"\{(" + "|".join(FIELDS) + r")\}")
+
+
+def fields_of(text: str) -> tuple[str, ...]:
+    """The placeholders in a message's text, each once, in order: its {{1}},
+    {{2}}... on WhatsApp."""
+    return tuple(dict.fromkeys(PLACEHOLDER.findall(text or "")))
 
 
 class NudgeConfigError(ValueError):
@@ -55,7 +74,8 @@ class Message(BaseModel):
     Written on the page: it has the three BUTTONS. Added from WhatsApp (an
     approved template already there, such as the 54 SMO messages): it keeps
     the quick replies it was approved with - often none, the text asking the
-    customer to send ORDER FOOD."""
+    customer to send ORDER FOOD - and may hold the other FIELDS its template
+    was approved with ({dish}, {slot}...)."""
 
     name: str
     text: str = Field(min_length=10, max_length=1024)
@@ -88,11 +108,23 @@ class Message(BaseModel):
     @classmethod
     def _text(cls, value: str) -> str:
         value = value.strip()
-        if re.search(r"\{(?!name\})[^}]*\}", value) or "{{" in value:
+        if re.search(r"\{(?!(?:" + "|".join(FIELDS) + r")\})[^}]*\}", value) or "{{" in value:
             raise ValueError("the only placeholder a message may use is {name}")
         if value.startswith("{name}") or value.rstrip(" .!?,:;-").endswith("{name}"):
             raise ValueError("WhatsApp does not allow a message to start or end with {name}")
         return value
+
+    @model_validator(mode="after")
+    def _page_has_name_only(self) -> Message:
+        # The page writes a template with the first name only; the other
+        # values exist only in templates approved on WhatsApp.
+        if self.source == "page" and set(fields_of(self.text)) - {"name"}:
+            raise ValueError("the only placeholder a message may use is {name}")
+        return self
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        return fields_of(self.text)
 
 
 class StageRule(BaseModel):

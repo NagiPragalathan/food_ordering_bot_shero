@@ -23,7 +23,7 @@ from app.core.logging import get_logger
 from app.db.models import Customer
 from app.integrations.gallabox import template_admin, template_status
 from app.integrations.gallabox.templates import BY_NAME, TemplateSpec, catalogue_name
-from app.services.nudges.config import Message
+from app.services.nudges.config import Message, fields_of
 
 log = get_logger(__name__)
 
@@ -34,9 +34,27 @@ PREFIX = "shero_nudge_"
 # Approved templates that can be added to the list as they are: for Shero US
 # the 54 SMO follow-ups and messages once made here (`addable_prefixes()`).
 ADDABLE = ("smo_", PREFIX)
+# SMO India's stage follow-ups on its own number (smo_enquiry_nudge...,
+# approved 2026-12-02), next to its dst_ ones.
+DST_STAGE_PREFIX = "smo_"
 # "Hi {{1}}," - a template whose one variable is the customer's first name,
 # right after the greeting (DST India's F1-F12 all start this way).
 GREETING_NAME = re.compile(r"^(?:Hi|Hello|Hey|Dear)\s+\{\{1\}\}")
+# What each {{n}} holds in SMO India's stage follow-ups that need more than
+# the first name (shero-india/docs/SMO-India-Template-Approval-Status.pdf,
+# "Values to fill in"). A template with values beyond the name joins the list
+# only when it is named here, so a nudge never fills a value by guessing.
+VALUES: dict[str, tuple[str, ...]] = {
+    "smo_cart_reminder": ("name", "dish"),
+    "smo_area_live": ("name", "area"),
+    "smo_slot_held": ("name", "slot"),
+    "smo_payment_reminder": ("name", "link", "time"),
+    "smo_payment_retry": ("name", "link"),
+    "smo_reorder": ("name", "dish"),
+}
+# What the page shows for each value in a message's preview.
+SAMPLES = {"name": "Asha", "dish": "Chettinad Chicken Curry", "slot": "Today 7:00 PM - 8:00 PM",
+           "link": "https://pay.example/DST-261202-AB12C", "time": "7:30 PM", "area": "600042"}
 STATUS_SECONDS = 60
 # Gallabox's words for a template's state -> the page's.
 STATES = {"approved": "approved", "pending": "pending", "in_review": "pending",
@@ -57,9 +75,11 @@ def prefix() -> str:
 def addable_prefixes() -> tuple[str, ...]:
     """Which approved templates on this business's number can join the list:
     Shero US's SMO follow-ups and its own messages; for DST India everything
-    named dst_ - its F1-F12 follow-ups and its own dst_nudge_ messages."""
+    named dst_ - its F1-F12 follow-ups and its own dst_nudge_ messages - and
+    its smo_ stage follow-ups. Only the business's own channel is read
+    (template_admin.list_templates), so Shero US's smo_ ones never show here."""
     own = settings.template_prefix
-    return (own, prefix()) if own else ADDABLE
+    return (own, prefix(), DST_STAGE_PREFIX) if own else ADDABLE
 
 
 def name_for(label: str, taken: set[str]) -> str:
@@ -75,27 +95,44 @@ def name_for(label: str, taken: set[str]) -> str:
 
 
 def spec(message: Message) -> TemplateSpec:
-    has_name = "{name}" in message.text
+    """The template: {name} is {{1}}, and any other value ({dish}...) the
+    next number, in the order they first appear."""
+    fields = fields_of(message.text)
+    body = message.text
+    for number, field in enumerate(fields, 1):
+        body = body.replace("{" + field + "}", "{{" + str(number) + "}}")
     return TemplateSpec(
         name=message.name, category="MARKETING", trigger="nudge",
-        params=("customer_name",) if has_name else (),
-        sample_body=message.text.replace("{name}", "{{1}}"),
+        params=tuple("customer_name" if f == "name" else f for f in fields),
+        sample_body=body,
         button_kind="quick_reply" if message.button_labels else "none",
         quick_replies=message.button_labels)
 
 
-def values(message: Message, customer: Customer) -> tuple[str, ...]:
-    if "{name}" not in message.text:
-        return ()
+def first_name(customer: Customer) -> str:
+    """{name}. The other values come from the customer's orders (nudges/fill.py)."""
     first = (customer.name or "").strip().split(" ")[0]
-    return (first or "there",)
+    return first or "there"
+
+
+def text_with(message: Message, values: tuple[str, ...] | list[str]) -> str:
+    """The message as the customer reads it, its values filled in."""
+    text = message.text
+    for field, value in zip(fields_of(message.text), values):
+        text = text.replace("{" + field + "}", str(value))
+    return text
 
 
 def from_template(row: dict) -> dict | None:
     """A message from an approved template on Gallabox, or None when it can't
     be sent as it is: a variable or a link button needs values the nudges
     don't have."""
-    if str(row.get("status") or "").lower() != "approved" or row.get("category") != "MARKETING":
+    if str(row.get("status") or "").lower() != "approved":
+        return None
+    # Nudges are marketing; SMO India's payment reminder was approved as
+    # Utility, and is filled like the others (VALUES).
+    if row.get("category") != "MARKETING" and not (
+            row.get("category") == "UTILITY" and _values_of(str(row.get("name") or ""))):
         return None
     body, buttons = "", []
     for part in row.get("components") or []:
@@ -112,12 +149,31 @@ def from_template(row: dict) -> dict | None:
                 buttons.append(str(button.get("text") or ""))
     body = body.strip()
     if "{{" in body:
-        body = _with_name(body)
+        fields = _values_of(str(row.get("name") or ""))
+        body = _with_values(body, fields) if fields else _with_name(body)
         if body is None:
             return None
     if not body:
         return None
     return {"name": row["name"], "text": body, "buttons": buttons, "source": "whatsapp"}
+
+
+def _values_of(name: str) -> tuple[str, ...] | None:
+    """What a known template's {{1}}, {{2}}... hold (VALUES); DST India only,
+    where those templates live."""
+    return VALUES.get(name) if settings.template_prefix else None
+
+
+def _with_values(body: str, fields: tuple[str, ...]) -> str | None:
+    """{{1}}, {{2}}... written as the message's {name}, {dish}...; None
+    unless the body has exactly those numbers, each once and in order."""
+    if re.findall(r"\{\{(\d+)\}\}", body) != [str(n) for n in range(1, len(fields) + 1)]:
+        return None
+    if re.search(r"\{\{(?!\d+\}\})", body):
+        return None
+    for number, field in enumerate(fields, 1):
+        body = body.replace("{{" + str(number) + "}}", "{" + field + "}")
+    return body
 
 
 def _with_name(body: str) -> str | None:
@@ -150,7 +206,7 @@ async def addable(taken: set[str]) -> list[dict] | None:
 
 
 def preview(message: Message) -> str:
-    return message.text.replace("{name}", "Asha")
+    return text_with(message, [SAMPLES[f] for f in fields_of(message.text)])
 
 
 async def submit(message: Message) -> str:

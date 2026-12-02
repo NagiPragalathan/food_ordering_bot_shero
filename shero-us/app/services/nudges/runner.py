@@ -16,6 +16,10 @@ send hours, never while the customer is chatting with the bot or the team,
 and never once they replied STOP; moves to a bucket happen at any hour.
 Before each send the customer's stage in Zoho is read, and the team's
 decision there wins (services/nudges/crm.py).
+
+A message whose values can't be filled for this customer (SMO India's dish,
+slot, payment link... - services/nudges/fill.py) is skipped, not sent: the
+step counts as done, so they still move on to No response as usual.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from app.db.models import (Conversation, ConversationStep, Customer, LeadStage, 
                            NudgeLead, NudgeSend)
 from app.integrations.gallabox.sender import current_sender
 from app.services import dst_crm
-from app.services.nudges import config, crm, messages
+from app.services.nudges import config, crm, fill, messages
 from app.services.nudges.config import BUCKETS, NudgeSettings
 
 log = get_logger(__name__)
@@ -45,6 +49,8 @@ CHATTING = timedelta(hours=1)
 IDLE_STEPS = {ConversationStep.START, ConversationStep.COMPLETED, ConversationStep.MAIN_MENU}
 MAX_FAILURES = 3        # a message that fails this often in a row is given up
 MAX_SENDS_PER_RUN = 300
+# What a send step came to (Run._send); empty means it waits.
+SENT, SKIPPED, GAVE_UP, WAITS = "sent", "skipped", "gave_up", ""
 
 
 def aware(value: datetime | None) -> datetime | None:
@@ -88,7 +94,7 @@ class Run:
         # this business (nudges/crm.in_use); otherwise the bot's own stages.
         self.zoho = cfg.zoho_sync if zoho is None else zoho
         self.in_hours = in_send_hours(cfg, now)
-        self.counts = {"sent": 0, "failed": 0, "moved": 0, "dead": 0}
+        self.counts = {"sent": 0, "failed": 0, "skipped": 0, "moved": 0, "dead": 0}
         # Each message also gets a record in Zoho's Nudge Messages module.
         self.file_messages = file_messages
 
@@ -137,10 +143,15 @@ class Run:
             lead.next_due_at, lead.waiting = due, None
             if self.now < due:
                 return lead, None
-            if await self._send(customer, lead, conversation, rule.message, kind="stage", attempt=1):
+            done = await self._send(customer, lead, conversation, rule.message, kind="stage",
+                                    attempt=1)
+            if done:
                 lead.stage_sent_at = self.now
                 lead.next_due_at = (self.now + timedelta(hours=rule.no_response_hours)
                                     if rule.no_response_hours else None)
+                if done == SKIPPED:
+                    lines.append(f"{lead.waiting} ({customer.lead_stage}).")
+                    return lead, None
                 lines.append(f"Sent {rule.message} ({customer.lead_stage}, after "
                              f"{rule.wait_hours}h in the stage).")
                 return lead, rule.message
@@ -178,11 +189,17 @@ class Run:
         if self.now < due:
             return None
         name = seq.message_for(lead.attempts)
-        if await self._send(customer, lead, conversation, name, kind=lead.bucket,
-                            attempt=lead.attempts + 1):
+        done = await self._send(customer, lead, conversation, name, kind=lead.bucket,
+                                attempt=lead.attempts + 1)
+        if done:
+            # A skipped message counts as a step, so the sequence goes on.
             lead.attempts += 1
             lead.last_sent_at = self.now
             lead.next_due_at = self._next_due(lead)
+            if done == SKIPPED:
+                lines.append(f"{lead.waiting} ({_bucket_name(lead.bucket)}, message "
+                             f"{lead.attempts}).")
+                return None
             lines.append(f"Sent {name} ({_bucket_name(lead.bucket)}, message {lead.attempts}).")
             return name
         return None
@@ -205,37 +222,47 @@ class Run:
 
     # -- sending ---------------------------------------------------------------------
     async def _send(self, customer, lead, conversation, name: str | None, *, kind: str,
-                    attempt: int) -> bool:
-        """Send `name`. True when the step is done: sent, or failed too often."""
+                    attempt: int) -> str:
+        """Send `name`. The step is done when this is not empty: SENT, SKIPPED
+        (a value it needs can't be filled for this customer), or GAVE_UP
+        (failed too often). Empty: it waits, and `lead.waiting` says why."""
         message = self.cfg.message(name)
         if message is None:
             lead.waiting = "No message chosen"
-            return False
+            return WAITS
         if not self.in_hours:
             lead.waiting = f"Waits for the send hours ({self.cfg.send_from}:00-{self.cfg.send_to}:00)"
-            return False
+            return WAITS
         if sum(self.counts[k] for k in ("sent", "failed")) >= MAX_SENDS_PER_RUN:
             lead.waiting = "Next run (this run sent its limit)"
-            return False
+            return WAITS
         why = chatting(conversation, self.now)
         if why:
             lead.waiting = why
-            return False
+            return WAITS
         if not await messages.approved(message.name):
             lead.waiting = f"{message.name} is not approved by WhatsApp yet"
-            return False
+            return WAITS
         # Zoho first: the team's decision there (Converted, closed, a bucket)
         # wins over what the bot was about to send.
         if self.zoho:
             why = await crm.follow(customer, lead, self.now)
             if why:
                 lead.waiting = why
-                return False
+                return WAITS
+        filled = await fill.values(self.session, message, customer, conversation, self.now,
+                                   self.cfg.timezone)
+        if filled.missing:
+            lead.waiting = f"Skipped {message.name}: {filled.missing}"[:200]
+            self.counts["skipped"] += 1
+            log.info("nudge_skipped", customer_id=str(customer.id), template=message.name,
+                     why=filled.missing)
+            return SKIPPED
         send = NudgeSend(customer_id=customer.id, kind=kind, stage=lead.stage, attempt=attempt,
                          template=message.name, sent_at=self.now)
         try:
             result = await current_sender().send_template_only(
-                customer.whatsapp_number, messages.spec(message), *messages.values(message, customer))
+                customer.whatsapp_number, messages.spec(message), *filled.values)
         except (IntegrationError, ConfigurationError, ValueError) as exc:
             send.status, send.error = "failed", str(exc)[:500]
             self.session.add(send)
@@ -248,19 +275,19 @@ class Run:
                         error=str(exc))
             if lead.failures >= MAX_FAILURES:
                 lead.failures, lead.waiting = 0, f"Gave up after {MAX_FAILURES} failed sends: {exc}"[:200]
-                return True
+                return GAVE_UP
             lead.waiting = f"Send failed, will retry: {exc}"[:200]
-            return False
+            return WAITS
         send.status, send.provider_message_id = "sent", provider_id(result)
         self.session.add(send)
         await dst_crm.record_nudge(customer, send, bucket=lead.bucket,       # DST India's CRM only
-                                   summary=messages.preview(message))
+                                   summary=messages.text_with(message, filled.values))
         if self.file_messages:
             await crm.file_message(customer, send)
         self.counts["sent"] += 1
         lead.failures, lead.waiting, lead.last_sent_at = 0, None, self.now
         log.info("nudge_sent", customer_id=str(customer.id), template=message.name, kind=kind)
-        return True
+        return SENT
 
 
 def _bucket_name(bucket: str) -> str:

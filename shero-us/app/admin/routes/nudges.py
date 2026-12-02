@@ -90,7 +90,9 @@ async def nudges_page(request: Request, tab: str = "rules", stage: str | None = 
                "zoho": zoho, "zoho_checked": _when(cfg, zoho.get("checked_at")),
                # A business without Zoho (DST India) is offered no Zoho sync.
                "zoho_in_use": crm.in_use(),
-               "zoho_stages": list(crm.STAGES.values()), "local": lambda when: _local(cfg, when)}
+               "zoho_stages": list(crm.STAGES.values()), "local": lambda when: _local(cfg, when),
+               # What a message fills in beyond the first name (SMO India's dish, slot...).
+               "fields_of": config.fields_of, "field_names": config.FIELDS}
     if tab == "messages":
         context["addable"] = await messages.addable({m.name for m in cfg.messages})
     if tab == "leads":
