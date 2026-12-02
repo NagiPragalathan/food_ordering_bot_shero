@@ -1,6 +1,7 @@
 """The values a nudge fills in, from the customer's own cart and orders at the
 moment it is sent: the first name, and for SMO India's stage follow-ups the
-dish, delivery slot, payment link, hold time or area (nudges/messages.VALUES).
+dish, delivery slot, payment link, hold time or area, and for SMO USA's the
+payment link (nudges/messages.VALUES, VALUES_US).
 
 A value that can't be filled truthfully means the message is skipped, never
 sent with a guess (runner.Run._send): an empty cart, a slot already past, a

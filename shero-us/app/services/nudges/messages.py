@@ -32,7 +32,8 @@ log = get_logger(__name__)
 # dst_nudge_... for DST India (`prefix()`).
 PREFIX = "shero_nudge_"
 # Approved templates that can be added to the list as they are: for Shero US
-# the 54 SMO follow-ups and messages once made here (`addable_prefixes()`).
+# the 54 SMO follow-ups, its smo_us_ stage follow-ups (VALUES_US) and
+# messages once made here (`addable_prefixes()`).
 ADDABLE = ("smo_", PREFIX)
 # SMO India's stage follow-ups on its own number (smo_enquiry_nudge...,
 # approved 2026-12-02), next to its dst_ ones.
@@ -51,6 +52,15 @@ VALUES: dict[str, tuple[str, ...]] = {
     "smo_payment_reminder": ("name", "link", "time"),
     "smo_payment_retry": ("name", "link"),
     "smo_reorder": ("name", "dish"),
+}
+# SMO USA's stage follow-ups on Shero US's number (SMO USA.pdf, submitted
+# 2026-12-02). Shero US's list takes no other template with a variable.
+VALUES_US: dict[str, tuple[str, ...]] = {
+    "smo_us_cart_reminder": ("name",),
+    "smo_us_pick_slot": ("name",),
+    "smo_us_slot_held": ("name",),
+    "smo_us_payment_reminder": ("name", "link"),
+    "smo_us_payment_retry": ("name", "link"),
 }
 # What the page shows for each value in a message's preview.
 SAMPLES = {"name": "Asha", "dish": "Chettinad Chicken Curry", "slot": "Today 7:00 PM - 8:00 PM",
@@ -129,8 +139,8 @@ def from_template(row: dict) -> dict | None:
     don't have."""
     if str(row.get("status") or "").lower() != "approved":
         return None
-    # Nudges are marketing; SMO India's payment reminder was approved as
-    # Utility, and is filled like the others (VALUES).
+    # Nudges are marketing; the stage follow-ups' payment reminders were
+    # submitted as Utility, and are filled like the others (VALUES).
     if row.get("category") != "MARKETING" and not (
             row.get("category") == "UTILITY" and _values_of(str(row.get("name") or ""))):
         return None
@@ -159,9 +169,9 @@ def from_template(row: dict) -> dict | None:
 
 
 def _values_of(name: str) -> tuple[str, ...] | None:
-    """What a known template's {{1}}, {{2}}... hold (VALUES); DST India only,
-    where those templates live."""
-    return VALUES.get(name) if settings.template_prefix else None
+    """What a known template's {{1}}, {{2}}... hold: SMO India's (VALUES) or
+    SMO USA's (VALUES_US), each only on its own business."""
+    return (VALUES if settings.template_prefix else VALUES_US).get(name)
 
 
 def _with_values(body: str, fields: tuple[str, ...]) -> str | None:
