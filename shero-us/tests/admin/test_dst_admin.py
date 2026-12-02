@@ -73,10 +73,11 @@ def test_the_sidebar_is_the_same_for_both(admin):
         return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav.split("<nav", 2)[1])
 
     us, dst = labels(admin.get("/admin/").text), labels(admin.get("/dst/admin/").text)
-    assert len(us) == len(dst)
-    # Only the delivery page is named for who delivers.
+    assert len(us) + 1 == len(dst)
+    # Only the delivery page is named for who delivers, and SMO India alone
+    # has the Shero POS page (app/pos/).
     assert [x for x in us if x not in dst] == ["Uber queue"]
-    assert [x for x in dst if x not in us] == ["Delivery queue"]
+    assert [x for x in dst if x not in us] == ["Delivery queue", "Shero POS"]
 
 
 async def test_dst_delivery_queue_lists_orders_for_its_own_riders(admin, session, customer, outlet):

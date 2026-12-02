@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.pos import admin as pos_admin
 from app.sft import admin as sft_admin
 
 from app.admin.routes import (auth, bot_replies, customers, dashboard, deliveries, feedback,
@@ -27,5 +28,7 @@ router.include_router(nudges.router)
 router.include_router(feedback.router)
 # Shero Food Training: /admin/sft, its own tab beside the businesses (app/sft/admin.py).
 router.include_router(sft_admin.router)
+# The Shero POS channel: /dst/admin/pos, SMO India only (app/pos/admin.py).
+router.include_router(pos_admin.router)
 
 __all__ = ["router"]

@@ -40,6 +40,10 @@
   ('admin_bot_replies', 'Bot replies', 'M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4'),
   ('admin_settings', 'Settings', 'M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 00-2-1l-1-.1a2 2 0 01-1.7-2.9l.5-.9a2 2 0 000-2l-.5-.9A2 2 0 015.8 6.3l1-.1a2 2 0 002-1zM12 14a2 2 0 100-4 2 2 0 000 4z'),
 ] %}
+{# SMO India's kitchen system (app/pos/): its own page, for that business only. #}
+{% if tenant is defined and tenant.key == 'dst' %}
+  {% set nav = nav + [('admin_pos', 'Shero POS', 'M4 5h16v11H4zM8 20h8M12 16v4')] %}
+{% endif %}
 {% macro is_active(route) -%}
   {{- 'yes' if request.url.path.startswith(url_for(route).path) and (route != 'admin_dashboard' or request.url.path.rstrip('/') == url_for(route).path.rstrip('/')) else '' -}}
 {%- endmacro %}

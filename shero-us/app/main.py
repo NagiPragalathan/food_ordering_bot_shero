@@ -36,6 +36,7 @@ from app.services import media
 from app.integrations.zoho.client import zoho_client
 from app.admin.auth import bootstrap_first_user
 from app.services.settings_store import apply_overrides, refresh_if_stale
+from app.pos import web as pos_web
 from app.sft import web as sft_web
 from app.workers.scheduler import shutdown_scheduler, start_scheduler
 
@@ -154,6 +155,8 @@ app.mount(media.MEDIA_URL_PREFIX,
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(ops.router)
 app.include_router(integration.router)
+# The Shero POS's calls for SMO India (/dst/pos/api/v1/...): app/pos/.
+app.include_router(pos_web.router)
 app.include_router(admin_router)
 
 

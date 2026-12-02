@@ -1,0 +1,112 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Shero POS{% endblock %}
+{% block heading %}Shero POS{% endblock %}
+{% block subheading %}<p class="text-xs text-stone-500">What SMO India's kitchen system sends us, as channel <code class="font-mono">shero-smo</code></p>{% endblock %}
+
+{% block content %}
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-pos-key>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">The POS&rsquo;s key</h2>
+      {% if key.on %}{{ ui.badge('on', 'good') }}{% else %}{{ ui.badge('off') }}{% endif %}
+    </div>
+    <div class="flex gap-2">
+      <form method="post" action="{{ url_for('admin_pos_key', action='generate') }}">
+        <button class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">{{ 'Generate a new key' if key.on else 'Switch on: generate a key' }}</button>
+      </form>
+      {% if key.on %}
+      <form method="post" action="{{ url_for('admin_pos_key', action='off') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Switch off</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  <div class="space-y-3 p-5 text-sm text-stone-600">
+    {% if new_key %}
+    <div class="rounded-lg border border-emerald-300 bg-emerald-50 p-3" data-pos-new-key>
+      <p class="text-xs font-semibold text-emerald-900">The new key. Copy it now: it is not shown again.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <code class="block flex-1 break-all rounded bg-white px-2 py-1.5 font-mono text-xs text-stone-900 ring-1 ring-emerald-200" id="pos-key-value">{{ new_key }}</code>
+        <button type="button" class="shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('pos-key-value').textContent.trim()); this.textContent='Copied';">Copy</button>
+      </div>
+      <p class="mt-2 text-[11px] text-emerald-900">Send it to the POS team privately, for their <code class="font-mono">key</code> header. The previous key, if any, has stopped working.</p>
+    </div>
+    {% endif %}
+    <p>The POS calls <code class="rounded bg-stone-100 px-1.5 py-0.5 font-mono">{{ address }}/api/v1/&hellip;</code>
+      ({% for e in endpoints %}<code class="font-mono">{{ e }}</code>{{ ', ' if not loop.last }}{% endfor %}),
+      with this key in a <code class="font-mono">key</code> header.
+      {% if key.on %}The key ends in <code class="font-mono">&hellip;{{ key.hint }}</code>.{% else %}Without a key every call answers 503.{% endif %}</p>
+    <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <strong>Test stage.</strong> Every call is checked and recorded below, but nothing in live ordering changes yet:
+      not the menu, the kitchens&rsquo; hours or open/closed state, or the orders.</p>
+  </div>
+</section>
+
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-pos-stores>
+  <header class="border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <h2 class="text-sm font-semibold">Stores the POS has told us about</h2>
+    <p class="mt-0.5 text-xs text-stone-500">{{ stores | length }} of {{ active_kitchens }} active kitchens. A store is matched to our kitchen by its code.</p>
+  </header>
+  {% if stores %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr><th class="px-4 py-2 font-medium">Store</th><th class="px-4 py-2 font-medium">Orders</th>
+            <th class="px-4 py-2 text-right font-medium">Dishes</th><th class="px-4 py-2 text-right font-medium">In stock</th>
+            <th class="px-4 py-2 text-right font-medium">On our menu</th><th class="px-4 py-2 font-medium">Hours</th>
+            <th class="px-4 py-2 font-medium">Last menu</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for s in stores %}
+        <tr>
+          <td class="px-4 py-2"><div class="font-mono text-xs text-stone-900">{{ s.store.store_code }}</div>
+            <div class="text-xs text-stone-500">{{ s.kitchen }}{% if s.store.cuisine %} &middot; {{ s.store.cuisine }}{% endif %}</div></td>
+          <td class="px-4 py-2">{% if s.store.ordering_enabled is none %}{{ ui.badge('not sent') }}{% elif s.store.ordering_enabled %}{{ ui.badge('open', 'good') }}{% else %}{{ ui.badge('closed', 'warn') }}{% endif %}</td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ s.offered }}{% if s.items != s.offered %} <span class="text-xs text-stone-400">of {{ s.items }}</span>{% endif %}</td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ s.in_stock }}</td>
+          <td class="px-4 py-2 text-right tabular-nums">{{ s.matched }}{% if s.items %} <span class="text-xs text-stone-400">of {{ s.items }}</span>{% endif %}</td>
+          <td class="px-4 py-2 text-xs text-stone-600">{{ s.hours or 'not sent' }}</td>
+          <td class="px-4 py-2 text-xs text-stone-600">{{ local(s.store.menu_pushed_at) or 'not sent' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ ui.empty('No store yet: the POS has not called with a known store code.') }}
+  {% endif %}
+</section>
+
+<section class="overflow-hidden rounded-xl border border-stone-200 bg-white" data-pos-calls>
+  <header class="border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <h2 class="text-sm font-semibold">Sync log</h2>
+    <p class="mt-0.5 text-xs text-stone-500">The last 50 calls.
+      {% for e in endpoints %}{{ e }}: {{ totals.get(e, 0) }}{{ ' · ' if not loop.last }}{% endfor %}{% if failed %} &middot; {{ failed }} refused{% endif %}</p>
+  </header>
+  {% if calls %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+        <tr><th class="px-4 py-2 font-medium">When</th><th class="px-4 py-2 font-medium">Call</th>
+            <th class="px-4 py-2 font-medium">Store / order</th><th class="px-4 py-2 font-medium">Answer</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for c in calls %}
+        <tr>
+          <td class="whitespace-nowrap px-4 py-2 text-xs text-stone-600">{{ local(c.at) }}</td>
+          <td class="px-4 py-2 font-mono text-xs">{{ c.endpoint }}{% if c.status %} <span class="text-stone-500">{{ c.status }}</span>{% endif %}</td>
+          <td class="px-4 py-2 font-mono text-xs text-stone-600">{{ c.store_code or '' }}{% if c.order_number %}<div>{{ c.order_number }}</div>{% endif %}</td>
+          <td class="px-4 py-2 text-xs">{{ ui.badge(c.http_status, 'good' if c.http_status < 300 else 'bad') }} <span class="text-stone-700">{{ c.message }}</span>
+            {% if c.details.first %}<ul class="mt-1 list-disc pl-4 text-stone-500">{% for p in c.details.first %}<li>{{ p.type }} {{ p.resourceId }}: {{ p.reason }}</li>{% endfor %}{% if c.details.listed > 5 %}<li>and {{ c.details.listed - 5 }} more</li>{% endif %}</ul>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ ui.empty('No calls yet.') }}
+  {% endif %}
+</section>
+{% endblock %}
