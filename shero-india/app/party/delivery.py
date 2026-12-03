@@ -341,7 +341,8 @@ async def run(session: AsyncSession) -> int:
         .order_by(PartyOrder.paid_at).limit(BATCH))).scalars().all()
     checked = 0
     for order in rows:
-        if not booked(order):
+        # Shadowfax bookings follow their own pushes (app/party/shadowfax.py).
+        if not booked(order) or details(order).get("provider") == "shadowfax":
             continue
         try:
             async with session.begin_nested():

@@ -22,7 +22,7 @@ from app.admin.deps import NotAuthenticated
 
 from app.api.routes import (cron, health, integration, media_thumbs, ops, order_addresses,
                             order_web, receipts, pay, webhooks_gallabox, webhooks_razorpay,
-                            webhooks_stripe)
+                            webhooks_shadowfax, webhooks_stripe)
 from app.core.http_cache import ImmutableStaticFiles
 from app.core import tenants
 from app.core.config import settings
@@ -135,6 +135,9 @@ app.include_router(webhooks_gallabox.router)
 app.include_router(webhooks_stripe.router)
 # DST India's payments, at /dst/webhooks/razorpay.
 app.include_router(webhooks_razorpay.router)
+# Shadowfax status pushes, at /dst/webhooks/shadowfax (party orders here, the
+# rest passed on to Shero-US).
+app.include_router(webhooks_shadowfax.router)
 app.include_router(pay.router)
 app.include_router(order_web.router)
 app.include_router(order_addresses.router)

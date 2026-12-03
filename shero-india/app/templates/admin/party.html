@@ -14,6 +14,29 @@
 <p class="mt-1 text-sm text-stone-500">Event orders by quantity: WhatsApp for the name, the party page for the event, location and menu, Pay Now back on WhatsApp.</p>
 {% endblock %}
 {% block actions %}
+  {% if tab == 'orders' and not (order is defined and order) %}
+  {# Party leads from a CSV (app/party/imports.py). #}
+  <details class="relative" data-party-import>
+    <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+      <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9m0 0l-4 4m4-4l4 4M4 7V5a2 2 0 012-2h12a2 2 0 012 2v2"/></svg>
+      Upload CSV</summary>
+    <form method="post" action="{{ url_for('admin_party_import') }}" enctype="multipart/form-data"
+          class="absolute right-0 z-20 mt-2 grid w-80 gap-3 rounded-xl bg-white p-4 text-left text-xs shadow-lg ring-1 ring-stone-200"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+      <p class="text-stone-600">Columns: <b>WhatsApp number</b> (needed), Customer name, Email, Event type, Event date, Guest count, Delivery address, PIN code - as in the CSV download. Numbers that already have a party order are left as they are.</p>
+      <input type="file" name="file" accept=".csv,text/csv" required
+             class="block w-full text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+      <label class="flex items-center justify-between gap-2 text-stone-600">Country code for 10-digit numbers
+        <input name="country_code" value="91" inputmode="numeric" class="w-16 rounded-lg border border-stone-300 px-2 py-1 text-xs"></label>
+      {% if cfg.nudges_on and cfg.template_for('details', 1) %}
+      <p class="rounded-lg bg-amber-50 px-2.5 py-2 text-amber-900">Each new lead gets the <b>{{ cfg.template_for('details', 1) }}</b> template on WhatsApp within a few minutes, then the reminders.</p>
+      {% else %}
+      <p class="rounded-lg bg-stone-50 px-2.5 py-2 text-stone-600">Nothing is sent yet: {% if not cfg.nudges_on %}the follow-ups are off{% else %}no template is chosen for event-details reminder 1{% endif %} (Nudges tab).</p>
+      {% endif %}
+      <button class="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Upload</button>
+    </form>
+  </details>
+  {% endif %}
   {% if cfg.mode == 'live' %}{{ ui.badge('Live', 'good') }}{% elif cfg.mode == 'test' %}{{ ui.badge('Test mode', 'warn') }}{% else %}{{ ui.badge('Off') }}{% endif %}
 {% endblock %}
 
@@ -211,6 +234,33 @@
           <button class="w-full rounded-lg border px-3 py-2 text-left text-sm font-medium {% if order.fulfilment == key %}border-brand-600 bg-brand-50 text-brand-700{% else %}border-stone-300 bg-white hover:bg-stone-50{% endif %}">{{ label }}</button></form>
         {% endfor %}
       </div>
+      {% if sfx_on or sfx_owns %}
+      <div class="mt-4 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-sm" data-party-shadowfax>
+        <p class="font-semibold text-sky-900">Shadowfax rider</p>
+        {% if sfx_owns and courier.assigned %}
+          <p class="mt-1 text-xs text-sky-900">AWB <b>{{ courier.awb }}</b>{% if courier.status %} · {{ courier.status }}{% endif %}{% if courier.staging %} · staging{% endif %}</p>
+          {% if courier.rider %}<p class="text-xs text-sky-900">Rider: {{ courier.rider }}</p>{% endif %}
+          {% if courier.location %}<p class="text-xs text-sky-900">At: {{ courier.location }}</p>{% endif %}
+          <div class="mt-2 flex gap-2">
+            <form method="post" action="{{ action('sfx_check') }}"><button class="rounded-lg border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-50">Check rider</button></form>
+            {% if order.fulfilment != 'delivered' %}<form method="post" action="{{ action('sfx_cancel') }}"><button class="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Cancel booking</button></form>{% endif %}
+          </div>
+        {% elif courier.assigned %}
+          <p class="mt-1 text-xs text-stone-500">A Shiprocket rider is booked for this order.</p>
+        {% else %}
+          {% if sfx_owns and courier.error %}<p class="mt-1 text-xs text-red-700">Last try: {{ courier.error }}</p>{% elif sfx_owns and courier.cancelled %}<p class="mt-1 text-xs text-stone-500">Last booking cancelled</p>{% endif %}
+          {% if sfx_can_book %}
+          <form method="post" action="{{ action('sfx_ready') }}" class="mt-2"
+                onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Booking…';">
+            <button class="w-full rounded-lg bg-sky-700 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-800">{{ 'Try again: ' if sfx_owns and courier.error else '' }}Ready for Shadowfax</button>
+          </form>
+          <p class="mt-1 text-xs text-stone-500">Books a Shadowfax pickup from {{ order.outlet_name or 'the kitchen' }} to the event address. The customer hears when it is on the way and delivered.</p>
+          {% elif courier.order_id %}
+          <p class="mt-1 text-xs text-stone-500">Cancel the open Shiprocket order first to use Shadowfax.</p>
+          {% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
       {% if order.feedback_rating or order.feedback_text %}<p class="mt-3 text-sm">Feedback: <b>{{ c.RATINGS.get(order.feedback_rating, '') }}</b> {{ order.feedback_text or '' }}</p>{% endif %}
     </section>
 
@@ -219,7 +269,7 @@
       {% if not shiprocket_on %}
       <p class="mt-1 text-xs text-stone-500">Shiprocket is not connected on this bot. Deliver it yourselves and press the updates above.</p>
       {% else %}
-      {% if courier.assigned or courier.status or courier.error %}
+      {% if not sfx_owns and (courier.assigned or courier.status or courier.error) %}
       <dl class="mt-3 grid gap-1 text-sm">
         {% if courier.status %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Status</dt><dd class="font-medium">{{ courier.status }}</dd></div>{% endif %}
         {% if courier.courier_name %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Courier</dt><dd>{{ courier.courier_name }}</dd></div>{% endif %}
@@ -283,19 +333,34 @@
 
 <div class="mb-4 flex flex-wrap items-center gap-2">
   {% for key, label in views.items() %}
-  <a href="{{ url(view=key) }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
+  <a href="{{ url(view=key, **days) }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
   {% endfor %}
-  <form method="get" action="{{ url() }}" class="ml-auto flex gap-2">
+  <form method="get" action="{{ url() }}" class="ml-auto flex flex-wrap items-center gap-2">
     {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
     <input name="q" value="{{ query }}" placeholder="Name, number or PO-..." class="w-52 rounded-lg border border-stone-300 px-3 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+    <span class="flex items-center gap-1.5" data-party-dates>
+      <span class="text-xs font-medium text-stone-500">Event</span>
+      <input type="date" name="from" value="{{ days.from }}" aria-label="Event from" class="rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+      <span class="text-xs text-stone-400">to</span>
+      <input type="date" name="to" value="{{ days.to }}" aria-label="Event to" class="rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+    </span>
     <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Find</button>
-    <a href="{{ url_for('admin_party_export') }}?view={{ view or 'all' }}" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">CSV</a>
+    <a href="{{ url_for('admin_party_export') }}?view={{ view or 'all' }}&amp;from={{ days.from }}&amp;to={{ days.to }}" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">CSV</a>
   </form>
+</div>
+
+<div class="mb-4 flex flex-wrap items-center gap-1.5 text-xs" data-party-day-shortcuts>
+  <span class="font-medium text-stone-500">Event day:</span>
+  {% for label, day in shortcuts.items() %}
+  {% set on = days.from == day and days.to == day %}
+  <a href="{{ url(view=view, q=query, **({} if on else {'from': day, 'to': day})) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if on %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ label }}</a>
+  {% endfor %}
+  {% if days.from or days.to %}<a href="{{ url(view=view, q=query) }}" class="px-1 font-semibold text-stone-500 hover:text-stone-800">Any date</a>{% endif %}
 </div>
 
 <div class="mb-4 flex flex-wrap gap-1.5 text-xs" data-party-stages>
   {% for stage, count in stages.items() %}{% if count %}
-  <a href="{{ url(view=stage) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if view == stage %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ c.STAGES[stage] }} <b>{{ count }}</b></a>
+  <a href="{{ url(view=stage, **days) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if view == stage %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ c.STAGES[stage] }} <b>{{ count }}</b></a>
   {% endif %}{% endfor %}
 </div>
 
@@ -330,8 +395,8 @@
 <div class="mt-4 flex items-center justify-between text-sm text-stone-600">
   <span>{{ total }} party orders · page {{ page }} of {{ pages }}</span>
   <span class="flex gap-2">
-    {% if page > 1 %}<a class="rounded-lg border border-stone-300 bg-white px-3 py-1.5" href="{{ url(view=view, q=query, page=page - 1) }}">Previous</a>{% endif %}
-    {% if page < pages %}<a class="rounded-lg border border-stone-300 bg-white px-3 py-1.5" href="{{ url(view=view, q=query, page=page + 1) }}">Next</a>{% endif %}
+    {% if page > 1 %}<a class="rounded-lg border border-stone-300 bg-white px-3 py-1.5" href="{{ url(view=view, q=query, page=page - 1, **days) }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="rounded-lg border border-stone-300 bg-white px-3 py-1.5" href="{{ url(view=view, q=query, page=page + 1, **days) }}">Next</a>{% endif %}
   </span>
 </div>
 {% endif %}

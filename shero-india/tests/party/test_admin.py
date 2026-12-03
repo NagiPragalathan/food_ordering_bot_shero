@@ -4,6 +4,7 @@ question's switch, the bulk rules) and the bot's wording."""
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -98,6 +99,27 @@ async def test_the_list_shows_each_order_with_its_stage_and_tags(
     assert order.number not in client.get(f"{PAGE}?view=paid").text
     assert order.number in client.get(f"{PAGE}?q=priya").text
     assert order.number in client.get(f"{PAGE}?view={c.BULK_REVIEW}").text
+
+
+async def test_the_list_and_csv_filter_by_event_date(session, cfg, rec, client):
+    order = await to_link(session, cfg)
+    order.event_date = date(2027, 1, 15)
+    await session.flush()
+    for query in ("from=2027-01-15&to=2027-01-15", "from=2027-01-10", "to=2027-01-20",
+                  "from=2027-01-20&to=2027-01-10",       # reversed: swapped, still matches
+                  "from=not-a-date"):                     # ignored, not an error
+        page = client.get(f"{PAGE}?{query}")
+        assert page.status_code == 200 and order.number in page.text, query
+    for query in ("from=2027-01-16", "to=2027-01-14", "from=2027-02-01&to=2027-02-28"):
+        assert order.number not in client.get(f"{PAGE}?{query}").text, query
+
+    page = client.get(f"{PAGE}?view=all&from=2027-01-01&to=2027-01-31").text
+    assert 'value="2027-01-01"' in page and 'value="2027-01-31"' in page
+    assert "from=2027-01-01" in page and "data-party-day-shortcuts" in page   # kept on links
+    assert ">Today<" in page and ">Tomorrow<" in page
+
+    assert order.number in client.get(f"{PAGE}/export.csv?from=2027-01-15").text
+    assert order.number not in client.get(f"{PAGE}/export.csv?to=2027-01-14").text
 
 
 async def test_an_executive_takes_a_bulk_order_quotes_it_and_the_customer_pays(

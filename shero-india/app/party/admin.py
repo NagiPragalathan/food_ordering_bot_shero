@@ -21,14 +21,16 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin import uploads
 from app.admin.deps import redirect, render, require_admin, whatsapp_channel
 from app.core import locale
 from app.core.config import settings
@@ -36,7 +38,8 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyOrder
 from app.db.session import get_session
-from app.party import config, delivery, flow, nudges, orders, payments, rules, sending
+from app.party import config, delivery, flow, imports, nudges, orders, payments, rules, sending
+from app.party import shadowfax as party_shadowfax
 from app.party import content as c
 from app.party import wa_templates
 from app.party.config import MODES, PartyConfigError
@@ -83,6 +86,34 @@ def _filter(view: str):
     return [open_]
 
 
+def event_days(first: str | None, last: str | None) -> tuple[date | None, date | None]:
+    """The From/To event dates from the URL (both included); a bad date is ignored."""
+    def parse(text):
+        try:
+            return date.fromisoformat((text or "").strip()[:10])
+        except ValueError:
+            return None
+    first, last = parse(first), parse(last)
+    if first and last and first > last:
+        first, last = last, first
+    return first, last
+
+
+def _shortcuts(today: date) -> dict[str, str]:
+    """One-tap event days for the filter: label -> ISO date."""
+    return {"Today": today.isoformat(), "Tomorrow": (today + timedelta(days=1)).isoformat()}
+
+
+def _between(first: date | None, last: date | None) -> list:
+    """Party orders whose event falls between the two dates (an open end is no limit)."""
+    where = []
+    if first:
+        where.append(PartyOrder.event_date >= first)
+    if last:
+        where.append(PartyOrder.event_date <= last)
+    return where
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -91,6 +122,7 @@ async def _count(session, *conditions) -> int:
 @router.get("", name="admin_party")
 async def party_page(request: Request, tab: str = "orders", order: str = "", view: str = "",
                      q: str = "", page: int = 1,
+                     day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
@@ -121,11 +153,16 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             can_pay=payments.can_pay(found, cfg), is_test=payments.is_test(found, cfg),
             shiprocket_on=delivery.enabled(), courier=delivery.details(found),
             can_book=delivery.can_book(found), can_cancel_rider=delivery.can_cancel(found),
-            max_weight=delivery.MAX_WEIGHT_KG)
+            max_weight=delivery.MAX_WEIGHT_KG,
+            # Ready for Shadowfax, the second partner on the same `courier`
+            # (app/party/shadowfax.py).
+            sfx_on=party_shadowfax.enabled(), sfx_can_book=party_shadowfax.can_book(found),
+            sfx_owns=party_shadowfax.owns(found))
         return render(request, "admin/party.html", context)
 
     if tab == "orders":
-        where = _filter(view)
+        first, last = event_days(day_from, day_to)
+        where = _filter(view) + _between(first, last)
         if q.strip():
             term = f"%{q.strip()}%"
             where.append(or_(PartyOrder.number.ilike(term), PartyOrder.customer_name.ilike(term),
@@ -140,11 +177,16 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         revenue = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.amount_paid), 0))
             .where(PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False))) or 0
-        stages = {stage: await _count(session, open_, PartyOrder.stage == stage)
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage,
+                                      *_between(first, last))
                   for stage in c.STAGES}
         context.update(
             rows=rows, total=total, page=page, pages=max(1, -(-total // PAGE_SIZE)),
             view=view, views=VIEWS, query=q, stages=stages,
+            # The event-date filter, kept on every tab, page and the CSV link.
+            days={"from": first.isoformat() if first else "",
+                  "to": last.isoformat() if last else ""},
+            shortcuts=_shortcuts(datetime.now(cfg.tz).date()),
             next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
             subtotals={row.number: rules.subtotal(row) for row in rows},
             kpis={
@@ -296,6 +338,40 @@ async def save_nudges(request: Request, session: AsyncSession = Depends(get_sess
     return redirect(back, flash=("success", f"Saved. The follow-ups are {state}."))
 
 
+@router.post("/import", name="admin_party_import")
+async def import_leads(request: Request, session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """Party leads from an uploaded CSV: the first template, then the nudges."""
+    form = await request.form()
+    back = _url(request)
+    upload = form.get("file")
+    try:
+        rows = await uploads.read(upload, imports.COLUMNS, required="whatsapp")
+    except uploads.UploadError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    cfg = await config.load(session, fresh=True)
+    report = await imports.import_leads(
+        session, cfg, rows, country_code=str(form.get("country_code") or ""),
+        filename=(getattr(upload, "filename", "") or "")[:80],
+        by=current_user.name or current_user.email)
+    note = ""
+    if report.added:
+        if cfg.mode == "off":
+            note = " Party Orders is off: nothing is sent until it is on (Settings)."
+        elif not cfg.nudges_on:
+            note = " The follow-ups are off (Nudges tab): nothing is sent until they are on."
+        elif not imports.first_template(cfg):
+            note = (" No template is chosen for event-details reminder 1 (Nudges tab), so "
+                    "WhatsApp cannot reach them yet.")
+        else:
+            note = (" Each gets the event-details template within a few minutes (inside the "
+                    "sending hours), then the reminders.")
+            if cfg.mode == "test":
+                note += " Test mode: only the test numbers are messaged."
+    return redirect(back, flash=("success" if report.added or not report.skipped else "warning",
+                                 report.message("party lead") + note))
+
+
 @router.post("/messages", name="admin_party_messages")
 async def save_messages(request: Request, session: AsyncSession = Depends(get_session),
                         current_user: AdminUser = Depends(require_admin)):
@@ -425,6 +501,13 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
             raise ValueError("This order is already paid.")
         return "Marked as paid. The customer has the confirmation."
 
+    if action == "sfx_ready":
+        return await party_shadowfax.book(session, order, by=who)
+    if action == "sfx_check":
+        return await party_shadowfax.check(session, order)
+    if action == "sfx_cancel":
+        return await party_shadowfax.cancel(session, order, by=who)
+
     if action == "fulfil":
         status = str(form.get("status") or "")
         if status not in c.FULFILMENT:
@@ -485,11 +568,14 @@ CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "E
 
 
 @router.get("/export.csv", name="admin_party_export")
-async def export(view: str = "all", session: AsyncSession = Depends(get_session),
+async def export(view: str = "all",
+                 day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
+                 session: AsyncSession = Depends(get_session),
                  current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session)
     rows = (await session.execute(
-        select(PartyOrder).where(*_filter(view)).order_by(PartyOrder.created_at.desc())
+        select(PartyOrder).where(*_filter(view), *_between(*event_days(day_from, day_to)))
+        .order_by(PartyOrder.created_at.desc())
         .limit(5000))).scalars().all()
     out = io.StringIO()
     writer = csv.writer(out)
