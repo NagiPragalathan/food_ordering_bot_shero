@@ -157,7 +157,8 @@ async def test_the_pages_show_both_buttons_and_book_the_one_pressed(session, cus
     client = _admin(session)
     for url in ("/dst/admin/orders", "/dst/admin/deliveries"):
         page = client.get(url).text
-        assert "Mark ready: Shiprocket" in page and "Mark ready: Shadowfax" in page, url
+        assert 'aria-label="Mark ready: Shiprocket"' in page, url
+        assert 'aria-label="Mark ready: Shadowfax"' in page, url
         assert 'name="partner" value="shadowfax"' in page
 
     done = client.post(f"/dst/admin/orders/{order.order_number}/ready",
