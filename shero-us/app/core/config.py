@@ -132,6 +132,11 @@ class Settings(BaseSettings):
 
     # --- Ops API (outlet staff marking orders) -------------------------------
     ops_api_key: str = ""
+    # The status webhook (services/ops_webhooks.py): where each order event is
+    # posted, and the secret its X-Shero-Signature is made with. Each business
+    # its own (DST_ for DST India), set on the Settings page. Empty: nothing sent.
+    ops_webhook_url: str = ""
+    ops_webhook_secret: str = ""
 
     # --- Integration API (read-only: catalogue and orders) --------------------
     # Each business its own (DST_INTEGRATION_API_KEY for DST India), made on its

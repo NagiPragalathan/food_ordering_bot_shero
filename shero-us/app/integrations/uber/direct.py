@@ -158,6 +158,17 @@ async def create_delivery(*, pickup: dict, pickup_name: str, pickup_phone: str,
                     fee=minor_to_decimal(payload.get("fee")), raw=payload)
 
 
+async def get_delivery(delivery_id: str) -> Delivery:
+    """Where a booked delivery is now (Uber Direct `GET /deliveries/{id}`):
+    pending, pickup, pickup_complete, dropoff, delivered, canceled, returned."""
+    payload = await uber_direct.get(
+        f"/v1/customers/{settings.uber_customer_id}/deliveries/{delivery_id}") or {}
+    return Delivery(delivery_id=str(payload.get("id") or delivery_id),
+                    status=str(payload.get("status") or ""),
+                    tracking_url=payload.get("tracking_url"),
+                    fee=minor_to_decimal(payload.get("fee")), raw=payload)
+
+
 async def cancel_delivery(delivery_id: str) -> str:
     """Cancel a booked delivery; returns Uber's new status."""
     payload = await uber_direct.post(

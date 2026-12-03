@@ -226,7 +226,9 @@ def test_every_grouped_field_is_editable():
                       "SFT_PLATFORM_WEBHOOK_SECRET",     # SFT Settings' course platform card
                       # SMO India Settings' Shero POS card
                       "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN", "POS_SHARE_PHONE",
-                      "POS_TEST_ORDERS"}
+                      "POS_TEST_ORDERS",
+                      # the Status webhook card
+                      "OPS_WEBHOOK_URL", "OPS_WEBHOOK_SECRET"}
 
 
 def test_every_editable_key_is_a_real_setting():

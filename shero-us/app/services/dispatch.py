@@ -18,9 +18,13 @@ credentials missing, a rate limit) is tried again on the next runs until the
 slot is over, so a short outage does not lose a delivery. One Uber refuses
 for good (the address beyond its radius, a field it rejects) is not: asking
 again gets the same answer, so the job stops and the Uber queue shows Needs
-attention until someone fixes it and sends it by hand. Nothing here is shown
-to the customer; the kitchen's Out for Delivery step still drives their
-WhatsApp updates.
+attention until someone fixes it and sends it by hand.
+
+Once booked, the `courier_tracking` job asks Uber every minute where the
+courier is (`track`): picked up moves the order to Out for Delivery, delivered
+to Delivered, each with the customer's usual WhatsApp message. The kitchen or
+the Ops API can still mark either step first; a step already taken is not
+repeated.
 
 The dropoff is built exactly as the checkout quote's (services/
 delivery_address.py), so Uber books the delivery it priced; the fee Uber
@@ -41,6 +45,7 @@ from app.core.logging import get_logger
 from app.db.models import Customer, DeliverySlot, Order, OrderStage, Outlet, PaymentStatus
 from app.integrations.uber import direct as uber
 from app.integrations.zoho import fields as f
+from app.services import order_updates
 from app.services.delivery_address import AddressNotFound, uber_dropoff
 from app.services.slots import as_utc
 
@@ -61,6 +66,14 @@ AWAITING_COURIER = (str(OrderStage.PAID_SLOT_BOOKED), str(OrderStage.SENT_TO_KIT
 PAUSED_FOR_TEST_PAYMENTS = ("Stripe is in test mode, so couriers are not booked "
                             "automatically (a test payment would book a real, "
                             "paid Uber courier). Use Send to Uber now to book one.")
+
+
+# Nor for an order paid with a test payment (Settings: Test payments, the
+# test page) while Stripe is live: nobody paid, so nobody's courier is booked.
+# Send to Uber now still books one on purpose.
+NOT_TEST_PAYMENT = or_(Order.stripe_session_id.is_(None),
+                       ~Order.stripe_session_id.startswith("mock_", autoescape=True),
+                       Order.stripe_payment_intent_id.is_not(None))
 
 
 def auto_booking_paused() -> str:
@@ -99,6 +112,7 @@ async def due_orders(session: AsyncSession, now: datetime | None = None) -> list
                Order.stage.in_(AWAITING_COURIER),
                Order.uber_delivery_id.is_(None),
                Order.uber_retry_stopped_at.is_(None),
+               NOT_TEST_PAYMENT,
                or_(Order.uber_dispatch_due_at <= now,
                    Order.uber_dispatch_due_at.is_(None) & (DeliverySlot.starts_at <= window_end)),
                DeliverySlot.ends_at > now)
@@ -269,9 +283,79 @@ async def dispatch(session: AsyncSession, order: Order, *,
     return True
 
 
+# --- following the courier ----------------------------------------------------
+# Uber's delivery status -> the order stage it means. The courier has the food
+# from pickup_complete on; "dropoff" (on the way) says the same.
+PICKED_UP = {"pickup_complete", "dropoff"}
+DONE = {"delivered", "canceled", "returned"}
+# A courier is followed from its booking (UBER_DISPATCH_HOURS_BEFORE the slot)
+# to a few hours past the slot. An older booking is our team's to close by hand:
+# its customer must not get a "Delivered" message hours late.
+TRACK_AFTER_BOOKING = timedelta(hours=4)
+
+
+def track_for() -> timedelta:
+    return timedelta(hours=settings.uber_dispatch_hours_before) + TRACK_AFTER_BOOKING
+
+
+async def tracked_orders(session: AsyncSession, now: datetime | None = None) -> list[Order]:
+    """Orders with a booked courier Uber has not finished with, booked
+    recently enough to follow (track_for), that are not yet delivered,
+    cancelled or refunded."""
+    if not uses_uber():
+        return []
+    now = now or datetime.now(timezone.utc)
+    rows = await session.execute(
+        select(Order).where(
+            Order.uber_delivery_id.is_not(None),
+            or_(Order.uber_delivery_status.is_(None), Order.uber_delivery_status.not_in(DONE)),
+            Order.payment_status == str(PaymentStatus.PAID),
+            Order.stage.in_(AWAITING_COURIER),
+            Order.uber_dispatched_at >= now - track_for())
+        .order_by(Order.uber_dispatched_at))
+    return list(rows.scalars())
+
+
+async def track(session: AsyncSession, order: Order) -> str | None:
+    """Ask Uber where the courier is and move the order with it: picked up ->
+    Out for Delivery, delivered -> Delivered, each with the customer's usual
+    message (order_updates.advance). Returns the stage it moved to, or None."""
+    try:
+        delivery = await uber.get_delivery(order.uber_delivery_id)
+    except (IntegrationError, ConfigurationError) as exc:
+        log.warning("uber_status_unavailable", order_number=order.order_number, error=str(exc))
+        return None
+    if delivery.status and delivery.status != order.uber_delivery_status:
+        log.info("uber_status_changed", order_number=order.order_number,
+                 old=order.uber_delivery_status, new=delivery.status)
+        order.uber_delivery_status = delivery.status[:40]
+    if delivery.tracking_url:
+        order.uber_tracking_url = delivery.tracking_url
+    if delivery.fee:
+        order.uber_fee = delivery.fee
+    await session.flush()
+
+    if delivery.status == "delivered":
+        # Straight to Delivered, one message: a pickup we never saw still
+        # gets its time on the timeline.
+        order.out_for_delivery_at = order.out_for_delivery_at or datetime.now(timezone.utc)
+        target = OrderStage.DELIVERED
+    elif delivery.status in PICKED_UP:
+        target = OrderStage.OUT_FOR_DELIVERY
+    else:
+        return None
+    if not await order_updates.advance(session, order, target):
+        return None
+    log.info("order_moved_by_uber", order_number=order.order_number, stage=str(target))
+    return str(target)
+
+
 # --- helpers -----------------------------------------------------------------
 def _missing(order: Order, slot, outlet, customer) -> str | None:
     """Why this order cannot be sent to Uber, or None."""
+    if order.payment_status != str(PaymentStatus.PAID) or order.stage not in AWAITING_COURIER:
+        # Delivered, cancelled or refunded: a courier would be paid for nothing.
+        return f"the order is {order.stage}, so it needs no courier"
     if slot is None:
         return "the order has no delivery slot"
     if outlet is None:

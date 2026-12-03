@@ -23,7 +23,7 @@ from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.db.models import AdminUser, Order
+from app.db.models import AdminUser, Order, PaymentStatus
 from app.db.session import get_session
 from app.services import dispatch, order_updates, shadowfax_booking, shiprocket_booking
 from app.services import kitchen as kitchen_service
@@ -123,6 +123,9 @@ async def send_now(
         return redirect(url, flash=("error", "That order no longer exists."))
     if order.uber_delivery_id and order.uber_delivery_status != "canceled":
         return redirect(url, flash=("warning", f"{order_number} already has a courier."))
+    if order.payment_status != PaymentStatus.PAID or order.stage not in dispatch.AWAITING_COURIER:
+        return redirect(url, flash=("warning", f"{order_number} is {order.stage}: no courier "
+                                               "is needed."))
     order.uber_delivery_id = None          # a cancelled booking may be sent again
     booked = await dispatch.dispatch(session, order)
     log.info("admin_delivery_sent", order_number=order_number, booked=booked,

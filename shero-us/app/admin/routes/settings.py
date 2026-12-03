@@ -86,6 +86,8 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         "dst_crm": await dst_crm_card(session) if dst_crm.in_use() else None,
         # The read-only integration API (api/routes/integration.py).
         "integration": integration_card(),
+        # The status webhook for the Ops API's users (services/ops_webhooks.py).
+        "ops_webhook": await ops_webhook_card(session),
         # SMO India's Shero POS switch and connection (app/pos/).
         "pos": await pos_card(session) if tenants.current() == tenants.DST else None,
         **extra,
@@ -208,6 +210,59 @@ async def integration_key(
     await save_many(session, {"INTEGRATION_API_KEY": key}, updated_by=current_user.email)
     log.info("integration_api_key_generated", by=current_user.email)
     return await _settings_page(request, session, current_user, new_integration_key=key)
+
+
+async def ops_webhook_card(session: AsyncSession) -> dict:
+    from app.services import ops_webhooks
+
+    return {"state": await ops_webhooks.status(session, limit=8),
+            "env": f"{tenants.current().env_prefix}OPS_WEBHOOK_URL"}
+
+
+@router.post("/ops-webhook/{action}", name="admin_ops_webhook")
+async def ops_webhook(
+    request: Request,
+    action: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: AdminUser = Depends(require_admin),
+):
+    """The status webhook card: save the address, make a new signing secret
+    (shown once), send a test, put refused events back, or switch it off."""
+    from app.services import ops_webhooks
+
+    url = str(request.url_for("admin_settings")) + "#ops-webhook"
+    if action == "save":
+        address = str((await request.form()).get("address") or "").strip()
+        if address and not address.startswith("https://"):
+            return redirect(url, flash=("error", "The webhook address must start with https://."))
+        await save_many(session, {"OPS_WEBHOOK_URL": address[:500]},
+                        updated_by=current_user.email, allow_blank={"OPS_WEBHOOK_URL"})
+        log.info("ops_webhook_address_saved", by=current_user.email, set=bool(address))
+        return redirect(url, flash=("success", "Webhook address saved." if address
+                                    else "Webhook address cleared: nothing is sent."))
+    if action == "secret":
+        if is_unset(settings.settings_encryption_key):
+            return redirect(url, flash=("error", "SETTINGS_ENCRYPTION_KEY is not set, so a "
+                                                 "secret can't be stored safely."))
+        secret = "whsec_" + secrets.token_urlsafe(32)
+        await save_many(session, {"OPS_WEBHOOK_SECRET": secret}, updated_by=current_user.email)
+        log.info("ops_webhook_secret_generated", by=current_user.email)
+        return await _settings_page(request, session, current_user, new_webhook_secret=secret)
+    if action == "test":
+        ok, message = await ops_webhooks.send_test(session)
+        log.info("ops_webhook_test", ok=ok, by=current_user.email)
+        return redirect(url, flash=("success" if ok else "error",
+                                    f"Test event {'delivered' if ok else 'failed'}: {message}"))
+    if action == "retry":
+        count = await ops_webhooks.retry_failed(session)
+        return redirect(url, flash=("success", f"{count} event(s) queued again."))
+    if action == "off":
+        await save_many(session, {"OPS_WEBHOOK_URL": "", "OPS_WEBHOOK_SECRET": ""},
+                        updated_by=current_user.email,
+                        allow_blank={"OPS_WEBHOOK_URL", "OPS_WEBHOOK_SECRET"})
+        log.info("ops_webhook_off", by=current_user.email)
+        return redirect(url, flash=("success", "Status webhook switched off."))
+    return redirect(url, flash=("error", f"Unknown action '{action}'."))
 
 
 async def dst_crm_card(session: AsyncSession) -> dict:

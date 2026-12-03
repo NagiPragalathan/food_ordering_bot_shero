@@ -224,6 +224,12 @@ OUT_OF_DELIVERY_RANGE = (
 
 # --- Feedback (step 19) ------------------------------------------------------
 FEEDBACK_THANKS = "Thank you for the feedback! \U0001F64F"
+# After the rating: one optional comment, in the customer's own words.
+FEEDBACK_ASK_COMMENT = (
+    "Thank you for the feedback! \U0001F64F\n\n"
+    "Anything you would like to tell us about this order? Just type it here."
+)
+FEEDBACK_COMMENT_THANKS = "Thank you, we have passed that on to our team."
 
 # --- Generic -----------------------------------------------------------------
 FALLBACK = (

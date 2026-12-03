@@ -121,7 +121,8 @@ async def test_orders_with_their_dishes(api, session, customer, outlet, menu):
     assert order["items"][0] == {"name": "Drumstick Sambar",
                                  "sku": "chettinad-sambar-drumstick-sambar", "quantity": 2,
                                  "rate": "12.50", "amount": "25.00", "cuisine": "Chettinad",
-                                 "category": "Sambar"}
+                                 "category": "Sambar",
+                                 "unit_ppp": "8.16"}       # the menu's PPP: none on the line
     assert order["customer"]["phone"] == "17325550142" and order["customer"]["name"] == "Asha Menon"
     assert order["paid_at"].endswith("Z") and order["test_payment"] is False
     assert api.get("/api/v1/orders", params={"payment_status": "all"}).json()["total"] == 2

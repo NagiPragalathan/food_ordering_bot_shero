@@ -69,21 +69,26 @@ async def due_alerts(session: AsyncSession, now: datetime | None = None) -> list
 
 
 async def send_alert(session: AsyncSession, order: Order, *,
-                     now: datetime | None = None) -> bool:
+                     now: datetime | None = None, again: bool = False) -> bool:
     """Send once; only record success after the provider accepts the message.
 
     Failures stay pending for the worker or an admin retry. Acceptance by the
     provider is not a delivery/read receipt from the kitchen member.
+
+    `again`: send it even though the kitchen already had it (the Ops API's
+    /notify-kitchen, or the order moved to another kitchen), while the order
+    is still with the kitchen.
     """
     # Serialize the payment callback, worker and manual retry on PostgreSQL.
     # A crash after provider acceptance can still require an at-least-once retry.
     locked = (await session.execute(select(Order).where(Order.id == order.id)
               .with_for_update().execution_options(populate_existing=True))).scalar_one()
     order = locked
-    if order.kitchen_notified_at:
+    if order.kitchen_notified_at and not again:
         return True
-    if (order.payment_status != PaymentStatus.PAID
-            or order.stage != OrderStage.PAID_SLOT_BOOKED):
+    stages = {str(OrderStage.PAID_SLOT_BOOKED)} | ({str(OrderStage.SENT_TO_KITCHEN)} if again
+                                                   else set())
+    if order.payment_status != PaymentStatus.PAID or order.stage not in stages:
         return False
     now = now or datetime.now(timezone.utc)
     outlet = await session.get(Outlet, order.outlet_id) if order.outlet_id else None
@@ -105,11 +110,12 @@ async def send_alert(session: AsyncSession, order: Order, *,
         log.error("kitchen_alert_failed", order_number=order.order_number,
                   outlet=outlet.code, error=str(exc))
         return False
-    orders.set_stage(order, OrderStage.SENT_TO_KITCHEN)
+    moved = orders.set_stage(order, OrderStage.SENT_TO_KITCHEN)
     order.kitchen_notified_at = now
     await session.flush()
-    await crm_sync.push_order_stage(order, OrderStage.SENT_TO_KITCHEN)
-    log.info("kitchen_alerted", order_number=order.order_number, outlet=outlet.code)
+    if moved:
+        await crm_sync.push_order_stage(order, OrderStage.SENT_TO_KITCHEN)
+    log.info("kitchen_alerted", order_number=order.order_number, outlet=outlet.code, again=again)
     return True
 
 

@@ -15,7 +15,8 @@ first and returns early if the transition has already happened.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,8 @@ from app.services import (crm_sync, dispatch, kitchen_alerts, order_alerts, orde
 from app.services.customers import advance, get_or_create_conversation
 
 log = get_logger(__name__)
+
+CENTS = Decimal("0.01")
 
 
 async def send_payment_confirmation(customer: Customer, order: Order,
@@ -421,20 +424,51 @@ async def _restore_cart(session: AsyncSession, order: Order,
         conversation.set(cart=as_cart(order.items or []))
 
 
-async def refund_order(session: AsyncSession, order: Order, customer: Customer,
-                       amount: Decimal | None = None) -> bool:
-    """Refund and notify (order stage Cancelled / Refunded)."""
+def is_test_payment(order: Order) -> bool:
+    """Paid on the test payment page (Settings: Test payments): nobody was
+    charged, so a refund moves no money either."""
+    return ((order.stripe_session_id or "").startswith("mock_")
+            and not order.stripe_payment_intent_id)
+
+
+async def _refund_at_gateway(order: Order, amount: Decimal | None) -> dict:
+    """{id, amount, status} from Stripe or Razorpay; for a test payment, the
+    same shape with nothing sent anywhere."""
+    if is_test_payment(order):
+        left = Decimal(order.total or 0) - Decimal(order.refund_amount or 0)
+        return {"id": f"test_refund_{uuid.uuid4().hex[:12]}",
+                "amount": amount if amount is not None else left, "status": "test"}
     if not order.stripe_payment_intent_id:
         raise PaymentError(f"order {order.order_number} has no payment to refund")
+    return await payment_gateway.current().create_refund(order.stripe_payment_intent_id, amount)
+
+
+def _record_refund(order: Order, refund: dict, reason: str | None) -> Decimal:
+    """Add one refund to the order; returns its amount."""
+    got = Decimal(str(refund["amount"])).quantize(CENTS)
+    now = datetime.now(timezone.utc)
+    order.stripe_refund_id = refund["id"]
+    order.refund_amount = Decimal(order.refund_amount or 0) + got
+    order.refunded_at = now
+    if reason:
+        order.refund_reason = reason[:300]
+    order.refunds = [*(order.refunds or []),
+                     {"amount": f"{got:.2f}", "reason": reason, "refund_id": refund["id"],
+                      "at": now.isoformat().replace("+00:00", "Z"),
+                      "test": refund.get("status") == "test"}]
+    return got
+
+
+async def refund_order(session: AsyncSession, order: Order, customer: Customer,
+                       amount: Decimal | None = None, *, reason: str | None = None) -> bool:
+    """Refund and notify (order stage Cancelled / Refunded)."""
     if order.payment_status == PaymentStatus.REFUNDED:
         return False
 
-    refund = await payment_gateway.current().create_refund(order.stripe_payment_intent_id,
-                                                           amount)
+    refund = await _refund_at_gateway(order, amount)
 
     order.payment_status = PaymentStatus.REFUNDED
-    order.stripe_refund_id = refund["id"]
-    order.refund_amount = Decimal(order.refund_amount or 0) + Decimal(refund["amount"])
+    _record_refund(order, refund, reason)
     await loyalty.refund(session, order)
     orders.set_stage(order, OrderStage.REFUNDED)
     await slots.release_holds_for_order(session, order.id, reason="refunded")
@@ -450,3 +484,57 @@ async def refund_order(session: AsyncSession, order: Order, customer: Customer,
     log.info("order_refunded", order_number=order.order_number,
              amount=str(order.refund_amount))
     return True
+
+
+class RefundRefused(Exception):
+    """A refund the Ops API will not make; the message says why."""
+
+
+# The same amount again this soon is a repeated request (a retry, a double
+# tap), not a second refund: real money, so it is refused.
+REPEAT_WINDOW = timedelta(minutes=2)
+
+
+async def refund_delivered(session: AsyncSession, order: Order, customer: Customer,
+                           amount: Decimal | None, reason: str) -> Decimal:
+    """A refund after delivery (Ops API /refund): all that is left, or part of
+    it, as often as needed up to what the customer paid. The order stays
+    Delivered; once all of it is refunded its payment shows refunded. The
+    customer gets the usual Refund Processed message. Returns the amount."""
+    if order.stage != str(OrderStage.DELIVERED):
+        raise RefundRefused(f"The order is {order.stage}. Before delivery, cancel it "
+                            "instead (/cancel refunds it).")
+    if order.payment_status not in (str(PaymentStatus.PAID), str(PaymentStatus.REFUNDED)):
+        raise RefundRefused("The order was never paid.")
+    left = Decimal(order.total or 0) - Decimal(order.refund_amount or 0)
+    if left <= 0:
+        raise RefundRefused("The order is already refunded in full.")
+    amount = left if amount is None else Decimal(amount).quantize(CENTS)
+    if amount > left:
+        raise RefundRefused(f"At most {left:.2f} is left to refund on this order.")
+    now = datetime.now(timezone.utc)
+    last = (order.refunds or [])[-1] if order.refunds else None
+    if last and last.get("amount") == f"{amount:.2f}":
+        at = datetime.fromisoformat(str(last.get("at")).replace("Z", "+00:00"))
+        if now - at < REPEAT_WINDOW:
+            raise RefundRefused(f"{amount:.2f} was refunded on this order "
+                                f"{int((now - at).total_seconds())} seconds ago. Wait two "
+                                "minutes if a second refund of the same amount is meant.")
+
+    refund = await _refund_at_gateway(order, amount)
+    got = _record_refund(order, refund, reason)
+    if order.refund_amount >= Decimal(order.total or 0):
+        order.payment_status = PaymentStatus.REFUNDED
+    await loyalty.refund(session, order)
+    await session.flush()
+
+    from app.services import ops_webhooks
+    ops_webhooks.refunded(session, order, got, reason)
+    try:
+        await current_sender().send_template(customer.whatsapp_number, tpl.REFUND_PROCESSED,
+                                             f"{got:.2f}", order.order_number)
+    except Exception as exc:  # noqa: BLE001 - the money has moved; never fail on the message
+        log.error("refund_message_failed", order_number=order.order_number, error=str(exc))
+    log.info("order_refunded_after_delivery", order_number=order.order_number,
+             amount=str(got), total_refunded=str(order.refund_amount), test=refund.get("status") == "test")
+    return got

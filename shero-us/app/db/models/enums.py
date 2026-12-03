@@ -75,6 +75,7 @@ class ConversationStep(StrEnum):
     AWAIT_SUMMARY_CONFIRM = "await_summary_confirm"    # step 14
     AWAIT_PAYMENT = "await_payment"                    # step 15-16
     AWAIT_FEEDBACK = "await_feedback"                  # step 19
+    AWAIT_FEEDBACK_COMMENT = "await_feedback_comment"  # step 19, an optional comment
     HANDED_OVER = "handed_over"            # "Talk to Us" -> Gallabox agent
     COMPLETED = "completed"
 

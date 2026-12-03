@@ -206,12 +206,19 @@ async def _dish_index(session: AsyncSession, skus: set[str]) -> dict[str, MenuIt
 def _order(order: Order, customer: Customer | None, outlet: Outlet | None,
            dishes: dict[str, MenuItem]) -> dict:
     body = dst_crm.order_fields(order, kitchen=outlet.name if outlet else None)
-    for line in body["items"]:
+    # order_fields keeps the lines with a quantity, in order: the same ones here.
+    lines = [line for line in order.items or [] if int(line.get("quantity") or 0) >= 1]
+    for line, source in zip(body["items"], lines):
         dish = dishes.get(line.get("sku") or "")
         category = dish.category if dish else None
         line["cuisine"] = category.cuisine.name if category and category.cuisine else None
         line["category"] = category.name if category else None
-    courier = order.courier or {}
+        # What Shero pays the kitchen for one: the PPP the order was priced
+        # with; an order from before that gets the menu's PPP today.
+        ppp = source.get("unit_ppp")
+        if ppp in (None, "") and dish is not None:
+            ppp = dish.cost_price
+        line["unit_ppp"] = _money(ppp)
     body["delivery_date"] = _when(order.slot_starts_at)      # UTC, like every time here
     return {
         **body,
@@ -222,15 +229,52 @@ def _order(order: Order, customer: Customer | None, outlet: Outlet | None,
         "created_at": _when(order.created_at), "updated_at": _when(order.updated_at),
         "paid_at": _when(order.paid_at),
         "timeline": {"sent_to_kitchen_at": _when(order.sent_to_kitchen_at),
+                     "kitchen_notified_at": _when(order.kitchen_notified_at),
+                     "kitchen_accepted_at": _when(order.kitchen_accepted_at),
+                     "preparing_at": _when(order.preparing_at),
                      "ready_at": _when(order.ready_at),
                      "out_for_delivery_at": _when(order.out_for_delivery_at),
                      "delivered_at": _when(order.delivered_at),
-                     "cancelled_at": _when(order.cancelled_at)},
-        "courier": {k: courier.get(k) for k in ("provider", "courier_name", "awb", "status",
-                                                "tracking_url", "fee", "eta")
-                    if courier.get(k) not in (None, "")} or None,
+                     "cancelled_at": _when(order.cancelled_at),
+                     "refunded_at": _when(order.refunded_at)},
+        "courier": _courier(order),
+        "refund_reason": order.refund_reason,
+        "refunds": list(order.refunds or []),
+        "cancel_reason": order.cancel_reason,
+        "feedback_at": _when(order.feedback_received_at),
+        "feedback_comment": order.feedback_comment,
         "customer": dst_crm.customer_fields(customer) if customer else None,
     }
+
+
+def _courier(order: Order) -> dict | None:
+    """Who carries the order: the Uber courier booked for it, or the
+    Shiprocket or Shadowfax rider (DST India). `cost` is what the courier charged us."""
+    if order.uber_delivery_id:
+        return {"provider": "uber", "status": order.uber_delivery_status or None,
+                "cost": f"{order.uber_fee:.2f}" if order.uber_fee is not None else None,
+                "tracking_url": order.uber_tracking_url or None,
+                "delivery_id": order.uber_delivery_id}
+    courier = order.courier or {}
+    out = {k: courier.get(k) for k in ("provider", "courier_name", "awb", "status",
+                                       "tracking_url", "fee", "eta")
+           if courier.get(k) not in (None, "")}
+    if not out:
+        return None
+    out["cost"] = _money(courier.get("fee"))
+    return out
+
+
+def _money(value) -> str | None:
+    try:
+        return f"{Decimal(str(value)):.2f}" if value not in (None, "") else None
+    except ArithmeticError:            # not a number (decimal.InvalidOperation)
+        return None
+
+
+async def orders_out(session: AsyncSession, rows: list[Order]) -> list[dict]:
+    """Orders as this API gives them (also the status webhook's `order`)."""
+    return await _orders_out(session, rows)
 
 
 async def _orders_out(session: AsyncSession, rows: list[Order]) -> list[dict]:

@@ -71,6 +71,7 @@ STEP_HANDLERS = {
     ConversationStep.AWAIT_SLOT_CHOICE: delivery.handle_slot_choice,
     ConversationStep.AWAIT_SUMMARY_CONFIRM: checkout.handle_summary_choice,
     ConversationStep.AWAIT_FEEDBACK: feedback.handle_feedback,
+    ConversationStep.AWAIT_FEEDBACK_COMMENT: feedback.handle_comment,
 }
 
 
@@ -295,7 +296,9 @@ async def _never_silent(ctx: FlowContext) -> None:
 
 def _hint(step: ConversationStep) -> str:
     """What to do instead, phrased for the step the customer is at."""
-    return p.TYPE_YOUR_ANSWER if step in FREE_TEXT_STEPS else p.MEDIA_HINT
+    if step in FREE_TEXT_STEPS or step is ConversationStep.AWAIT_FEEDBACK_COMMENT:
+        return p.TYPE_YOUR_ANSWER
+    return p.MEDIA_HINT
 
 
 async def _resume(ctx: FlowContext, step: ConversationStep) -> None:

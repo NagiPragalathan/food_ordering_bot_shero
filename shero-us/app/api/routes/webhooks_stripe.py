@@ -75,6 +75,7 @@ async def stripe_webhook(
             # A session can complete without being paid when it uses a delayed
             # payment method, so the payment status is what we trust.
             if obj.get("payment_status") in ("paid", "no_payment_required"):
+                _remember_email(customer, obj)
                 await payments.handle_payment_success(
                     session, order, customer,
                     payment_intent_id=_as_id(obj.get("payment_intent")),
@@ -137,11 +138,20 @@ async def _record_dashboard_refund(session: AsyncSession, order: Order,
     cumulative = Decimal(refunded_minor) / 100
     if cumulative <= Decimal(order.refund_amount or 0):
         return
-    order.payment_status = PaymentStatus.REFUNDED
     order.refund_amount = cumulative
     from app.services import loyalty
+    if order.stage == OrderStage.DELIVERED and cumulative < Decimal(order.total or 0):
+        # Part of a delivered order (the Ops API's /refund, or by hand): the
+        # order stays Delivered, as /refund leaves it.
+        await loyalty.refund(session, order)
+        await session.flush()
+        log.info("partial_refund_recorded_from_stripe", order_number=order.order_number,
+                 amount=str(order.refund_amount))
+        return
+    order.payment_status = PaymentStatus.REFUNDED
     await loyalty.refund(session, order)
-    order_service.set_stage(order, OrderStage.REFUNDED)
+    if order.stage != OrderStage.DELIVERED:
+        order_service.set_stage(order, OrderStage.REFUNDED)
     await session.flush()
     log.info("refund_recorded_from_stripe", order_number=order.order_number,
              amount=str(order.refund_amount))
@@ -154,3 +164,14 @@ def _as_id(value) -> str | None:
     if isinstance(value, dict):
         return value.get("id")
     return None
+
+
+def _remember_email(customer: Customer, session_obj: dict) -> None:
+    """The email the customer typed at Stripe checkout, kept when we had none,
+    so the order's customer carries it (the integration API)."""
+    details = session_obj.get("customer_details") or {}
+    email = str((details.get("email") if isinstance(details, dict) else None)
+                or session_obj.get("customer_email") or "").strip()
+    if email and "@" in email and not (customer.email or "").strip():
+        customer.email = email[:255]
+        log.info("customer_email_from_checkout", customer_id=str(customer.id))

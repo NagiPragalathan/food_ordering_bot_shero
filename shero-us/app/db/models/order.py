@@ -96,6 +96,13 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     payment_link_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    # Why it was refunded (the latest reason) and when, and every refund made
+    # through the Ops API: [{"amount", "reason", "at", "refund_id"}]. A refund
+    # after delivery keeps the order Delivered (api/routes/ops.py).
+    refund_reason: Mapped[str | None] = mapped_column(String(300))
+    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refunds: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    cancel_reason: Mapped[str | None] = mapped_column(String(300))
 
     # --- Fulfilment ----------------------------------------------------------
     stage: Mapped[str] = mapped_column(
@@ -107,6 +114,10 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     out_for_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The kitchen's own steps, from the Ops API (/accepted, /preparing). They
+    # are times only: the stage stays Sent to Kitchen.
+    kitchen_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    preparing_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # --- External references -------------------------------------------------
     zoho_order_id: Mapped[str | None] = mapped_column(String(40), index=True)
@@ -157,6 +168,8 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     feedback_rating: Mapped[str | None] = mapped_column(String(20))
     feedback_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     feedback_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the customer typed after the rating, if anything (handlers/feedback.py).
+    feedback_comment: Mapped[str | None] = mapped_column(String(1000))
 
     item_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 

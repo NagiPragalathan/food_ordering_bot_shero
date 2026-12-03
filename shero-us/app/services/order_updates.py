@@ -108,6 +108,21 @@ async def notify_stage(session: AsyncSession, order: Order, stage: OrderStage) -
     return False
 
 
+async def advance(session: AsyncSession, order: Order, stage: OrderStage) -> bool:
+    """Move the order to `stage` and do what follows it: the customer's
+    message (Food Dispatched / Order Delivered with the invoice) and Zoho.
+    False when it was already there (a double tap, a repeated status)."""
+    from app.services import crm_sync, orders
+
+    if not orders.set_stage(order, stage):
+        return False
+    await session.flush()
+    await notify_stage(session, order, stage)
+    await crm_sync.push_order_stage(
+        order, stage, delivered_at=order.delivered_at if stage is OrderStage.DELIVERED else None)
+    return True
+
+
 def delivered_caption(order: Order) -> str:
     return (f"Your order #{order.order_number} has been delivered. Enjoy your meal! "
             "Your invoice is attached.")

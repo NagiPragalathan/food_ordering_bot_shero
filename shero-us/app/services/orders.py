@@ -168,6 +168,9 @@ def set_stage(order: Order, stage: OrderStage) -> bool:
     if order.pos_store_code:
         from app.pos import outbound as pos_outbound
         pos_outbound.stage_changed(order, stage, previous)
+    # The status webhook, when one is set up (services/ops_webhooks.py).
+    from app.services import ops_webhooks
+    ops_webhooks.stage_changed(order, stage, previous)
     return True
 
 

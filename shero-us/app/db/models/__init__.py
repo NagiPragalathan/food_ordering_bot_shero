@@ -20,6 +20,7 @@ from app.db.models.enums import (
 from app.db.models.menu import Category, Cuisine, MenuItem
 from app.db.models.loyalty import LoyaltyAccount, LoyaltyEntry
 from app.db.models.nudge import NudgeBucket, NudgeLead, NudgeSend
+from app.db.models.ops_webhook import OpsWebhook
 from app.db.models.order import Order
 from app.db.models.outlet import Outlet
 from app.db.models.page_comment import CommentReviewer, PageComment
@@ -54,6 +55,7 @@ __all__ = [
     "NudgeBucket",
     "NudgeLead",
     "NudgeSend",
+    "OpsWebhook",
     "Order",
     "OrderStage",
     "Outlet",

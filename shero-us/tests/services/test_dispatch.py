@@ -65,6 +65,20 @@ async def test_an_order_is_due_two_hours_before_its_slot(session, customer, outl
     assert later not in due and soon in due
 
 
+async def test_a_test_payment_books_no_courier_by_itself(session, customer, outlet):
+    """Paid on the test page while Stripe is live: nobody paid, so the job must
+    not book (and pay for) a real Uber courier. Send to Uber now still can."""
+    test = await _order(session, customer, outlet, starts_in=timedelta(hours=1), number="T")
+    test.stripe_session_id = "mock_T"
+    real = await _order(session, customer, outlet, starts_in=timedelta(hours=1), number="R")
+    real.stripe_session_id, real.stripe_payment_intent_id = "cs_live_R", "pi_R"
+    old = await _order(session, customer, outlet, starts_in=timedelta(hours=1), number="O")
+
+    due = await dispatch.due_orders(session, NOW)
+
+    assert test not in due and real in due and old in due
+
+
 async def test_marking_out_for_delivery_by_hand_does_not_stop_the_booking(
         session, customer, outlet):
     """SHO-261007-HANF9 was moved to Out for Delivery on the Orders page before

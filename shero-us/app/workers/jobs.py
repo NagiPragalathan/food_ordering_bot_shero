@@ -211,6 +211,35 @@ async def send_pos_calls() -> int:
     return counts["sent"]
 
 
+async def send_ops_webhooks() -> int:
+    """The status webhook: order events for the other system's address
+    (services/ops_webhooks.py). Nothing until the address and secret are set."""
+    from app.services import ops_webhooks
+
+    if not ops_webhooks.connected():
+        return 0
+    async with session_scope() as session:
+        counts = await ops_webhooks.flush(session)
+    return counts["sent"]
+
+
+async def track_couriers() -> int:
+    """Ask Uber where each booked courier is; picked up / delivered move the
+    order on (services/dispatch.track). Nothing for a business without Uber."""
+    if not dispatch.uses_uber():
+        return 0
+    moved = 0
+    async with session_scope() as session:
+        for order in await dispatch.tracked_orders(session):
+            try:
+                if await dispatch.track(session, order):
+                    moved += 1
+            except Exception as exc:  # noqa: BLE001 - one bad order must not stop the rest
+                log.error("courier_tracking_failed", order_number=order.order_number,
+                          error=str(exc))
+    return moved
+
+
 async def send_sft_nudges() -> int:
     """Shero Food Training's follow-ups and team tasks (app/sft/nudges.py).
     Shero US only; nothing while SFT is off."""
@@ -285,8 +314,9 @@ async def _park_for_feedback(session, customer: Customer) -> None:
     if conversation is None:
         return
 
+    # Still invited to comment on an earlier order: this one's rating comes first.
     parked = {ConversationStep.COMPLETED, ConversationStep.START,
-              ConversationStep.MAIN_MENU}
+              ConversationStep.MAIN_MENU, ConversationStep.AWAIT_FEEDBACK_COMMENT}
     if conversation.step in {str(s) for s in parked}:
         conversation.previous_step = conversation.step
         conversation.step = str(ConversationStep.AWAIT_FEEDBACK)
@@ -336,6 +366,8 @@ ALL_JOBS = {
     "menu_photos": store_menu_photos,
     "crm_outbox": send_crm_events,
     "pos_outbox": send_pos_calls,
+    "ops_webhooks": send_ops_webhooks,
+    "courier_tracking": track_couriers,
     "sft_nudges": send_sft_nudges,
     "sft_crm": sync_sft_crm,
     "sft_platform": make_sft_accounts,

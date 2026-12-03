@@ -328,6 +328,72 @@
   </div>
 </section>
 
+{# The status webhook (services/ops_webhooks.py): a signed POST to the Ops API
+   user's own address for every order event. #}
+{% set hook = ops_webhook.state %}
+<section id="ops-webhook" class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-ops-webhook-card>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">Status webhook &middot; order events</h2>
+      {% if hook.connected %}{{ ui.badge('on', 'good') }}{% else %}{{ ui.badge('off') }}{% endif %}
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <form method="post" action="{{ url_for('admin_ops_webhook', action='secret') }}">
+        <button class="rounded-lg {{ 'border border-stone-300 bg-white font-medium hover:bg-stone-100' if hook.secret_set else 'bg-brand-600 font-semibold text-white hover:bg-brand-700' }} px-3 py-1.5 text-xs">{{ 'Make a new signing secret' if hook.secret_set else 'Make the signing secret' }}</button>
+      </form>
+      {% if hook.connected %}
+      <form method="post" action="{{ url_for('admin_ops_webhook', action='test') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Send a test</button>
+      </form>
+      <form method="post" action="{{ url_for('admin_ops_webhook', action='off') }}">
+        <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-stone-100">Switch off</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  <div class="space-y-3 p-5 text-sm text-stone-600">
+    {% if new_webhook_secret %}
+    <div class="rounded-lg border border-emerald-300 bg-emerald-50 p-3" data-ops-webhook-new-secret>
+      <p class="text-xs font-semibold text-emerald-900">The signing secret. Copy it now: it is not shown again.</p>
+      <div class="mt-2 flex items-center gap-2">
+        <code class="block flex-1 break-all rounded bg-white px-2 py-1.5 font-mono text-xs text-stone-900 ring-1 ring-emerald-200" id="ops-webhook-secret-value">{{ new_webhook_secret }}</code>
+        <button type="button" class="shrink-0 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('ops-webhook-secret-value').textContent.trim()); this.textContent='Copied';">Copy</button>
+      </div>
+      <p class="mt-2 text-[11px] text-emerald-900">Send it to the developer privately. Events are now signed with it; the previous secret, if any, no longer matches.</p>
+    </div>
+    {% endif %}
+    <p>Posts every order event to the other system&rsquo;s address: each <strong>stage change</strong> (paid, sent to
+      kitchen, out for delivery, delivered, cancelled, refunded &mdash; whoever made it), each <strong>refund</strong>
+      after delivery and each <strong>change of kitchen</strong>. Signed with
+      <code class="font-mono">X-Shero-Signature</code> (HMAC-SHA256 of <code class="font-mono">timestamp.body</code>).</p>
+    <form method="post" action="{{ url_for('admin_ops_webhook', action='save') }}" class="flex flex-wrap items-center gap-2">
+      <input type="url" name="address" value="{{ hook.address }}" placeholder="https://their-server.example/webhooks/shero"
+             class="min-w-[18rem] flex-1 rounded-lg border border-stone-300 px-3 py-1.5 font-mono text-xs">
+      <button class="rounded-lg bg-stone-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-900">Save address</button>
+    </form>
+    <div class="text-xs">Signing secret: {{ 'set' if hook.secret_set else 'not made yet' }}.
+      Sent {{ hook.sent }}, waiting {{ hook.pending }}, failed {{ hook.failed }}.
+      {% if hook.failed %}
+      <form method="post" action="{{ url_for('admin_ops_webhook', action='retry') }}" class="inline">
+        <button class="ml-1 underline decoration-dotted hover:text-stone-900">Send the failed ones again</button>
+      </form>
+      {% endif %}</div>
+    {% if hook.recent %}
+    <ul class="divide-y divide-stone-100 rounded-lg border border-stone-200 text-xs">
+      {% for row in hook.recent %}
+      <li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
+        <span class="font-mono">{{ row.order_number }}</span>
+        <span>{{ row.event }}{% if row.payload.stage %} &middot; {{ row.payload.stage }}{% endif %}</span>
+        <span class="{{ 'text-emerald-700' if row.status == 'sent' else ('text-red-700' if row.status == 'failed' else 'text-amber-700') }}">{{ row.status }}{% if row.http_status %} ({{ row.http_status }}){% endif %}</span>
+        {% if row.result and row.status != 'sent' %}<span class="text-stone-500">{{ row.result }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</section>
+
 {% include "admin/_order_alerts.html" %}
 
 <form method="post" action="{{ url_for('admin_settings_save') }}" class="space-y-5">

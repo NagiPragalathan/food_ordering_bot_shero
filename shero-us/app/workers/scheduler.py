@@ -104,6 +104,20 @@ def start_scheduler() -> AsyncIOScheduler:
         id="pos_outbox", only={"dst"}, max_instances=1, coalesce=True,
         misfire_grace_time=60,
     )
+    # The status webhook (services/ops_webhooks.py): each business its own
+    # address; nothing is queued or sent until it is set on the Settings page.
+    add(
+        jobs.send_ops_webhooks, IntervalTrigger(seconds=20),
+        id="ops_webhooks", max_instances=1, coalesce=True,
+        misfire_grace_time=60,
+    )
+    # Uber's courier: picked up / delivered move the order on (dispatch.track).
+    # Shero US only: DST India's own riders and Shiprocket are not Uber.
+    add(
+        jobs.track_couriers, IntervalTrigger(minutes=1),
+        id="courier_tracking", only={"us"}, max_instances=1, coalesce=True,
+        misfire_grace_time=120,
+    )
     # Shero Food Training (app/sft/): its follow-ups and team tasks, and its
     # leads to Zoho. Shero US only; both do nothing while SFT is off.
     add(
