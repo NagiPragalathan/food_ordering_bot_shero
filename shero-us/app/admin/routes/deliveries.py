@@ -25,7 +25,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order
 from app.db.session import get_session
-from app.services import dispatch, order_updates, shiprocket_booking
+from app.services import dispatch, order_updates, shadowfax_booking, shiprocket_booking
 from app.services import kitchen as kitchen_service
 
 log = get_logger(__name__)
@@ -48,10 +48,14 @@ async def queue_page(
     when = listing.choice(when, dispatch.WHEN, "")
 
     own = not dispatch.uses_uber()
-    every = await (dispatch.own_queue(session, now=now) if own
-                   else dispatch.queue(session, now=now))
+    days = listing.day_range(request, getattr(tz, "key", "UTC"))
+    every = await (dispatch.own_queue(session, now=now, between=days) if own
+                   else dispatch.queue(session, now=now, between=days))
     # Tabs count what the search and date filter leave; the tab then narrows.
-    searched = [r for r in every if dispatch.matches(r, query=q or "", when=when, now=now, tz=tz)]
+    searched = [r for r in every if dispatch.matches(r, query=q or "", when=when, now=now, tz=tz,
+                                                     between=days)]
+    dated = {"days": days, "days_on": listing.dates_on(),
+             "day_shortcuts": listing.day_shortcuts(days, partial(listing.url_with, request))}
     rows = [r for r in searched if not status or r.status == status]
     if own:
         return render(request, "admin/own_deliveries.html", {
@@ -65,13 +69,15 @@ async def queue_page(
             "query": q or "",
             "when": when,
             "when_options": dispatch.WHEN,
-            "filtering": bool(q or when or status),
+            "filtering": bool(q or when or status or days.first or days.last),
+            **dated,
             "url_with": partial(listing.url_with, request),
             "tz": tz,
             "now": now,
             "has_kitchen": bool(kitchens),
             # Mark ready books a Shiprocket rider when Shiprocket is connected.
             "shiprocket": shiprocket_booking.enabled(),
+            "shadowfax": shadowfax_booking.enabled(),
             "awaits_rider": order_updates.awaits_ready,
             # Each kitchen's Shiprocket pickup location: Mark ready needs one.
             "pickups": {str(k.id): k.shiprocket_pickup for k in kitchens},
@@ -87,7 +93,8 @@ async def queue_page(
         "query": q or "",
         "when": when,
         "when_options": dispatch.WHEN,
-        "filtering": bool(q or when or status),
+        "filtering": bool(q or when or status or days.first or days.last),
+        **dated,
         "url_with": partial(listing.url_with, request),
         "tz": tz,
         "now": now,

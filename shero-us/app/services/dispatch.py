@@ -151,8 +151,16 @@ class QueueRow:
     status: str
 
 
+def _window(now: datetime, between) -> list:
+    """Slots ending in the last two days onwards; a date range (SMO India's
+    From/To) instead picks the slots starting inside it, before the limit."""
+    if between is not None and (between.start or between.end):
+        return between.where(DeliverySlot.starts_at)
+    return [DeliverySlot.ends_at > now - timedelta(days=2)]
+
+
 async def queue(session: AsyncSession, now: datetime | None = None,
-                limit: int = 100) -> list[QueueRow]:
+                limit: int = 100, between=None) -> list[QueueRow]:
     """Every paid order the courier matters for, soonest slot first: those
     still to deliver, and those whose slot ended in the last two days."""
     now = now or datetime.now(timezone.utc)
@@ -160,8 +168,7 @@ async def queue(session: AsyncSession, now: datetime | None = None,
         select(Order, DeliverySlot, Customer)
         .join(DeliverySlot, DeliverySlot.id == Order.slot_id)
         .join(Customer, Customer.id == Order.customer_id)
-        .where(Order.payment_status == str(PaymentStatus.PAID),
-               DeliverySlot.ends_at > now - timedelta(days=2))
+        .where(Order.payment_status == str(PaymentStatus.PAID), *_window(now, between))
         .order_by(DeliverySlot.starts_at)
         .limit(limit)
     )
@@ -321,7 +328,7 @@ WHEN = {"today": "Today", "upcoming": "Upcoming", "past": "Past"}
 
 
 def matches(row: QueueRow, *, query: str = "", when: str = "", now: datetime,
-            tz: tzinfo = timezone.utc) -> bool:
+            tz: tzinfo = timezone.utc, between=None) -> bool:
     """Does this queue row pass the page's search and date filter?
 
     The search looks at the order number, the customer's name and number,
@@ -336,6 +343,10 @@ def matches(row: QueueRow, *, query: str = "", when: str = "", now: datetime,
         )).lower()
         if needle not in haystack:
             return False
+    # The From/To delivery dates (app.sft.periods.Range); a row without a slot
+    # is outside any range.
+    if between is not None and (between.start or between.end) and not between.has(row.slot_start):
+        return False
     if when == "today":
         return row.slot_start is not None and row.slot_start.astimezone(tz).date() == \
             now.astimezone(tz).date()
@@ -358,7 +369,7 @@ OWN_STATUSES = (TO_DELIVER, ON_THE_WAY, DELIVERED, MISSED, CANCELLED)
 
 
 async def own_queue(session: AsyncSession, now: datetime | None = None,
-                    limit: int = 200) -> list[QueueRow]:
+                    limit: int = 200, between=None) -> list[QueueRow]:
     """Every paid order for the business's own riders, soonest slot first:
     those still to deliver, and those whose slot ended in the last two days.
     The riders' steps are the order's own stages (Out for Delivery, Delivered),
@@ -369,7 +380,7 @@ async def own_queue(session: AsyncSession, now: datetime | None = None,
         .join(DeliverySlot, DeliverySlot.id == Order.slot_id)
         .join(Customer, Customer.id == Order.customer_id)
         .where(Order.payment_status.in_((str(PaymentStatus.PAID), str(PaymentStatus.REFUNDED))),
-               DeliverySlot.ends_at > now - timedelta(days=2))
+               *_window(now, between))
         .order_by(DeliverySlot.starts_at)
         .limit(limit)
     )

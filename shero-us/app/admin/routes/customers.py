@@ -12,12 +12,12 @@ from functools import partial
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin import listing
+from app.admin import listing, uploads
 from app.admin.deps import redirect, render, require_admin
 from app.core.logging import get_logger
 from app.db.models import AdminUser, LeadStage
 from app.db.session import get_session
-from app.services import crm_sync, customer_admin
+from app.services import crm_sync, customer_admin, customer_import
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/customers", tags=["admin"])
@@ -66,7 +66,34 @@ async def customers_index(
         "ago": listing.ago,
         "zoho_connected": customer_admin.zoho_connected(),
         "unsynced": sum(1 for r in rows if r.needs_push),
+        # Upload CSV (services/customer_import.py).
+        "country_code": customer_import.default_country_code(),
+        "first_message_on": (await customer_import.first_message_on(session))[0],
     })
+
+
+@router.post("/import", name="admin_customers_import")
+async def import_customers(request: Request, session: AsyncSession = Depends(get_session),
+                           current_user: AdminUser = Depends(require_admin)):
+    """Customers from an uploaded CSV: New Enquiry, then the nudges."""
+    form = await request.form()
+    back = str(request.url_for("admin_customers"))
+    upload = form.get("file")
+    try:
+        rows = await uploads.read(upload, customer_import.COLUMNS, required="whatsapp")
+    except uploads.UploadError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    report = await customer_import.import_customers(
+        session, rows, country_code=str(form.get("country_code") or ""),
+        filename=(getattr(upload, "filename", "") or "")[:80],
+        by=current_user.name or current_user.email)
+    on, _ = await customer_import.first_message_on(session)
+    note = ("" if not report.added else
+            " Each gets the New Enquiry message within about 5 minutes (inside the send hours), "
+            "then the follow-ups." if on else
+            " The New Enquiry nudge is off on the Nudges page, so nothing is sent yet.")
+    return redirect(back, flash=("success" if report.added or not report.skipped else "warning",
+                                 report.message("customer") + note))
 
 
 @router.post("/push-all", name="admin_customers_push_all")

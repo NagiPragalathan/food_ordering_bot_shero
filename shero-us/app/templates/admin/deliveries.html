@@ -60,10 +60,24 @@
       {{ ui.search('q', query, 'Search order number, customer, address or ' ~ locale.postal_short()) }}
       <div class="flex flex-wrap items-center gap-2 sm:ml-auto">
         {{ ui.select('when', when, [('', 'Any day')] + when_options.items() | list, 'Delivery') }}
+        {% if days_on %}<span class="flex items-center gap-1.5" data-queue-dates>
+          <input type="date" name="from" value="{{ days.first.isoformat() if days.first else '' }}" aria-label="Delivery from"
+                 class="rounded-lg border border-stone-300 px-2 py-2 text-sm">
+          <span class="text-xs text-stone-400">to</span>
+          <input type="date" name="to" value="{{ days.last.isoformat() if days.last else '' }}" aria-label="Delivery to"
+                 class="rounded-lg border border-stone-300 px-2 py-2 text-sm">
+        </span>{% endif %}
         <button class="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800">Search</button>
         {% if filtering %}<a href="{{ url_for('admin_deliveries') }}" class="px-1 text-xs font-semibold text-stone-500 hover:text-stone-800">Clear all</a>{% endif %}
       </div>
     </form>
+    {% if days_on %}<div class="flex flex-wrap items-center gap-1.5 text-xs" data-queue-day-shortcuts>
+      <span class="font-medium text-stone-500">Delivery day:</span>
+      {% for label, link, on in day_shortcuts %}
+      <a href="{{ link }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if on %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ label }}</a>
+      {% endfor %}
+      {% if days.first or days.last %}<span class="text-stone-500">· {{ days.label }}</span>{% endif %}
+    </div>{% endif %}
   </div>
 
   {# --- The queue --------------------------------------------------------- #}

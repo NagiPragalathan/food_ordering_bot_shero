@@ -26,7 +26,7 @@ from app.db.models import Customer, Order, OrderStage, Outlet, PaymentStatus
 from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
 from app.integrations.gallabox.client import gallabox
-from app.services import crm_sync, order_updates, shiprocket_booking
+from app.services import crm_sync, order_updates, shadowfax_booking, shiprocket_booking
 from app.services import orders as order_service
 from app.services import payments
 
@@ -159,6 +159,10 @@ async def cancel_order(
     if shiprocket_booking.can_cancel(order):
         released = await shiprocket_booking.cancel_booking(session, order)
         log.info("cancel_shiprocket_released", order_number=order_number, ok=released.ok,
+                 message=released.message)
+    if shadowfax_booking.can_cancel(order):
+        released = await shadowfax_booking.cancel_booking(session, order)
+        log.info("cancel_shadowfax_released", order_number=order_number, ok=released.ok,
                  message=released.message)
 
     await gallabox.send_template(

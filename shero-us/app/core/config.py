@@ -228,6 +228,19 @@ class Settings(BaseSettings):
     # The parcel Shiprocket is told about: one food order, in kg.
     shiprocket_weight_kg: float = Field(default=1.0, gt=0, le=20)
 
+    # --- Shadowfax (a second rider partner beside Shiprocket, SMO India only) ---
+    # The API token from the Shadowfax 360 portal (shadowfax360.in > Integrations >
+    # Authentication tokens). Empty: no "Mark ready: Shadowfax" button.
+    # DST_SHADOWFAX_TOKEN (services/shadowfax_booking.py). The base URL is the
+    # STAGING one until production is set on purpose: staging books no real pickup.
+    shadowfax_token: str = ""
+    shadowfax_base_url: str = "https://dale.staging.shadowfax.in/api"
+    # The "Token Number" entered on the portal's webhook form: every status push
+    # must carry it (api/routes/webhooks_shadowfax.py). Empty: pushes are refused.
+    shadowfax_webhook_token: str = ""
+    # marketplace: picked up from the kitchen's own address (no Shadowfax warehouse).
+    shadowfax_order_type: Literal["marketplace", "hyperlocal"] = "marketplace"
+
     # --- DST India's own CRM (its Lead Pipeline & Tracker) ---------------------
     # The CRM's ordering-bot endpoint (services/dst_crm.py): its address, e.g.
     # https://dst.shero.website, and the shared key (ORDERING_BOT_TOKEN on the

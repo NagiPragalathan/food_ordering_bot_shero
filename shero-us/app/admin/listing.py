@@ -8,10 +8,14 @@ bookmarked, shared and reloaded. `url_with` builds the link for one change
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
+
+from app.core import tenants
+from app.sft import periods
 
 
 def url_with(request: Request, **changes) -> str:
@@ -30,6 +34,35 @@ def url_with(request: Request, **changes) -> str:
             params[key] = str(value)
     query = urlencode(params)
     return request.url.path + (f"?{query}" if query else "")
+
+
+def day_range(request: Request, tz: str) -> periods.Range:
+    """The page's From/To date filter (?from=&to=, both days included, local to `tz`).
+
+    Neither set means every date ("all"); a bad date is ignored. SMO India
+    only (the client's ask): elsewhere the range is always "all"."""
+    q = request.query_params if dates_on() else {}
+    first, last = q.get("from"), q.get("to")
+    return periods.resolve(periods.CUSTOM if (first or last) else "all", first, last,
+                           tz=tz, default="all")
+
+
+def dates_on() -> bool:
+    """Do this business's order pages have the delivery-date filter? SMO India only."""
+    return tenants.current().key == tenants.DST.key
+
+
+def day_shortcuts(rng: periods.Range, url_with) -> list[tuple[str, str, bool]]:
+    """Today and Tomorrow (in the range's timezone) as one-tap filters:
+    (label, link, selected). A selected shortcut's link clears the filter."""
+    today = datetime.now(ZoneInfo(rng.tz)).date()
+    out = []
+    for label, day in (("Today", today), ("Tomorrow", today + timedelta(days=1))):
+        on = rng.first == day and rng.last == day
+        clear = {"from": None, "to": None}
+        link = url_with(**clear) if on else url_with(**{"from": day.isoformat(), "to": day.isoformat()})
+        out.append((label, link, on))
+    return out
 
 
 def choice(value: str | None, allowed: set[str] | dict, default: str) -> str:

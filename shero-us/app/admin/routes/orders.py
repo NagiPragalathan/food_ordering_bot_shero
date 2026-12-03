@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from functools import partial
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -22,7 +24,8 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
-from app.services import crm_sync, kitchen_alerts, order_updates, payouts, shiprocket_booking
+from app.services import (crm_sync, kitchen_alerts, order_updates, payouts, shadowfax_booking,
+                          shiprocket_booking)
 from app.services import orders as order_service
 
 log = get_logger(__name__)
@@ -55,7 +58,13 @@ async def orders_index(
         kitchen_id = uuid.UUID(kitchen_id) if kitchen_id else None
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid kitchen partner")
-    query = select(Order)
+    kitchens = list((await session.execute(select(Outlet).order_by(Outlet.name))).scalars())
+    # The delivery-date filter (?from=&to=), in the kitchens' timezone. An order
+    # without a slot counts on the day it was placed.
+    days = listing.day_range(request, kitchens[0].timezone if kitchens
+                             else settings.default_timezone)
+    delivery_day = func.coalesce(Order.slot_starts_at, Order.created_at)
+    query = select(Order).where(*days.where(delivery_day))
     if kitchen_id:
         query = query.where(Order.outlet_id == kitchen_id)
     if stage:
@@ -88,7 +97,8 @@ async def orders_index(
     for value in OrderStage:
         counts[str(value)] = int(await session.scalar(
             select(func.count(Order.id)).where(Order.stage == str(value),
-                *([Order.outlet_id == kitchen_id] if kitchen_id else []))
+                *([Order.outlet_id == kitchen_id] if kitchen_id else []),
+                *days.where(delivery_day))
         ) or 0)
 
     return render(request, "admin/orders.html", {
@@ -98,10 +108,16 @@ async def orders_index(
         "stages": [str(s) for s in OrderStage],
         "selected_stage": stage or "",
         "query": q or "",
-        "kitchens": list((await session.execute(select(Outlet).order_by(Outlet.name))).scalars()),
+        "kitchens": kitchens,
+        "days": days,
+        "days_on": listing.dates_on(),
+        "day_shortcuts": listing.day_shortcuts(days, partial(listing.url_with, request)),
+        "url_with": partial(listing.url_with, request),
         "selected_kitchen": str(kitchen_id) if kitchen_id else "",
         # Mark ready books a Shiprocket rider (own delivery with Shiprocket connected).
         "shiprocket": shiprocket_booking.enabled(),
+        # A second partner's button beside it (SMO India only).
+        "shadowfax": shadowfax_booking.enabled(),
         "awaits_rider": order_updates.awaits_ready,
         "back": str(request.url),
     })
@@ -193,11 +209,13 @@ async def mark_ready(request: Request, order_number: str,
                      current_user: AdminUser = Depends(require_admin)):
     """The food is prepared: the customer hears (Food Ready), and with
     Shiprocket connected a rider is booked (order_updates.mark_ready)."""
-    back = _back(request, await request.form())
+    form = await request.form()
+    back = _back(request, form)
     order = await order_service.get_by_number(session, order_number.upper())
     if order is None:
         return redirect(back, flash=("error", f"Order {order_number} not found."))
-    result = await order_updates.mark_ready(session, order)
+    # Which partner's button: "shiprocket" or "shadowfax" (blank: the default).
+    result = await order_updates.mark_ready(session, order, str(form.get("partner") or ""))
     log.info("admin_order_marked_ready", order_number=order.order_number, ok=result.ok,
              by=current_user.email)
     return redirect(back, flash=("success" if result.ok else "error", result.message))
@@ -212,7 +230,8 @@ async def check_rider(request: Request, order_number: str,
     order = await order_service.get_by_number(session, order_number.upper())
     if order is None:
         return redirect(back, flash=("error", f"Order {order_number} not found."))
-    result = await shiprocket_booking.check_rider(session, order)
+    booking = shadowfax_booking if shadowfax_booking.owns(order) else shiprocket_booking
+    result = await booking.check_rider(session, order)
     return redirect(back, flash=("success" if result.ok else "warning", result.message))
 
 
@@ -220,12 +239,13 @@ async def check_rider(request: Request, order_number: str,
 async def cancel_rider(request: Request, order_number: str,
                        session: AsyncSession = Depends(get_session),
                        current_user: AdminUser = Depends(require_admin)):
-    """Cancel the order's Shiprocket booking (and its rider)."""
+    """Cancel the order's rider booking, with whichever partner has it."""
     back = _back(request, await request.form())
     order = await order_service.get_by_number(session, order_number.upper())
     if order is None:
         return redirect(back, flash=("error", f"Order {order_number} not found."))
-    result = await shiprocket_booking.cancel_booking(session, order)
+    booking = shadowfax_booking if shadowfax_booking.owns(order) else shiprocket_booking
+    result = await booking.cancel_booking(session, order)
     log.info("admin_order_rider_cancelled", order_number=order.order_number, ok=result.ok,
              by=current_user.email)
     return redirect(back, flash=("success" if result.ok else "error", result.message))

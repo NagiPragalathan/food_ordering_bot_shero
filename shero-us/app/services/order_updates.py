@@ -117,19 +117,28 @@ def delivered_caption(order: Order) -> str:
 def awaits_ready(order: Order) -> bool:
     """The order's next step is Mark ready / Food ready: the pages show that
     one button, not Out for delivery beside it."""
-    from app.services import shiprocket_booking
-    if shiprocket_booking.enabled():
-        return shiprocket_booking.awaits_rider(order)
+    from app.services import shadowfax_booking, shiprocket_booking
+    if shiprocket_booking.enabled() or shadowfax_booking.enabled():
+        return shiprocket_booking.can_mark_ready(order)
     return (order.payment_status == PaymentStatus.PAID
             and order.stage in {str(s) for s in READY_STAGES}
             and order.ready_at is None)
 
 
-async def mark_ready(session: AsyncSession, order: Order) -> Result:
-    """The food is prepared. With Shiprocket connected (DST India) this also
-    books its rider (shiprocket_booking.mark_ready, which records the time
-    and tells the customer); otherwise it records the time and tells them."""
-    from app.services import shiprocket_booking
+async def mark_ready(session: AsyncSession, order: Order, partner: str = "") -> Result:
+    """The food is prepared. With a rider partner connected (DST India) this
+    also books the rider - `partner` "shadowfax" or "shiprocket", the button
+    pressed; blank is Shiprocket, else Shadowfax (each records the time and
+    tells the customer); otherwise it records the time and tells them."""
+    from app.services import shadowfax_booking, shiprocket_booking
+    if partner == shadowfax_booking.PROVIDER and not shadowfax_booking.enabled():
+        return Result(False, "Shadowfax is not connected, so no rider was booked.")
+    if partner == "shiprocket" and not shiprocket_booking.enabled():
+        return Result(False, "Shiprocket is not connected, so no rider was booked.")
+    if partner == shadowfax_booking.PROVIDER or (
+            not partner and shadowfax_booking.enabled() and not shiprocket_booking.enabled()):
+        result = await shadowfax_booking.mark_ready(session, order)
+        return Result(result.ok, result.message)
     if shiprocket_booking.enabled():
         result = await shiprocket_booking.mark_ready(session, order)
         return Result(result.ok, result.message)

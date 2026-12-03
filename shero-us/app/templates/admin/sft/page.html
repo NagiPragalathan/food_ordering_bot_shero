@@ -26,6 +26,25 @@
     <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
     Download CSV</a>
   {% endif %}
+  {% if tab == 'leads' %}
+  {# Missing leads from a CSV (app/sft/imports.py): the same columns as Download CSV. #}
+  <details class="relative" data-sft-import>
+    <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">
+      <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 21V9m0 0l-4 4m4-4l4 4M4 7V5a2 2 0 012-2h12a2 2 0 012 2v2"/></svg>
+      Upload CSV</summary>
+    <form method="post" action="{{ url_for('admin_sft_import') }}" enctype="multipart/form-data"
+          class="absolute right-0 z-20 mt-2 grid w-80 gap-3 rounded-xl bg-white p-4 text-left text-xs shadow-lg ring-1 ring-stone-200"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+      <p class="text-stone-600">Columns: <b>WhatsApp</b> (needed), Name, Email, Goal, Source, Source detail - the same as Download CSV. Numbers already in SFT are left as they are.</p>
+      <input type="file" name="file" accept=".csv,text/csv" required
+             class="block w-full text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+      <label class="flex items-center justify-between gap-2 text-stone-600">Country code for 10-digit numbers
+        <input name="country_code" value="1" inputmode="numeric" class="w-16 rounded-lg border border-stone-300 px-2 py-1 text-xs"></label>
+      <p class="rounded-lg bg-amber-50 px-2.5 py-2 text-amber-900">Each new lead gets the first follow-up template on WhatsApp within about 5 minutes, then the nudges.</p>
+      <button class="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Upload and start follow-ups</button>
+    </form>
+  </details>
+  {% endif %}
   {% if cfg.mode == 'live' %}{{ ui.badge('SFT live', 'good') }}
   {% elif cfg.mode == 'test' %}{{ ui.badge('SFT test mode', 'warn') }}
   {% else %}{{ ui.badge('SFT off') }}{% endif %}

@@ -33,7 +33,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin import listing
+from app.admin import listing, uploads
 from app.admin.deps import redirect, render, require_admin
 from app.core import tenants
 from app.core.config import is_unset, settings
@@ -45,7 +45,7 @@ from app.integrations.gallabox.client import use_channel
 from app.integrations.gallabox.sender import use_sender
 from app.services import settings_store
 from app.schemas.inbound import InboundEvent, InboundKind
-from app.sft import analytics, brochure, config, content as c, crm, flow, leads, nudges, offers
+from app.sft import analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
 from app.sft import payments, platform, receipt
 from app.sft import periods, sending, views
 from app.sft import router as sft_router
@@ -791,6 +791,34 @@ async def brochure_upload(request: Request, session: AsyncSession = Depends(get_
     if old and old != data["brochure_file"]:
         brochure.remove(old)
     return redirect(back, flash=("success", done))
+
+
+@router.post("/import", name="admin_sft_import")
+async def import_leads(request: Request, session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """Leads from an uploaded CSV (app/sft/imports.py): each gets the first
+    follow-up template, then the nudges."""
+    form = await request.form()
+    back = _url(request, "leads")
+    cfg = await config.load(session, fresh=True)
+    upload = form.get("file")
+    try:
+        rows = await uploads.read(upload, imports.COLUMNS, required="whatsapp")
+    except uploads.UploadError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    report = await imports.import_leads(
+        session, cfg, rows, country_code=str(form.get("country_code") or ""),
+        filename=(getattr(upload, "filename", "") or "")[:80],
+        by=current_user.name or current_user.email)
+    note = ""
+    if report.added and not cfg.is_on:
+        note = " SFT is off, so nothing is sent until it is switched on."
+    elif report.added and cfg.mode == "test":
+        note = " Test mode: only the test numbers get messages."
+    elif report.added:
+        note = " Each gets the first follow-up within about 5 minutes, then the nudges."
+    return redirect(back, flash=("success" if report.added or not report.skipped else "warning",
+                                 report.message() + note))
 
 
 @router.post("/replies", name="admin_sft_replies")

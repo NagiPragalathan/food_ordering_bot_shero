@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
@@ -108,6 +109,56 @@ async def test_dst_delivery_queue_lists_orders_for_its_own_riders(admin, session
     assert "Out for delivery" in page and advance in page
 
 
+async def _dated_order(session, customer, outlet, number: str, start: datetime) -> Order:
+    slot = DeliverySlot(outlet_id=outlet.id, starts_at=start, ends_at=start + timedelta(hours=1),
+                        capacity=5, reserved_count=1)
+    session.add(slot)
+    await session.flush()
+    order = Order(order_number=number, customer_id=customer.id, outlet_id=outlet.id,
+                  slot_id=slot.id, slot_starts_at=start, slot_ends_at=start + timedelta(hours=1),
+                  items=[], item_count=1, dish_total=Decimal("200"), total=Decimal("240"),
+                  currency="INR", delivery_address="12 Anna Salai", postal_code="600002",
+                  payment_status=PaymentStatus.PAID, stage=OrderStage.SENT_TO_KITCHEN)
+    session.add(order)
+    await session.flush()
+    return order
+
+
+@pytest.mark.parametrize("page", ["/admin/orders", "/admin/deliveries"])
+async def test_smo_us_has_no_date_filter(admin, session, customer, outlet, page):
+    later = datetime.now(timezone.utc) + timedelta(days=7)
+    await _dated_order(session, customer, outlet, "SHO-LATER-1", later)
+    html = admin.get(f"{page}?from=2000-01-01&to=2000-01-02").text
+    assert 'name="from"' not in html and "data-order-day-shortcuts" not in html
+    assert "data-queue-day-shortcuts" not in html
+    if page.endswith("orders"):          # the US queue lists Uber rows only
+        assert "SHO-LATER-1" in html     # the dates in the URL are ignored
+
+
+@pytest.mark.parametrize("page", ["/dst/admin/orders", "/dst/admin/deliveries"])
+async def test_orders_and_the_delivery_queue_filter_by_delivery_date(
+        admin, session, customer, outlet, page):
+    soon = datetime.now(timezone.utc) + timedelta(days=3)
+    later = soon + timedelta(days=4)
+    await _dated_order(session, customer, outlet, "DST-SOON-1", soon)
+    await _dated_order(session, customer, outlet, "DST-LATER-1", later)
+    day = soon.astimezone(ZoneInfo(outlet.timezone)).date().isoformat()
+    other = later.astimezone(ZoneInfo(outlet.timezone)).date().isoformat()
+
+    everything = admin.get(page)
+    assert everything.status_code == 200, everything.text[:300]
+    assert "DST-SOON-1" in everything.text and "DST-LATER-1" in everything.text
+    assert "Today" in everything.text and "Tomorrow" in everything.text   # the shortcuts
+
+    one_day = admin.get(f"{page}?from={day}&to={day}").text
+    assert "DST-SOON-1" in one_day and "DST-LATER-1" not in one_day
+    assert f'value="{day}"' in one_day
+    assert "DST-LATER-1" in admin.get(f"{page}?from={other}").text
+    assert "DST-LATER-1" not in admin.get(f"{page}?to={day}").text
+    assert "DST-SOON-1" in admin.get(f"{page}?from={other}&to={day}").text  # swapped
+    assert admin.get(f"{page}?from=junk").status_code == 200                # ignored
+
+
 def test_the_settings_page_shows_each_business_its_own_delivery(admin):
     us, dst = admin.get("/admin/settings").text, admin.get("/dst/admin/settings").text
     assert 'name="UBER_DISPATCH_HOURS_BEFORE"' in us and 'name="OWN_DELIVERY_FEE"' not in us
@@ -197,3 +248,24 @@ def test_dst_zoho_needs_its_client_first(admin, own_zoho):
     dst.zoho_client_id = dst.zoho_client_secret = ""
     sent = admin.post("/dst/admin/settings/zoho/connect", data={"zoho_data_center": "in"})
     assert sent.status_code == 303 and sent.headers["location"].endswith("/dst/admin/settings")
+
+
+async def test_the_delivery_date_filter_picks_its_day_before_the_row_limit(
+        session, customer, outlet):
+    """A busy week must not push a later day off the end of the queue."""
+    from app.services import dispatch
+    from app.sft import periods
+
+    soon = datetime.now(timezone.utc) + timedelta(days=1)
+    later = soon + timedelta(days=5)
+    for n in range(3):
+        await _dated_order(session, customer, outlet, f"DST-BUSY-{n}", soon + timedelta(minutes=n))
+    await _dated_order(session, customer, outlet, "DST-LATER-2", later)
+    day = later.astimezone(ZoneInfo(outlet.timezone)).date().isoformat()
+    rng = periods.resolve(periods.CUSTOM, day, day, tz=outlet.timezone)
+
+    with tenants.use(tenants.DST):
+        every = await dispatch.own_queue(session, limit=2)
+        picked = await dispatch.own_queue(session, limit=2, between=rng)
+    assert "DST-LATER-2" not in [r.order.order_number for r in every]     # past the limit
+    assert [r.order.order_number for r in picked] == ["DST-LATER-2"]
