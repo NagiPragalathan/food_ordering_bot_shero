@@ -50,7 +50,7 @@
           <span class="absolute -left-[26px] top-1 h-2.5 w-2.5 rounded-full ring-4 ring-white
             {% if e.kind == 'inbound' %}bg-sky-500{% elif e.kind == 'sent' %}bg-emerald-500{% elif e.kind in ('attention', 'handover') %}bg-amber-500{% elif e.kind in ('send_failed', 'not_sent') %}bg-red-500{% elif e.kind == 'payment' %}bg-brand-600{% else %}bg-stone-400{% endif %}"></span>
           <div class="flex flex-wrap items-baseline gap-x-2">
-            <span class="text-[11px] font-semibold uppercase tracking-wide text-stone-400">{{ {'inbound': 'They said', 'sent': 'Bot sent', 'stage': 'Stage', 'attention': 'Team task', 'resolved': 'Task closed', 'handover': 'Hand-over', 'followup': 'Follow-up', 'payment': 'Payment', 'team': 'Team', 'send_failed': 'Not delivered', 'not_sent': 'Not sent', 'nudge_skip': 'Nudge skipped', 'offer': 'Offer'}.get(e.kind, e.kind | replace('_', ' ') | title) }}</span>
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-stone-400">{{ {'inbound': 'They said', 'sent': 'Bot sent', 'stage': 'Stage', 'attention': 'Team task', 'resolved': 'Task closed', 'handover': 'Hand-over', 'followup': 'Follow-up', 'payment': 'Payment', 'team': 'Team', 'send_failed': 'Not delivered', 'not_sent': 'Not sent', 'nudge_skip': 'Nudge skipped', 'offer': 'Offer', 'crm': 'Zoho'}.get(e.kind, e.kind | replace('_', ' ') | title) }}</span>
             <span class="text-[11px] text-stone-400">{{ local(e.at) }}</span>
           </div>
           <div class="mt-0.5 whitespace-pre-line break-words text-sm {{ 'text-stone-900' if e.kind in ('inbound', 'stage', 'attention', 'payment') else 'text-stone-600' }}">{{ e.detail | whatsapp }}</div>
@@ -131,7 +131,7 @@
     {% call ui.card('Zoho CRM') %}
       <div class="text-sm">
         {% if lead.source == 'Test chat' %}<p class="text-stone-500">A test-chat lead: never sent to Zoho.</p>
-        {% elif lead.zoho_id %}<p class="text-stone-700">{{ lead.zoho_module[:-1] }} {{ lead.zoho_id }}{% if not lead.zoho_created %} <span class="text-xs text-stone-500">(already in Zoho: kept its own details)</span>{% endif %}</p>
+        {% elif lead.zoho_id %}<p class="text-stone-700">{{ lead.zoho_module[:-1] }} {{ lead.zoho_id }}{% if not lead.zoho_created %} <span class="text-xs text-stone-500">(the ordering bot's record: moving to its own SFT lead at the next sync)</span>{% endif %}</p>
           <p class="mt-1 text-xs text-stone-500">Synced {{ local(lead.crm_synced_at) or '-' }}</p>
         {% else %}<p class="text-stone-500">Not in Zoho yet.</p>{% endif %}
         {% if lead.crm_error %}<p class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{{ lead.crm_error }}</p>{% endif %}
@@ -141,7 +141,7 @@
           <div class="flex justify-between gap-3"><dt class="text-stone-500">Lead Source</dt><dd class="text-right text-stone-800">SFT - {{ lead.source }}</dd></div>
           <div class="flex justify-between gap-3"><dt class="text-stone-500">Lead Status</dt><dd class="text-right font-semibold text-stone-800">{{ lead_status }}</dd></div>
           {% else %}
-          <div class="text-stone-500">A record the ordering bot already had: its Lead Source and Lead Status stay the ordering bot's. SFT's stage is written in the record's notes.</div>
+          <div class="text-stone-500">Put on the ordering bot's record by an older version. The next sync gives it its own SFT lead and leaves the ordering bot's record alone.</div>
           {% endif %}
         </dl>
         {% endif %}

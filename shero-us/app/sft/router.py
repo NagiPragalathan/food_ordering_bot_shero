@@ -169,10 +169,15 @@ async def explain(session: AsyncSession, number: str, text: str,
 
 
 def _for_the_ordering_bot(event: InboundEvent) -> bool:
+    """One of the ordering bot's own keywords, or one of its welcome-menu
+    buttons (Single Meal Order, Party Order...) tapped or typed: the ordering
+    bot's, even part-way through the SFT journey."""
     from app.services import reply_triggers
 
     text = event.text or ""
-    return bool(reply_triggers.matching(text)) or         reply_triggers.normalise(text) in reply_triggers.BUILT_IN
+    if bool(reply_triggers.matching(text)) or reply_triggers.normalise(text) in reply_triggers.BUILT_IN:
+        return True
+    return matching.ordering_menu_button(event)
 
 
 def ready() -> list[str]:

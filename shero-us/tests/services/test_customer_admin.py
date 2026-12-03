@@ -256,3 +256,33 @@ async def test_forgetting_links_clears_every_saved_zoho_id(session, customer, ou
     assert await customer_admin.forget_zoho_links(session) == 1
     assert customer.zoho_contact_id is None and customer.zoho_lead_id is None
     assert order.zoho_order_id is None
+
+
+async def test_forget_completely_leaves_shero_food_trainings_record(monkeypatch):
+    """The number is an SFT lead too: Forget completely deletes the ordering
+    bot's records only, never SFT's."""
+    from app.integrations.zoho import crm
+
+    records = {"7007": {"id": "7007", "Lead_Source": "WhatsApp"},
+               "8008": {"id": "8008", "Lead_Source": "WhatsApp"},
+               "6006": {"id": "6006", "Lead_Source": "SFT - Meta Ad", "Lead_Status": "SFT - New"}}
+    deleted: list[tuple[str, str]] = []
+
+    async def find_all_by_phone(module, _number):
+        return [records["6006"], records["7007"]] if module == "Leads" else [records["8008"]]
+
+    async def existing_ids(_module, ids):
+        return set(ids)
+
+    async def get_record(_module, record_id):
+        return records.get(record_id)
+
+    async def delete_record(module, record_id):
+        deleted.append((module, record_id))
+
+    for name, fn in [("find_all_by_phone", find_all_by_phone), ("existing_ids", existing_ids),
+                     ("get_record", get_record), ("delete_record", delete_record)]:
+        monkeypatch.setattr(crm, name, fn)
+    customer = Customer(whatsapp_number="15551230000", zoho_lead_id="7007")
+    assert await customer_admin.forget_in_zoho(customer) == 2
+    assert sorted(deleted) == [("Contacts", "8008"), ("Leads", "7007")]

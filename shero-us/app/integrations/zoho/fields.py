@@ -93,6 +93,15 @@ LEAD_SOURCE_WHATSAPP = "WhatsApp"
 LEAD_SOURCE_META_AD = "Meta Ad"
 LEAD_SOURCES = (LEAD_SOURCE_WHATSAPP, LEAD_SOURCE_META_AD)
 
+# Shero Food Training (app/sft/) shares this Zoho but keeps its own records:
+# its Leads say "SFT - <source>" in Lead Source and "SFT - <stage>" in Lead
+# Status, and the Description it writes starts with SFT_DESCRIPTION. The
+# ordering bot never adopts, updates or deletes such a record, and SFT never
+# adopts the ordering bot's (zoho/crm.py, is_sft_record).
+SFT_PREFIX = "SFT - "
+SFT_DESCRIPTION = "Shero Food Training (SFT)"
+DESCRIPTION = "Description"
+
 # --- Orders: the bot's own module (every field added by the bot) ---------------
 # The module's display field ("Name" unless the module was made by hand with
 # another one - see ZOHO_ORDERS_NAME_FIELD) holds the order number.

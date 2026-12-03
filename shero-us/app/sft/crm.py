@@ -2,17 +2,21 @@
 
 Synced by a job (sft_crm, every minute), never inside the chat: a slow or
 broken Zoho cannot hold up a reply, and a failed push is retried with
-backoff. One record per WhatsApp number, as for the ordering bot:
+backoff. SFT keeps its own record, apart from the ordering bot's:
 
-  * a number Zoho already has (a food customer's Lead or Contact) keeps its
-    record and its Lead Source; it only gains the SFT tags and notes
-  * a new number becomes a Lead with Lead Source "SFT - <source>"
-    (SFT - WhatsApp, SFT - Meta Ad, SFT - Instagram, ...)
+  * each SFT lead is a Lead with Lead Source "SFT - <source>" (SFT -
+    WhatsApp, SFT - Meta Ad, SFT - Instagram, ...), even when the number is
+    also a food customer: the food customer's record is never adopted,
+    tagged or noted, and the ordering bot never adopts SFT's
+    (zoho/crm.py, is_sft_record)
+  * a number with an SFT record already (made before, or converted to a
+    Contact by the team) keeps that one
+  * a lead an older version put on a food customer's record moves to its
+    own SFT Lead, with a note saying so (_leave_shared_record)
 
-Lead Status says where the bot's own SFT Lead is in the funnel (SFT - New,
+Lead Status says where the SFT Lead is in the funnel (SFT - New,
 SFT - Contacted, ... SFT - Enrolled): it works on every Zoho plan, including
-Free, which has no tags and no room for custom fields. A record Zoho already
-had keeps its own Lead Status (the ordering bot's); the notes say the stage.
+Free, which has no tags and no room for custom fields.
 
 Tags tell SFT leads apart and say where each is, for Zoho's views and reports,
 where the Zoho plan has tags (Free does not: the first refusal switches them
@@ -35,7 +39,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import is_unset, settings
@@ -47,18 +51,20 @@ from app.integrations.zoho import engagement
 from app.integrations.zoho import fields as f
 from app.integrations.zoho.client import API_VERSION, zoho_client
 from app.sft import config, content as c
-from app.sft.leads import now
+from app.sft.leads import event, now
 
 log = get_logger(__name__)
 
 BATCH = 25
 BACKOFF_MINUTES = (2, 5, 15, 30, 60, 180, 360)
 ERRORS = (IntegrationError, ConfigurationError, ValueError, KeyError)
-SOURCE_PREFIX = "SFT - "
-STATUS_PREFIX = "SFT - "
+SOURCE_PREFIX = f.SFT_PREFIX
+STATUS_PREFIX = f.SFT_PREFIX
 # Leads made in the admin's test chat never go to Zoho.
 TEST_SOURCE = "Test chat"
 TAG_MAX = 25
+MOVED = ("Moved to its own SFT lead in Zoho: the ordering bot's record for this number "
+         "is left to the ordering bot")
 # Fields the CRM may not have (added by the ordering bot's setup, or a
 # Lead Source option not created yet): dropped rather than failing the lead.
 OPTIONAL = (f.LEAD_SOURCE, f.LEAD_STATUS, f.AD_ID, f.CAMPAIGN_ID, f.WHATSAPP_PROFILE_NAME,
@@ -110,13 +116,19 @@ def tags(lead: SftLead) -> set[str]:
     return {t[:TAG_MAX] for t in wanted}
 
 
+# Put on a record SFT did not make by an older version: checked once, then
+# either moved to its own SFT Lead or marked as SFT's (zoho_created).
+_ON_SHARED_RECORD = and_(SftLead.zoho_id.isnot(None), SftLead.zoho_created.is_(False))
+
+
 async def run(session: AsyncSession) -> int:
     """Push the leads that changed; returns how many were synced."""
     cfg = await config.load(session)
     if not cfg.zoho_sync or not connected():
         return 0
     due = (await session.execute(
-        select(SftLead).where(SftLead.crm_dirty.is_(True), SftLead.source != TEST_SOURCE,
+        select(SftLead).where(or_(SftLead.crm_dirty.is_(True), _ON_SHARED_RECORD),
+                              SftLead.source != TEST_SOURCE,
                               or_(SftLead.crm_next_try_at.is_(None),
                                   SftLead.crm_next_try_at <= now()))
         .order_by(SftLead.updated_at).limit(BATCH))).scalars().all()
@@ -138,6 +150,7 @@ async def run(session: AsyncSession) -> int:
 async def sync(session: AsyncSession, lead: SftLead, cfg) -> None:
     # Cleared first: a field Zoho refuses this time says so again below.
     lead.crm_error = None
+    await _leave_shared_record(session, lead, cfg)
     module, record_id = await _record(lead)
     await _update(lead, module, record_id)
     await _tags(session, lead, module, record_id, cfg)
@@ -149,15 +162,17 @@ async def sync(session: AsyncSession, lead: SftLead, cfg) -> None:
 
 
 async def _record(lead: SftLead) -> tuple[str, str]:
-    """The lead's Zoho record: kept, found by number, or a new SFT Lead."""
+    """The lead's Zoho record: kept, SFT's own found by number, or a new SFT
+    Lead. A food customer's record holding the same number is never used."""
     if lead.zoho_id and lead.zoho_module:
         return lead.zoho_module, lead.zoho_id
-    for module in f.PERSON_MODULES:
-        found = await zcrm.find_by_phone(module, lead.whatsapp_number)
-        if found:
-            lead.zoho_module, lead.zoho_id, lead.zoho_created = module, str(found["id"]), False
-            log.info("sft_zoho_record_adopted", lead_id=str(lead.id), module=module)
-            return module, lead.zoho_id
+    found = await zcrm.find_sft_record(lead.whatsapp_number)
+    if found:
+        module, record = found
+        # SFT's own (zoho_created): a Lead's Lead Status follows the funnel again.
+        lead.zoho_module, lead.zoho_id, lead.zoho_created = module, str(record["id"]), True
+        log.info("sft_zoho_record_found", lead_id=str(lead.id), module=module)
+        return module, lead.zoho_id
     first, last = f.split_name(lead.name)
     fields = {
         f.FIRST_NAME: first or None,
@@ -169,7 +184,7 @@ async def _record(lead: SftLead) -> tuple[str, str]:
         f.AD_ID: lead.ad_id,
         f.CAMPAIGN_ID: lead.campaign_id,
         f.WHATSAPP_PROFILE_NAME: lead.profile_name,
-        "Description": "Shero Food Training (SFT) lead from the WhatsApp course journey."
+        f.DESCRIPTION: f"{f.SFT_DESCRIPTION} lead from the WhatsApp course journey."
                        + (f" Source: {lead.source}" + (f" ({lead.source_detail})"
                                                        if lead.source_detail else "") + "."),
     }
@@ -184,8 +199,7 @@ async def _record(lead: SftLead) -> tuple[str, str]:
 
 async def _update(lead: SftLead, module: str, record_id: str) -> None:
     """Their name, email, Lead Source and Lead Status (the funnel stage), on
-    the bot's own SFT lead only: a record Zoho already had (a food
-    customer's) keeps its own details."""
+    SFT's own Lead (a Contact the team converted it to keeps its details)."""
     if not lead.zoho_created or module != f.LEADS:
         return
     first, last = f.split_name(lead.name)
@@ -202,6 +216,41 @@ async def _update(lead: SftLead, module: str, record_id: str) -> None:
             lead.zoho_id = lead.zoho_module = None
             lead.zoho_tags = []
         raise
+
+
+async def _leave_shared_record(session: AsyncSession, lead: SftLead, cfg) -> None:
+    """A lead an older version put on a record SFT did not make (a food
+    customer's): its SFT tags come off that record and the lead lets go of
+    it, so _record makes its own SFT Lead. A record that turns out to be
+    SFT's after all is kept and marked as SFT's own."""
+    if not lead.zoho_id or not lead.zoho_module or lead.zoho_created:
+        return
+    module, record_id = lead.zoho_module, lead.zoho_id
+    try:
+        record = await zcrm.get_record(module, record_id)
+    except IntegrationError as exc:
+        if not zcrm.is_missing_record(exc):
+            raise
+        record = None
+    if record and await zcrm.is_sft_record(module, record):
+        lead.zoho_created = True
+        return
+    shared = [t for t in lead.zoho_tags or [] if t.startswith(c.TAG_ALL)]
+    if record and shared and not cfg.zoho_no_tags:
+        try:
+            result = await zoho_client.post(
+                f"/crm/{API_VERSION}/{module}/{record_id}/actions/remove_tags",
+                json={"tags": [{"name": t} for t in sorted(shared)]})
+            _check(result, "remove tags")
+        except IntegrationError as exc:
+            # Best effort: the lead moves anyway; the tags say "SFT" only.
+            log.warning("sft_zoho_shared_tags_left", lead_id=str(lead.id), error=str(exc))
+    log.info("sft_zoho_left_shared_record", lead_id=str(lead.id), module=module)
+    lead.zoho_id = lead.zoho_module = None
+    lead.zoho_tags = []
+    # On the timeline, and so in the first note on its own Lead (with the
+    # stage, source and goal); it also keeps the lead due if Zoho fails now.
+    await event(session, lead, "crm", MOVED, crm=True)
 
 
 async def _write_dropping(write, fields: dict, lead: SftLead):

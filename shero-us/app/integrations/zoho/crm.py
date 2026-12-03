@@ -35,13 +35,45 @@ def phone(whatsapp_number: str) -> str:
 
 # --- Leads and Contacts --------------------------------------------------------
 async def find_by_phone(module: str, whatsapp_number: str) -> dict | None:
-    """Returning-customer check (spec step 2).
+    """Returning-customer check (spec step 2): the ordering bot's record.
 
     Matches Phone or Mobile, with or without the plus, so a record typed in
-    by hand is found too.
+    by hand is found too. A Shero Food Training record holding the same
+    number is not the ordering bot's and is never returned (is_sft_record).
     """
-    records = await find_all_by_phone(module, whatsapp_number)
-    return records[0] if records else None
+    for record in await find_all_by_phone(module, whatsapp_number):
+        if not await is_sft_record(module, record):
+            return record
+    return None
+
+
+async def find_sft_record(whatsapp_number: str) -> tuple[str, dict] | None:
+    """Shero Food Training's own record for this number (a Lead, or the
+    Contact the team converted it to), never the ordering bot's."""
+    for module in f.PERSON_MODULES:
+        for record in await find_all_by_phone(module, whatsapp_number):
+            if await is_sft_record(module, record):
+                return module, record
+    return None
+
+
+def _sft_marked(record: dict) -> bool:
+    def starts(field: str, prefix: str) -> bool:
+        return str(record.get(field) or "").strip().startswith(prefix)
+
+    return (starts(f.LEAD_SOURCE, f.SFT_PREFIX) or starts(f.LEAD_STATUS, f.SFT_PREFIX)
+            or starts(f.DESCRIPTION, f.SFT_DESCRIPTION))
+
+
+async def is_sft_record(module: str, record: dict) -> bool:
+    """A record Shero Food Training made: Lead Source or Lead Status
+    "SFT - ...", or its Description. Tags are not asked: SFT used to tag the
+    food customers' records it shared. When the search left the fields out,
+    the record itself is read."""
+    if any(key in record for key in (f.LEAD_SOURCE, f.LEAD_STATUS, f.DESCRIPTION)):
+        return _sft_marked(record)
+    full = await get_record(module, str(record["id"]))
+    return bool(full) and _sft_marked(full)
 
 
 async def find_all_by_phone(module: str, whatsapp_number: str) -> list[dict]:

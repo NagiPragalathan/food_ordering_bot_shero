@@ -19,6 +19,14 @@ class FakeZoho:
         self.updated: list[tuple[str, str, dict]] = []
         self.posts: list[tuple[str, dict]] = []
         self.refuse_source = False
+        self.found: dict[str, list[dict]] = {}       # module -> what a phone search finds
+        self.records: dict[str, dict] = {}           # id -> the record itself
+
+    async def search(self, module, criteria):
+        return list(self.found.get(module, []))
+
+    async def get_record(self, module, record_id):
+        return self.records.get(record_id)
 
     async def create_record(self, module, fields):
         if self.refuse_source and "Lead_Source" in fields:
@@ -47,13 +55,13 @@ def zoho(monkeypatch):
     monkeypatch.setattr(client, "zoho_client", fake)
     monkeypatch.setattr(crm, "zoho_client", fake)
     monkeypatch.setattr("app.integrations.zoho.engagement.zoho_client", fake)
+    monkeypatch.setattr(zcrm, "zoho_client", fake)
     monkeypatch.setattr(crm, "connected", lambda: True)
-
-    async def nobody(module, number):
-        return None
-
-    monkeypatch.setattr(zcrm, "find_by_phone", nobody)
     return fake
+
+
+FOOD = {"id": "7007", "Lead_Source": "WhatsApp", "Lead_Status": "Cart Created",
+        "Description": None}                 # the ordering bot's record for the number
 
 
 async def _brochure_lead(session, cfg, source_text="SFT"):
@@ -118,17 +126,84 @@ async def test_a_question_for_the_team_becomes_a_high_priority_task(session, cfg
     assert note["Note_Title"] == "SFT: needs the team" or "question" in note["Note_Title"]
 
 
-async def test_an_existing_zoho_record_keeps_its_own_details(session, cfg, rec, zoho,
-                                                            monkeypatch):
-    async def found(module, number):
-        return {"id": "7007"} if module == "Contacts" or module == "Leads" else None
-
-    monkeypatch.setattr(zcrm, "find_by_phone", found)
+async def test_a_food_customers_record_is_never_used(session, cfg, rec, zoho):
+    """SFT and the ordering bot keep apart: the number is a food customer in
+    Zoho too, and SFT still makes its own Lead and writes nothing on theirs."""
+    zoho.found = {"Leads": [FOOD], "Contacts": [dict(FOOD, id="8008")]}
     lead = await _brochure_lead(session, cfg)
     await crm.run(session)
-    assert zoho.created == [] and zoho.updated == []          # name and Lead Source untouched
-    assert lead.zoho_id == "7007" and not lead.zoho_created
-    assert zoho.paths("/7007/actions/add_tags")
+    assert zoho.created and zoho.created[0][1]["Lead_Source"] == "SFT - WhatsApp"
+    assert lead.zoho_id == "5001" and lead.zoho_created
+    touched = [path for path, _ in zoho.posts if "7007" in path or "8008" in path]
+    assert touched == [] and all(rid == "5001" for _, rid, _ in zoho.updated)
+    assert zoho.paths("/5001/actions/add_tags")
+
+
+async def test_an_sft_record_zoho_already_has_is_kept(session, cfg, rec, zoho):
+    sft_lead = {"id": "6006", "Lead_Source": "SFT - Instagram", "Lead_Status": "SFT - New"}
+    zoho.found = {"Leads": [FOOD, sft_lead]}
+    lead = await _brochure_lead(session, cfg)
+    await crm.run(session)
+    assert zoho.created == [] and lead.zoho_id == "6006" and lead.zoho_created
+    assert zoho.updated[-1][1] == "6006"
+    assert zoho.updated[-1][2]["Lead_Status"] == "SFT - Brochure Sent"
+
+
+async def test_a_lead_put_on_a_food_customers_record_moves_to_its_own(session, cfg, rec, zoho):
+    """What an older version did: the SFT lead shared the ordering bot's
+    record. The next sync takes SFT's tags off it and gives the lead its own
+    SFT Lead, with the timeline so far as a note."""
+    lead = await _brochure_lead(session, cfg)
+    await crm.run(session)
+    lead.zoho_id, lead.zoho_module, lead.zoho_created = "7007", "Leads", False
+    lead.zoho_tags = ["SFT", "SFT Brochure Sent", "SFT Goal Business"]
+    zoho.records["7007"] = FOOD
+    zoho.created.clear()
+    zoho.posts.clear()
+    assert not lead.crm_dirty
+    assert await crm.run(session) == 1                   # due though nothing changed
+    removed = zoho.paths("/Leads/7007/actions/remove_tags")
+    assert {t["name"] for t in removed[0]["tags"]} == {"SFT", "SFT Brochure Sent",
+                                                     "SFT Goal Business"}
+    assert [p for p, _ in zoho.posts if "7007" in p and "remove_tags" not in p] == []
+    assert zoho.created[0][1]["Lead_Source"] == "SFT - WhatsApp"
+    assert lead.zoho_id == "5001" and lead.zoho_created
+    [note] = [b["data"][0] for b in zoho.paths("/Notes")]          # on its own Lead
+    assert crm.MOVED in note["Note_Content"] and "Stage: Brochure Sent" in note["Note_Content"]
+    assert await crm.run(session) == 0                   # moved once, then left alone
+
+
+async def test_a_move_zoho_refuses_is_tried_again(session, cfg, rec, zoho, monkeypatch):
+    lead = await _brochure_lead(session, cfg)
+    await crm.run(session)
+    lead.zoho_id, lead.zoho_module, lead.zoho_created = "7007", "Leads", False
+    zoho.records["7007"] = FOOD
+    zoho.created.clear()
+    zoho.posts.clear()
+    real_create = zoho.create_record
+
+    async def down(*a, **k):
+        raise IntegrationError("zoho", "503")
+
+    monkeypatch.setattr(zoho, "create_record", down)
+    assert await crm.run(session) == 0
+    assert lead.zoho_id is None and lead.crm_dirty               # still due
+    monkeypatch.setattr(zoho, "create_record", real_create)
+    lead.crm_next_try_at = None
+    assert await crm.run(session) == 1
+    assert lead.zoho_id == "5001"
+    assert crm.MOVED in zoho.paths("/Notes")[0]["data"][0]["Note_Content"]
+
+
+async def test_a_shared_record_that_is_sfts_own_is_kept(session, cfg, rec, zoho):
+    lead = await _brochure_lead(session, cfg)
+    await crm.run(session)
+    lead.zoho_id, lead.zoho_module, lead.zoho_created = "6006", "Contacts", False
+    zoho.records["6006"] = {"id": "6006", "Lead_Source": "SFT - WhatsApp"}
+    zoho.created.clear()
+    assert await crm.run(session) == 1
+    assert zoho.created == [] and lead.zoho_id == "6006" and lead.zoho_created
+    assert await crm.run(session) == 0
 
 
 async def test_a_missing_lead_source_option_is_dropped_not_fatal(session, cfg, rec, zoho):
@@ -211,21 +286,6 @@ async def test_a_plan_without_tags_still_syncs_with_lead_status_and_notes(sessio
     await crm.run(session)
     assert len(calls) == 1
     assert zoho.updated[-1][2]["Lead_Status"] == "SFT - Payment Pending"
-
-
-async def test_a_food_customers_record_keeps_its_lead_status(session, cfg, rec, zoho,
-                                                            monkeypatch):
-    _no_tags_on_this_plan(zoho, monkeypatch)
-
-    async def found(module, number):
-        return {"id": "7007"} if module == "Leads" else None
-
-    monkeypatch.setattr(zcrm, "find_by_phone", found)
-    lead = await _brochure_lead(session, cfg)
-    assert await crm.run(session) == 1
-    assert zoho.created == [] and zoho.updated == []      # Lead Status untouched
-    note = zoho.paths("/Notes")[0]["data"][0]
-    assert "Stage: Brochure Sent" in note["Note_Content"] and lead.crm_error is None
 
 
 async def test_lead_statuses_follow_the_funnel():

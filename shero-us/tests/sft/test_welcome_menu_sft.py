@@ -80,6 +80,20 @@ async def test_the_sft_button_restarts_a_lead_part_way(session, cfg, rec, menu_w
     assert rec.buttons() == [b.title for b in c.GOAL_BUTTONS]       # the welcome again
 
 
+async def test_a_food_button_part_way_through_sft_is_the_ordering_bots(session, cfg, rec,
+                                                                     menu_with_sft):
+    """Each bot keeps its own chat: Single Meal Order tapped while SFT asks
+    for a name goes to the ordering bot, and is not taken as the name."""
+    await router.route(session, event("SFT"))
+    assert (await leads.get(session, NUMBER)).step == c.ASK_NAME
+    food = event(button="Single Meal Order", title="Single Meal Order")
+    assert await router.route(session, food) is None
+    assert await router.route(session, event("Party Order")) is None      # typed: the same
+    lead = await leads.get(session, NUMBER)
+    assert lead.name is None and lead.step == c.ASK_NAME
+    assert await router.route(session, event("Priya"))                     # a name is SFT's
+
+
 async def test_with_sft_off_its_button_is_nobodys(session, rec, menu_with_sft):
     await config.save(session, {"mode": "off"}, "t")
     assert await router.route(session, event(button=COURSE, title=COURSE)) is None

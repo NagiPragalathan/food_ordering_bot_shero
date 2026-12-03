@@ -127,8 +127,9 @@ class SftLead(Base, UUIDPrimaryKey, Timestamps):
     # Zoho CRM (app/sft/crm.py): synced by a job, never inside the chat.
     zoho_module: Mapped[str | None] = mapped_column(String(20))
     zoho_id: Mapped[str | None] = mapped_column(String(32))
-    # True when the record was the bot's own new SFT lead (not an existing
-    # food customer's record, whose Lead Source is left as it is).
+    # True when the record is SFT's own (made by the bot, or an SFT record
+    # found by number). False only for a lead an older version put on a food
+    # customer's record: the next sync moves it to its own SFT Lead.
     zoho_created: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     zoho_tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     crm_dirty: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)

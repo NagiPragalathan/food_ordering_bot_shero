@@ -32,6 +32,18 @@ def from_menu(event: InboundEvent) -> bool:
     return bool(button and button.to_sft)
 
 
+def ordering_menu_button(event: InboundEvent) -> bool:
+    """One of the welcome menu's other buttons (the ordering bot's), tapped
+    or its words typed."""
+    from app.services import welcome_menu
+
+    menu = welcome_menu.active()
+    if menu is None:
+        return False
+    button = menu.button(event.reply_title or event.reply_id or event.text or "")
+    return bool(button and not button.to_sft)
+
+
 def from_listed_ad(event: InboundEvent, cfg: SftConfig) -> bool:
     """A Click-to-WhatsApp ad that is SFT's: listed by id, or one whose
     headline or text carries a keyword."""

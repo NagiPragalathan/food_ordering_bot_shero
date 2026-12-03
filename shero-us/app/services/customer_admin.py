@@ -316,8 +316,10 @@ async def forget_in_zoho(customer: Customer) -> int:
     (crm_sync._link). Both the saved links and every record holding the
     number go, so a Lead typed in by hand does not bring them back either.
     Their Orders stay in Zoho - those are the shop's sales history and do not
-    decide how the bot greets anyone. Raises crm_sync.ZOHO_ERRORS; the caller
-    then deletes nothing here, so the admin can simply try again.
+    decide how the bot greets anyone. Shero Food Training's record for the
+    same number is SFT's, not the ordering bot's, and stays (is_sft_record).
+    Raises crm_sync.ZOHO_ERRORS; the caller then deletes nothing here, so the
+    admin can simply try again.
     """
     targets: set[tuple[str, str]] = set()
     if customer.zoho_contact_id:
@@ -332,9 +334,12 @@ async def forget_in_zoho(customer: Customer) -> int:
     linked |= await crm.existing_ids(f.LEADS, [i for m, i in targets if m == f.LEADS])
     deleted = 0
     for module, record_id in sorted(targets):
-        if record_id in linked:     # a saved link Zoho had already lost is skipped
-            await crm.delete_record(module, record_id)
-            deleted += 1
+        if record_id not in linked:     # a saved link Zoho had already lost is skipped
+            continue
+        if await crm.is_sft_record(module, {"id": record_id}):
+            continue                    # Shero Food Training's lead: not ours to delete
+        await crm.delete_record(module, record_id)
+        deleted += 1
     log.info("admin_customer_forgotten_in_zoho", customer_id=str(customer.id), records=deleted)
     return deleted
 

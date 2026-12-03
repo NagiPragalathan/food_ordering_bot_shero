@@ -689,6 +689,33 @@ async def test_the_phone_search_matches_phone_or_mobile_with_or_without_the_plus
         assert clause in seen["criteria"]
 
 
+async def test_the_ordering_bot_never_takes_shero_food_trainings_record(monkeypatch):
+    """SFT and the ordering bot share Zoho but not records: a number that is
+    an SFT lead too is found by its food record only, or not at all."""
+    sft = {"id": "6006", "Lead_Source": "SFT - WhatsApp", "Lead_Status": "SFT - New"}
+    sft_typed = {"id": "6007", "Lead_Source": None,
+                 "Description": "Shero Food Training (SFT) lead from the WhatsApp course journey."}
+    food = {"id": "7007", "Lead_Source": "WhatsApp", "Lead_Status": "Cart Created"}
+    found: list[dict] = []
+
+    async def search(module, criteria):
+        return list(found)
+    monkeypatch.setattr(crm.zoho_client, "search", search)
+
+    found[:] = [sft, sft_typed, food]
+    assert (await crm.find_by_phone(f.LEADS, "15551230000"))["id"] == "7007"
+    found[:] = [sft, sft_typed]
+    assert await crm.find_by_phone(f.LEADS, "15551230000") is None
+    assert (await crm.find_sft_record("15551230000"))[1]["id"] == "6006"
+
+    # A search that leaves the fields out: the record itself is read.
+    async def get_record(module, record_id):
+        return {"6006": sft, "7007": food}[record_id]
+    monkeypatch.setattr(crm.zoho_client, "get_record", get_record)
+    found[:] = [{"id": "6006"}, {"id": "7007"}]
+    assert (await crm.find_by_phone(f.CONTACTS, "15551230000"))["id"] == "7007"
+
+
 async def test_a_required_company_is_filled_with_the_customers_name(monkeypatch):
     """Zoho's default Leads layout requires Company; the bot must not stall."""
     attempts = []
