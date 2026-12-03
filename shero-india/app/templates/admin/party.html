@@ -213,6 +213,41 @@
       </div>
       {% if order.feedback_rating or order.feedback_text %}<p class="mt-3 text-sm">Feedback: <b>{{ c.RATINGS.get(order.feedback_rating, '') }}</b> {{ order.feedback_text or '' }}</p>{% endif %}
     </section>
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-rider>
+      <h2 class="text-sm font-semibold text-stone-900">Shiprocket rider</h2>
+      {% if not shiprocket_on %}
+      <p class="mt-1 text-xs text-stone-500">Shiprocket is not connected on this bot. Deliver it yourselves and press the updates above.</p>
+      {% else %}
+      {% if courier.assigned or courier.status or courier.error %}
+      <dl class="mt-3 grid gap-1 text-sm">
+        {% if courier.status %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Status</dt><dd class="font-medium">{{ courier.status }}</dd></div>{% endif %}
+        {% if courier.courier_name %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Courier</dt><dd>{{ courier.courier_name }}</dd></div>{% endif %}
+        {% if courier.awb %}<div class="flex justify-between gap-3"><dt class="text-stone-500">AWB</dt><dd>{{ courier.awb }}</dd></div>{% endif %}
+        {% if courier.rider %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Rider</dt><dd>{{ courier.rider }}</dd></div>{% endif %}
+        {% if courier.eta %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Expected</dt><dd>{{ courier.eta }}</dd></div>{% endif %}
+        {% if courier.fee %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Shiprocket's charge</dt><dd>{{ show(courier.fee) }}</dd></div>{% endif %}
+        {% if courier.tracking_url %}<div class="flex justify-between gap-3"><dt class="text-stone-500">Tracking</dt><dd><a href="{{ courier.tracking_url }}" target="_blank" rel="noopener" class="text-brand-700 underline">Open</a></dd></div>{% endif %}
+      </dl>
+      {% if courier.error %}<p class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">{{ courier.error }}</p>{% endif %}
+      {% endif %}
+      {% if can_book %}
+      <form method="post" action="{{ action('rider_book') }}" class="mt-3 grid gap-3">
+        <p class="text-xs text-stone-500">When the food is packed. A rider comes to {{ order.outlet_name or 'the kitchen' }} and takes it to the customer's pin. The customer is told it is packed, then on the way, then delivered.</p>
+        <label class="block"><span class="text-xs font-medium text-stone-600">Packed weight (kg, up to {{ max_weight | round | int }})</span>
+          <input name="weight" value="{{ courier.weight_kg or cfg.delivery_weight_kg }}" class="mt-1 w-28 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></label>
+        <label class="flex items-start gap-2 text-sm"><input type="checkbox" name="sure" value="1" class="mt-0.5 h-4 w-4 rounded border-stone-300"> Book a real rider (Shiprocket charges its wallet)</label>
+        <button class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700">Book a Shiprocket rider</button>
+      </form>
+      {% endif %}
+      {% if courier.shipment_id %}
+      <div class="mt-3 flex flex-wrap gap-2">
+        <form method="post" action="{{ action('rider_check') }}"><button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50">Check now</button></form>
+        {% if can_cancel_rider %}<form method="post" action="{{ action('rider_cancel') }}"><button class="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50">Cancel booking</button></form>{% endif %}
+      </div>
+      {% endif %}
+      {% endif %}
+    </section>
     {% endif %}
 
     <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
@@ -368,6 +403,7 @@
     {{ field('Delivery charge (' ~ locale.symbol() ~ ')', 'delivery_charge', cfg.delivery_charge) }}
     {{ field('Free delivery from (' ~ locale.symbol() ~ ')', 'free_delivery_above', cfg.free_delivery_above, '0: never free') }}
     {{ field('Pay Now stays open (hours)', 'payment_link_hours', cfg.payment_link_hours, None, 'number') }}
+    {{ field('Shiprocket rider: packed weight (kg)', 'delivery_weight_kg', cfg.delivery_weight_kg | round(1), 'What a booking starts from; up to 20 kg') }}
   </div>
   <p class="mt-3 text-xs text-stone-500">Taxes: {{ settings.tax_percent | round(2) }}% on the food (the business's tax setting).</p>
   {% endcall %}
@@ -378,34 +414,95 @@
     <span class="mt-1 block text-xs text-stone-500">WhatsApp delivers these alerts to a number that wrote to the business number in the last 24 hours. The Orders tab shows every task either way.</span></label>
   {% endcall %}
 
-  <div class="lg:col-span-2">
-  {% call ui.card('Follow-ups', 'Reminders when a customer goes quiet at a stage, then an executive takes over.') %}
+  <p class="text-sm text-stone-600 lg:col-span-2">The follow-up reminders, their WhatsApp templates and the hand-over to an executive are on the <a href="{{ url(tab='nudges') }}" class="font-medium text-brand-700 underline">Nudges</a> tab.</p>
+
+  <div class="lg:col-span-2"><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save settings</button></div>
+</form>
+
+{# ====================================================================================== #}
+{% elif tab == 'nudges' %}
+{% macro tpl_select(name, current, slot) %}
+<select name="{{ name }}" class="w-full min-w-[11rem] rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+  <option value="" {% if not current %}selected{% endif %}>Nothing</option>
+  {% for t in choices(slot) %}
+  {% set row = live.get(t) if live else none %}
+  <option value="{{ t }}" {% if t == current %}selected{% endif %}>{{ t }}{% if live is not none and (row is none or not row.usable) %} (not usable){% endif %}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
+<form method="post" action="{{ url_for('admin_party_nudges') }}" class="grid gap-5" data-party-nudges>
+  {% call ui.card('Follow-ups', "Like the other bots' Nudges: when a customer goes quiet at a stage they get a reminder, and if they stay quiet an executive takes over.") %}
   <div class="grid gap-4">
-    {{ toggle('Send the reminders', 'nudges_on', cfg.nudges_on) }}
-    <div class="overflow-x-auto">
-      <table class="w-full text-sm">
-        <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="pb-2 font-medium">Stage</th><th class="pb-2 font-medium">Reminders after (hours)</th><th class="pb-2 font-medium">To an executive after (hours, 0 = never)</th></tr></thead>
-        <tbody class="divide-y divide-stone-100">
-          {% for key, label in c.NUDGE_RULES.items() %}
-          <tr><td class="py-2 pr-3">{{ label }}</td>
-            <td class="py-2 pr-3"><input name="nudge_{{ key }}" value="{{ nudge_text[key] }}" class="w-40 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td>
-            <td class="py-2"><input name="escalate_{{ key }}" value="{{ escalate_text[key] }}" class="w-24 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <div class="grid grid-cols-3 gap-3">
+    {{ toggle('Send the reminders', 'nudges_on', cfg.nudges_on, 'Off: no reminders and no templates. Executives still take over on time.') }}
+    <div class="grid grid-cols-3 gap-3 lg:max-w-xl">
       {{ field('Timezone', 'timezone', cfg.timezone) }}
       {{ field('Send from (hour)', 'send_from_hour', cfg.send_from_hour, None, 'number') }}
       {{ field('Until (hour)', 'send_until_hour', cfg.send_until_hour, None, 'number') }}
     </div>
-    <p class="text-xs text-stone-500">WhatsApp delivers an ordinary message only within 24 hours of the customer's last one. A reminder due after that is not sent; the order still goes to an executive on time.</p>
+    <p class="text-xs text-stone-500">Inside WhatsApp's 24 hours (from the customer's last message) the bot sends its own reminder, with the button to the party page or Pay Now. After the 24 hours WhatsApp delivers only an approved template, so the template chosen below goes instead. With "Nothing", no message is sent and the order's timeline says so.</p>
+  </div>
+  {% endcall %}
+
+  {% call ui.card('By stage', 'Reminders: hours after their last move, such as 1, 24. The second template is used for every reminder after the first.') %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr>
+        <th class="pb-2 pr-3 font-medium">Stage</th><th class="pb-2 pr-3 font-medium">Reminders after (hours)</th>
+        <th class="pb-2 pr-3 font-medium">After 24 h: 1st reminder</th><th class="pb-2 pr-3 font-medium">After 24 h: later ones</th>
+        <th class="pb-2 font-medium">To an executive after (hours, 0 = never)</th></tr></thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for key, label in c.NUDGE_RULES.items() %}
+        <tr data-stage="{{ key }}"><td class="py-2 pr-3 font-medium text-stone-800">{{ label }}</td>
+          <td class="py-2 pr-3"><input name="nudge_{{ key }}" value="{{ nudge_text[key] }}" class="w-32 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td>
+          <td class="py-2 pr-3">{{ tpl_select('template_' ~ key ~ '_1', stage_templates[key][0], key) }}</td>
+          <td class="py-2 pr-3">{{ tpl_select('template_' ~ key ~ '_2', stage_templates[key][1], key) }}</td>
+          <td class="py-2"><input name="escalate_{{ key }}" value="{{ escalate_text[key] }}" class="w-24 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endcall %}
+
+  <div class="grid gap-5 lg:grid-cols-2">
+  {% call ui.card('Later check-in', 'On the day they asked to be written to again. After 24 hours, this template; their reply brings back "Shall we plan your event?".') %}
+  {{ tpl_select('later_template', cfg.later_template, 'later') }}
+  {% endcall %}
+
+  {% call ui.card('Updates after payment', "Inside 24 hours the bot's own words (Messages tab); after them, these templates.") %}
+  <div class="grid gap-2">
+    {% for key, label in update_labels.items() %}
+    <label class="grid grid-cols-[9rem_1fr] items-center gap-3 text-sm"><span class="text-stone-700">{{ label }}</span>{{ tpl_select('update_' ~ key, cfg.update_templates.get(key, ''), key) }}</label>
+    {% endfor %}
   </div>
   {% endcall %}
   </div>
 
-  <div class="lg:col-span-2"><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save settings</button></div>
+  <div><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save nudges</button></div>
 </form>
+
+<section class="mt-6 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-templates>
+  <header class="border-b border-stone-100 px-5 py-4">
+    <h2 class="text-sm font-semibold text-stone-900">The templates{% if channel is defined and channel.number %} on {{ channel.number }}{% endif %}</h2>
+    <p class="mt-1 text-xs text-stone-500">Approved WhatsApp templates Party Orders can fill. Each value is filled per order when it is sent.</p>
+  </header>
+  {% if live is none %}
+  <p class="px-5 py-4 text-sm text-amber-800">Gallabox's template list could not be read just now, so whether each one is approved is not shown.</p>
+  {% endif %}
+  <div class="divide-y divide-stone-100">
+    {% for name, known in catalogue.items() %}
+    {% set row = live.get(name) if live else none %}
+    <div class="grid gap-1 px-5 py-3 text-sm lg:grid-cols-[14rem_1fr]">
+      <div><code class="text-xs">{{ name }}</code>
+        <div class="mt-1">{% if row and row.usable %}{{ ui.badge('Approved', 'good') }}{% elif row %}{{ ui.badge('Not usable', 'warn') }}{% elif live is not none %}{{ ui.badge('Not on this number', 'warn') }}{% endif %}</div></div>
+      <div>
+        {% if row %}<p class="whitespace-pre-line text-stone-800">{{ row.body }}</p>{% endif %}
+        {% if row and row.problem %}<p class="mt-1 text-xs text-amber-800">{{ row.problem }}</p>{% endif %}
+        <p class="mt-1 text-xs text-stone-500">{% if known.values %}{% for v in known.values %}&#123;&#123;{{ loop.index }}&#125;&#125; = {{ fields[v] }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}No values{% endif %}</p>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
 
 {# ====================================================================================== #}
 {% elif tab == 'messages' %}

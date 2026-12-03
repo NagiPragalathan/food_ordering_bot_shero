@@ -149,6 +149,9 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     feedback_rating: Mapped[str | None] = mapped_column(String(20))
     feedback_text: Mapped[str | None] = mapped_column(String(600))
+    # The Shiprocket rider booked for it (app/party/delivery.py): Shiprocket's
+    # ids, the courier, AWB, tracking link, status, rider, and any error.
+    courier: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<PartyOrder {self.number} {self.stage}>"

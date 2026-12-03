@@ -143,11 +143,31 @@ async def test_each_business_has_its_own_scheduled_jobs():
         scheduler.shutdown_scheduler()
     us = {"payment_reminders", "payment_expiry", "feedback_requests", "courier_dispatch",
           "kitchen_alerts", "nudges", "menu_photos", "slot_generation", "settings_refresh",
-          # Party Orders' follow-ups (app/party/): each business's own; idle while it is off.
-          "party_nudges"}
+          # Party Orders' follow-ups and Shiprocket riders (app/party/): each
+          # business's own; idle while it is off or no rider is booked.
+          "party_nudges", "party_delivery"}
     others = {f"{t.key}_{name}" for t in tenants.enabled() if not t.is_default for name in us}
     # DST India's own CRM has one job more; Shero US's list is unchanged.
     own = {"dst_crm_outbox"} if tenants.DST in tenants.enabled() else set()
     # Shero Food Training (app/sft/) is Shero US's alone: no dst_ copies.
     sft = {"sft_nudges", "sft_crm"}
     assert ids == us | others | own | sft
+
+
+async def test_scheduler_jobs_runs_only_the_jobs_it_names(monkeypatch):
+    """The India bot runs Party Orders' jobs alone: everyday ordering's
+    reminders, CRM posts and photo copies stay with smo.shero.us."""
+    from app.core.config import settings_for
+    from app.workers import scheduler
+
+    for tenant in tenants.enabled():
+        monkeypatch.setattr(settings_for(tenant), "scheduler_jobs",
+                            "party_nudges, party_delivery,settings_refresh")
+    running = scheduler.start_scheduler()
+    try:
+        ids = {job.id for job in running.get_jobs()}
+    finally:
+        scheduler.shutdown_scheduler()
+    names = {"party_nudges", "party_delivery", "settings_refresh"}
+    others = {f"{t.key}_{name}" for t in tenants.enabled() if not t.is_default for name in names}
+    assert ids == names | others

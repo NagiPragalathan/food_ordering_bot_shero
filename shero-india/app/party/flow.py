@@ -340,9 +340,14 @@ async def fulfilment(session, order, cfg, status: str, *, by: str) -> None:
     customer. Delivered also asks for feedback."""
     order.fulfilment = status
     await event(session, order, "team", f"{c.FULFILMENT[status]} (by {by})")
-    await sending.text(session, order, c.say(
-        cfg, status, first=orders.first(order), number=order.number,
-        kitchen=order.outlet_name or "our kitchen"), what=status)
+    body = c.say(cfg, status, first=orders.first(order), number=order.number,
+                 kitchen=order.outlet_name or "our kitchen")
+    tracking = (order.courier or {}).get("tracking_url")
+    if status == "dispatched" and tracking:
+        body += f"\n\nTrack it here: {tracking}"
+    # Inside WhatsApp's 24 hours the bot's own words; after them, the
+    # template chosen for this update on the Nudges tab.
+    await sending.update(session, order, cfg, status, body)
     if status == "delivered":
         order.delivered_at = now()
         await move(session, order, c.DELIVERED)

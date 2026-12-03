@@ -26,7 +26,7 @@ business). It is **off** until switched on in its Settings.
 | 8 | WhatsApp | *Standard*: the summary with **Pay Now**. *Bulk / custom*: "an executive will send your quote", then the quote with **View & Pay** |
 | 9 | Pay page | The bill and **Pay securely** (Razorpay: UPI, cards, netbanking) |
 | 10 | WhatsApp | **Payment received**, with the Party Order ID (`PO-261130-K4T9P`) |
-| 11 | WhatsApp | Kitchen allocated, preparing, packed, out for delivery, delivered (sent from the admin page), then feedback and **Plan next event** |
+| 11 | WhatsApp | Kitchen allocated, preparing, packed, out for delivery (with the rider's tracking link when Shiprocket delivers), delivered, then feedback and **Plan next event**. Sent from the admin page, or by Shiprocket's tracking |
 
 Later: the bot asks when (Tomorrow / In 3 days / Next week) and writes then.
 No: closed politely. **help** at any point hands the chat to an executive:
@@ -40,6 +40,11 @@ The location step's map is Google Maps when the business has a browser key
 otherwise; with neither, the address is typed. The address at the pin and a
 searched place are looked up by the server (Google Geocoding with
 `GOOGLE_MAPS_API_KEY`, else OpenStreetMap), never by the page.
+
+The browser key is limited to listed websites in Google Cloud Console
+(Credentials → the key → Website restrictions). It shows the map only on the
+sites listed there, so `https://india.shero.in/*` has to be one of them, or the
+page falls back to OpenStreetMap. The server key is never sent to the page.
 
 The pin is kept on the order when it marks the address given: within 1.5 km
 of the typed street, or 10 km of the PIN code's centre when only that can be
@@ -105,14 +110,20 @@ timeline, and what the team can do:
 | Send Pay Now again / the party link again | The same message once more |
 | Hand back to the bot | The bot answers the chat again |
 | Kitchen and delivery updates | Each is sent to the customer; Delivered also asks for feedback |
+| Book a Shiprocket rider | Paid orders only: a rider from the kitchen to the customer's pin (see below); needs a tick to confirm |
+| Check now / Cancel booking | The rider's status from Shiprocket now; cancel a booking (it can be booked again) |
 | Mark as paid | For a payment taken outside the bot (bank transfer, cash); needs a tick to confirm |
 | Note | For the team only |
 | Close | Without an order; optionally tells the customer |
 
 **Settings**: Off / Test / Live and the test numbers; the keywords; **Ask for
 their email** (on / off); the Yes, Proceed question (on / off); event types,
-notice needed, the cuisines on the party menu; the bulk rules; delivery charge
-and how long Pay Now stays open; the team's WhatsApp numbers; the follow-ups.
+notice needed, the cuisines on the party menu; the bulk rules; delivery charge,
+how long Pay Now stays open and the usual weight of a party order's boxes
+(for Shiprocket); the team's WhatsApp numbers.
+
+**Nudges**: the follow-ups (on / off, sending hours, the hours per stage) and
+the approved WhatsApp templates they use after 24 hours (see Follow-ups).
 
 **Messages**: everything the bot says, editable. Keep the placeholders in
 braces (`{first}`, `{number}`, `{total}`).
@@ -136,8 +147,7 @@ built yet: the CSV has every field in the meantime.
 ## Follow-ups
 
 When a customer goes quiet at a stage, the bot reminds them, and then an
-executive takes over (Settings → Follow-ups; hours after the customer's last
-move):
+executive takes over (**Nudges** tab; hours after the customer's last move):
 
 | Stage | Reminders after | To an executive after |
 |---|---|---|
@@ -151,11 +161,55 @@ move):
 A Pay Now that passes its time unpaid is checked with Razorpay, closed, and
 given to an executive. Reminders go out only inside the sending hours.
 
+The reminders are sent by the scheduler's `party_nudges` job, every 5 minutes.
+They go out only while the server's scheduler is on (see Going live).
+
 **WhatsApp's 24-hour rule.** WhatsApp delivers an ordinary message only
-within 24 hours of the customer's last message. A reminder due after that is
-recorded as *not sent*, and the order still goes to an executive on time.
-Sending those later reminders needs approved WhatsApp templates; none are
-submitted yet.
+within 24 hours of the customer's last message. After that the bot sends an
+**approved WhatsApp template** in its place, as the other bots' Nudges do. The
+templates are chosen on the Nudges tab:
+
+| When | Default template | Its values |
+|---|---|---|
+| Event details, location, menu, cart reminders | `dst_rnr_1`, then `dst_rnr_2` | first name |
+| Quote reminders | `dst_quotation_party`, then `dst_quotation_followup` | first name, party link |
+| Payment reminders | `smo_payment_retry` | first name, pay link |
+| Later check-in | `dst_rnr_1` | first name |
+| Payment received | `dst_order_confirmed` | first name |
+| Packed | `dst_order_food_ready` | order ID, kitchen |
+| Out for delivery | `dst_order_out_for_delivery` | order ID |
+| Delivered | `dst_order_delivered` | order ID |
+
+The bot fills the values for each order. Only templates already approved on
+the business's WhatsApp number can be chosen, and only if they have exactly
+those values and no buttons. The Nudges tab shows each one's state. If a
+template is not approved, or *Nothing* is chosen, the bot sends nothing and
+records the reason on the order's timeline. A reminder still hands the order
+to an executive on time.
+
+## Delivery by Shiprocket
+
+A paid order's page has **Shiprocket rider**. The team enters the boxes'
+weight (up to 20 kg; the default is set in Settings), ticks the box and
+presses **Book a Shiprocket rider**. The bot then:
+
+1. creates the kitchen's Shiprocket pickup point from its address, the first
+   time that kitchen is used;
+2. creates a prepaid hyperlocal (Quick) shipment, from the kitchen to the
+   customer's map pin, with the dishes on it;
+3. asks Shiprocket for a rider. **This is a real booking, charged to the
+   Shiprocket wallet.** Shiprocket has no test mode.
+
+The customer is told the food is packed. Every 5 minutes the `party_delivery`
+job asks Shiprocket where the rider is. When the food is picked up, the
+customer gets **Out for delivery** with the tracking link. When Shiprocket
+says delivered, they get **Delivered** and the feedback question. A
+cancelled booking or one that failed (no rider nearby, say) is shown on the
+page, and the team can book again. Nothing is booked without a map pin, a
+payment, or the tick.
+
+The kitchen is the one allocated to the order (its pin code or distance).
+Kitchens without a full address cannot be a pickup point.
 
 ## Going live
 
@@ -168,9 +222,16 @@ submitted yet.
    same webhook serves everyday orders and party orders.
 3. **WhatsApp** (Gallabox) keys and channel for the business, and the
    Gallabox webhook pointing at this server.
-4. **Settings → Test**, with your own number as a test number. Test payments
-   charge nobody. Walk the journey, then choose **Live**.
-5. On a number that also runs a Gallabox flow with its own *Party Order*
+4. **The scheduler**, for follow-ups and Shiprocket tracking: `ENABLE_SCHEDULER=true`.
+   On a server that runs only Party Orders, also set
+   `SCHEDULER_JOBS=party_nudges,party_delivery,settings_refresh` so that only
+   those jobs run.
+5. **Shiprocket** API user for the business (`DST_SHIPROCKET_EMAIL`,
+   `DST_SHIPROCKET_PASSWORD`), if Shiprocket delivers.
+6. **Settings → Test**, with your own number as a test number. Test payments
+   charge nobody. A Shiprocket booking is real even in Test. Walk the
+   journey, then choose **Live**.
+7. On a number that also runs a Gallabox flow with its own *Party Order*
    branch, remove that branch there, or customers get two replies.
 
 ## For engineers
@@ -184,9 +245,16 @@ orders as uses), `router.py` (asked by
 conversation), `sending.py`, `web.py` (`/party/<token>`, `/party/pay/<token>`),
 `payments.py` (the Razorpay link; `webhooks_razorpay` hands it a party
 order's events), `nudges.py` (job `party_nudges`, every 5 minutes),
+`wa_templates.py` (the templates the Nudges tab offers, their values, and
+which ones are approved on the number, cached for 5 minutes), `delivery.py`
+(Shiprocket: book, cancel, and job `party_delivery`, every 5 minutes),
 `admin.py`. Tables `party_orders`, `party_events` (migrations
-`0028_party_orders`, `0029_party_order_pin`: the pin's latitude and longitude). Pages `templates/order/party.html`,
+`0028_party_orders`, `0029_party_order_pin` for the pin's latitude and
+longitude, and `0030_party_courier` for the Shiprocket booking, in
+`party_orders.courier`). Pages `templates/order/party.html`,
 `order/party_pay.html`, `admin/party.html`. Tests `tests/party/`.
+`SCHEDULER_JOBS` (`workers/scheduler.py`) limits a server's scheduler to the
+jobs it names.
 
 The page sends only dish ids and quantities; names, prices and every total
 are worked out on the server, and Confirm re-checks what Analyse showed.

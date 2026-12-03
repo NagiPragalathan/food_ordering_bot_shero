@@ -37,8 +37,16 @@ india.shero.in is the dashboard of the **India** bots, smo.shero.us of the
   (`shero-india-party-orders`, to `/dst/webhooks/gallabox`). It answers one
   only for Party Orders, and only once Party Orders is switched to Test or
   Live in its Settings.
-- Its scheduler is off (`ENABLE_SCHEDULER=false`), so Party Orders'
-  follow-up reminders do not go out yet. No Shiprocket, Zoho or CRM keys.
+- Its scheduler runs **only Party Orders' jobs**: `ENABLE_SCHEDULER=true`
+  with `SCHEDULER_JOBS=party_nudges,party_delivery,settings_refresh`. Those
+  are the follow-up reminders, Shiprocket rider tracking, and reloading
+  settings changed on the dashboard. The everyday ordering jobs (nudges, Zoho,
+  payouts, ...) stay in Shero-US, which runs SMO India's ordering. Never drop
+  `SCHEDULER_JOBS` here while that is so: those jobs would then also run
+  here, on this bot's own copy of the menu and kitchens.
+- SMO India's Shiprocket API user (`DST_SHIPROCKET_EMAIL`,
+  `DST_SHIPROCKET_PASSWORD`, the same as Shero-US's) for Party Orders' riders.
+  No Zoho or CRM keys.
 
 ## Deploy
 
@@ -76,7 +84,8 @@ ssh -L 8100:127.0.0.1:8100 ubuntu@54.89.20.13   # then open http://localhost:810
 1. Keep SMO India under `/dst`: the Gallabox webhook, Party Orders' links and
    the POS address (`https://india.shero.in/dst/pos`) already use it.
 2. Copy SMO India's data (`shero_dst.db`, dish photos) from Shero-US.
-3. Put India's own keys in `.env`; `ENABLE_SCHEDULER=true`.
+3. Put India's own keys in `.env`, and remove `SCHEDULER_JOBS` so every job
+   runs here.
 4. Point India's Gallabox webhook, Razorpay webhook and CRM at india.shero.in.
 5. Bring the Shero POS channel over first: `app/pos/`, its tables (Shero-US
    migrations `0028_pos_channel` and `0029_pos_sync`, renumbered after this

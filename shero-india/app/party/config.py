@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import tenants
 from app.db.models import AppSetting
+from app.party import wa_templates
 
 KEY = "PARTY_CONFIG"
 CACHE_SECONDS = 30
@@ -43,6 +44,21 @@ DEFAULT_NUDGE_HOURS: dict[str, list[float]] = {
 }
 DEFAULT_ESCALATE_HOURS: dict[str, float] = {
     "details": 26, "location": 24, "menu": 48, "cart": 48, "quote": 48, "payment": 24,
+}
+# After WhatsApp's 24-hour window (wa_templates.py): the approved template a
+# stage's reminder 1, 2... sends instead of the bot's own message; the Later
+# check-in's; and each update's after payment. "" sends nothing then.
+_CHECK_IN = ["dst_rnr_1", "dst_rnr_2"]
+DEFAULT_NUDGE_TEMPLATES: dict[str, list[str]] = {
+    "details": list(_CHECK_IN), "location": list(_CHECK_IN), "menu": list(_CHECK_IN),
+    "cart": list(_CHECK_IN), "quote": ["dst_quotation_party", "dst_quotation_followup"],
+    "payment": ["smo_payment_retry", "smo_payment_retry"],
+}
+DEFAULT_LATER_TEMPLATE = "dst_rnr_1"
+DEFAULT_UPDATE_TEMPLATES: dict[str, str] = {
+    "paid": "dst_order_confirmed", "allocated": "", "preparing": "",
+    "packed": "dst_order_food_ready", "dispatched": "dst_order_out_for_delivery",
+    "delivered": "dst_order_delivered",
 }
 
 
@@ -102,6 +118,17 @@ class PartyConfig(BaseModel):
         default_factory=lambda: {k: list(v) for k, v in DEFAULT_NUDGE_HOURS.items()})
     escalate_hours: dict[str, float] = Field(
         default_factory=lambda: dict(DEFAULT_ESCALATE_HOURS))
+    # Once WhatsApp's 24 hours are over, the approved templates that go
+    # instead (the Nudges tab; DEFAULT_NUDGE_TEMPLATES).
+    nudge_templates: dict[str, list[str]] = Field(
+        default_factory=lambda: {k: list(v) for k, v in DEFAULT_NUDGE_TEMPLATES.items()})
+    later_template: str = DEFAULT_LATER_TEMPLATE
+    update_templates: dict[str, str] = Field(
+        default_factory=lambda: dict(DEFAULT_UPDATE_TEMPLATES))
+
+    # Shiprocket riders (app/party/delivery.py): the packed order's weight a
+    # booking starts from, in kg; the team can change it on each booking.
+    delivery_weight_kg: float = Field(default=10.0, gt=0, le=20)
 
     # The bot's own wording, edited on the admin page: {key: text}. A key
     # that is not here says app/party/content.py's default.
@@ -174,6 +201,43 @@ class PartyConfig(BaseModel):
                 found[key] = hours
         return found
 
+    @field_validator("nudge_templates", mode="before")
+    @classmethod
+    def _nudge_templates(cls, value):
+        found = {k: list(v) for k, v in DEFAULT_NUDGE_TEMPLATES.items()}
+        for key, raw in (value or {}).items():
+            if key not in DEFAULT_NUDGE_TEMPLATES:
+                continue
+            names = [str(n).strip() for n in (raw if isinstance(raw, list) else [raw])]
+            if len(names) > 4:
+                raise ValueError("up to 4 templates per stage")
+            for name in names:
+                if not wa_templates.fits(name, key):
+                    raise ValueError(f"{name} is not a template for {key}")
+            found[key] = names
+        return found
+
+    @field_validator("later_template", mode="before")
+    @classmethod
+    def _later_template(cls, value):
+        name = str(value or "").strip()
+        if not wa_templates.fits(name, wa_templates.LATER):
+            raise ValueError(f"{name} is not a template for the Later check-in")
+        return name
+
+    @field_validator("update_templates", mode="before")
+    @classmethod
+    def _update_templates(cls, value):
+        found = dict(DEFAULT_UPDATE_TEMPLATES)
+        for key, raw in (value or {}).items():
+            if key not in DEFAULT_UPDATE_TEMPLATES:
+                continue
+            name = str(raw or "").strip()
+            if not wa_templates.fits(name, key):
+                raise ValueError(f"{name} is not a template for {key}")
+            found[key] = name
+        return found
+
     @field_validator("texts", mode="before")
     @classmethod
     def _texts(cls, value):
@@ -196,6 +260,12 @@ class PartyConfig(BaseModel):
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    def template_for(self, key: str, which: int) -> str:
+        """The template reminder `which` (1, 2...) of stage rule `key` sends
+        after WhatsApp's 24 hours: its own, or the last one listed."""
+        names = self.nudge_templates.get(key) or []
+        return names[min(which, len(names)) - 1] if names else ""
 
     def answers(self, number: str) -> bool:
         """Does Party Orders run for this number (test mode: listed ones only)?"""

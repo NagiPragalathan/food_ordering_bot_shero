@@ -32,7 +32,7 @@ def _settings_form(cfg, **changes) -> dict:
     return {k: v for k, v in form.items() if v is not None}
 
 
-@pytest.mark.parametrize("tab", ["orders", "settings", "messages"])
+@pytest.mark.parametrize("tab", ["orders", "settings", "nudges", "messages"])
 def test_every_tab_opens(client, tab):
     page = client.get(f"{PAGE}?tab={tab}")
     assert page.status_code == 200, page.text[:400]
@@ -69,7 +69,8 @@ async def test_the_settings_keep_the_bulk_rules_and_refuse_a_bad_number(session,
         escalate_details="30", mode="live"))
     saved = await config.load(session, fresh=True)
     assert saved.bulk_guest_count == 60 and saved.bulk_cart_value == Decimal("15000")
-    assert saved.nudge_hours["details"] == [2, 20] and saved.escalate_hours["details"] == 30
+    # The follow-ups are the Nudges tab's now: a Settings save leaves them be.
+    assert saved.nudge_hours["details"] == [1, 24] and saved.escalate_hours["details"] == 26
     assert saved.mode == "live" and saved.nudge_hours["cart"] == [3, 24]      # untouched
 
     client.post(f"{PAGE}/settings", data=_settings_form(cfg, test_numbers="12345"))

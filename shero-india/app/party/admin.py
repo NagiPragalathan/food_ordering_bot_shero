@@ -4,11 +4,16 @@
                  one order's page - the event, the dishes, the bill, the tags,
                  the timeline - with what the team can do: take it, send a
                  quote, send the link or Pay Now again, hand the chat back to
-                 the bot, kitchen / packing / delivery updates, mark it paid,
-                 close it; and the CRM fields as a CSV
+                 the bot, kitchen / packing / delivery updates, a Shiprocket
+                 rider (book, check, cancel), mark it paid, close it; and the
+                 CRM fields as a CSV
     Settings     on / test / live, what starts it, the questions on WhatsApp
                  (the email question's switch), the party page, the bulk-order
-                 limits, delivery and payment, the team's numbers, the nudges
+                 limits, delivery and payment, the team's numbers
+    Nudges       the follow-ups by stage, like the other bots' Nudges: when
+                 each reminder goes, the approved WhatsApp template that goes
+                 instead once the 24-hour window has closed, when an executive
+                 takes over; the Later check-in; the updates after payment
     Messages     everything the bot says, editable
 """
 
@@ -31,15 +36,18 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyOrder
 from app.db.session import get_session
-from app.party import config, flow, nudges, orders, payments, rules, sending
+from app.party import config, delivery, flow, nudges, orders, payments, rules, sending
 from app.party import content as c
+from app.party import wa_templates
 from app.party.config import MODES, PartyConfigError
 from app.services import promotions
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/party", tags=["admin"])
 
-TABS = {"orders": "Orders", "settings": "Settings", "messages": "Messages"}
+TABS = {"orders": "Orders", "settings": "Settings", "nudges": "Nudges", "messages": "Messages"}
+# The updates after payment that can have a template (Nudges tab), named.
+UPDATE_LABELS = {"paid": "Payment received", **c.FULFILMENT}
 VIEWS = {"": "All open", "executive": "Needs an executive", "team": "With the team",
          "later": "Later", "paid": "Confirmed", "closed": "Closed", "all": "Everything"}
 PAGE_SIZE = 50
@@ -110,7 +118,10 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             menu_bill=rules.totals(found, cfg), page_url=sending.page_url(found),
             pay_url=sending.pay_url(found), in_window=sending.in_window(found),
             payment_label=payments.STATUSES.get(found.payment_status, found.payment_status),
-            can_pay=payments.can_pay(found, cfg), is_test=payments.is_test(found, cfg))
+            can_pay=payments.can_pay(found, cfg), is_test=payments.is_test(found, cfg),
+            shiprocket_on=delivery.enabled(), courier=delivery.details(found),
+            can_book=delivery.can_book(found), can_cancel_rider=delivery.can_cancel(found),
+            max_weight=delivery.MAX_WEIGHT_KG)
         return render(request, "admin/party.html", context)
 
     if tab == "orders":
@@ -144,12 +155,18 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                 "confirmed": await _count(session, PartyOrder.paid_at.is_not(None)),
                 "revenue": rules.show(revenue),
             })
-    elif tab == "settings":
+    elif tab == "nudges":
+        live = await wa_templates.live(fresh=True)
         context.update(
             nudge_text={key: ", ".join(format(h, "g") for h in cfg.nudge_hours.get(key, []))
                         for key in c.NUDGE_RULES},
             escalate_text={key: format(cfg.escalate_hours.get(key, 0), "g")
-                           for key in c.NUDGE_RULES})
+                           for key in c.NUDGE_RULES},
+            # Reminder 1 and 2's template per stage (the last one repeats).
+            stage_templates={key: [cfg.template_for(key, 1), cfg.template_for(key, 2)]
+                             for key in c.NUDGE_RULES},
+            choices=wa_templates.choices, update_labels=UPDATE_LABELS,
+            live=live, fields=wa_templates.FIELDS, catalogue=wa_templates.CATALOGUE)
     elif tab == "messages":
         context.update(texts=[(key, label, default, (cfg.texts or {}).get(key, ""))
                               for key, (label, default) in c.TEXTS.items()])
@@ -167,6 +184,13 @@ def readiness(cfg) -> list[str]:
     if not cfg.team_numbers:
         missing.append("The team's WhatsApp numbers (Settings), to be told when an order "
                        "needs an executive")
+    if not delivery.enabled():
+        missing.append("Shiprocket's API user (DST_SHIPROCKET_EMAIL / _PASSWORD in .env), to "
+                       "book riders for paid orders; until then the team delivers and presses "
+                       "the updates")
+    if not settings.enable_scheduler:
+        missing.append("The scheduler (ENABLE_SCHEDULER in .env): without it no reminder, "
+                       "lapsed payment link or rider update runs by itself")
     return missing
 
 
@@ -214,14 +238,8 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
             "free_delivery_above": _decimal(form.get("free_delivery_above")),
             "payment_link_hours": _int(form.get("payment_link_hours"), "Payment link hours"),
             "team_numbers": str(form.get("team_numbers") or ""),
-            "timezone": str(form.get("timezone") or cfg.timezone).strip(),
-            "send_from_hour": _int(form.get("send_from_hour"), "Send from"),
-            "send_until_hour": _int(form.get("send_until_hour"), "Send until"),
-            "nudges_on": form.get("nudges_on") == "1",
-            "nudge_hours": {key: str(form.get(f"nudge_{key}") or "")
-                            for key in c.NUDGE_RULES if f"nudge_{key}" in form},
-            "escalate_hours": {key: str(form.get(f"escalate_{key}") or "0")
-                               for key in c.NUDGE_RULES if f"escalate_{key}" in form},
+            "delivery_weight_kg": str(form.get("delivery_weight_kg")
+                                      or cfg.delivery_weight_kg).strip(),
         }
         saved = await config.save(session, data, current_user.email)
     except (PartyConfigError, ValueError) as exc:
@@ -231,6 +249,51 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
     asks = "asks for the email" if saved.ask_email else "does not ask for the email"
     return redirect(back, flash=("success", f"Saved. Party Orders is {saved.mode}, and "
                                             f"{asks}."))
+
+
+def _stage_templates(form, key: str) -> list[str]:
+    first = str(form.get(f"template_{key}_1") or "").strip()
+    second = str(form.get(f"template_{key}_2") or "").strip()
+    if not first:
+        return []
+    return [first, second] if second and second != first else [first]
+
+
+@router.post("/nudges", name="admin_party_nudges")
+async def save_nudges(request: Request, session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """The Nudges tab: reminders by stage, their templates after WhatsApp's
+    24 hours, the executive hand-over, the Later check-in, the updates."""
+    form = await request.form()
+    cfg = await config.load(session, fresh=True)
+    back = _url(request, tab="nudges")
+    try:
+        data = {
+            **cfg.model_dump(),
+            "nudges_on": form.get("nudges_on") == "1",
+            "timezone": str(form.get("timezone") or cfg.timezone).strip(),
+            "send_from_hour": _int(form.get("send_from_hour"), "Send from"),
+            "send_until_hour": _int(form.get("send_until_hour"), "Send until"),
+            "nudge_hours": {key: str(form.get(f"nudge_{key}") or "")
+                            for key in c.NUDGE_RULES if f"nudge_{key}" in form},
+            "escalate_hours": {key: str(form.get(f"escalate_{key}") or "0")
+                               for key in c.NUDGE_RULES if f"escalate_{key}" in form},
+            # Reminder 1's and 2's template; an empty second one repeats the
+            # first, an empty first one means none goes after the 24 hours.
+            "nudge_templates": {**cfg.nudge_templates,
+                                **{key: _stage_templates(form, key)
+                                   for key in c.NUDGE_RULES if f"template_{key}_1" in form}},
+            "later_template": str(form.get("later_template", cfg.later_template) or "").strip(),
+            "update_templates": {**cfg.update_templates,
+                                 **{key: str(form.get(f"update_{key}") or "").strip()
+                                    for key in UPDATE_LABELS if f"update_{key}" in form}},
+        }
+        saved = await config.save(session, data, current_user.email)
+    except (PartyConfigError, ValueError) as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    log.info("party_nudges_saved", on=saved.nudges_on, by=current_user.email)
+    state = "on" if saved.nudges_on else "off"
+    return redirect(back, flash=("success", f"Saved. The follow-ups are {state}."))
 
 
 @router.post("/messages", name="admin_party_messages")
@@ -370,6 +433,31 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
             raise ValueError("Only a confirmed (paid) order has kitchen and delivery updates.")
         await flow.fulfilment(session, order, cfg, status, by=who)
         return f"{c.FULFILMENT[status]}: the customer was told."
+
+    if action == "rider_book":
+        # Real: Shiprocket sends a rider and charges its wallet. The page asks first.
+        if form.get("sure") != "1":
+            raise ValueError("Tick the box to confirm: this books a real Shiprocket rider.")
+        try:
+            weight = float(str(form.get("weight") or cfg.delivery_weight_kg).strip())
+        except ValueError:
+            raise ValueError("Enter the packed weight in kg, such as 8.5.") from None
+        result = await delivery.book(session, order, cfg, weight=weight, by=who)
+        if not result.ok:
+            raise ValueError(result.message)
+        return result.message
+
+    if action == "rider_check":
+        result = await delivery.check(session, order, cfg)
+        if not result.ok:
+            raise ValueError(result.message)
+        return result.message
+
+    if action == "rider_cancel":
+        result = await delivery.cancel(session, order, by=who)
+        if not result.ok:
+            raise ValueError(result.message)
+        return result.message
 
     if action == "close":
         if order.is_paid:

@@ -17,7 +17,9 @@ For each open, unpaid order that is not with an executive:
 
 Reminders go out only inside the sending hours. WhatsApp delivers an ordinary
 message only within 24 hours of the customer's last one; a reminder due after
-that is recorded as not sent, and the escalation still happens on time.
+that goes as the approved template the Nudges tab chose for it (like the
+other bots' Nudges), and is recorded as not sent when there is none. The
+escalation still happens on time either way.
 """
 
 from __future__ import annotations
@@ -89,7 +91,15 @@ async def _later(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> 
     order.followup_at = None
     order.nudged_at = at
     if not sending.in_window(order, at):
-        # WhatsApp will not deliver an ordinary message now: a person calls.
+        # WhatsApp delivers only an approved template now; their reply opens
+        # the window, and the bot asks "Shall we plan your event?" again.
+        if cfg.later_template and await sending.template(
+                session, order, cfg.later_template, sending.template_values(order),
+                what="later_due"):
+            order.step = c.PROCEED
+            await event(session, order, "nudge", "Later check-in sent (template)")
+            return True
+        # Nothing could go: a person calls.
         await event(session, order, "not_sent",
                     "The Later check-in is due, but WhatsApp's 24-hour window is closed")
         if await orders.need_executive(session, order,
@@ -147,10 +157,20 @@ async def _nudge(session, order: PartyOrder, cfg: PartyConfig, key: str, which: 
     Pay Now for a quote or a payment."""
     name = f"nudge_{key}_{min(which, 2)}"
     if not sending.in_window(order, at):
-        await event(session, order, "not_sent",
-                    f"{c.TEXTS[name][0]}: WhatsApp's 24-hour window is closed",
-                    data={"what": name})
-        return False
+        # Only an approved template reaches them now: the one chosen for it.
+        template = cfg.template_for(key, which)
+        if not template:
+            await event(session, order, "not_sent",
+                        f"{c.TEXTS[name][0]}: WhatsApp's 24-hour window is closed and no "
+                        "template is chosen for it (Nudges tab)", data={"what": name})
+            return False
+        ok = await sending.template(
+            session, order, template,
+            sending.template_values(order, pay=key in ("quote", "payment")), what=name)
+        if ok:
+            await event(session, order, "nudge", f"{c.TEXTS[name][0]} (template {template})",
+                        data={"what": name, "template": template})
+        return ok
     body = c.say(cfg, name, first=orders.first(order), number=order.number,
                  event=orders.event_line(order) or "your event",
                  guests=order.guest_count or "your", items=order.quantity,

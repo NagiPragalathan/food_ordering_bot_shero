@@ -46,6 +46,9 @@ class Recorder:
     async def handover_to_agent(self, to, note=None):
         self.sent.append(("handover", note or "", None, to))
 
+    async def send_template_only(self, to, spec, *values, button_value=None):
+        self.sent.append(("template", spec.name, tuple(values), to))
+
     def to_customer(self, number: str = NUMBER):
         return [s for s in self.sent if s[3] == number and s[0] != "handover"]
 
@@ -77,6 +80,25 @@ def _party_settings_fresh():
     config.clear_cache()
     yield
     config.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def templates_on_the_number(monkeypatch):
+    """The approved templates on the business's number, as wa_templates.live
+    returns them: none, unless a test approves some (never Gallabox)."""
+    from app.party import wa_templates
+
+    approved: dict[str, dict] = {}
+
+    async def live(*, fresh=False):
+        return approved
+    monkeypatch.setattr(wa_templates, "live", live)
+    return approved
+
+
+def approve(approved: dict, name: str, body: str) -> None:
+    """`name` approved on the number with this text."""
+    approved[name] = {"status": "approved", "body": body, "usable": True, "problem": ""}
 
 
 @pytest.fixture(autouse=True)

@@ -5,8 +5,9 @@ number. A send Gallabox refuses is logged and recorded, never raised: the
 customer's next message, and the page they are on, must still be answered.
 
 Inside WhatsApp's 24-hour window (24 hours from their last message) any
-message can go; outside it WhatsApp delivers only an approved template, so a
-nudge due then is not sent and the order goes to an executive instead.
+message can go; outside it WhatsApp delivers only an approved template, so
+then the template the Nudges tab chose goes instead (wa_templates.py), and
+when there is none, nothing goes and the timeline says so.
 """
 
 from __future__ import annotations
@@ -70,6 +71,56 @@ async def link(session, order, body: str, *, url: str, label: str, what: str = "
                      lambda s: s.send_cta_url(order.whatsapp_number, body, url=url,
                                               display_text=label),
                      f"{body}  [{label}]", {"link": url, "label": label})
+
+
+def template_values(order: PartyOrder, *, pay: bool = False) -> dict[str, str]:
+    """What a template's {{1}}, {{2}}... can hold for this order
+    (wa_templates.FIELDS). WhatsApp refuses an empty value."""
+    from app.party import orders
+
+    return {"name": orders.first(order) or "there",
+            "link": pay_url(order) if pay else page_url(order),
+            "number": order.number,
+            "kitchen": order.outlet_name or "our kitchen"}
+
+
+async def template(session, order: PartyOrder, name: str, values: dict[str, str], *,
+                   what: str) -> bool:
+    """An approved template, for when WhatsApp's 24 hours are over. Sent only
+    when it is approved on this number with the values it is known to hold;
+    otherwise nothing goes and the timeline says why."""
+    from app.integrations.gallabox.templates import TemplateSpec
+    from app.party import wa_templates
+
+    body, problem = await wa_templates.ready(name)
+    if problem:
+        await event(session, order, "not_sent",
+                    f"{what}: WhatsApp's 24-hour window is closed and {problem}",
+                    data={"what": what, "template": name})
+        return False
+    known = wa_templates.CATALOGUE[name]
+    args = [str(values.get(field) or "") for field in known.values]
+    spec = TemplateSpec(name=name, category="MARKETING", trigger="party follow-up",
+                        params=known.values, sample_body=body)
+    return await _go(session, order, what,
+                     lambda s: s.send_template_only(order.whatsapp_number, spec, *args),
+                     f"[template {name}] " + wa_templates.fill(body, args),
+                     {"template": name})
+
+
+async def update(session, order: PartyOrder, cfg: PartyConfig, key: str, body: str, *,
+                 at=None) -> bool:
+    """An update after payment (paid, kitchen, packing, delivery): the bot's
+    own words inside WhatsApp's 24 hours, the chosen template after them."""
+    if in_window(order, at):
+        return await text(session, order, body, what=key)
+    name = (cfg.update_templates or {}).get(key) or ""
+    if not name:
+        await event(session, order, "not_sent",
+                    f"{key}: WhatsApp's 24-hour window is closed and no template is chosen "
+                    "for it (Nudges tab)", data={"what": key})
+        return False
+    return await template(session, order, name, template_values(order), what=key)
 
 
 def page_url(order: PartyOrder) -> str:

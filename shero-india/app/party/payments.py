@@ -185,9 +185,11 @@ async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, 
                        f"Paid {order.currency} {order.amount_paid} ({how})",
                        data={"payment_id": order.payment_id, "test": test})
     await orders.resolve(session, order, "paid", by=by or "the customer")
-    await sending.text(session, order, c.say(
+    # A quote may be paid days after their last message: after WhatsApp's 24
+    # hours the confirmation goes as the template chosen for it.
+    await sending.update(session, order, cfg, "paid", c.say(
         cfg, "paid", first=orders.first(order), number=order.number,
-        event=orders.event_line(order), total=rules.show(order.amount_paid)), what="paid")
+        event=orders.event_line(order), total=rules.show(order.amount_paid)))
     await sending.alert_team(session, order, cfg, "PAID - confirm the kitchen")
     log.info("party_order_paid", number=order.number, test=test)
     return True

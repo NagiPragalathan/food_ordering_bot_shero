@@ -36,13 +36,17 @@ def start_scheduler() -> AsyncIOScheduler:
         return _scheduler
 
     scheduler = AsyncIOScheduler(timezone="UTC")
+    wanted = allowed_jobs()
 
     def add(job, trigger, *, id: str, only: set[str] | None = None, **options) -> None:
         """One scheduler job per business. Shero US keeps the job's own id,
         exactly as before DST India existed; another business gets
         `<key>_<id>` (dst_nudges). Separate jobs, so a slow or failing DST
         India run never delays, skips or fails a Shero US one. `only`: the
-        businesses (keys) a job is for, when it is not for all of them."""
+        businesses (keys) a job is for, when it is not for all of them.
+        A job SCHEDULER_JOBS does not name is not run on this server."""
+        if wanted is not None and id not in wanted:
+            return
         for tenant in tenants.enabled():
             if only is not None and tenant.key not in only:
                 continue
@@ -116,6 +120,13 @@ def start_scheduler() -> AsyncIOScheduler:
         id="party_nudges", max_instances=1, coalesce=True,
         misfire_grace_time=300,
     )
+    # Party Orders' Shiprocket riders: where each booked one is, and the
+    # customer told when it is picked up and delivered (app/party/delivery.py).
+    add(
+        jobs.track_party_deliveries, IntervalTrigger(minutes=5),
+        id="party_delivery", max_instances=1, coalesce=True,
+        misfire_grace_time=300,
+    )
     # Slots only need topping up occasionally; 03:00 UTC is outside service
     # hours for the US east-coast outlets in the spec.
     add(
@@ -136,6 +147,14 @@ def start_scheduler() -> AsyncIOScheduler:
     log.info("scheduler_started",
              jobs=[job.id for job in scheduler.get_jobs()])
     return scheduler
+
+
+def allowed_jobs() -> set[str] | None:
+    """The job ids SCHEDULER_JOBS names, or None (blank) for every job."""
+    from app.core.config import settings
+
+    names = {part.strip() for part in (settings.scheduler_jobs or "").split(",") if part.strip()}
+    return names or None
 
 
 def shutdown_scheduler() -> None:

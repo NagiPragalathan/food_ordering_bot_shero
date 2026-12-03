@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     app_env: Environment = "development"
     log_level: str = "INFO"
     enable_scheduler: bool = True
+    # The scheduler's jobs this server runs, by id ("party_nudges,
+    # party_delivery,settings_refresh"). Blank: every job. The India bot
+    # runs only Party Orders' jobs: everyday ordering's reminders, CRM posts
+    # and photo copies stay with smo.shero.us (workers/scheduler.py).
+    scheduler_jobs: str = ""
     # One dashboard per country: this server's dashboard is one business's
     # alone. "dst": only SMO India, with all its pages (Party orders among
     # them); the SMO US and Shero Food Training tabs are gone and their
@@ -492,7 +497,8 @@ class DstSettings(Settings):
 # What a second business takes from Shero US unless its own DST_ variable is
 # set: one Gallabox account, one admin sign-in, one server.
 SHARED_FIELDS: tuple[str, ...] = (
-    "app_env", "log_level", "enable_scheduler", "dashboard_only", "vercel", "cron_secret",
+    "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only", "vercel",
+    "cron_secret",
     "blob_read_write_token", "media_dir",
     "gallabox_api_key", "gallabox_api_secret", "gallabox_account_id",
     "gallabox_base_url", "gallabox_webhook_token",
