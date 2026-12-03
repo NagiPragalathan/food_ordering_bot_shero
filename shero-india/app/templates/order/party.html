@@ -76,18 +76,24 @@
         <h1 class="text-xl font-semibold tracking-tight" id="event-hello">Tell us about your event</h1>
         <p class="mt-1 text-sm text-stone-600">We'll plan the food around it.</p>
 
-        <p class="mt-6 text-[13px] font-semibold text-ink-800">What's the occasion?</p>
+        <p class="mt-6 flex items-center gap-2 text-[13px] font-semibold text-ink-800">
+          <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+          What's the occasion?</p>
         <div class="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3" id="event-types"></div>
 
         <div class="mt-6 grid gap-6 sm:grid-cols-2">
           <div>
-            <label for="event-date" class="block text-[13px] font-semibold text-ink-800">Event date</label>
+            <label for="event-date" class="flex items-center gap-2 text-[13px] font-semibold text-ink-800">
+              <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+              Event date</label>
             <input type="date" id="event-date" class="mt-2 h-12 w-full rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
             <p id="event-date-said" class="mt-1.5 min-h-[1rem] text-xs font-medium text-brand-700"></p>
             <div class="mt-1 flex flex-wrap gap-2" id="date-chips"></div>
           </div>
           <div>
-            <p class="text-[13px] font-semibold text-ink-800" id="time-label">Serving time</p>
+            <p class="flex items-center gap-2 text-[13px] font-semibold text-ink-800" id="time-label">
+              <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+              Serving time</p>
             {# 12-hour, whatever the phone's own clock setting: hour, minute, AM or PM. #}
             <div class="mt-2 flex items-center gap-2" role="group" aria-labelledby="time-label">
               <select id="time-hour" aria-label="Hour" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-2 text-center text-[15px] font-semibold tabular-nums outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></select>
@@ -102,9 +108,11 @@
             <div class="mt-1 flex flex-wrap gap-2" id="time-chips"></div>
           </div>
         </div>
-        <p id="event-urgent" class="mt-3 hidden rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900"></p>
+        <p id="event-urgent" class="mt-3 hidden items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"></p>
 
-        <label for="event-guests" class="mt-6 block text-[13px] font-semibold text-ink-800">Number of guests</label>
+        <label for="event-guests" class="mt-6 flex items-center gap-2 text-[13px] font-semibold text-ink-800">
+          <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20v-.8A5.2 5.2 0 018.2 14h1.6a5.2 5.2 0 015.2 5.2v.8"/><circle cx="17" cy="9.5" r="2.4"/><path d="M16.5 14.1a4.4 4.4 0 014.5 4.4V20"/></svg>
+          Number of guests</label>
         <div class="mt-2 flex items-center gap-2">
           <button type="button" id="guests-less" aria-label="Fewer guests" class="h-12 w-12 shrink-0 select-none rounded-xl border border-mist-200 bg-white text-xl font-semibold text-brand-700 transition active:bg-brand-50">−</button>
           <input type="number" id="event-guests" inputmode="numeric" min="1" placeholder="e.g. 50" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-center text-lg font-semibold tabular-nums outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
@@ -180,7 +188,9 @@
     <div id="panel-review" class="rise mx-auto hidden max-w-2xl space-y-4">
       <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
         <div class="flex items-start gap-3">
-          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-lg" aria-hidden="true">🎉</span>
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700" aria-hidden="true">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01"/></svg>
+          </span>
           <div class="min-w-0 flex-1">
             <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Event</p>
             <p class="mt-0.5 text-sm font-medium leading-snug" id="rv-event"></p>
@@ -188,7 +198,9 @@
           <button type="button" class="-mr-2 -mt-1 shrink-0 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50" data-goto="event">Edit</button>
         </div>
         <div class="mt-4 flex items-start gap-3 border-t border-mist-200 pt-4">
-          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-lg" aria-hidden="true">📍</span>
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700" aria-hidden="true">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          </span>
           <div class="min-w-0 flex-1">
             <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Delivery</p>
             <p class="mt-0.5 break-words text-sm font-medium leading-snug" id="rv-location"></p>
@@ -216,7 +228,7 @@
         <div id="rv-applied" class="mt-3 hidden items-center justify-between gap-3 rounded-xl bg-herb-500/10 px-4 py-3 text-sm"></div>
         <div id="rv-offers" class="mt-3 space-y-2"></div>
         <div class="mt-3 flex gap-2">
-          <input type="text" id="rv-code" autocapitalize="characters" autocomplete="off" maxlength="32" aria-label="Coupon code" placeholder="Have a coupon code?" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] uppercase tracking-wide outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <input type="text" id="rv-code" autocapitalize="characters" autocomplete="off" maxlength="32" aria-label="Coupon code" placeholder="Have a coupon code?" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] uppercase tracking-wide outline-none placeholder:normal-case placeholder:tracking-normal transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
           <button type="button" id="rv-apply" class="h-12 shrink-0 rounded-xl border border-brand-600 px-5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-60">Apply</button>
         </div>
         <p class="mt-2 hidden text-sm font-medium text-red-700" data-error="coupon" role="alert"></p>
@@ -285,6 +297,26 @@
   var timers = {};
   var SPINNER = '<svg class="spin h-4 w-4" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
 
+  // Line icons (24 x 24, drawn in the text colour). The page uses these, never emoji.
+  var ICON_PATHS = {
+    cake: '<path d="M4 21h16"/><path d="M5 21v-6.5A2.5 2.5 0 017.5 12h9a2.5 2.5 0 012.5 2.5V21"/><path d="M5 16.5c1.3 1 2.7 1 4 0s2.7-1 4 0 2.7 1 4 0 1.5-.6 2 0"/><path d="M12 12V9"/><path d="M12 6.6c1-.9 1.1-2 0-3.1-1.1 1.1-1 2.2 0 3.1z"/>',
+    rings: '<circle cx="9" cy="15" r="5"/><circle cx="15" cy="15" r="5"/><path d="M10.2 3h3.6l1.4 2.3L12 8.6 8.8 5.3z"/>',
+    home: '<path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 9.6V20h13V9.6"/><path d="M10 20v-5.5h4V20"/>',
+    briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5.5A1.5 1.5 0 0110.5 4h3A1.5 1.5 0 0115 5.5V7"/><path d="M3 12.5h18"/>',
+    lamp: '<path d="M3.5 14h17c0 3.3-3.8 6-8.5 6s-8.5-2.7-8.5-6z"/><path d="M12 11c-1.7-1.2-2-3-.1-6 1.9 3 1.7 4.8.1 6z"/>',
+    family: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20v-.8A5.2 5.2 0 018.2 14h1.6a5.2 5.2 0 015.2 5.2v.8"/><circle cx="17" cy="9.5" r="2.4"/><path d="M16.5 14.1a4.4 4.4 0 014.5 4.4V20"/>',
+    baby: '<circle cx="12" cy="12" r="8"/><path d="M9.5 15c1.4 1 3.6 1 5 0"/><path d="M9.5 11h.01M14.5 11h.01"/><path d="M12 4c0-1.1.8-1.9 2-1.9"/>',
+    heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0112 7a4.3 4.3 0 017.5 2.8C19.5 15.4 12 20 12 20z"/>',
+    sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+    bowl: '<path d="M3.5 11h17a8.5 8.5 0 01-17 0z"/><path d="M8 21h8"/><path d="M9.5 7.5c0-1.4 1-1.6 1-3M13.5 7.5c0-1.4 1-1.6 1-3"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    alert: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v4.6M12 16h.01"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>'
+  };
+  function icon(name, cls) {
+    return '<svg class="' + (cls || 'h-5 w-5') + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">' +
+      ICON_PATHS[name] + '</svg>';
+  }
   function $(id) { return document.getElementById(id); }
   function show(el, on) { el.classList.toggle('hidden', !on); }
   function esc(text) {
@@ -362,7 +394,9 @@
     if (planning) { go(firstOpenStep()); } else { show($('action-bar'), false); drawDone(); }
   }
   function firstOpenStep() {
-    if (!S.event.date || !S.event.type || !S.event.guests || !S.event.time) { return 'event'; }
+    // A date that has passed since it was chosen sends them back to pick a new one.
+    if (!S.event.date || S.event.date < CFG.min_date || !S.event.type || !S.event.guests ||
+        !S.event.time) { return 'event'; }
     if (!S.location.postal_code || !S.location.address) { return 'location'; }
     return S.cart.length ? 'review' : 'menu';
   }
@@ -435,12 +469,13 @@
 
   // --- 1. the event -----------------------------------------------------------------------
   var picked = '';
-  var ICONS = [[/birth/i, '🎂'], [/wedd|marri|engage|recept/i, '💍'], [/house|griha/i, '🏠'],
-               [/corp|office|work|meet/i, '💼'], [/fest|pooja|puja|diwali|pongal/i, '🪔'],
-               [/famil|together|reunion/i, '👨‍👩‍👧'], [/baby|shower|naming/i, '🍼'], [/anniv/i, '🥂']];
+  // Each occasion's line icon (drawn in the text colour), by what its name says.
+  var ICONS = [[/birth/i, 'cake'], [/wedd|marri|engage|recept/i, 'rings'], [/house|griha/i, 'home'],
+               [/corp|office|work|meet/i, 'briefcase'], [/fest|pooja|puja|diwali|pongal/i, 'lamp'],
+               [/famil|together|reunion/i, 'family'], [/baby|shower|naming/i, 'baby'], [/anniv/i, 'heart']];
   function iconFor(name) {
-    for (var i = 0; i < ICONS.length; i++) { if (ICONS[i][0].test(name)) { return ICONS[i][1]; } }
-    return '✨';
+    for (var i = 0; i < ICONS.length; i++) { if (ICONS[i][0].test(name)) { return icon(ICONS[i][1], 'h-[18px] w-[18px]'); } }
+    return icon('sparkle', 'h-[18px] w-[18px]');
   }
   function chip(attr, label, on) {
     return '<button type="button" ' + attr + ' class="shrink-0 select-none whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium transition ' +
@@ -451,14 +486,20 @@
     if (S.first) { $('event-hello').textContent = 'Hi ' + S.first + '! Tell us about your event'; }
     $('event-types').innerHTML = CFG.event_types.map(function (name) {
       var on = name === picked;
-      return '<button type="button" data-type="' + esc(name) + '" aria-pressed="' + on + '" class="flex min-h-[3.25rem] items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-left text-sm font-medium leading-tight transition ' +
-        (on ? 'border-brand-600 bg-brand-50 text-brand-800 ring-1 ring-brand-600' : 'border-mist-200 bg-white text-ink-800 active:bg-mist-100') + '">' +
-        '<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base ' + (on ? 'bg-white' : 'bg-mist-100') +
+      return '<button type="button" data-type="' + esc(name) + '" aria-pressed="' + on + '" class="flex min-h-[3.25rem] items-center gap-2 rounded-2xl border px-2.5 py-2.5 text-left text-[13px] font-medium leading-tight transition sm:gap-2.5 sm:px-3 sm:text-sm ' +
+        (on ? 'border-brand-600 bg-brand-50 text-brand-800 ring-1 ring-brand-600' : 'border-mist-200 bg-white text-ink-800 hover:border-brand-500/50 active:bg-mist-100') + '">' +
+        '<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition ' + (on ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700') +
         '" aria-hidden="true">' + iconFor(name) + '</span><span class="min-w-0">' + esc(name) + '</span></button>';
     }).join('');
     var date = $('event-date');
     date.min = CFG.min_date; date.max = CFG.max_date;
-    if (!date.value) { date.value = S.event.date; }
+    // A date saved earlier that has since passed is not offered again: the
+    // customer is told, and picks a new one.
+    if (!date.value && !dateCleared) {
+      if (S.event.date && S.event.date < CFG.min_date) { passedDate = S.event.date; }
+      else { date.value = S.event.date; }
+      dateCleared = true;
+    }
     if (!timeSet) { setTime(S.event.time); timeSet = true; }
     if (!$('event-guests').value) { $('event-guests').value = S.event.guests; }
     drawDate(); drawTime(); drawGuests();
@@ -475,15 +516,28 @@
     }
     return out;
   }
+  var passedDate = '', dateCleared = false;
   function drawDate() {
     var value = $('event-date').value, el = $('event-urgent');
     $('event-date-said').textContent = sayDate(value, true);
     $('date-chips').innerHTML = weekendChips().map(function (iso) {
       return chip('data-date="' + iso + '"', esc(sayDate(iso)), iso === value);
     }).join('');
-    var soon = value && value < CFG.standard_from;
-    el.textContent = soon ? 'That is very soon. You can still continue: our party team will check that we can make it and confirm with you.' : '';
-    show(el, !!soon);
+    // One note at a time: a date that has passed, or one that is very soon.
+    var past = value && value < CFG.min_date;
+    var soon = value && !past && value < CFG.standard_from;
+    var text = '', warn = false;
+    if (past) {
+      text = 'That date has passed. Please choose a date from today.'; warn = true;
+    } else if (!value && passedDate) {
+      text = 'Your earlier date, ' + sayDate(passedDate, true) + ', has passed. Please choose a new date.';
+    } else if (soon) {
+      text = 'That is very soon. You can still continue: our party team will check that we can make it and confirm with you.';
+    }
+    el.innerHTML = text ? icon(warn ? 'alert' : 'info', 'mt-px h-4 w-4 shrink-0') + '<span>' + esc(text) + '</span>' : '';
+    el.className = 'mt-3 items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ' +
+      (text ? 'flex ' : 'hidden ') + (warn ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-900');
+    if (value) { fail('event', ''); }
   }
   $('event-date').addEventListener('change', drawDate);
   $('date-chips').addEventListener('click', function (e) {
@@ -830,7 +884,7 @@
     return '<article data-dish="' + esc(item.id) + '" class="flex gap-3 rounded-2xl border bg-white p-3 shadow-card transition ' +
       (on ? 'border-brand-500 ring-1 ring-brand-500' : 'border-mist-200') + '">' +
       (item.thumb_url ? '<img src="' + esc(item.thumb_url) + '" alt="" loading="lazy" width="80" height="80" class="h-20 w-20 shrink-0 rounded-xl bg-mist-100 object-cover">'
-        : '<div class="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-mist-100 text-2xl" aria-hidden="true">🍲</div>') +
+        : '<div class="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600/70" aria-hidden="true">' + icon('bowl', 'h-8 w-8') + '</div>') +
       '<div class="flex min-w-0 flex-1 flex-col"><h3 class="text-[15px] font-semibold leading-snug">' + esc(item.name) + '</h3>' +
       (where ? '<p class="mt-0.5 truncate text-[11px] font-medium uppercase tracking-wide text-brand-700">' + esc(where) + '</p>' : '') +
       (detail ? '<p class="mt-0.5 line-clamp-2 text-xs leading-snug text-stone-500">' + esc(detail) + '</p>' : '') +
@@ -1047,8 +1101,10 @@
     $('rv-event').textContent = S.event.line;
     $('rv-location').textContent = S.location.address + ' · ' + S.location.postal_code;
     var served = $('rv-served');
-    served.textContent = S.location.serviceable ? '✓ We deliver here' : 'Outside our usual delivery area: our team will review';
-    served.className = 'mt-1 text-xs font-medium ' + (S.location.serviceable ? 'text-herb-700' : 'text-amber-800');
+    served.innerHTML = S.location.serviceable
+      ? icon('check', 'h-3.5 w-3.5 shrink-0') + '<span>We deliver here</span>'
+      : icon('info', 'h-3.5 w-3.5 shrink-0') + '<span>Outside our usual delivery area: our team will review</span>';
+    served.className = 'mt-1 flex items-center gap-1.5 text-xs font-medium ' + (S.location.serviceable ? 'text-herb-700' : 'text-amber-800');
     if (document.activeElement !== $('rv-notes') && !$('rv-notes').value) { $('rv-notes').value = S.notes; }
     $('rv-custom').checked = $('rv-custom').checked || S.customisation;
     var lines = localLines();
@@ -1155,7 +1211,7 @@
     }
     show(box, true);
     if (analysed.kind === 'standard') {
-      box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-herb-500/10 px-3 py-1 text-xs font-semibold text-herb-700">✓ Ready to confirm</p>' +
+      box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-herb-500/10 px-3 py-1 text-xs font-semibold text-herb-700">' + icon('check', 'h-3.5 w-3.5') + 'Ready to confirm</p>' +
         '<div class="mt-3 space-y-1.5 text-sm">' + billRows(analysed.bill) + '</div>' +
         '<p class="mt-3 text-xs text-stone-500">Your payment link will be sent to you on WhatsApp.</p>';
       button.textContent = 'Confirm & get payment link';
@@ -1215,7 +1271,7 @@
       title = 'Sent to our party team';
       text = 'Party order ' + S.number + ' is being reviewed. An executive will send your quote on WhatsApp shortly.';
     } else if (S.view === 'confirmed') {
-      title = 'Your party order is confirmed 🎉';
+      title = 'Your party order is confirmed';
       text = 'Party Order ID: ' + S.number + '. We will keep you posted on WhatsApp.';
     } else {
       title = 'This party order is closed';

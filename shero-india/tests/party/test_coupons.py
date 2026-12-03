@@ -85,7 +85,7 @@ async def test_a_code_the_cart_is_too_small_for_waits_until_it_qualifies(
     order = await _planned(session, cfg, client, quantity=10)       # ₹1,800: below the minimum
     applied = _coupon(client, order, "PARTY10")
     assert applied["ok"] and not applied["coupon"]["applied"]
-    assert "Add ₹3200.00 more to use PARTY10" in applied["coupon"]["message"]
+    assert "Add ₹3,200.00 more to use PARTY10" in applied["coupon"]["message"]
     found = client.post(f"/dst/party/{order.token}/analyse", json={}).json()
     assert found["bill"]["discount"] == 0.0 and found["bill"]["total"] == 1890.0
 

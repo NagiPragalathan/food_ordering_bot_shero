@@ -362,8 +362,8 @@ def amount_problem(promotion: Promotion, *, dish_total: Decimal,
     if money(dish_total) < minimum:
         short = minimum - money(dish_total)
         cur = locale.symbol()
-        return (f"Add {cur}{short:.2f} more to use {promotion.code} "
-                f"(minimum order {cur}{minimum:.2f}).")
+        return (f"Add {cur}{short:,.2f} more to use {promotion.code} "
+                f"(minimum order {cur}{minimum:,.2f}).")
     if promotion.discount_type == DiscountType.FREE_DELIVERY:
         if delivery_fee is not None and money(delivery_fee) <= 0:
             return "Delivery is already free on this order."
@@ -383,10 +383,10 @@ def headline(promotion: Promotion) -> str:
         case DiscountType.PERCENT:
             text = f"{plain(value)}% off"
             if promotion.max_discount is not None:
-                text += f", up to {cur}{plain(money(promotion.max_discount))}"
+                text += f", up to {cur}{shown(money(promotion.max_discount))}"
             return text
         case DiscountType.FLAT:
-            return f"{cur}{plain(value)} off"
+            return f"{cur}{shown(value)} off"
         case DiscountType.FREE_DELIVERY:
             return "Free delivery"
     return "Discount"
@@ -399,7 +399,7 @@ def default_tag(promotion: Promotion) -> str:
         case DiscountType.PERCENT:
             return f"FLAT {plain(value)}% OFF"
         case DiscountType.FLAT:
-            return f"{locale.symbol()}{plain(value)} OFF"
+            return f"{locale.symbol()}{shown(value)} OFF"
         case DiscountType.FREE_DELIVERY:
             return "FREE DELIVERY"
     return "OFFER"
@@ -410,7 +410,7 @@ def conditions(promotion: Promotion, *, with_end: bool = True) -> list[str]:
     the end date, for a view that shows the dates separately."""
     terms = []
     if promotion.min_order and money(promotion.min_order) > 0:
-        terms.append(f"Min order {locale.symbol()}{plain(money(promotion.min_order))}")
+        terms.append(f"Min order {locale.symbol()}{shown(money(promotion.min_order))}")
     if promotion.first_order_only:
         terms.append("First order only")
     if promotion.per_customer_limit == 1:
@@ -423,8 +423,15 @@ def conditions(promotion: Promotion, *, with_end: bool = True) -> list[str]:
 
 
 def plain(value: Decimal) -> str:
-    """10.00 -> "10", 12.50 -> "12.50"."""
+    """10.00 -> "10", 12.50 -> "12.50". Also what the Offers form's number
+    fields are filled with, so never with a thousands comma."""
     return f"{value:.0f}" if value == value.to_integral_value() else f"{value:.2f}"
+
+
+def shown(value: Decimal) -> str:
+    """An amount as customers read it: plain, with thousands grouped
+    (50000 -> "50,000", 1250.50 -> "1,250.50")."""
+    return f"{value:,.0f}" if value == value.to_integral_value() else f"{value:,.2f}"
 
 
 def public(promotion: Promotion, *, dish_total: Decimal | None = None) -> dict:
