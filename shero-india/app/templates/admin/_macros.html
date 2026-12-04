@@ -114,19 +114,42 @@
 </nav>
 {% endmacro %}
 
-{# "Showing 26-50 of 312" with Previous / Next. #}
+{# A list's pages: "Showing 26-50 of 312", rows per page where the list
+   offers it, and numbered pages (1 … 4 5 6 … 20) between Previous and
+   Next. On a phone the numbers give way to "Page 2 of 13". #}
 {% macro pager(page, url_with) %}
 {% if page.total %}
-<div class="flex items-center justify-between gap-3 border-t border-stone-100 px-4 py-3 text-xs text-stone-500">
-  <span>Showing <b class="text-stone-700">{{ page.first }}-{{ page.last }}</b> of <b class="text-stone-700">{{ page.total }}</b></span>
-  {% if page.pages > 1 %}
-  <div class="flex items-center gap-1">
-    <a {% if page.has_prev %}href="{{ url_with(page=page.number - 1) }}"{% endif %}
-       class="rounded-lg px-3 py-1.5 font-semibold ring-1 ring-inset ring-stone-200 {{ 'text-stone-700 hover:bg-stone-50' if page.has_prev else 'pointer-events-none text-stone-300' }}">Previous</a>
-    <span class="px-2 tabular-nums">Page {{ page.number }} of {{ page.pages }}</span>
-    <a {% if page.has_next %}href="{{ url_with(page=page.number + 1) }}"{% endif %}
-       class="rounded-lg px-3 py-1.5 font-semibold ring-1 ring-inset ring-stone-200 {{ 'text-stone-700 hover:bg-stone-50' if page.has_next else 'pointer-events-none text-stone-300' }}">Next</a>
+{% set on = 'bg-brand-600 text-white shadow-sm' %}
+{% set off = 'text-stone-700 ring-1 ring-inset ring-stone-200 hover:bg-stone-50' %}
+<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-stone-100 px-4 py-3 text-xs text-stone-500" data-pager>
+  <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <span>Showing <b class="text-stone-700">{{ page.first }}-{{ page.last }}</b> of <b class="text-stone-700">{{ page.total }}</b></span>
+    {% if page.sizes and page.total > page.sizes[0] %}
+    <span class="inline-flex items-center gap-1" data-pager-sizes>
+      <span class="mr-0.5">Rows per page</span>
+      {% for n in page.sizes %}
+      <a href="{{ url_with(per=(n if n != page.default else none)) }}" {% if n == page.size %}aria-current="true"{% endif %}
+         class="rounded-md px-2 py-1 font-semibold tabular-nums {{ on if n == page.size else off }}">{{ n }}</a>
+      {% endfor %}
+    </span>
+    {% endif %}
   </div>
+  {% if page.pages > 1 %}
+  <nav class="flex items-center gap-1" aria-label="Pages">
+    <a {% if page.has_prev %}href="{{ url_with(page=page.number - 1, per=page.per) }}" rel="prev"{% else %}aria-disabled="true"{% endif %}
+       class="rounded-lg px-3 py-1.5 font-semibold ring-1 ring-inset ring-stone-200 {{ 'text-stone-700 hover:bg-stone-50' if page.has_prev else 'pointer-events-none text-stone-300' }}">Previous</a>
+    <span class="px-2 tabular-nums md:hidden">Page {{ page.number }} of {{ page.pages }}</span>
+    <span class="hidden items-center gap-1 md:flex" data-pager-pages>
+      {% for n in page.window %}
+      {% if n is none %}<span class="px-1 text-stone-400" aria-hidden="true">…</span>
+      {% else %}<a href="{{ url_with(page=n, per=page.per) }}" {% if n == page.number %}aria-current="page"{% endif %}
+         aria-label="Page {{ n }}" class="min-w-[2rem] rounded-lg px-2 py-1.5 text-center font-semibold tabular-nums {{ on if n == page.number else off }}">{{ n }}</a>
+      {% endif %}
+      {% endfor %}
+    </span>
+    <a {% if page.has_next %}href="{{ url_with(page=page.number + 1, per=page.per) }}" rel="next"{% else %}aria-disabled="true"{% endif %}
+       class="rounded-lg px-3 py-1.5 font-semibold ring-1 ring-inset ring-stone-200 {{ 'text-stone-700 hover:bg-stone-50' if page.has_next else 'pointer-events-none text-stone-300' }}">Next</a>
+  </nav>
   {% endif %}
 </div>
 {% endif %}

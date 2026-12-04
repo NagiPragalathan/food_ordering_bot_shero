@@ -72,8 +72,11 @@ async def orders_index(
     if q:
         query = query.where(Order.order_number.ilike(f"%{q.strip()}%"))
 
+    total = int(await session.scalar(
+        select(func.count()).select_from(query.subquery())) or 0)
+    pager = listing.Page.of(request.query_params.get("page"), PAGE_SIZE, total, per=request)
     rows = list((await session.execute(
-        query.order_by(Order.created_at.desc()).limit(PAGE_SIZE)
+        query.order_by(Order.created_at.desc()).offset(pager.offset).limit(pager.size)
     )).scalars())
 
     # Attach the customer and kitchen names, and the kitchen's share, for display.
@@ -104,6 +107,7 @@ async def orders_index(
     return render(request, "admin/orders.html", {
         "current_user": current_user,
         "rows": enriched,
+        "page": pager,
         "counts": counts,
         "stages": [str(s) for s in OrderStage],
         "selected_stage": stage or "",

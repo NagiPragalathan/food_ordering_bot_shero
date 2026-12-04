@@ -2,9 +2,11 @@
 from __future__ import annotations
 import uuid
 from decimal import Decimal
+from functools import partial
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
 from app.core import locale
 from app.db.models import AdminUser, Customer, LoyaltyAccount, MenuItem, Outlet
@@ -91,7 +93,10 @@ async def index(request: Request, q: str = "", session: AsyncSession = Depends(g
     if q.strip():
         term = f"%{q.strip()}%"
         query = query.where(or_(Customer.name.ilike(term), Customer.whatsapp_number.ilike(term)))
-    rows = (await session.execute(query.order_by(Customer.created_at.desc()).limit(50))).all()
+    total = int(await session.scalar(select(func.count()).select_from(query.subquery())) or 0)
+    pager = listing.Page.of(request.query_params.get("page"), 50, total, per=request)
+    rows = (await session.execute(query.order_by(Customer.created_at.desc())
+                                  .offset(pager.offset).limit(pager.size))).all()
     totals = (await session.execute(select(func.count(LoyaltyAccount.customer_id),
                                            func.coalesce(func.sum(LoyaltyAccount.balance), 0))
                                     .where(LoyaltyAccount.balance != 0))).one()
@@ -99,6 +104,7 @@ async def index(request: Request, q: str = "", session: AsyncSession = Depends(g
                                          .order_by(MenuItem.name))).all())
     return render(request, "admin/loyalty.html", {
         "current_user": current_user, "rules": rules, "sections": _fields(rules), "rows": rows,
+        "page": pager, "url_with": partial(listing.url_with, request),
         "query": q, "dishes": dishes, "dish_names": dict(dishes), "days": DAY_LABELS,
         "examples": _examples(rules), "example_orders": EXAMPLE_ORDERS,
         "holders": totals[0], "outstanding": totals[1],

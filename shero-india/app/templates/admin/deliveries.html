@@ -161,9 +161,10 @@
         </tbody>
       </table>
     </div>
+    {{ ui.pager(page, url_with) }}
     <div class="border-t border-stone-100 px-4 py-3 text-xs text-stone-500">
-      Showing <b class="text-stone-700">{{ rows | length }}</b> of <b class="text-stone-700">{{ total }}</b> orders
-      (paid orders still to deliver, and those from the last two days).
+      {% if page.total != total %}<b class="text-stone-700">{{ page.total }}</b> of <b class="text-stone-700">{{ total }}</b> orders match.{% endif %}
+      This list holds paid orders still to deliver, and those from the last two days.
     </div>
   {% else %}
     {{ ui.empty('No orders match these filters.' if filtering else 'No paid orders waiting for a courier.') }}

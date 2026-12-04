@@ -1,4 +1,5 @@
 {% extends "admin/base.html" %}
+{% import "admin/_macros.html" as pages_ui %}
 {% block title %}Loyalty{% endblock %}{% block heading %}Loyalty rewards{% endblock %}
 {% block content %}
 {% macro dish_options(selected) %}{% for code, name in dishes %}<option value="{{ code }}" {% if code == selected %}selected{% endif %}>{{ name }}</option>{% endfor %}{% endmacro %}
@@ -84,10 +85,11 @@
 <section class="mt-6 rounded-xl border bg-white p-5">
   <h2 class="mb-3 text-lg font-semibold">Customer wallets</h2>
   <form method="get" class="mb-3 flex gap-2"><input name="q" value="{{ query }}" placeholder="Name or WhatsApp number" class="rounded-lg border px-3 py-2"><button class="rounded-lg border px-4">Search</button></form>
-  <p class="mb-2 text-xs text-stone-500">Showing up to 50 customers. Search to find a specific wallet; open one to see its history or add and remove points.</p>
+  <p class="mb-2 text-xs text-stone-500">Search to find a specific wallet; open one to see its history or add and remove points.</p>
   <div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th class="py-2">Customer</th><th>Available points</th><th>Eligible orders</th><th></th></tr></thead><tbody>
   {% for c,w in rows %}<tr class="border-t"><td class="py-3">{{ c.name or c.whatsapp_number }}<div class="text-xs text-stone-500">{{ c.whatsapp_number }}</div></td><td>{{ w.balance if w else 0 }}</td><td>{{ w.eligible_orders if w else 0 }}</td><td><a href="{{ url_for('admin_loyalty_wallet', customer_id=c.id) }}" class="text-brand-700 underline">History / adjust</a></td></tr>{% endfor %}
   </tbody></table></div>
+  <div class="-mx-5 -mb-5 mt-3">{{ pages_ui.pager(page, url_with) }}</div>
 </section>
 
 <section class="mt-6 rounded-xl border border-red-200 bg-white p-5">

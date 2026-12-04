@@ -45,9 +45,9 @@ async def customers_index(
     }
     order = listing.choice(sort, customer_admin.SORTS, "recent")
     total = await customer_admin.count_customers(session, q, **filters)
-    pager = listing.Page.of(page, PER_PAGE, total)
+    pager = listing.Page.of(page, PER_PAGE, total, per=request)
     rows = await customer_admin.list_customers(
-        session, q, PER_PAGE, verify=True, offset=pager.offset, sort=order, **filters)
+        session, q, pager.size, verify=True, offset=pager.offset, sort=order, **filters)
     return render(request, "admin/customers.html", {
         "current_user": current_user,
         "rows": rows,

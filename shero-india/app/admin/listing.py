@@ -37,6 +37,10 @@ def choice(value: str | None, allowed: set[str] | dict, default: str) -> str:
     return value if value is not None and value in allowed else default
 
 
+# Rows per page a reader can choose (with the list's own size), where a list offers it.
+SIZES = (25, 50, 100)
+
+
 @dataclass(frozen=True)
 class Page:
     """One page of a list: which rows to fetch, and what the pager shows."""
@@ -44,15 +48,56 @@ class Page:
     number: int
     size: int
     total: int
+    # With a rows-per-page choice (?per=): the list's own size, and the choices.
+    default: int = 0
+    sizes: tuple[int, ...] = ()
 
     @classmethod
-    def of(cls, requested: int | str | None, size: int, total: int) -> "Page":
+    def of(cls, requested: int | str | None, size: int, total: int,
+           per: Request | str | int | None = None) -> "Page":
+        """`per` (the request, or its ?per= value) lets the reader choose how
+        many rows a page holds; without it the list keeps its fixed size."""
+        default, sizes = size, ()
+        if per is not None:
+            sizes = tuple(sorted({*SIZES, default}))
+            asked = per.query_params.get("per") if isinstance(per, Request) else per
+            try:
+                size = int(asked) if int(asked or 0) in sizes else default
+            except (TypeError, ValueError):
+                size = default
         try:
             number = int(requested or 1)
         except (TypeError, ValueError):
             number = 1
         last = max(1, -(-total // size))           # ceiling division
-        return cls(number=min(max(1, number), last), size=size, total=total)
+        return cls(number=min(max(1, number), last), size=size, total=total,
+                   default=default, sizes=sizes)
+
+    @property
+    def per(self) -> int | None:
+        """The ?per= to carry on this list's links: only a size that was chosen."""
+        return self.size if self.sizes and self.size != self.default else None
+
+    @property
+    def window(self) -> list[int | None]:
+        """The page numbers the pager shows: the first, the last and those
+        around this one, with None where pages are left out (1 … 4 5 6 … 20)."""
+        pages = self.pages
+        keep = {1, pages, self.number - 1, self.number, self.number + 1}
+        if self.number <= 3:
+            keep |= {2, 3, 4}
+        if self.number >= pages - 2:
+            keep |= {pages - 3, pages - 2, pages - 1}
+        shown: list[int | None] = []
+        before = 0
+        for n in sorted(k for k in keep if 1 <= k <= pages):
+            if n - before == 2:
+                shown.append(before + 1)       # a gap of one page: show the page
+            elif n - before > 2:
+                shown.append(None)
+            shown.append(n)
+            before = n
+        return shown
 
     @property
     def pages(self) -> int:

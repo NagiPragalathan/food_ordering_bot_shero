@@ -31,6 +31,8 @@ from app.services import kitchen as kitchen_service
 log = get_logger(__name__)
 router = APIRouter(prefix="/deliveries", tags=["admin"])
 
+PAGE_SIZE = 50
+
 
 @router.get("", name="admin_deliveries")
 async def queue_page(
@@ -53,10 +55,13 @@ async def queue_page(
     # Tabs count what the search and date filter leave; the tab then narrows.
     searched = [r for r in every if dispatch.matches(r, query=q or "", when=when, now=now, tz=tz)]
     rows = [r for r in searched if not status or r.status == status]
+    pager = listing.Page.of(request.query_params.get("page"), PAGE_SIZE, len(rows), per=request)
+    rows = rows[pager.offset:pager.offset + pager.size]
     if own:
         return render(request, "admin/own_deliveries.html", {
             "current_user": current_user,
             "rows": rows,
+            "page": pager,
             "counts": dispatch.status_counts(searched),
             "statuses": dispatch.OWN_STATUSES,
             "searched": len(searched),
@@ -80,6 +85,7 @@ async def queue_page(
     return render(request, "admin/deliveries.html", {
         "current_user": current_user,
         "rows": rows,
+        "page": pager,
         "counts": dispatch.status_counts(searched),
         "searched": len(searched),
         "total": len(every),

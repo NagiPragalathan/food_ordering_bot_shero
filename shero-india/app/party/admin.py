@@ -30,7 +30,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin import uploads
+from app.admin import listing, uploads
 from app.admin.deps import redirect, render, require_admin, whatsapp_channel
 from app.core import locale
 from app.core.config import settings
@@ -190,11 +190,14 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             where.append(or_(PartyOrder.number.ilike(term), PartyOrder.customer_name.ilike(term),
                              PartyOrder.whatsapp_number.like(f"%{orders.digits(q) or q}%")))
         total = await _count(session, *where)
-        page = max(1, page)
+        paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
+        page = paged.number
         rows = (await session.execute(
             select(PartyOrder).where(*where)
             .order_by(PartyOrder.needs_executive.desc(), PartyOrder.last_activity_at.desc())
-            .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE))).scalars().all()
+            .offset(paged.offset).limit(paged.size))).scalars().all()
+        kept = {"from": first.isoformat() if first else "", "to": last.isoformat() if last else "",
+                **({"by": by} if by != "event" else {})}
         open_ = PartyOrder.closed_at.is_(None)
         revenue = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.amount_paid), 0))
@@ -202,7 +205,9 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
                   for stage in c.STAGES}
         context.update(
-            rows=rows, total=total, page=page, pages=max(1, -(-total // PAGE_SIZE)),
+            rows=rows, total=total, page=page, pages=paged.pages, pager=paged,
+            # The pager's links keep the view, the search and the date filter.
+            pager_url=lambda **kw: _url(request, view=view, q=q, **{**kept, **kw}),
             view=view, views=VIEWS, query=q, stages=stages,
             # The date filter (event or paid date), kept on every tab, page and
             # the CSV link; `by` only when it is not the default.

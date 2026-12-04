@@ -270,10 +270,10 @@ async def _leads(request, session, cfg, rng, page, url) -> dict:
         out["columns"] = columns
         return out
     total = await session.scalar(select(func.count()).select_from(SftLead).where(*where)) or 0
-    paged = listing.Page.of(page, PAGE_SIZE, total)
+    paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
     rows = (await session.execute(select(SftLead).where(*where)
                                   .order_by(SftLead.last_activity_at.desc())
-                                  .offset(paged.offset).limit(PAGE_SIZE))).scalars().all()
+                                  .offset(paged.offset).limit(paged.size))).scalars().all()
     last = await views.last_nudges(session, [r.id for r in rows])
     out.update(page=paged, leads=[(r, views.flow_of(r, cfg, last.get(r.id))) for r in rows])
     return out
@@ -347,8 +347,8 @@ async def _students(request, session, cfg, rng, page, url) -> dict:
             str(x or "") for x in (r.name, r.profile_name, r.whatsapp_number, r.email,
                                    r.source)).lower()]
     every.sort(key=lambda r: leads.aware(r.paid_at), reverse=True)
-    paged = listing.Page.of(page, PAGE_SIZE, len(every))
-    rows = every[paged.offset:paged.offset + PAGE_SIZE]
+    paged = listing.Page.of(page, PAGE_SIZE, len(every), per=request)
+    rows = every[paged.offset:paged.offset + paged.size]
     return {"students": rows, "page": paged, "access": access, "access_views": ACCESS_VIEWS,
             "access_counts": counts, "search": q, "course_state": views.course_state,
             "receipt_url": lambda lead: f"/sft/receipt/{lead.pay_token}/{receipt.filename(lead)}",
