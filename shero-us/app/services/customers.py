@@ -9,15 +9,32 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenants
 from app.core.logging import get_logger
-from app.db.models import Conversation, ConversationStep, Customer, LeadStage
+from app.db.models import Conversation, ConversationStep, Customer, LeadStage, Order, SftLead
 from app.integrations.gallabox.client import normalise_phone
 from app.services import ops_webhooks
 
 log = get_logger(__name__)
+
+
+def food_customer():
+    """WHERE clause: the ordering bot's own customers, not Shero Food Training's.
+
+    SFT and Shero US share one WhatsApp number, so a message meant for SFT can
+    reach the ordering bot and leave a customer record behind. Someone who is an
+    SFT lead and has never ordered food is SFT's: they stay out of the
+    Dashboard, the Customers page and the food nudges. Anyone with a food order
+    stays a customer. SFT is on Shero US's own number only, so other businesses
+    (SMO India) are unaffected.
+    """
+    if not tenants.current().is_default:
+        return true()
+    has_order = select(Order.id).where(Order.customer_id == Customer.id).exists()
+    return or_(~Customer.whatsapp_number.in_(select(SftLead.whatsapp_number)), has_order)
 
 
 async def get_customer(session: AsyncSession, whatsapp_number: str) -> Customer | None:

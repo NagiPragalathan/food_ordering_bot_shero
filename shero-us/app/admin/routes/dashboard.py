@@ -24,6 +24,7 @@ from app.db.models import (
     PaymentStatus,
 )
 from app.db.session import get_session
+from app.services.customers import food_customer
 from app.sft import periods
 
 router = APIRouter(tags=["admin"])
@@ -67,7 +68,9 @@ async def dashboard(
     # first messaged.
     paid_on = func.coalesce(Order.paid_at, Order.created_at)
     paid = [Order.payment_status == PaymentStatus.PAID, *rng.where(paid_on)]
-    joined = rng.where(Customer.created_at)
+    # The ordering bot's customers only: Shero Food Training's leads who reached
+    # it on the shared WhatsApp number are SFT's (services/customers.food_customer).
+    joined = [food_customer(), *rng.where(Customer.created_at)]
 
     paid_orders = await session.scalar(select(func.count(Order.id)).where(*paid))
     revenue = await session.scalar(
@@ -167,7 +170,7 @@ async def _funnel_counts(session: AsyncSession, joined: list | None = None,
     """
     joined = joined or []
     if happened is not None:
-        result = await session.execute(select(Customer.stage_timestamps))
+        result = await session.execute(select(Customer.stage_timestamps).where(food_customer()))
         histories = [row or {} for row in result.scalars()]
         counts = {
             str(stage): sum(1 for h in histories if happened.has(periods.when(h.get(str(stage)))))

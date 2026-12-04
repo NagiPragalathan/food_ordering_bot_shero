@@ -85,9 +85,57 @@ def test_count_by_links_keep_the_range_and_only_show_where_it_applies(admin):  #
     links = re.findall(r'href="([^"]*by=converted[^"]*)"', page)
     assert links and all("range=custom" in l and "tab=leads" in l and "page=" not in l
                          for l in links)
-    assert '<input type="hidden" name="by" value="lead">' in page
-    # The Overview report still counts by conversion unless told otherwise.
+    # A tab's own default count is not written into its forms: it could only
+    # travel to a tab whose default differs.
+    assert 'name="by"' not in page
+    assert 'name="by"' not in admin.get("/admin/sft?tab=overview&range=7").text
+    # Picked, it stays on this tab's forms.
     assert '<input type="hidden" name="by" value="converted">' in admin.get(
-        "/admin/sft?tab=overview&range=7").text
+        "/admin/sft?tab=leads&range=7&by=converted").text
     # Customers already counts by payment date: no switch there.
     assert "data-sft-count-by" not in admin.get("/admin/sft?tab=customers&range=7").text
+
+
+def sidebar_link(html: str, tab: str) -> str:
+    return re.search(rf'href="([^"]*\?tab={tab}[^"]*)"', html).group(1).replace("&amp;", "&")
+
+
+def test_leads_always_opens_on_all_time_and_lead_came_in(admin, two_leads):  # noqa: F811
+    # The client's own path: pick dates (and the other count) on Overview, then
+    # open Leads from the sidebar. Every lead is still there.
+    overview = admin.get("/admin/sft?tab=overview&range=7&by=lead").text
+    link = sidebar_link(overview, "leads")
+    assert "range=" not in link and "by=" not in link
+    leads_page = admin.get(link).text
+    assert "Fresh Lead" in leads_page and "Late Payer" in leads_page
+    assert re.search(r'aria-current="true"[^>]*>Lead came in</a>', leads_page)
+    assert ">All time<" in leads_page
+    # ...and the other way: dates picked on Leads do not follow to Overview.
+    assert "range=" not in sidebar_link(admin.get("/admin/sft?tab=leads&range=today").text,
+                                        "overview")
+
+
+def test_a_plain_search_on_leads_stays_on_all_time(admin):  # noqa: F811
+    form = admin.get("/admin/sft?tab=leads").text.split("data-sft-lead-filters", 1)[1]
+    form = form.split("</form>", 1)[0]
+    assert 'name="range"' not in form and 'name="by"' not in form
+
+
+def test_a_funnel_stage_opens_the_leads_it_counted(admin, two_leads):  # noqa: F811
+    overview = admin.get("/admin/sft?tab=overview&range=7").text
+    links = dict((name, href.replace("&amp;", "&")) for href, name in re.findall(
+        r'<a href="([^"]*reached=[^"]*)"[^>]*>\s*<div[^>]*><span>([^<]+)</span>', overview))
+    new, enrolled = links[c.STAGES[c.NEW]], links[c.STAGES[c.ENROLLED]]
+    assert "range=7" in new and "by=converted" in new
+    # Counted by conversion: New = the lead who came in this week; Enrolled =
+    # the one who paid this week, though they came in 60 days ago.
+    page = admin.get(new).text
+    assert "Fresh Lead" in page and "Late Payer" not in page and "data-sft-reached" in page
+    page = admin.get(enrolled).text
+    assert "Late Payer" in page and "Fresh Lead" not in page
+    # Counted by lead: nobody who came in this week has enrolled.
+    page = admin.get(enrolled.replace("by=converted", "by=lead")).text
+    assert "Late Payer" not in page and "Fresh Lead" not in page
+    # The CSV from that list has the same leads.
+    csv = admin.get("/admin/sft/export?what=leads&range=7&by=converted&reached=enrolled").text
+    assert "Late Payer" in csv and "Fresh Lead" not in csv

@@ -54,6 +54,14 @@
     {{ ui.stat('Not in Zoho', stats.unlinked, 'no Lead or Contact yet', tone='warn' if stats.unlinked else 'default',
                icon='M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0') }}
   </div>
+  {% if stats.sft_only %}
+  {# SFT shares this WhatsApp number: its leads are counted in SFT, not here. #}
+  <p class="rounded-xl bg-white px-4 py-2.5 text-xs text-stone-600 ring-1 ring-stone-200" data-sft-only-note>
+    <b class="tabular-nums text-stone-800">{{ stats.sft_only }}</b> Shero Food Training lead{{ 's' if stats.sft_only != 1 }}
+    who messaged this number {{ 'are' if stats.sft_only != 1 else 'is' }} not counted here.
+    <a class="font-semibold text-brand-700 hover:text-brand-800" href="{{ url_for('admin_sft') }}?tab=leads">See SFT leads</a>
+  </p>
+  {% endif %}
 
   {# --- Search and filters ---------------------------------------------- #}
   <form method="get" action="{{ url_for('admin_customers') }}"

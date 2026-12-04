@@ -23,14 +23,14 @@ from __future__ import annotations
 import csv
 import io
 import uuid
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import listing, uploads
@@ -125,23 +125,32 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
     cfg = await config.load(session, fresh=True)
     rng = _range(request, cfg, tab)
     by = _basis(request, tab)
+    by_default = DEFAULT_BY.get(tab, periods.CONVERTED)
+    # This tab's own dates and count, kept by its own links (chips, pages,
+    # search). Another tab always opens on its defaults - Leads on All time and
+    # Lead came in - so dates picked on Overview never make leads look missing.
     keep = rng.query() if "range" in q else {}
-    if "by" in q:
+    if by != by_default:
         keep["by"] = by
 
     def url(t: str, **kw) -> str:
-        return _url(request, t, **{**keep, **kw})
+        return _url(request, t, **({**keep, **kw} if t == tab else kw))
+
+    def drill(t: str, **kw) -> str:
+        """From a figure to the leads behind it: the same dates, counted the
+        same way, so the list matches the number clicked."""
+        return _url(request, t, **{**rng.query(), "by": by, **kw})
 
     context: dict = {
         "current_user": current_user, "tab": tab, "tabs": TABS, "cfg": cfg, "c": c,
-        "modes": MODES, "url": url, "local": lambda when: _local(cfg, when),
+        "modes": MODES, "url": url, "drill": drill, "local": lambda when: _local(cfg, when),
         "missing": sft_router.ready(), "zoho_connected": crm.connected(), "rng": rng,
         "presets": periods.PRESETS, "ranged": tab in RANGED,
-        "by": by, "bases": periods.BASES if tab in COUNT_BY else None,
+        "by": by, "by_default": by_default, "bases": periods.BASES if tab in COUNT_BY else None,
         # Count-by links keep the tab, range and filters; a new count starts on page 1.
         "basis_links": {k: str(request.url.remove_query_params("page")
                                .include_query_params(by=k, tab=tab)) for k in periods.BASES},
-        "keep": ("&" + urlencode(keep)) if keep else "", "money": cfg.money,
+        "keep": "", "money": cfg.money,     # the sidebar opens every tab on its defaults
         "attention_count": await _count(session, SftLead.needs_attention.is_(True)),
         "team_count": await _count(session, SftLead.with_team.is_(True)),
         "q": q,
@@ -167,12 +176,38 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
 
 
 # --- Leads -------------------------------------------------------------------------
-def _lead_filters(rng, view: str, q: str, source: str, by: str = periods.LEAD) -> list:
+def _stage_time(dialect: str, stage: str):
+    """SQL for a lead's ISO time of reaching `stage` (NULL if they never did)."""
+    if dialect == "postgresql":
+        return SftLead.stage_times.op("->>")(literal(stage))
+    return func.json_extract(SftLead.stage_times, f'$."{stage}"')
+
+
+def _iso(moment) -> str:
+    """A range edge as stage_times writes its times (UTC ISO), so text compares in order."""
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+def _lead_filters(rng, view: str, q: str, source: str, by: str = periods.LEAD,
+                  reached: str = "", dialect: str = "sqlite") -> list:
     """The Leads list's conditions. Counting by conversion (`by`), a range keeps
     the leads who paid in it, whenever they came in; by lead, those who came
-    in during it. With no date limit both list everyone."""
+    in during it. With no date limit both list everyone.
+
+    `reached` (a funnel stage clicked on Overview) lists the leads who got to
+    that stage - by conversion, those who got there inside the range; by lead,
+    those who came in during it and got there - matching the funnel's count."""
     where = [SftLead.source == TEST_SOURCE] if view == "test" else [SftLead.source != TEST_SOURCE]
-    where += rng.where(SftLead.paid_at if by == periods.CONVERTED else SftLead.created_at)
+    if reached in c.STAGES:
+        at = _stage_time(dialect, reached)
+        where.append(at.is_not(None))
+        if by == periods.CONVERTED:
+            where += ([at >= _iso(rng.start)] if rng.start is not None else []) + \
+                     ([at < _iso(rng.end)] if rng.end is not None else [])
+        else:
+            where += rng.where(SftLead.created_at)
+    else:
+        where += rng.where(SftLead.paid_at if by == periods.CONVERTED else SftLead.created_at)
     if view == "attention":
         where.append(SftLead.needs_attention.is_(True))
     elif view == "team":
@@ -195,19 +230,21 @@ async def _leads(request, session, cfg, rng, page, url) -> dict:
     q, source = qp.get("q", ""), qp.get("source", "")
     layout = "board" if qp.get("layout") == "board" else "list"
     by = _basis(request, "leads")
-    where = _lead_filters(rng, view, q, source, by)
+    reached = qp.get("reached", "") if qp.get("reached", "") in c.STAGES else ""
+    dialect = session.bind.dialect.name if session.bind is not None else "sqlite"
+    where = _lead_filters(rng, view, q, source, by, reached, dialect)
     sources = (await session.execute(
         select(SftLead.source).where(SftLead.source != TEST_SOURCE).distinct()
         .order_by(SftLead.source))).scalars().all()
     by_stage = dict((await session.execute(
-        select(SftLead.stage, func.count()).where(*_lead_filters(rng, "", q, source, by)
+        select(SftLead.stage, func.count()).where(*_lead_filters(rng, "", q, source, by, reached, dialect)
                                                   if view not in c.STAGES else where)
         .group_by(SftLead.stage))).all())
     out = {"view": view, "views": VIEWS, "search": q, "source": source, "sources": sources,
-           "layout": layout, "by_stage": by_stage}
+           "layout": layout, "by_stage": by_stage, "reached": reached}
 
     def url_with(**kw):
-        return url("leads", view=view, q=q, source=source, layout=layout, **kw)
+        return url("leads", view=view, q=q, source=source, layout=layout, reached=reached, **kw)
 
     out["url_with"] = url_with
     if layout == "board":
@@ -1140,7 +1177,8 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
     qp = request.query_params
     if what == "leads":
         where = _lead_filters(rng, qp.get("view", ""), qp.get("q", ""), qp.get("source", ""),
-                              _basis(request, "leads"))
+                              _basis(request, "leads"), qp.get("reached", ""),
+                              session.bind.dialect.name if session.bind is not None else "sqlite")
         order = SftLead.created_at.desc()
     else:
         where = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),

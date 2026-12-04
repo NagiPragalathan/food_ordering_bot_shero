@@ -1,11 +1,24 @@
 {% import "admin/_macros.html" as ui %}
 {% import "admin/sft/_bits.html" as sft %}
-{% set range_q = rng.query() %}
+{# The search keeps the dates and count only when they were picked: a plain
+   search stays on All time / Lead came in. #}
+{% set range_q = rng.query() if q.get('range') else {} %}
+
+{% if reached %}
+<div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-brand-50 px-4 py-2.5 text-xs text-brand-900 ring-1 ring-brand-200" data-sft-reached>
+  <span>Leads who reached <b>{{ c.STAGES[reached] }}</b>
+    {%- if rng.key != 'all' %} {{ 'in these dates' if by == 'converted' else 'of those who came in during these dates' }}{% endif %}
+    · <span class="tabular-nums">{{ by_stage.values() | sum }}</span></span>
+  <a class="font-semibold text-brand-700 hover:text-brand-800" href="{{ url('leads', q=search, source=source, layout=layout) }}">Show all leads</a>
+</div>
+{% endif %}
 
 <form method="get" class="mb-4 flex flex-wrap items-center gap-2" data-sft-lead-filters>
   <input type="hidden" name="tab" value="leads">
   <input type="hidden" name="layout" value="{{ layout }}">
   {% for k, v in range_q.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% if by != by_default %}<input type="hidden" name="by" value="{{ by }}">{% endif %}
+  {% if reached %}<input type="hidden" name="reached" value="{{ reached }}">{% endif %}
   {{ ui.search('q', search, 'Name, number, email or source') }}
   <select name="source" onchange="this.form.submit()" aria-label="Source"
           class="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm">

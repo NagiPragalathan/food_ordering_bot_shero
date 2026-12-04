@@ -70,9 +70,11 @@ async def test_a_custom_date_range_filters_the_leads(admin, session, cfg, rec):
                     f"{(leads.now() - timedelta(days=45)).date()}&to="
                     f"{(leads.now() - timedelta(days=35)).date()}").text
     assert "+15551230001" in old
-    # The sidebar keeps the chosen dates, and the count-by, on the other dated pages.
-    assert "tab=customers&amp;range=custom" in old or "tab=customers&range=custom" in old
-    assert "by=lead" in old.split("data-sft-sidebar", 1)[1]
+    # The sidebar opens every other page on its own defaults (All time on the
+    # lists), so dates picked here never make customers or leads look missing.
+    sidebar = old.split("data-sft-sidebar", 1)[1].split("</aside>", 1)[0]
+    assert "tab=customers" in sidebar
+    assert "range=custom" not in sidebar and "by=" not in sidebar
 
 
 async def test_nudges_show_who_is_in_which_flow_and_what_was_sent(admin, session, rec):

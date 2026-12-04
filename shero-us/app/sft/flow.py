@@ -86,7 +86,10 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: SftConfig,
     restart = choice is None and lead.step != c.QUESTION and (
         matching.from_menu(ev)
         or (matching.has_keyword(text, cfg) and not matching.is_question(text)))
-    if created or restart or (applied and (lead.opted_out or lead.stage == c.LOST)):
+    # A first message that is a "Not interested" / "Explore later" tap (a Gallabox
+    # campaign to someone new to the bot) is that answer, not a reason to welcome them.
+    declined = choice in (c.B_NO, c.B_MAYBE, c.B_LATER)
+    if (created and not declined) or restart or (applied and (lead.opted_out or lead.stage == c.LOST)):
         if lead.opted_out or lead.stage == c.LOST:
             lead.opted_out = False
             await event(session, lead, "back", "Came back after saying no", crm=True)

@@ -19,8 +19,10 @@
 {% block actions %}
   {% if tab in ('leads', 'customers') %}
   {% set export_q = {'what': tab} %}
-  {% for k in ('view', 'q', 'source') if q.get(k) %}{% set _ = export_q.update({k: q.get(k)}) %}{% endfor %}
+  {% for k in ('view', 'q', 'source', 'reached', 'access') if q.get(k) %}{% set _ = export_q.update({k: q.get(k)}) %}{% endfor %}
   {% set _ = export_q.update(rng.query()) %}
+  {# The CSV lists what the screen lists: the same count, not the CSV's own default. #}
+  {% if tab == 'leads' %}{% set _ = export_q.update({'by': by}) %}{% endif %}
   <a href="{{ url_for('admin_sft_export') }}?{{ export_q | urlencode }}" data-sft-export
      class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
     <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
@@ -70,8 +72,9 @@
 {% if ranged and not (tab == 'nudges' and q.get('section', 'rules') in ('rules', 'templates')) %}
   {{ sft.range_bar(rng, presets, tab, {'view': q.get('view', ''), 'q': q.get('q', ''), 'source': q.get('source', ''),
                                          'layout': q.get('layout', ''), 'section': q.get('section', ''),
-                                         'flow': q.get('flow', ''), 'access': q.get('access', '')},
-                    bases=bases, by=by,
+                                         'flow': q.get('flow', ''), 'access': q.get('access', ''),
+                                         'reached': q.get('reached', '')},
+                    bases=bases, by=by, by_default=by_default,
                     basis_links=basis_links) }}
 {% endif %}
 

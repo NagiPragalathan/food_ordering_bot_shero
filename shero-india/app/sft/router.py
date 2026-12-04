@@ -22,7 +22,7 @@ from app.core.config import is_unset, settings
 from app.core.logging import get_logger
 from app.db.models import SftLead
 from app.integrations.gallabox import channel
-from app.schemas.inbound import InboundEvent
+from app.schemas.inbound import InboundEvent, InboundKind
 from app.sft import config, content as c, flow, leads, matching, offers
 from app.sft.config import SftConfig
 
@@ -85,7 +85,14 @@ def _on_shero_us_number(event: InboundEvent) -> bool:
 def _wants_sft(event: InboundEvent, lead: SftLead | None, cfg: SftConfig) -> bool:
     if (event.reply_id or "").startswith("sft:"):
         return True
-    if matching.has_keyword(event.text, cfg) or matching.from_listed_ad(event, cfg):
+    if event.kind == InboundKind.REPLY and matching.is_sft_label(event):
+        # A tap on an SFT template's button: those labels are on no other
+        # template on the shared number, and the team sends some of these
+        # templates as Gallabox campaigns, so the lead may be new to the bot
+        # or long quiet. Typed words still need the checks below.
+        return True
+    said = " ".join(filter(None, (event.text, event.reply_title, event.reply_id)))
+    if matching.has_keyword(said, cfg) or matching.from_listed_ad(event, cfg):
         return True
     if matching.from_menu(event):
         return True                     # the welcome menu's Shero Food Training button

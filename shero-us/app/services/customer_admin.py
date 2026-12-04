@@ -44,6 +44,7 @@ from app.db.models import (
 from app.integrations.zoho import crm
 from app.integrations.zoho import fields as f
 from app.services import addresses, crm_sync, slots, zoho_connect
+from app.services import customers as customer_service
 
 log = get_logger(__name__)
 
@@ -104,6 +105,7 @@ SORTS = {"recent": "Last active", "newest": "Newest first", "oldest": "Oldest fi
 def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
               activity: str | None = None, zoho: str | None = None):
     """The page's search and filters as WHERE clauses (shared by list and count)."""
+    stmt = stmt.where(customer_service.food_customer())     # not SFT's leads (shared number)
     if query and query.strip():
         term = f"%{query.strip().lstrip('+')}%"
         stmt = stmt.where(or_(Customer.whatsapp_number.ilike(term),
@@ -145,7 +147,8 @@ async def count_customers(session: AsyncSession, query: str | None = None, **fil
 
 async def customer_stats(session: AsyncSession, *, since) -> dict[str, int]:
     """The numbers above the list: everyone, paying, new since `since`, not in Zoho."""
-    count = lambda *where: select(func.count()).select_from(Customer).where(*where)  # noqa: E731
+    food = customer_service.food_customer()
+    count = lambda *where: select(func.count()).select_from(Customer).where(food, *where)  # noqa: E731
     paying = select(Order.id).where(Order.customer_id == Customer.id,
                                     Order.payment_status == str(PaymentStatus.PAID)).exists()
     unlinked = (Customer.zoho_contact_id.is_(None), Customer.zoho_lead_id.is_(None))
@@ -154,6 +157,10 @@ async def customer_stats(session: AsyncSession, *, since) -> dict[str, int]:
                       "new": count(Customer.created_at >= since),
                       "unlinked": count(*unlinked)}.items():
         results[key] = int((await session.execute(stmt)).scalar_one())
+    # Shero Food Training's leads who reached this bot on the shared number:
+    # left out above, and said so on the page.
+    results["sft_only"] = int((await session.execute(
+        select(func.count()).select_from(Customer).where(~food))).scalar_one())
     return results
 
 

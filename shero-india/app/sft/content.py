@@ -119,6 +119,11 @@ LABELS: dict[str, str] = {
     "start food business": B_BUSINESS, "start a food business": B_BUSINESS,
     "improve my skills": B_SKILLS,
     "in a week": B_WEEK, "in a month": B_MONTH, "i ll message you": B_THEM,
+    # The team's own SFT templates, sent as Gallabox campaigns (sft_lead_welcome,
+    # sft_create_interest, sft_explain_outcome, sft_handle_decision,
+    # sft_not_interested). Their taps went to the ordering bot before.
+    "know more": B_DETAILS, "see sft journey": B_DETAILS, "join sft": B_ENROL,
+    "i have a question": B_ASK, "explore later": B_MAYBE,
 }
 
 # --- The messages ----------------------------------------------------------------

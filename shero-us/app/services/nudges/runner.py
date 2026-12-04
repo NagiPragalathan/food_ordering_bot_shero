@@ -36,6 +36,7 @@ from app.db.models import (Conversation, ConversationStep, Customer, LeadStage, 
                            NudgeLead, NudgeSend)
 from app.integrations.gallabox.sender import current_sender
 from app.services import dst_crm, ops_webhooks
+from app.services.customers import food_customer
 from app.services.nudges import config, crm, fill, messages
 from app.services.nudges.config import BUCKETS, NudgeSettings
 
@@ -337,9 +338,12 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
     active_stages = [r.stage for r in cfg.rules if r.active]
 
     leads = {lead.customer_id: lead for lead in (await session.execute(select(NudgeLead))).scalars()}
+    # Shero Food Training's leads who reached this bot on the shared number get
+    # SFT's follow-ups, not the ordering bot's as well.
     query = select(Customer).where(or_(
         Customer.id.in_(list(leads)) if leads else false(),
-        Customer.lead_stage.in_(active_stages) if active_stages else false()))
+        Customer.lead_stage.in_(active_stages) if active_stages else false()),
+        food_customer())
     customers = list((await session.execute(query)).scalars())
     conversations = {c.customer_id: c for c in (await session.execute(select(Conversation).where(
         Conversation.customer_id.in_([c.id for c in customers])))).scalars()} if customers else {}

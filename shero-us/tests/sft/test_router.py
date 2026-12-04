@@ -52,6 +52,41 @@ async def test_a_follow_up_quick_reply_is_taken_for_a_lead(session, cfg, rec):
     assert await router.route(session, event("Enroll now", number="15559990000")) is None
 
 
+@pytest.mark.parametrize("label", ["Know More", "See SFT Journey", "JOIN SFT",
+                                   "I HAVE A QUESTION", "ENROLL NOW"])
+async def test_a_campaign_button_tap_is_sfts_even_from_someone_new(session, cfg, rec, label):
+    # The team sends SFT templates as Gallabox campaigns on the shared number; a
+    # tap comes back as the button's label, from people SFT may never have met.
+    # (Production: two "See SFT Journey" / "JOIN SFT" taps reached the ordering bot.)
+    taken = await router.route(session, event(button=label, title="", number="15559990001"))
+    assert taken is not None and taken["status"] == "ok"
+    assert await leads.get(session, "15559990001") is not None
+
+
+async def test_a_campaign_tap_from_a_long_quiet_lead_is_sfts(session, cfg, rec):
+    await router.route(session, event("SFT"))
+    lead = await leads.get(session, NUMBER)
+    lead.last_outbound_at = leads.now() - timedelta(days=90)
+    assert (await router.route(session, event(button="See SFT Journey")))["status"] == "ok"
+
+
+async def test_a_not_interested_tap_from_someone_new_is_recorded_not_welcomed(session, cfg, rec):
+    await router.route(session, event(button="Not Interested", number="15559990002"))
+    lead = await leads.get(session, "15559990002")
+    assert lead.stage == c.LOST and lead.opted_out
+    assert lead.name is None and "your name" not in " ".join(str(b) for _, b, _ in rec.sent)
+
+
+async def test_typed_campaign_words_from_a_stranger_stay_with_the_ordering_bot(session, cfg, rec):
+    assert await router.route(session, event("know more", number="15559990003")) is None
+
+
+async def test_the_keyword_in_a_buttons_label_counts(session, cfg, rec):
+    taken = await router.route(session, event(button="Tell me about Shero Food Training",
+                                              number="15559990004"))
+    assert taken is not None
+
+
 async def test_a_lead_gone_quiet_is_the_ordering_bots_again(session, cfg, rec):
     await router.route(session, event("SFT"))
     lead = await leads.get(session, NUMBER)

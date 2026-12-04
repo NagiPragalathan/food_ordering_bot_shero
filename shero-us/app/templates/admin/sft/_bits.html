@@ -47,11 +47,12 @@
 {# The date range: preset chips, or From-To. Other filters ride along as hidden fields. #}
 {# With `bases` (Overview, Leads) it also offers Count by: Converted / Lead came
    in, as links (`basis_links`) that keep the range; the form keeps `by`. #}
-{% macro range_bar(rng, presets, tab, keep_fields={}, bases=None, by=None, basis_links={}) %}
+{% macro range_bar(rng, presets, tab, keep_fields={}, bases=None, by=None, basis_links={}, by_default=None) %}
 <form method="get" class="mb-5 rounded-2xl border border-stone-200/70 bg-white px-4 py-3 shadow-card" data-sft-range>
   <input type="hidden" name="tab" value="{{ tab }}">
   {% for k, v in keep_fields.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-  {% if bases %}<input type="hidden" name="by" value="{{ by }}">{% endif %}
+  {# Only a count this tab does not start on travels with the dates. #}
+  {% if bases and by != by_default %}<input type="hidden" name="by" value="{{ by }}">{% endif %}
   <div class="flex flex-wrap items-center gap-1.5">
     <span class="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-stone-500">
       <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>Dates</span>
