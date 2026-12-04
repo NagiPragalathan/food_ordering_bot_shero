@@ -73,6 +73,15 @@ RANGED = {"overview": "30", "leads": "all", "customers": "all", "nudges": "all"}
 # The ranged tabs whose figures can count by conversion date or by the day the
 # lead came in (?by=, periods.BASES). Customers already counts by payment date.
 COUNT_BY = {"overview", "leads"}
+# What each of those counts by when the URL does not say. The reports count by
+# conversion; the Leads list is the team's work list, so it shows every lead who
+# came in - by conversion it would hide everyone who has not paid yet.
+DEFAULT_BY = {"overview": periods.CONVERTED, "leads": periods.LEAD}
+
+
+def _basis(request: Request, tab: str) -> str:
+    return periods.basis(request.query_params.get("by"),
+                         default=DEFAULT_BY.get(tab, periods.CONVERTED))
 NUDGE_SECTIONS = {"rules": "Rules", "flows": "Leads by flow", "sent": "Messages sent",
                   "templates": "WhatsApp templates"}
 VIEWS = {"": "All", "attention": "Needs the team", "team": "With the team",
@@ -115,7 +124,7 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
     tab = tab if tab in TABS else "overview"
     cfg = await config.load(session, fresh=True)
     rng = _range(request, cfg, tab)
-    by = periods.basis(q.get("by"))
+    by = _basis(request, tab)
     keep = rng.query() if "range" in q else {}
     if "by" in q:
         keep["by"] = by
@@ -148,7 +157,7 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
 # --- Overview ----------------------------------------------------------------------
 async def _overview(request, session, cfg, rng, page, url) -> dict:
     report = await analytics.report(session, rng, money=cfg.money,
-                                    by=periods.basis(request.query_params.get("by")))
+                                    by=_basis(request, "overview"))
     queue = (await session.execute(
         select(SftLead).where(or_(SftLead.needs_attention.is_(True), SftLead.with_team.is_(True)))
         .order_by(SftLead.attention_priority.desc(), SftLead.attention_since)
@@ -185,7 +194,7 @@ async def _leads(request, session, cfg, rng, page, url) -> dict:
     view = qp.get("view", "") if qp.get("view", "") in VIEWS else ""
     q, source = qp.get("q", ""), qp.get("source", "")
     layout = "board" if qp.get("layout") == "board" else "list"
-    by = periods.basis(qp.get("by"))
+    by = _basis(request, "leads")
     where = _lead_filters(rng, view, q, source, by)
     sources = (await session.execute(
         select(SftLead.source).where(SftLead.source != TEST_SOURCE).distinct()
@@ -1131,7 +1140,7 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
     qp = request.query_params
     if what == "leads":
         where = _lead_filters(rng, qp.get("view", ""), qp.get("q", ""), qp.get("source", ""),
-                              periods.basis(qp.get("by")))
+                              _basis(request, "leads"))
         order = SftLead.created_at.desc()
     else:
         where = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),

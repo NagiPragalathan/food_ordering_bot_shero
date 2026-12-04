@@ -1,6 +1,6 @@
-"""SFT's Count by on Overview and Leads: Converted (the default) counts each
-step on the day it happened; Lead came in counts the leads who came in during
-the range, and how far they got."""
+"""SFT's Count by on Overview and Leads: Converted counts each step on the day
+it happened; Lead came in counts the leads who came in during the range, and
+how far they got. Overview defaults to Converted, the Leads list to Lead came in."""
 
 from __future__ import annotations
 
@@ -60,8 +60,18 @@ def test_overview_by_lead_counts_only_this_ranges_leads(admin, two_leads):  # no
     assert rate(page, "Link to paid") == "-"
 
 
+def test_leads_list_shows_new_unpaid_leads_by_default(admin, two_leads):  # noqa: F811
+    # The Leads list is the team's work list: a date range must never hide a
+    # lead who came in but has not paid (the client saw an empty list).
+    default = admin.get("/admin/sft?tab=leads&range=today").text
+    assert "Fresh Lead" in default and "Late Payer" not in default
+    assert re.search(r'aria-current="true"[^>]*>Lead came in</a>', default)
+    csv = admin.get("/admin/sft/export?what=leads&range=today").text
+    assert "Fresh Lead" in csv and "Late Payer" not in csv
+
+
 def test_leads_list_follows_count_by(admin, two_leads):  # noqa: F811
-    converted = admin.get("/admin/sft?tab=leads&range=7").text
+    converted = admin.get("/admin/sft?tab=leads&range=7&by=converted").text
     assert "Late Payer" in converted and "Fresh Lead" not in converted
     by_lead = admin.get("/admin/sft?tab=leads&range=7&by=lead").text
     assert "Fresh Lead" in by_lead and "Late Payer" not in by_lead
@@ -72,9 +82,12 @@ def test_leads_list_follows_count_by(admin, two_leads):  # noqa: F811
 
 def test_count_by_links_keep_the_range_and_only_show_where_it_applies(admin):  # noqa: F811
     page = admin.get("/admin/sft?tab=leads&range=custom&from=2026-11-01&to=2026-11-30&page=2").text
-    links = re.findall(r'href="([^"]*by=lead[^"]*)"', page)
+    links = re.findall(r'href="([^"]*by=converted[^"]*)"', page)
     assert links and all("range=custom" in l and "tab=leads" in l and "page=" not in l
                          for l in links)
-    assert '<input type="hidden" name="by" value="converted">' in page
+    assert '<input type="hidden" name="by" value="lead">' in page
+    # The Overview report still counts by conversion unless told otherwise.
+    assert '<input type="hidden" name="by" value="converted">' in admin.get(
+        "/admin/sft?tab=overview&range=7").text
     # Customers already counts by payment date: no switch there.
     assert "data-sft-count-by" not in admin.get("/admin/sft?tab=customers&range=7").text
