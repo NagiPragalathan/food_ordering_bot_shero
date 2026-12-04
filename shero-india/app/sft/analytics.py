@@ -71,9 +71,11 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     paid_in_range = (await session.execute(paid_query)).scalars().all()
     days = rng.days(earliest=min((rng.day_of(r.created_at) for r in rows), default=None))
     came = Counter(rng.day_of(r.created_at) for r in rows)
-    enrolled = Counter(rng.day_of(r.paid_at) for r in paid_in_range)
-    out.daily = [(d, came.get(d, 0), enrolled.get(d, 0)) for d in days]
+    # Test payments (Test mode's no-charge checkout) are in no figure: the
+    # Enrolled card, the chart, the funnel and the rates all count real ones.
     real = [r for r in paid_in_range if not r.test_payment]
+    enrolled = Counter(rng.day_of(r.paid_at) for r in real)
+    out.daily = [(d, came.get(d, 0), enrolled.get(d, 0)) for d in days]
     out.paid = len(real)
     out.revenue = money(sum((r.amount_paid or 0) for r in real)) if real else money(0)
     out.offers_used = sum(1 for r in real if r.offer_id)
@@ -83,7 +85,8 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
         return out
 
     def got(stage: str) -> int:
-        return sum(1 for r in rows if stage in (r.stage_times or {}))
+        return sum(1 for r in rows if stage in (r.stage_times or {})
+                   and not (stage == c.ENROLLED and r.test_payment))
 
     contacted = sum(1 for r in rows if set(r.stage_times or {}) - {c.NEW})
     interested = sum(1 for r in rows if r.goal)
@@ -93,7 +96,7 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
         or r.with_team or r.question))
     links = sum(1 for r in rows if r.link_sent_at)
     clicked = sum(1 for r in rows if r.link_clicked_at)
-    paid_all = [r for r in rows if r.paid_at]
+    paid_all = [r for r in rows if r.paid_at and not r.test_payment]
     accessed = sum(1 for r in paid_all if r.access_confirmed_at)
 
     out.rates = [
@@ -121,7 +124,7 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
         row["leads"] += 1
         row["brochure"] += int(c.BROCHURE_SENT in (r.stage_times or {}))
         row["links"] += int(bool(r.link_sent_at))
-        row["paid"] += int(bool(r.paid_at))
+        row["paid"] += int(bool(r.paid_at) and not r.test_payment)
     for row in by_source.values():
         row["rate"] = f"{100 * row['paid'] / row['leads']:.0f}%" if row["leads"] else "-"
     out.sources = sorted(by_source.values(), key=lambda r: -r["leads"])
@@ -155,10 +158,14 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
 
 
 async def _count_by_event(session: AsyncSession, rng: Range, out: Report, real: list) -> None:
-    """Counting by conversion date: the funnel, the payment rates, goals and
-    sources' enrollments by when each happened inside the range, whoever the
-    lead is. The top of the funnel rates (contact, interest, brochure) and
-    "sitting at each stage" stay on the leads who came in during the range."""
+    """Counting by conversion date: the funnel, goals and sources' enrollments
+    by when each happened inside the range, whoever the lead is.
+
+    A rate still compares like with like, so it can never pass 100%: the link
+    rates follow the links sent in the range (how many of those were opened,
+    how many paid, whenever), and Overall conversion and each source's
+    Conversion stay on the leads who came in during it - as do the top of the
+    funnel rates and "sitting at each stage"."""
     # Any lead with a step inside the range was updated at or after its start.
     pool = (await session.execute(select(SftLead).where(
         SftLead.source != TEST_SOURCE,
@@ -166,30 +173,32 @@ async def _count_by_event(session: AsyncSession, rng: Range, out: Report, real: 
     )).scalars().all()
 
     def happened(lead: SftLead, stage: str) -> bool:
+        if stage == c.ENROLLED and lead.test_payment:
+            return False
         return rng.has(when((lead.stage_times or {}).get(stage)))
 
     out.funnel = [(c.STAGES[s], sum(1 for r in pool if happened(r, s))) for s in c.FUNNEL]
-    sent = sum(1 for r in pool if rng.has(r.link_sent_at))
-    opened = sum(1 for r in pool if rng.has(r.link_clicked_at))
+    sent = [r for r in pool if rng.has(r.link_sent_at)]
+    opened = sum(1 for r in sent if r.link_clicked_at)
+    paid = sum(1 for r in sent if r.paid_at and not r.test_payment)
     accessed = sum(1 for r in real if r.access_confirmed_at)
     swap = {
-        "Payment link opened": Rate("Payment link opened", opened, sent,
-                                    "links opened / links sent in the range"),
-        "Link to paid": Rate("Link to paid", len(real), sent, "paid / links sent in the range"),
-        "Overall conversion": Rate("Overall conversion", len(real), out.leads,
-                                   "paid in the range / leads who came in"),
+        "Payment link opened": Rate("Payment link opened", opened, len(sent),
+                                    "of the links sent in these dates"),
+        "Link to paid": Rate("Link to paid", paid, len(sent),
+                             "of the links sent in these dates"),
         "Course access": Rate("Course access", accessed, len(real),
-                              "of those who paid in the range"),
+                              "of those who paid in these dates"),
     }
     out.rates = [swap.get(rate.label, rate) for rate in out.rates] or list(swap.values())
     out.goals = [(c.GOALS[g], sum(1 for r in real if r.goal == g)) for g in c.GOALS]
     by_source = {row["source"]: row for row in out.sources}
     for row in by_source.values():
+        # Conversion: of this source's leads who came in, how many paid.
+        row["rate"] = f"{100 * row['paid'] / row['leads']:.0f}%" if row["leads"] else "-"
         row["paid"] = 0
     for r in real:
         row = by_source.setdefault(r.source, {"source": r.source, "leads": 0, "brochure": 0,
-                                              "links": 0, "paid": 0})
+                                              "links": 0, "paid": 0, "rate": "-"})
         row["paid"] += 1
-    for row in by_source.values():
-        row["rate"] = f"{100 * row['paid'] / row['leads']:.0f}%" if row["leads"] else "-"
     out.sources = sorted(by_source.values(), key=lambda r: (-r["leads"], -r["paid"]))

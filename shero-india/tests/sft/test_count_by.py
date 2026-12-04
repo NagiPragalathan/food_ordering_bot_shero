@@ -139,3 +139,60 @@ def test_a_funnel_stage_opens_the_leads_it_counted(admin, two_leads):  # noqa: F
     # The CSV from that list has the same leads.
     csv = admin.get("/admin/sft/export?what=leads&range=7&by=converted&reached=enrolled").text
     assert "Late Payer" in csv and "Fresh Lead" not in csv
+
+
+# --- rates never pass 100%, and test payments are in no figure -----------------------------
+@pytest.fixture
+async def old_links_paid_now(session):
+    """Three leads from 60 days ago whose links went out then and who paid
+    today; one link sent today, not paid. By conversion date that used to read
+    "Link to paid 300%"."""
+    for i in range(3):
+        session.add(SftLead(whatsapp_number=f"1555000200{i}", name=f"Old {i}", source="Meta Ad",
+                            stage=c.ENROLLED, created_at=OLD, link_sent_at=OLD, link_clicked_at=OLD,
+                            stage_times={c.NEW: OLD.isoformat(), c.PAYMENT_PENDING: OLD.isoformat(),
+                                         c.ENROLLED: NOW.isoformat()},
+                            paid_at=NOW, amount_paid=Decimal("499"), pay_token=f"old0000{i}"))
+    session.add(SftLead(whatsapp_number="15550002009", name="Link Today", source="Meta Ad",
+                        stage=c.PAYMENT_PENDING, created_at=NOW, link_sent_at=NOW,
+                        stage_times={c.NEW: NOW.isoformat(), c.PAYMENT_PENDING: NOW.isoformat()},
+                        pay_token="today000"))
+    await session.flush()
+
+
+def test_no_rate_passes_100_percent_by_conversion_date(admin, old_links_paid_now):  # noqa: F811
+    page = admin.get("/admin/sft?tab=overview&range=7").text
+    assert rate(page, "Link to paid") == "0%"          # of the 1 link sent this week, 0 paid
+    assert rate(page, "Payment link opened") == "0%"
+    assert rate(page, "Overall conversion") == "0%"    # of the 1 lead who came in, 0 paid
+    shown = [int(p) for p in re.findall(r'tabular-nums[^>]*>(\d+)%<', page)]
+    assert shown and max(shown) <= 100
+    # The funnel still counts each step on its day: 3 enrolled, 1 new lead - and
+    # shows no "300%" beside it.
+    steps = funnel(page)
+    assert steps[c.STAGES[c.ENROLLED]] == 3 and steps[c.STAGES[c.NEW]] == 1
+    block = page.split("data-sft-funnel", 1)[1].split("Sitting at each stage", 1)[0]
+    assert "300%" not in block
+    # The source's Conversion is of its own leads too.
+    row = page.split(">Meta Ad</a>", 1)[1].split("</tr>", 1)[0]
+    assert re.findall(r">(\d+%|-)<", row)[-1] == "0%"
+
+
+@pytest.fixture
+async def a_test_payment(session):
+    session.add(SftLead(whatsapp_number="15550003001", name="Tester", source="WhatsApp",
+                        stage=c.ENROLLED, created_at=NOW, link_sent_at=NOW, paid_at=NOW,
+                        test_payment=True, amount_paid=Decimal("499"), pay_token="test0001",
+                        stage_times={c.NEW: NOW.isoformat(), c.PAYMENT_PENDING: NOW.isoformat(),
+                                     c.ENROLLED: NOW.isoformat()}))
+    await session.flush()
+
+
+@pytest.mark.parametrize("by", ["converted", "lead"])
+def test_a_test_payment_is_in_no_figure(admin, a_test_payment, by):  # noqa: F811
+    page = admin.get(f"/admin/sft?tab=overview&range=7&by={by}").text
+    assert funnel(page)[c.STAGES[c.ENROLLED]] == 0
+    assert rate(page, "Link to paid") == "0%" and rate(page, "Overall conversion") == "0%"
+    assert ", 1 enrolled" not in page                  # the daily chart's bar
+    listed = admin.get(f"/admin/sft?tab=leads&range=7&by={by}&reached=enrolled").text
+    assert "Tester" not in listed

@@ -7,7 +7,7 @@
 {% if rng.key != 'all' %}
 <p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
   Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key != 'custom' and rng.first %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
-  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in' }}</span>
+  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (orders and revenue by payment date)' }}</span>
   <a href="{{ request.url.path }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>
 </p>
 {% endif %}
@@ -87,7 +87,8 @@
       <p class="mt-2 max-w-lg text-sm text-white/80">
         {% if active_orders %}{{ active_orders | length }} paid order(s) waiting to be delivered.
         {% else %}No paid orders waiting right now.{% endif %}
-        {{ stats.customers }} customer(s) have messaged the bot.
+        {% if rng.key != 'all' %}{{ stats.customers }} new customer(s) in these dates.
+        {% else %}{{ stats.customers }} customer(s) have messaged the bot.{% endif %}
       </p>
       <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm" data-channel>
         {% if channel.number %}
@@ -173,14 +174,16 @@
     {% call ui.card('Drop-off funnel', ('Each step on the day it happened: %s' | format(rng.label)) if by_event
                     else ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
                     else 'How far customers get before leaving') %}
-      {% if funnel and funnel[0].count %}
+      {# Shown whenever any step has a count: by conversion date the first
+         step can be 0 (nobody new that day) while earlier leads still convert. #}
+      {% if funnel | selectattr('count') | list %}
         <div class="space-y-3">
           {% for row in funnel %}
           <div>
             <div class="mb-1 flex items-baseline justify-between text-xs">
               <span class="font-medium text-stone-700">{{ row.stage }}</span>
               <span class="tabular-nums text-stone-500">
-                {{ row.count }} <span class="text-stone-400">· {{ row.percent }}%</span>
+                {{ row.count }}{% if row.percent is not none %} <span class="text-stone-400">· {{ row.percent }}%</span>{% endif %}
               </span>
             </div>
             <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">

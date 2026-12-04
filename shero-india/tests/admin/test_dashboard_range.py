@@ -106,14 +106,20 @@ def test_an_empty_range_says_so(admin, history):
 
 
 @pytest.fixture
-async def late_convert(session):
-    """A lead from 60 days ago who converted today, and a lead from today who
-    has not converted."""
-    session.add(Customer(whatsapp_number="17325550300", name="Late", created_at=OLD,
-                         is_converted=True,
-                         stage_timestamps={"New Enquiry": OLD.isoformat(),
-                                           "Payment Link Sent": NOW.isoformat(),
-                                           "Converted": NOW.isoformat()}))
+async def late_convert(session, outlet):
+    """A lead from 60 days ago who converted (paid an order) today, and a lead
+    from today who has not converted."""
+    late = Customer(whatsapp_number="17325550300", name="Late", created_at=OLD,
+                    is_converted=True,
+                    stage_timestamps={"New Enquiry": OLD.isoformat(),
+                                      "Payment Link Sent": NOW.isoformat(),
+                                      "Converted": NOW.isoformat()})
+    session.add(late)
+    await session.flush()
+    session.add(Order(order_number="LATE-1", customer_id=late.id, outlet_id=outlet.id, items=[],
+                      item_count=1, dish_total=Decimal("25"), total=Decimal("25"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      paid_at=NOW, created_at=NOW))
     session.add(Customer(whatsapp_number="17325550400", name="Fresh", created_at=NOW,
                          stage_timestamps={"New Enquiry": NOW.isoformat()}))
     await session.flush()
@@ -163,3 +169,44 @@ def test_switching_count_by_keeps_the_range(admin):
 def test_smo_india_dashboard_has_the_same_range(admin):
     page = admin.get("/dst/admin/?range=today").text
     assert "data-dashboard-range" in page and "Showing <b" in page
+
+
+# --- the funnel and Converted, counted by conversion date ----------------------------------
+@pytest.fixture
+async def only_an_old_lead_paid(session, outlet):
+    """Nobody new this week; a lead from 60 days ago paid three days ago and
+    came back today (which rewrites the stage stamps)."""
+    paid = NOW - timedelta(days=3)
+    person = Customer(whatsapp_number="17325550500", name="Returning", created_at=OLD,
+                      is_converted=True,
+                      stage_timestamps={"New Enquiry": OLD.isoformat(),
+                                        "Converted": (NOW + timedelta(days=30)).isoformat()})
+    session.add(person)
+    await session.flush()
+    session.add(Order(order_number="RETURN-1", customer_id=person.id, outlet_id=outlet.id, items=[],
+                      item_count=1, dish_total=Decimal("30"), total=Decimal("30"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      paid_at=paid, created_at=paid))
+    await session.flush()
+
+
+def test_the_funnel_shows_when_nobody_new_messaged(admin, only_an_old_lead_paid):
+    page = admin.get("/admin/?range=7").text
+    assert "The funnel fills as people message the bot" not in page
+    steps = funnel(page)
+    assert steps["New Enquiry"] == 0 and steps["Converted"] == 1
+    # No percentage of a first step of 0.
+    block = page.split(">Drop-off funnel<", 1)[1].split("</section>", 1)[0]
+    assert "%</span>" not in block
+
+
+def test_converted_is_counted_from_paid_orders_so_it_does_not_move(admin, only_an_old_lead_paid):
+    # The stage stamp was rewritten to another day; the paid order was three days ago.
+    page = admin.get("/admin/?range=7").text
+    assert stat(page, "Converted") == "1"
+    assert stat(admin.get("/admin/?range=today").text, "Converted") == "0"
+
+
+def test_a_ranged_dashboard_says_new_customers_in_these_dates(admin, history):
+    assert "1 new customer(s) in these dates." in admin.get("/admin/?range=7").text
+    assert "customer(s) have messaged the bot." in admin.get("/admin/").text

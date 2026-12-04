@@ -172,7 +172,10 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
         .order_by(SftLead.attention_priority.desc(), SftLead.attention_since)
         .limit(25))).scalars().all()
     top = max([max(n, p) for _, n, p in report.daily] or [0]) or 1
-    return {"report": report, "queue": queue, "chart_top": top}
+    # The chart draws the last CHART_DAYS of a longer range: say so.
+    cut = len(report.daily) >= periods.CHART_DAYS and (
+        rng.first is None or report.daily[0][0] > rng.first)
+    return {"report": report, "queue": queue, "chart_top": top, "chart_cut": cut}
 
 
 # --- Leads -------------------------------------------------------------------------
@@ -201,6 +204,8 @@ def _lead_filters(rng, view: str, q: str, source: str, by: str = periods.LEAD,
     if reached in c.STAGES:
         at = _stage_time(dialect, reached)
         where.append(at.is_not(None))
+        if reached == c.ENROLLED:
+            where.append(SftLead.test_payment.is_(False))     # as the funnel counts it
         if by == periods.CONVERTED:
             where += ([at >= _iso(rng.start)] if rng.start is not None else []) + \
                      ([at < _iso(rng.end)] if rng.end is not None else [])

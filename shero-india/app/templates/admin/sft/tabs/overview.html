@@ -9,7 +9,8 @@
 </div>
 
 <div class="mt-6">
-{% call ui.card('Leads and enrollments by day', 'Leads by the day they came in, enrollments by the day they paid') %}
+{% call ui.card('Leads and enrollments by day', 'Leads by the day they came in, enrollments by the day they paid'
+                ~ (' · the last %d days of these dates' | format(r.daily | length) if chart_cut else '')) %}
   {% if r.daily %}
   <div class="flex h-40 items-end gap-[3px] overflow-x-auto pb-1" data-sft-daily role="img"
        aria-label="Leads and enrollments per day">
@@ -36,7 +37,7 @@
 
 <div class="mt-6 grid gap-5 lg:grid-cols-3">
   <div class="space-y-5 lg:col-span-2">
-    {% call ui.card('Key numbers', 'Payments counted on the day they happened; the first three, of the leads who came in'
+    {% call ui.card('Key numbers', 'Link rates follow the links sent in these dates; the rest, the leads who came in'
                     if by == 'converted' and rng.key != 'all' else 'Of the leads who came in during these dates') %}
       <div class="grid gap-3 sm:grid-cols-2">
         {% for rate in r.rates + ([r.recovered] if r.recovered else []) %}
@@ -70,7 +71,7 @@
         {% set key = c.FUNNEL[loop.index0] %}
         <a href="{{ drill('leads', reached=key) }}" class="block rounded-lg px-1 py-0.5 hover:bg-stone-50">
           <div class="flex justify-between text-xs text-stone-600"><span>{{ name }}</span>
-            <span class="tabular-nums">{{ reached }}{% if loop.index0 %} · {{ ((100 * reached / top) | round | int) }}%{% endif %}</span></div>
+            <span class="tabular-nums">{{ reached }}{% if loop.index0 and reached <= top and r.funnel[0][1] %} · {{ ((100 * reached / top) | round | int) }}%{% endif %}</span></div>
           <div class="mt-1 h-2 rounded-full bg-stone-100"><div class="h-2 rounded-full bg-brand-500" style="width: {{ [100 * reached / top, 100] | min | round(1) }}%"></div></div>
         </a>
         {% endfor %}
@@ -120,7 +121,7 @@
       {% else %}{{ ui.empty('Nobody is waiting for the team.') }}{% endif %}
     {% endcall %}
 
-    {% call ui.card('Goals') %}
+    {% call ui.card('Goals', 'Of the leads who paid in these dates' if by_event else None) %}
       {% for name, n in r.goals %}<div class="flex justify-between py-1 text-sm"><span class="text-stone-600">{{ name }}</span><b class="tabular-nums">{{ n }}</b></div>
       {% else %}<p class="text-sm text-stone-500">No goals chosen yet.</p>{% endfor %}
     {% endcall %}
