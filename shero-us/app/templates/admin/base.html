@@ -150,7 +150,9 @@
         <h1 class="text-xl font-semibold tracking-tight text-stone-900">{% block heading %}Dashboard{% endblock %}</h1>
         {% block subheading %}{% endblock %}
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        {# A page's own header filters (the Dashboard's date range), before the status pills. #}
+        {% block header_filters %}{% endblock %}
         {# Comment mode (static/admin/page-comments.js): only for reviewers,
            switched on per admin login on the Feedback page. #}
         {% if page_comments is defined and page_comments.can_comment %}

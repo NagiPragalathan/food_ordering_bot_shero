@@ -24,6 +24,7 @@ from app.db.models import (
     PaymentStatus,
 )
 from app.db.session import get_session
+from app.sft import periods
 
 router = APIRouter(tags=["admin"])
 
@@ -53,23 +54,27 @@ async def dashboard(
     current_user: AdminUser = Depends(require_admin),
 ):
     since = datetime.now(timezone.utc) - timedelta(days=30)
+    # The header's date range (?range=, or ?range=custom&from=&to=), in this
+    # business's timezone. "All time" by default, so the page opens as before.
+    rng = dashboard_range(request)
+    # A paid order counts on the day it was paid; customers on the day they
+    # first messaged.
+    paid_on = func.coalesce(Order.paid_at, Order.created_at)
+    paid = [Order.payment_status == PaymentStatus.PAID, *rng.where(paid_on)]
+    joined = rng.where(Customer.created_at)
 
-    paid_orders = await session.scalar(
-        select(func.count(Order.id)).where(Order.payment_status == PaymentStatus.PAID)
-    )
+    paid_orders = await session.scalar(select(func.count(Order.id)).where(*paid))
     revenue = await session.scalar(
-        select(func.coalesce(func.sum(Order.total), 0)).where(
-            Order.payment_status == PaymentStatus.PAID
-        )
+        select(func.coalesce(func.sum(Order.total), 0)).where(*paid)
     )
     revenue_30d = await session.scalar(
         select(func.coalesce(func.sum(Order.total), 0)).where(
             Order.payment_status == PaymentStatus.PAID, Order.paid_at >= since
         )
     )
-    customers = await session.scalar(select(func.count(Customer.id)))
+    customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
     converted = await session.scalar(
-        select(func.count(Customer.id)).where(Customer.is_converted.is_(True))
+        select(func.count(Customer.id)).where(Customer.is_converted.is_(True), *joined)
     )
     items_live = await session.scalar(
         select(func.count(MenuItem.id)).where(MenuItem.is_available.is_(True))
@@ -79,8 +84,9 @@ async def dashboard(
     )
     category_count = await session.scalar(select(func.count(Category.id)))
 
-    funnel = await _funnel_counts(session)
+    funnel = await _funnel_counts(session, joined)
 
+    # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
         select(Order)
         .where(Order.stage.in_([str(s) for s in ACTIVE_ORDER_STAGES]))
@@ -88,7 +94,8 @@ async def dashboard(
         .limit(8)
     )
     recent = await session.execute(
-        select(Order).order_by(Order.created_at.desc()).limit(8)
+        select(Order).where(*rng.where(Order.created_at))
+        .order_by(Order.created_at.desc()).limit(8)
     )
 
     return render(request, "admin/dashboard.html", {
@@ -106,6 +113,8 @@ async def dashboard(
         "funnel": funnel,
         "active_orders": list(active.scalars()),
         "recent_orders": list(recent.scalars()),
+        "rng": rng,
+        "presets": periods.PRESETS,
         "missing_credentials": settings.missing_credentials(),
         "channel": _channel(),
     })
@@ -121,8 +130,16 @@ def _channel() -> dict:
     }
 
 
-async def _funnel_counts(session: AsyncSession) -> list[dict]:
-    """Customers who reached *at least* each stage (spec section 2).
+def dashboard_range(request: Request) -> periods.Range:
+    """The dashboard's date range from the URL, in this business's timezone."""
+    q = request.query_params
+    return periods.resolve(q.get("range"), q.get("from"), q.get("to"),
+                           tz=settings.default_timezone, default="all")
+
+
+async def _funnel_counts(session: AsyncSession, joined: list | None = None) -> list[dict]:
+    """Customers who reached *at least* each stage (spec section 2), among
+    those who first messaged inside the dashboard's range (`joined`).
 
     `stage_timestamps` records every stage a customer passed through, so a key
     check is more honest than comparing only their current stage - somebody
@@ -131,16 +148,18 @@ async def _funnel_counts(session: AsyncSession) -> list[dict]:
     The JSONB key operator is Postgres-only, so SQLite (used by the tests)
     falls back to counting in Python.
     """
+    joined = joined or []
     if session.bind is not None and session.bind.dialect.name == "postgresql":
         counts = {}
         for stage in FUNNEL:
             counts[str(stage)] = int(await session.scalar(
                 select(func.count(Customer.id)).where(
-                    Customer.stage_timestamps.has_key(str(stage))  # noqa: W601
+                    Customer.stage_timestamps.has_key(str(stage)),  # noqa: W601
+                    *joined,
                 )
             ) or 0)
     else:
-        result = await session.execute(select(Customer.stage_timestamps))
+        result = await session.execute(select(Customer.stage_timestamps).where(*joined))
         histories = [row or {} for row in result.scalars()]
         counts = {
             str(stage): sum(1 for h in histories if str(stage) in h)
