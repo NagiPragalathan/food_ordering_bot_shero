@@ -270,9 +270,13 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
     except ShadowfaxError as exc:
         return Result(False, f"Could not reach Shadowfax for {order.order_number}: {exc.message}")
     _apply(order, status_id=found["status_id"], status=found["status"],
-           location=found["location"], remarks=found["remarks"])
+           location=found["location"], remarks=found["remarks"],
+           rider=found["rider"], rider_contact=found["rider_contact"])
+    extra = {k: v for k, v in {"events": found["events"], "tracking_url": found["tracking_url"],
+                               "rider_name": found["rider"],
+                               "rider_phone": found["rider_contact"]}.items() if v}
     _settle(order, found["status_id"])
-    _save(order, checked_at=datetime.now(timezone.utc).isoformat())
+    _save(order, checked_at=datetime.now(timezone.utc).isoformat(), **extra)
     await session.flush()
     return Result(True, f"{order.order_number}: {details(order).get('status') or 'no update yet'}"
                         + (f" · {found['location']}" if found["location"] else ""))
@@ -330,6 +334,8 @@ async def apply_push(session: AsyncSession, payload: dict) -> str:
     _apply(order, status_id=field("status_id"), status=field("status"),
            location=field("current_location", "location"), remarks=field("remarks"),
            rider=field("rider_name"), rider_contact=field("rider_contact"))
+    _save(order, **{k: v for k, v in {"rider_name": field("rider_name"),
+                                      "rider_phone": field("rider_contact")}.items() if v})
     _settle(order, field("status_id"))
     _save(order, pushed_at=datetime.now(timezone.utc).isoformat())
     await session.flush()

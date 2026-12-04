@@ -375,21 +375,62 @@ async def cancel_booking(session: AsyncSession, order: Order) -> Result:
 
 
 async def check_rider(session: AsyncSession, order: Order) -> Result:
-    """Ask Shiprocket where this order's rider is, and keep the answer."""
+    """Ask Shiprocket where this order's rider is, and keep the answer: the
+    status, the rider (name, phone, where they are), the ETA and Shiprocket's
+    own events (the Track rider page, services/rider_tracking.py). A shipment
+    Shiprocket cancelled on its side is released, as Cancel booking would, so
+    Mark ready books again."""
     info = details(order)
     if not info.get("shipment_id"):
         return Result(False, f"{order.order_number} has no Shiprocket shipment yet.")
     try:
         found = shiprocket.tracking(await shiprocket.track_shipment(info["shipment_id"]))
     except ShiprocketError as exc:
+        _save(order, check_error=exc.message[:300],
+              checked_at=datetime.now(timezone.utc).isoformat())
+        await session.flush()
         return Result(False, f"Could not reach Shiprocket for {order.order_number}: {exc.message}")
+    now = datetime.now(timezone.utc).isoformat()
     changes = {k: v for k, v in {
-        "status": found["status"], "awb": found["awb"], "rider": found["rider"],
-        "eta": found["eta"], "tracking_url": found["url"],
-        "courier_name": found["courier"]}.items() if v}
-    changes["checked_at"] = datetime.now(timezone.utc).isoformat()
-    _save(order, **changes)
+        "status": found["status"], "status_code": found["status_code"], "awb": found["awb"],
+        "rider": found["rider"], "rider_name": found["rider_name"],
+        "rider_phone": found["rider_phone"], "rider_lat": found["rider_lat"],
+        "rider_lng": found["rider_lng"], "eta": found["eta"], "tracking_url": found["url"],
+        "courier_name": found["courier"], "picked_up_at": found["picked_up_at"],
+        "delivered_at": found["delivered_at"]}.items() if v}
+    if found["events"]:
+        changes["events"] = found["events"]
+    if changes.get("awb") and not changes.get("tracking_url") and not info.get("tracking_url"):
+        changes["tracking_url"] = f"https://shiprocket.co/tracking/{changes['awb']}"
+    _save(order, checked_at=now, check_error=None, **changes)
+    if found["cancelled"] and order.stage != str(OrderStage.DELIVERED):
+        await _settle_cancelled(session, order, found["error"] or found["status"] or "Cancelled")
+        return Result(True, f"{order.order_number}: Shiprocket cancelled this booking"
+                            f" ({found['error'] or found['status']}). Mark ready books again.")
     await session.flush()
     status = found["status"] or found["error"] or "no update yet"
     return Result(True, f"{order.order_number}: {status}"
                         + (f" · rider {found['rider']}" if found["rider"] else ""))
+
+
+async def _settle_cancelled(session: AsyncSession, order: Order, reason: str) -> None:
+    """Shiprocket cancelled the shipment on its side (on its dashboard, or no
+    rider took it): the booking goes to `cancelled`, as Cancel booking would,
+    so Mark ready books a rider again."""
+    info = details(order)
+    now = datetime.now(timezone.utc).isoformat()
+    history = list(info.get("cancelled") or [])
+    history.append({k: info.get(k) for k in ("order_id", "shipment_id", "awb", "courier_name", "fee")}
+                   | {"at": now, "by": "Shiprocket", "reason": str(reason)[:200]})
+    _save(order, cancelled=history, assigned=False, order_id=None, shipment_id=None, awb=None,
+          courier_name=None, fee=None, tracking_url=None, rider=None, rider_name=None,
+          rider_phone=None, rider_lat=None, rider_lng=None, eta=None, cancelled_at=now,
+          status="Cancelled on Shiprocket",
+          error=f"Shiprocket: {str(reason)[:160]}. Mark ready books a rider again.")
+    if order.pos_store_code:
+        from app.pos import outbound as pos_outbound
+        pos_outbound.rider(order, "RIDER_CANCELLED")
+    await session.flush()
+    await dst_crm.record_dispatch(await session.get(Customer, order.customer_id), order, booked=False)
+    log.warning("shiprocket_shipment_cancelled_by_shiprocket", order_number=order.order_number,
+                reason=str(reason)[:120])

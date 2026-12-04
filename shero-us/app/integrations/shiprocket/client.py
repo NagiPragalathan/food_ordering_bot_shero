@@ -186,10 +186,25 @@ async def cancel_order(order_id: int | str) -> dict:
 
 
 async def track_shipment(shipment_id: int | str) -> dict:
+    """GET courier/track/shipment/<id>. Shiprocket answers it keyed by the
+    shipment id ({"1776737163": {"tracking_data": {...}}}), sometimes as a
+    list: either way, the one shipment's {"tracking_data": ...} comes back."""
     data = await request("GET", f"courier/track/shipment/{shipment_id}")
+    return _one_shipment(data, shipment_id)
+
+
+def _one_shipment(data, shipment_id=None) -> dict:
     if isinstance(data, list):
         data = data[0] if data else {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    if "tracking_data" in data:
+        return data
+    inner = data.get(str(shipment_id)) if shipment_id is not None else None
+    if not isinstance(inner, dict):
+        values = [v for v in data.values() if isinstance(v, dict) and "tracking_data" in v]
+        inner = values[0] if len(values) == 1 else None
+    return inner if isinstance(inner, dict) else data
 
 
 # --- reading the answers ---------------------------------------------------------------------
@@ -236,23 +251,100 @@ def assignment(data: dict) -> dict:
     }
 
 
+# Shiprocket's shipment status codes (shipment_status / current_status_id), in
+# words, for an answer that has no current_status text of its own.
+SHIPMENT_STATUS = {
+    6: "Shipped", 7: "Delivered", 8: "Cancelled", 13: "Pickup error",
+    15: "Pickup rescheduled", 16: "Cancellation requested", 17: "Out for delivery",
+    18: "In transit", 19: "Out for pickup", 20: "Pickup exception", 21: "Undelivered",
+    42: "Picked up", 45: "Cancelled before dispatch", 52: "Shipment booked",
+}
+CANCELLED_CODES = {8, 45}
+
+
+def _int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _float(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None
+
+
+def _agent(agent) -> dict:
+    """The rider Shiprocket names (courier_agent_details): name, phone, and
+    where they are when the courier says so."""
+    if isinstance(agent, list):
+        agent = next((a for a in agent if isinstance(a, dict)), agent[0] if agent else None)
+    if isinstance(agent, dict):
+        def first(*keys):
+            return next((str(agent[k]).strip() for k in keys
+                         if agent.get(k) not in (None, "")), "") or None
+        return {"name": first("name", "agent_name", "rider_name", "runner_name"),
+                "phone": first("mobile", "phone", "contact", "phone_number", "agent_phone",
+                               "rider_phone", "runner_phone"),
+                "lat": _float(agent.get("lat") or agent.get("latitude")),
+                "lng": _float(agent.get("lng") or agent.get("long") or agent.get("longitude"))}
+    text = str(agent or "").strip()
+    return {"name": text[:120] or None, "phone": None, "lat": None, "lng": None}
+
+
+def _events(raw) -> list[dict]:
+    """shipment_track_activities, newest first, as {at, status, detail, location}."""
+    events = []
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict):
+            continue
+        status = str(row.get("sr-status-label") or row.get("status") or "").strip()
+        detail = str(row.get("activity") or "").strip()
+        events.append({"at": str(row.get("date") or "").strip() or None,
+                       "status": status or detail or None,
+                       "detail": detail if detail and detail != status else None,
+                       "location": str(row.get("location") or "").strip() or None})
+    events.sort(key=lambda e: e["at"] or "", reverse=True)
+    return events[:40]
+
+
 def tracking(data: dict) -> dict:
-    """A shipment's tracking, as {status, awb, courier, url, rider, eta, error}."""
+    """A shipment's tracking: {status, status_code, awb, courier, url, rider,
+    rider_name, rider_phone, rider_lat, rider_lng, eta, events, picked_up_at,
+    delivered_at, cancelled, error}. Takes the answer as Shiprocket sends it
+    (keyed by the shipment id) or already unwrapped."""
+    data = _one_shipment(data)
     info = data.get("tracking_data") if isinstance(data.get("tracking_data"), dict) else {}
     track = (info.get("shipment_track") or [{}])[0] if isinstance(info.get("shipment_track"), list) else {}
     track = track if isinstance(track, dict) else {}
-    agent = track.get("courier_agent_details")
-    rider = None
-    if isinstance(agent, dict):
-        rider = " ".join(str(agent.get(k) or "") for k in ("name", "mobile", "phone")).strip() or None
-    elif agent:
-        rider = str(agent)[:120]
+    agent = _agent(track.get("courier_agent_details"))
+    code = _int(track.get("current_status_id")) or _int(info.get("shipment_status"))
+    error = str(info.get("error") or "").strip() or None
+    status = (str(track.get("current_status") or "").strip()
+              or SHIPMENT_STATUS.get(code or 0) or None)
+    cancelled = (code in CANCELLED_CODES or "CANCEL" in (status or "").upper()
+                 or "cancelled" in (error or "").lower() or "canceled" in (error or "").lower())
+    if cancelled and not status:
+        status = "Cancelled"
+    rider = " ".join(p for p in (agent["name"], agent["phone"]) if p) or None
     return {
-        "status": str(track.get("current_status") or "") or None,
+        "status": status,
+        "status_code": code,
         "awb": str(track.get("awb_code") or "") or None,
         "courier": str(track.get("courier_name") or "") or None,
         "url": str(info.get("track_url") or "") or None,
         "rider": rider,
+        "rider_name": agent["name"],
+        "rider_phone": agent["phone"],
+        "rider_lat": agent["lat"],
+        "rider_lng": agent["lng"],
         "eta": str(info.get("etd") or track.get("edd") or "") or None,
-        "error": str(info.get("error") or "") or None,
+        "events": _events(info.get("shipment_track_activities")),
+        "picked_up_at": str(track.get("pickup_date") or "") or None,
+        "delivered_at": str(track.get("delivered_date") or "") or None,
+        "cancelled": bool(cancelled),
+        "error": error,
     }

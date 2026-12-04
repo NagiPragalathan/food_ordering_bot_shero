@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from functools import partial
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
@@ -24,8 +24,8 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
-from app.services import (crm_sync, kitchen_alerts, order_updates, payouts, shadowfax_booking,
-                          shiprocket_booking)
+from app.services import (crm_sync, kitchen_alerts, order_updates, payouts, rider_tracking,
+                          shadowfax_booking, shiprocket_booking)
 from app.services import orders as order_service
 
 log = get_logger(__name__)
@@ -225,14 +225,60 @@ async def mark_ready(request: Request, order_number: str,
 async def check_rider(request: Request, order_number: str,
                       session: AsyncSession = Depends(get_session),
                       current_user: AdminUser = Depends(require_admin)):
-    """Where the Shiprocket rider is (its tracking), kept on the order."""
+    """Check rider (an older page's button): opens Track rider."""
     back = _back(request, await request.form())
+    url = request.url_for("admin_order_tracking", order_number=order_number.upper())
+    return redirect(f"{url}?{urlencode({'back': back})}")
+
+
+async def _tracked(session: AsyncSession, order_number: str):
     order = await order_service.get_by_number(session, order_number.upper())
     if order is None:
+        return None, None, None
+    outlet = await session.get(Outlet, order.outlet_id) if order.outlet_id else None
+    customer = await session.get(Customer, order.customer_id)
+    return order, outlet, customer
+
+
+@router.get("/{order_number}/tracking", name="admin_order_tracking")
+async def track_rider(request: Request, order_number: str, back: str = "",
+                      session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """Track rider: the order's rider, live (services/rider_tracking.py). The
+    partner is asked now, then by the page every 30 seconds while it is open."""
+    back = _back(request, {"back": back})
+    order, outlet, customer = await _tracked(session, order_number)
+    if order is None:
         return redirect(back, flash=("error", f"Order {order_number} not found."))
-    booking = shadowfax_booking if shadowfax_booking.owns(order) else shiprocket_booking
-    result = await booking.check_rider(session, order)
-    return redirect(back, flash=("success" if result.ok else "warning", result.message))
+    result = await rider_tracking.refresh(session, order)
+    return render(request, "admin/rider_tracking.html", {
+        "current_user": current_user, "order": order, "back": back,
+        "self_url": _tracking_url(request, order, back),
+        "t": rider_tracking.view(order, outlet, customer),
+        "note": result.message if result is not None and not result.ok else None,
+    })
+
+
+def _tracking_url(request: Request, order: Order, back: str) -> str:
+    url = request.url_for("admin_order_tracking", order_number=order.order_number)
+    return f"{url}?{urlencode({'back': back})}"
+
+
+@router.get("/{order_number}/tracking/live", name="admin_order_tracking_live")
+async def track_rider_live(request: Request, order_number: str, now: int = 0, back: str = "",
+                           session: AsyncSession = Depends(get_session),
+                           current_user: AdminUser = Depends(require_admin)):
+    """The live part of Track rider, for the page to swap in (?now=1: Refresh
+    now, asks the partner even if it was asked a moment ago)."""
+    order, outlet, customer = await _tracked(session, order_number)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    result = await rider_tracking.refresh(session, order, force=bool(now))
+    return render(request, "admin/_rider_live.html", {
+        "order": order, "t": rider_tracking.view(order, outlet, customer),
+        "self_url": _tracking_url(request, order, _back(request, {"back": back})),
+        "note": result.message if result is not None and not result.ok else None,
+    })
 
 
 @router.post("/{order_number}/rider/cancel", name="admin_order_rider_cancel")

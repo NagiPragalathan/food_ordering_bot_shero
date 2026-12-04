@@ -307,12 +307,23 @@ async def check(session: AsyncSession, order: PartyOrder, cfg: PartyConfig) -> R
     try:
         found = shiprocket.tracking(await shiprocket.track_shipment(info["shipment_id"]))
     except ShiprocketError as exc:
+        _save(order, check_error=exc.message[:300],
+              checked_at=datetime.now(timezone.utc).isoformat())
+        await session.flush()
         return Result(False, f"Could not reach Shiprocket for {order.number}: {exc.message}")
+    # The rider (name, phone, where they are) and Shiprocket's own events: the
+    # Track rider page (app/party/tracking.py).
     changes = {k: v for k, v in {
-        "status": found["status"], "awb": found["awb"], "rider": found["rider"],
-        "eta": found["eta"], "tracking_url": found["url"],
-        "courier_name": found["courier"]}.items() if v}
+        "status": found["status"], "status_code": found["status_code"], "awb": found["awb"],
+        "rider": found["rider"], "rider_name": found["rider_name"],
+        "rider_phone": found["rider_phone"], "rider_lat": found["rider_lat"],
+        "rider_lng": found["rider_lng"], "eta": found["eta"], "tracking_url": found["url"],
+        "courier_name": found["courier"], "picked_up_at": found["picked_up_at"],
+        "events": found["events"]}.items() if v}
+    if changes.get("awb") and not changes.get("tracking_url") and not info.get("tracking_url"):
+        changes["tracking_url"] = f"https://shiprocket.co/tracking/{changes['awb']}"
     changes["checked_at"] = datetime.now(timezone.utc).isoformat()
+    changes["check_error"] = None
     _save(order, **changes)
     now_phase = phase(found["status"])
     if now_phase == "delivered" and order.fulfilment != "delivered":

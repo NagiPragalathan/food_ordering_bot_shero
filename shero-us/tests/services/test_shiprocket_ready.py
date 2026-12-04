@@ -441,7 +441,7 @@ async def test_mark_ready_on_the_orders_page_books_and_returns(session, customer
 
     queue = client.get("/dst/admin/deliveries")
     assert queue.status_code == 200
-    assert "Shiprocket rider" in queue.text and "SRQ123" in queue.text and "Check rider" in queue.text
+    assert "Shiprocket rider" in queue.text and "SRQ123" in queue.text and "Track rider" in queue.text
     assert "Cancel booking" in queue.text and "₹58" in queue.text
 
     cancelled = client.post(f"/dst/admin/orders/{order.order_number}/rider/cancel",

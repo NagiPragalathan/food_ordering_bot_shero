@@ -1,0 +1,79 @@
+{% extends "admin/base.html" %}
+{# Track rider: one order's rider, live (services/rider_tracking.py). #}
+{% block title %}Track rider · {{ order.order_number }}{% endblock %}
+{% block heading %}Track rider{% endblock %}
+{% block subheading %}
+<p class="mt-1 text-sm text-stone-500">{{ order.order_number }} · {{ order.stage }}{% if t.courier_name %} · {{ t.courier_name }}{% endif %}</p>
+{% endblock %}
+{% block actions %}
+  <a href="{{ back }}" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-50">Back</a>
+{% endblock %}
+{% block content %}
+<div id="rider-live" data-live-url="{{ url_for('admin_order_tracking_live', order_number=order.order_number) }}?back={{ back | urlencode }}"
+     data-poll="{{ t.poll_seconds }}" aria-live="polite">
+  {% include "admin/_rider_live.html" %}
+</div>
+<p class="mt-4 hidden text-xs text-red-700" data-rider-offline>Could not refresh: check the connection, or reload the page.</p>
+{% endblock %}
+{% block scripts %}
+<script>
+  // Track rider: the live part is fetched again every data-poll seconds while
+  // the booking is live and this tab is open; Refresh now asks right away.
+  // The map is kept as it is unless its view changed, so it does not flicker.
+  (function () {
+    const box = document.getElementById('rider-live');
+    if (!box) return;
+    const offline = document.querySelector('[data-rider-offline]');
+    const every = Math.max(10, parseInt(box.dataset.poll || '30', 10)) * 1000;
+    let timer = null, busy = false;
+
+    function live() {
+      const part = box.querySelector('[data-rider-fragment]');
+      return part && part.dataset.live === '1';
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (live() && !document.hidden) timer = setTimeout(function () { load(false); }, every);
+    }
+    async function load(now) {
+      if (busy) return;
+      busy = true;
+      const button = box.querySelector('[data-refresh]');
+      if (button && now) { button.disabled = true; button.textContent = 'Checking…'; }
+      try {
+        const response = await fetch(box.dataset.liveUrl + (now ? '&now=1' : ''),
+                                     {credentials: 'same-origin', headers: {'Accept': 'text/html'}});
+        const html = await response.text();
+        if (!response.ok || html.indexOf('data-rider-fragment') < 0) throw new Error('not the live part');
+        const next = document.createElement('div');
+        next.innerHTML = html;
+        const oldMap = box.querySelector('iframe[data-map]'), newMap = next.querySelector('iframe[data-map]');
+        if (oldMap && newMap && oldMap.getAttribute('src') === newMap.getAttribute('src')) newMap.replaceWith(oldMap);
+        box.replaceChildren.apply(box, Array.from(next.childNodes));
+        if (offline) offline.classList.add('hidden');
+      } catch (e) {
+        if (offline) offline.classList.remove('hidden');
+        if (button) { button.disabled = false; button.textContent = 'Refresh now'; }
+      } finally {
+        busy = false;
+        schedule();
+      }
+    }
+    box.addEventListener('click', function (e) {
+      if (e.target.closest('[data-refresh]')) { e.preventDefault(); load(true); }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && live()) load(false); else clearTimeout(timer);
+    });
+    // "Checked ... ago", counting up between checks.
+    setInterval(function () {
+      const ago = box.querySelector('[data-ago]');
+      if (!ago) return;
+      const s = parseInt(ago.dataset.ago || '0', 10) + 1;
+      ago.dataset.ago = s;
+      ago.textContent = s < 60 ? s + ' s' : Math.floor(s / 60) + ' min';
+    }, 1000);
+    schedule();
+  })();
+</script>
+{% endblock %}

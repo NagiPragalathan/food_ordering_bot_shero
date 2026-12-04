@@ -124,12 +124,32 @@ async def track(awb: str) -> dict:
 
 
 def tracking(body: dict) -> dict:
-    """The parts of a tracking answer the order page shows."""
+    """The parts of a tracking answer the pages show: the latest status, where
+    the parcel is, the rider, and every event (newest first) for the Track
+    rider page."""
     order = body.get("order_details") or {}
+    order = order if isinstance(order, dict) else {}
     events = body.get("tracking_details") or []
+    events = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
     last = events[-1] if events else {}
+
+    def first(row: dict, *keys) -> str:
+        return next((str(row[k]).strip() for k in keys if row.get(k) not in (None, "")), "")
+
+    timeline = [{"at": first(e, "created", "created_at", "timestamp", "update_time", "date",
+                             "time") or None,
+                 "status": first(e, "status", "status_display", "status_id") or None,
+                 "detail": first(e, "remarks") or None,
+                 "location": first(e, "location", "current_location") or None}
+                for e in events]
+    timeline.reverse()
     return {"status": str(order.get("status_display") or order.get("status")
                           or last.get("status") or ""),
             "status_id": str(order.get("status") or last.get("status_id") or ""),
             "location": str(last.get("location") or ""),
-            "remarks": str(last.get("remarks") or "")}
+            "remarks": str(last.get("remarks") or ""),
+            "rider": first(order, "rider_name") or first(last, "rider_name"),
+            "rider_contact": first(order, "rider_contact", "rider_phone")
+                             or first(last, "rider_contact", "rider_phone"),
+            "tracking_url": first(order, "tracking_url", "track_url", "tracking_link"),
+            "events": timeline[:40]}

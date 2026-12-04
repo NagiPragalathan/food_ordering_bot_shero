@@ -231,8 +231,12 @@ async def check(session: AsyncSession, order: PartyOrder) -> str:
         found = shadowfax.tracking(await shadowfax.track(info["awb"]))
     except ShadowfaxError as exc:
         raise ValueError(f"Could not reach Shadowfax: {exc.message}") from exc
-    _apply(order, status_id=found["status_id"], status=found["status"], location=found["location"])
-    _save(order, checked_at=datetime.now(timezone.utc).isoformat())
+    _apply(order, status_id=found["status_id"], status=found["status"], location=found["location"],
+           rider=found["rider"], contact=found["rider_contact"])
+    _save(order, checked_at=datetime.now(timezone.utc).isoformat(),
+          **{k: v for k, v in {"events": found["events"], "tracking_url": found["tracking_url"],
+                               "rider_name": found["rider"],
+                               "rider_phone": found["rider_contact"]}.items() if v})
     await _follow(session, order, found["status_id"])
     await session.flush()
     return f"Shadowfax: {details(order).get('status') or 'no update yet'}" + (
@@ -265,6 +269,8 @@ async def apply_push(session: AsyncSession, push: dict) -> str:
     _apply(order, status_id=field("status_id"), status=field("status"),
            location=field("current_location", "location"), rider=field("rider_name"),
            contact=field("rider_contact"))
+    _save(order, **{k: v for k, v in {"rider_name": field("rider_name"),
+                                      "rider_phone": field("rider_contact")}.items() if v})
     _save(order, pushed_at=datetime.now(timezone.utc).isoformat())
     await _follow(session, order, field("status_id"))
     await session.flush()

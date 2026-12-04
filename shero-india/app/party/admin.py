@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +40,7 @@ from app.db.models import AdminUser, PartyOrder
 from app.db.session import get_session
 from app.party import config, delivery, flow, imports, nudges, orders, payments, rules, sending
 from app.party import shadowfax as party_shadowfax
+from app.party import tracking as party_tracking
 from app.party import content as c
 from app.party import wa_templates
 from app.party.config import MODES, PartyConfigError
@@ -410,6 +411,46 @@ async def save_messages(request: Request, session: AsyncSession = Depends(get_se
     return redirect(_url(request, tab="messages"),
                     flash=("success", f"Saved. {len(texts)} of {len(c.TEXTS)} messages use "
                                       "your own wording."))
+
+
+# --- Track rider ------------------------------------------------------------------------------
+async def _tracking_context(request: Request, session: AsyncSession, order: PartyOrder, cfg,
+                            *, force: bool = False) -> dict:
+    """The rider live (app/party/tracking.py): the partner is asked now (unless
+    it was a moment ago), then by the page every 30 seconds."""
+    from app.db.models import Outlet
+
+    note = await party_tracking.refresh(session, order, cfg, force=force)
+    outlet = await session.get(Outlet, order.outlet_id) if order.outlet_id else None
+    action = "sfx_cancel" if party_tracking.partner(order) == "shadowfax" else "rider_cancel"
+    return {"order": order, "note": note, "t": party_tracking.view(order, outlet, cfg),
+            "cancel_url": request.url_for("admin_party_action", number=order.number, action=action),
+            "rebook_hint": "Book a rider again from the party order's page."}
+
+
+@router.get("/order/{number}/tracking", name="admin_party_tracking")
+async def track_rider(number: str, request: Request, session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    order = await orders.by_number(session, number)
+    if order is None:
+        return redirect(_url(request), flash=("error", f"No party order {number}."))
+    cfg = await config.load(session, fresh=True)
+    context = await _tracking_context(request, session, order, cfg)
+    return render(request, "admin/party_tracking.html", {
+        **context, "current_user": current_user, "back": _url(request, order=order.number)})
+
+
+@router.get("/order/{number}/tracking/live", name="admin_party_tracking_live")
+async def track_rider_live(number: str, request: Request, now: int = 0,
+                           session: AsyncSession = Depends(get_session),
+                           current_user: AdminUser = Depends(require_admin)):
+    """The live part of Track rider, for the page to swap in (?now=1: Refresh now)."""
+    order = await orders.by_number(session, number)
+    if order is None:
+        raise HTTPException(status_code=404, detail="No such party order")
+    cfg = await config.load(session)
+    return render(request, "admin/_rider_live.html",
+                  await _tracking_context(request, session, order, cfg, force=bool(now)))
 
 
 # --- one order's actions --------------------------------------------------------------------

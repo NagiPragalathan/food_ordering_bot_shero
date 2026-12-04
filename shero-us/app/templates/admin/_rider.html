@@ -36,12 +36,12 @@
       {% if c.rider %}<div>Rider: {{ c.rider }}</div>{% endif %}
       {% if c.location %}<div>At: {{ c.location }}</div>{% endif %}
       {% if c.eta %}<div>Expected: {{ c.eta }}</div>{% endif %}
-      <div class="mt-1 flex items-center gap-3">
-        {% if c.tracking_url %}<a href="{{ c.tracking_url }}" target="_blank" rel="noopener" class="font-semibold underline">Track</a>{% endif %}
-        <form method="post" action="{{ url_for('admin_order_rider', order_number=o.order_number) }}">
-          <input type="hidden" name="back" value="{{ back }}">
-          <button class="font-semibold underline">Check rider</button>
-        </form>
+      {# Track rider: the rider live, on its own page (services/rider_tracking.py). #}
+      <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <a href="{{ url_for('admin_order_tracking', order_number=o.order_number) }}?back={{ back | urlencode }}"
+           class="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2 py-1 font-semibold text-white hover:bg-emerald-800" data-track-rider>
+          <span class="relative flex h-1.5 w-1.5"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75"></span><span class="relative inline-flex h-1.5 w-1.5 rounded-full bg-white"></span></span>
+          Track rider</a>
         {% if o.stage != 'Delivered' %}{{ cancel_form(o, back, 'Cancel booking') }}{% endif %}
       </div>
     </div>
