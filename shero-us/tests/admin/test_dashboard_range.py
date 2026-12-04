@@ -61,10 +61,12 @@ def test_the_range_control_sits_in_the_header_before_the_status_pills(admin):
     for pill in ("data-comment-toggle", "Bot off", "Test mode", "Keywords only"):
         if pill in header:
             assert header.index("data-dashboard-range") < header.index(pill)
-    # Every preset plus Custom dates; All time by default, so the page opens as before.
-    for label in ("Today", "Last 7 days", "Last 30 days", "This month", "All time", "Custom dates"):
-        assert f">{label}</option>" in header
-    assert re.search(r'<option value="all" selected>', header)
+    # Every quick range plus a From-To; All time by default, so the page opens as before.
+    for label in ("Today", "Last 7 days", "Last 30 days", "This month", "All time"):
+        assert re.search(rf'data-range-preset[^>]*>{label}</button>', header)
+    assert 'value="all" data-range-preset aria-pressed="true"' in header
+    assert 'value="custom"' in header and 'name="from"' in header
+    assert re.search(r'data-range-pill>All time<', header)
     assert "data-dashboard-showing" not in page
 
 
@@ -83,7 +85,8 @@ def test_a_preset_narrows_every_dated_figure(admin, history):
     assert stat(page, "New customers") == "1"
     assert "RANGE-NEW" in page and "RANGE-OLD" not in page
     assert "Showing <b" in page and "Last 7 days" in page
-    assert re.search(r'<option value="7" selected>', page)
+    assert 'value="7" data-range-preset aria-pressed="true"' in page
+    assert re.search(r'data-range-pill>Last 7 days<', page)
 
 
 def test_custom_dates_cover_both_ends(admin, history):
@@ -92,9 +95,9 @@ def test_custom_dates_cover_both_ends(admin, history):
     page = admin.get(f"/admin/?range=custom&from={first}&to={last}").text
     assert stat(page, "Paid orders") == "1"
     assert "RANGE-OLD" in page and "RANGE-NEW" not in page
-    # The dates come back into the inputs, which show for a custom range.
+    # The dates come back into the inputs, and the pill names them.
     assert f'value="{first}"' in page and f'value="{last}"' in page
-    assert re.search(r'data-custom-dates class="flex', page)
+    assert re.search(r'data-range-pill>\d\d \w{3} – \d\d \w{3}<', page)
 
 
 def test_an_empty_range_says_so(admin, history):

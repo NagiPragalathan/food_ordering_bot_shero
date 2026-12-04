@@ -12,30 +12,46 @@
 {% endif %}
 {% endblock %}
 
-{# The date range for the whole page: a preset, or Custom dates with From-To. #}
+{# The date range for the whole page: a pill like the header's others, opening
+   a panel (as Upload CSV does) with the quick ranges and a From-To range. #}
 {% block header_filters %}
-<form method="get" action="{{ request.url.path }}" data-dashboard-range
-      class="flex flex-wrap items-center gap-1.5">
-  <label class="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white py-0.5 pl-3 pr-1 text-xs font-semibold text-stone-700">
-    <svg class="h-3.5 w-3.5 text-stone-500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
-    <select name="range" aria-label="Date range" data-range-select
-            class="cursor-pointer rounded-full border-0 bg-transparent py-0.5 pl-0 pr-6 text-xs font-semibold text-stone-700 focus:ring-2 focus:ring-brand-500/30">
+{% set ranged = rng.key != 'all' %}
+{% if rng.key == 'custom' %}
+  {% set pill = (rng.first.strftime('%d %b') if rng.first else '…') ~ ' – ' ~ (rng.last.strftime('%d %b') if rng.last else '…') %}
+{% else %}{% set pill = rng.label %}{% endif %}
+<details class="group relative" data-dashboard-range>
+  <summary title="Date range for the dashboard's figures"
+           class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition
+                  {{ 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100' if ranged else 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50' }}">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
+    <span data-range-pill>{{ pill }}</span>
+    <svg class="h-3 w-3 opacity-60 transition group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </summary>
+  <form method="get" action="{{ request.url.path }}"
+        class="absolute right-0 z-20 mt-2 w-72 rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200">
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Quick ranges</p>
+    <div class="grid grid-cols-2 gap-1.5">
       {% for key, label in presets.items() %}
-      <option value="{{ key }}" {% if rng.key == key %}selected{% endif %}>{{ label }}</option>
+      <button name="range" value="{{ key }}" data-range-preset {% if rng.key == key %}aria-pressed="true"{% endif %}
+              class="rounded-lg px-2.5 py-1.5 text-left font-semibold transition
+                     {{ 'bg-brand-600 text-white shadow-sm' if rng.key == key else 'bg-stone-50 text-stone-700 hover:bg-stone-100' }}">{{ label }}</button>
       {% endfor %}
-      <option value="custom" {% if rng.key == 'custom' %}selected{% endif %}>Custom dates</option>
-    </select>
-  </label>
-  <span data-custom-dates class="{{ 'flex' if rng.key == 'custom' else 'hidden' }} items-center gap-1.5">
-    <input type="date" name="from" value="{{ rng.first.isoformat() if rng.key == 'custom' and rng.first else '' }}" aria-label="From"
-           class="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs">
-    <span class="text-xs text-stone-400">to</span>
-    <input type="date" name="to" value="{{ rng.last.isoformat() if rng.key == 'custom' and rng.last else '' }}" aria-label="To"
-           class="rounded-lg border border-stone-300 bg-white px-2 py-1 text-xs">
-    <button class="rounded-full bg-stone-900 px-3 py-1 text-xs font-semibold text-white hover:bg-stone-700">Apply</button>
-  </span>
-  <noscript><button class="rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-semibold text-stone-700">Apply</button></noscript>
-</form>
+    </div>
+    <div class="my-3 border-t border-stone-100"></div>
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Custom range</p>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="grid gap-1 font-medium text-stone-600">From
+        <input type="date" name="from" value="{{ rng.first.isoformat() if rng.key == 'custom' and rng.first else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+      <label class="grid gap-1 font-medium text-stone-600">To
+        <input type="date" name="to" value="{{ rng.last.isoformat() if rng.key == 'custom' and rng.last else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+    </div>
+    <button name="range" value="custom"
+            class="mt-3 w-full rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply dates</button>
+    <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time.</p>
+  </form>
+</details>
 {% endblock %}
 
 {% block content %}
@@ -223,22 +239,18 @@
   document.getElementById('greeting').textContent =
     h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 
-  // Date range: a preset applies at once; Custom dates shows From-To and waits for Apply.
+  // Date range panel: a quick range drops the From-To from the link; a click
+  // outside or Escape closes the panel.
   (function () {
-    const form = document.querySelector('[data-dashboard-range]');
-    if (!form) return;
-    const select = form.querySelector('[data-range-select]');
-    const custom = form.querySelector('[data-custom-dates]');
-    select.addEventListener('change', function () {
-      if (select.value === 'custom') {
-        custom.classList.remove('hidden');
-        custom.classList.add('flex');
-        custom.querySelector('input').focus();
-      } else {
-        custom.querySelectorAll('input').forEach(function (i) { i.disabled = true; });
-        form.submit();
-      }
+    const box = document.querySelector('[data-dashboard-range]');
+    if (!box) return;
+    box.querySelectorAll('[data-range-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        box.querySelectorAll('input[type=date]').forEach(function (i) { i.disabled = true; });
+      });
     });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) box.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') box.open = false; });
   })();
 </script>
 {% endblock %}
