@@ -7,6 +7,12 @@ own systems (DST India's CRM reads its menu, cuisines and ordered dishes here).
     GET /api/v1/orders                   orders with their dishes, newest first
     GET /api/v1/orders/{order_number}    one order
 
+SMO India's own CRM also reads customers, retargeting, offers and payouts
+(app/api/routes/integration_crm.py).
+
+Lists page with ?limit= and ?offset=, or ?cursor= with the next_cursor of
+the page before (the same thing, for a reader that keeps a cursor).
+
 Each business at its own path: Shero US at /api/v1/..., DST India at
 /dst/api/v1/... (the tenant middleware), each with its own database and its
 own key. Authentication: the `X-Api-Key` header, that business's
@@ -31,6 +37,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core import tenants
 from app.core.config import settings
 from app.db.models import Category, Cuisine, Customer, MenuItem, Order, Outlet
 from app.db.session import get_session
@@ -39,6 +46,14 @@ from app.services import dst_crm
 router = APIRouter(prefix="/api/v1", tags=["integration"])
 
 MAX_LIMIT = 500
+# The businesses whose key is held by their own CRM (SMO India's DST CRM):
+# it also reads the dishes' PPP, and the customers, retargeting, offers and
+# payouts (integration_crm.py). SMO US's key is with Shero USA.
+CRM_BUSINESSES = frozenset({tenants.DST.key})
+
+
+def for_own_crm() -> bool:
+    return tenants.current().key in CRM_BUSINESSES
 PAYMENT_STATUSES = ("not_started", "link_sent", "paid", "failed", "expired", "refunded")
 
 
@@ -78,8 +93,26 @@ def _absolute(url: str | None) -> str | None:
 
 def _page(items: list, total: int, limit: int, offset: int) -> dict:
     after = offset + len(items)
+    more = after < total
     return {"data": items, "total": total, "limit": limit, "offset": offset,
-            "next_offset": after if after < total else None}
+            "next_offset": after if more else None, "next_cursor": str(after) if more else None}
+
+
+def start_at(offset: int, cursor: str | None) -> int:
+    """Where a page starts: ?cursor= (a next_cursor) when given, else ?offset=."""
+    if cursor is None or not cursor.strip():
+        return offset
+    try:
+        value = int(cursor.strip())
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "cursor: use the next_cursor of the page before.")
+    return value
+
+
+page = _page
 
 
 def _moment(raw: str | None, name: str, *, end: bool = False) -> datetime | None:
@@ -98,6 +131,10 @@ def _moment(raw: str | None, name: str, *, end: bool = False) -> datetime | None
                             f"{name}: use a date (2026-11-23) or an ISO date-time "
                             "(2026-11-23T10:30:00Z).") from None
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+moment = _moment
+when = _when
 
 
 # --- kitchens ----------------------------------------------------------------------------
@@ -160,7 +197,24 @@ def _dish(item: MenuItem) -> dict:
         "image_url": _absolute(item.image_url),
         "is_available": item.is_available, "position": item.position,
         "updated_at": _when(item.updated_at),
+        # SMO India's own CRM: what Shero pays the kitchen for one (PPP), and
+        # Shero's margin on the price.
+        **({"ppp": _money(item.cost_price), "margin_percent": _margin(item.price, item.cost_price)}
+           if for_own_crm() else {}),
     }
+
+
+def _margin(price, ppp) -> str | None:
+    """(price - PPP) / price, as a percentage with two places."""
+    if price is None or ppp is None:
+        return None
+    try:
+        price, ppp = Decimal(str(price)), Decimal(str(ppp))
+    except (ArithmeticError, ValueError):
+        return None
+    if price <= 0:
+        return None
+    return f"{(price - ppp) * 100 / price:.2f}"
 
 
 @router.get("/menu", dependencies=[Depends(require_api_key)])
@@ -168,9 +222,11 @@ async def menu(cuisine: str | None = None, category: str | None = None,
                available: bool | None = None, updated_since: str | None = None,
                q: str | None = None,
                limit: int = Query(200, ge=1, le=MAX_LIMIT), offset: int = Query(0, ge=0),
+               cursor: str | None = None,
                session: AsyncSession = Depends(get_session)) -> dict:
     """The dishes, each with its cuisine and category. Filter by cuisine or
     category slug, availability, a name search, or what changed since a time."""
+    offset = start_at(offset, cursor)
     where = []
     if cuisine:
         where.append(Cuisine.slug == cuisine.strip().lower())
@@ -296,9 +352,11 @@ async def orders(payment_status: str = "paid", stage: str | None = None,
                  created_to: str | None = Query(None, alias="to"),
                  updated_since: str | None = None,
                  limit: int = Query(100, ge=1, le=MAX_LIMIT), offset: int = Query(0, ge=0),
+                 cursor: str | None = None,
                  session: AsyncSession = Depends(get_session)) -> dict:
     """Orders with their dishes, newest first. Paid ones unless payment_status
     says otherwise ("all" for every order, carts not paid included)."""
+    offset = start_at(offset, cursor)
     where = []
     wanted = (payment_status or "paid").strip().lower()
     if wanted != "all":

@@ -8,6 +8,19 @@ order event, so it never has to poll.
     order.feedback        the customer's rating came in, or their comment
     ping                  the Settings page's "Send a test"
 
+SMO India's CRM also gets its customers' events (CUSTOMER_EVENTS_FOR; SMO
+US's webhook, Shero USA's, gets order events only):
+
+    customer.created         a new number messaged the bot
+    customer.stage_changed   their funnel stage moved (Details Captured...)
+    customer.name_captured   they gave their name
+    message.received         they sent a message (text, a button, a location)
+    nudge.sent               a retargeting message went to them
+    offer.redeemed           an order they paid for used a coupon code
+
+These carry {customer_id, phone, data} and the customer as GET
+/api/v1/customers/<id> gives it; each customer's events go in order.
+
 Each is written to the outbox (models/ops_webhook.OpsWebhook) in the same
 transaction as the change, and sent by the `ops_webhooks` job every 20 seconds,
 in order for each order. The body carries the order as GET /api/v1/orders/<n>
@@ -49,6 +62,15 @@ log = get_logger(__name__)
 
 STAGE_CHANGED, REFUNDED, KITCHEN_CHANGED, FEEDBACK, PING = (
     "order.stage_changed", "order.refunded", "order.kitchen_changed", "order.feedback", "ping")
+(CUSTOMER_CREATED, CUSTOMER_STAGE_CHANGED, CUSTOMER_NAME_CAPTURED, MESSAGE_RECEIVED, NUDGE_SENT,
+ OFFER_REDEEMED) = ("customer.created", "customer.stage_changed", "customer.name_captured",
+                    "message.received", "nudge.sent", "offer.redeemed")
+CUSTOMER_EVENTS = frozenset({CUSTOMER_CREATED, CUSTOMER_STAGE_CHANGED, CUSTOMER_NAME_CAPTURED,
+                             MESSAGE_RECEIVED, NUDGE_SENT, OFFER_REDEEMED})
+# The businesses whose webhook gets customer events: SMO India, for its CRM.
+CUSTOMER_EVENTS_FOR = frozenset({tenants.DST.key})
+# A customer's events share an outbox key, so they go in order like an order's.
+CUSTOMER_KEY = "cus_"
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 BACKOFF_MINUTES = (1, 2, 5, 10, 30, 60, 120, 240)
 GIVE_UP_AFTER = timedelta(days=3)
@@ -116,6 +138,23 @@ def feedback(session, order: Order) -> None:
            "feedback_comment": order.feedback_comment})
 
 
+def customer_event(session, customer, event: str, data: dict | None = None) -> None:
+    """Queue one of the customer events (nothing for a business without
+    them, or while the webhook is not set up)."""
+    if (session is None or customer is None or customer.id is None
+            or tenants.current().key not in CUSTOMER_EVENTS_FOR or not connected()):
+        return
+    queue(session, f"{CUSTOMER_KEY}{uuid.UUID(str(customer.id)).hex}", event,
+          {"customer_id": str(customer.id), "phone": customer.whatsapp_number,
+           "data": data or {}})
+
+
+def customer_stage_changed(customer, stage: str, previous: str | None) -> None:
+    """From services/customers.record_stage, for every real change."""
+    customer_event(object_session(customer), customer, CUSTOMER_STAGE_CHANGED,
+                   {"stage": str(stage), "previous_stage": previous})
+
+
 # --- sending ----------------------------------------------------------------------------------
 class _Retry(Exception):
     def __init__(self, message: str, http_status: int | None = None):
@@ -130,6 +169,15 @@ class _Refused(_Retry):
 async def _body(session: AsyncSession, row: OpsWebhook) -> dict:
     from app.api.routes import integration          # the API's own order shape
 
+    if row.event in CUSTOMER_EVENTS:
+        from app.api.routes import integration_crm    # the API's own customer shape
+        from app.db.models import Customer
+
+        body = {"id": str(row.id), "event": row.event, "business": tenants.current().key,
+                **(row.payload or {})}
+        found = await session.get(Customer, uuid.UUID(str(body.get("customer_id"))))
+        body["customer"] = (await integration_crm.customers_out(session, [found]))[0] if found else None
+        return body
     body = {"id": str(row.id), "event": row.event, "business": tenants.current().key,
             "order_number": row.order_number, **(row.payload or {})}
     if row.event != PING:

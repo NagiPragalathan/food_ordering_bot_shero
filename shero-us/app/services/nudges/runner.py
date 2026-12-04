@@ -35,7 +35,7 @@ from app.core.logging import get_logger
 from app.db.models import (Conversation, ConversationStep, Customer, LeadStage, NudgeBucket,
                            NudgeLead, NudgeSend)
 from app.integrations.gallabox.sender import current_sender
-from app.services import dst_crm
+from app.services import dst_crm, ops_webhooks
 from app.services.nudges import config, crm, fill, messages
 from app.services.nudges.config import BUCKETS, NudgeSettings
 
@@ -284,6 +284,10 @@ class Run:
                                    summary=messages.text_with(message, filled.values))
         if self.file_messages:
             await crm.file_message(customer, send)
+        ops_webhooks.customer_event(self.session, customer, ops_webhooks.NUDGE_SENT, {
+            "template_name": message.name, "stage": lead.stage,
+            "sequence": None if kind == "stage" else kind, "attempt": attempt,
+            "provider_message_id": send.provider_message_id})
         self.counts["sent"] += 1
         lead.failures, lead.waiting, lead.last_sent_at = 0, None, self.now
         log.info("nudge_sent", customer_id=str(customer.id), template=message.name, kind=kind)

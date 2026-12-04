@@ -30,7 +30,7 @@ from app.services.conversation.handlers import (
     onboarding,
     order_changes,
 )
-from app.services import crm_sync, customers, orders, promotions
+from app.services import crm_sync, customers, ops_webhooks, orders, promotions
 from app.services.customers import get_or_create_conversation, get_or_create_customer
 
 log = get_logger(__name__)
@@ -108,6 +108,10 @@ async def handle_event(session: AsyncSession, event: InboundEvent, *,
     # question. The name is always the one the customer types at step 3.
     # The profile name is kept in a field of its own, and in Zoho.
     await _note_profile_name(customer, event.contact_name, is_new=_created)
+    ops_webhooks.customer_event(session, customer, ops_webhooks.MESSAGE_RECEIVED, {
+        "message_id": event.message_id or None, "type": str(event.kind),
+        "body": event.text or event.reply_title or None, "button_id": event.reply_id or None,
+        "latitude": event.latitude, "longitude": event.longitude})
 
     conversation = await get_or_create_conversation(session, customer)
     if reply:

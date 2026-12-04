@@ -285,6 +285,13 @@ async def handle_payment_success(session: AsyncSession, order: Order,
     # The coupon has been spent on this order; the next order starts without it.
     if order.promo_code and promotions.stored_code(conversation) == order.promo_code:
         promotions.forget(conversation)
+    if order.promotion_id:
+        from app.services import ops_webhooks
+        ops_webhooks.customer_event(session, customer, ops_webhooks.OFFER_REDEEMED, {
+            "order_number": order.order_number, "code": order.promo_code,
+            "offer_id": str(order.promotion_id),
+            "discount_amount": f"{(order.discount or 0) - (order.loyalty_discount or 0):.2f}",
+            "order_subtotal": f"{order.dish_total or 0:.2f}"})
     await session.flush()
 
     ctx = await crm_sync.order_context(session, order)

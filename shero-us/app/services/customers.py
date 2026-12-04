@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.db.models import Conversation, ConversationStep, Customer, LeadStage
 from app.integrations.gallabox.client import normalise_phone
+from app.services import ops_webhooks
 
 log = get_logger(__name__)
 
@@ -59,6 +60,9 @@ async def get_or_create_customer(
     session.add(customer)
     await session.flush()
     log.info("customer_created", customer_id=str(customer.id), ad_id=ad_id)
+    ops_webhooks.customer_event(session, customer, ops_webhooks.CUSTOMER_CREATED,
+                                {"stage": customer.lead_stage, "lead_source": customer.lead_source,
+                                 "ad_id": ad_id, "campaign_id": campaign_id})
     return customer, True
 
 
@@ -100,12 +104,14 @@ def record_stage(customer: Customer, stage: LeadStage) -> bool:
     if customer.lead_stage == str(stage):
         return False
 
+    previous = customer.lead_stage
     customer.lead_stage = str(stage)
     customer.stage_timestamps = {
         **(customer.stage_timestamps or {}),
         str(stage): _now_iso(),
     }
     log.info("lead_stage_changed", customer_id=str(customer.id), stage=str(stage))
+    ops_webhooks.customer_stage_changed(customer, str(stage), previous)
     return True
 
 

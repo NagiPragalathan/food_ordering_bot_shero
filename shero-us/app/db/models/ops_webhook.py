@@ -21,8 +21,10 @@ class OpsWebhook(Base, UUIDPrimaryKey, Timestamps):
 
     __tablename__ = "ops_webhooks"
 
-    # order.stage_changed | order.refunded | order.kitchen_changed | ping
+    # order.stage_changed | order.refunded | order.kitchen_changed | ping, or a
+    # customer event for SMO India's CRM (customer.created, nudge.sent...).
     event: Mapped[str] = mapped_column(String(40), nullable=False)
+    # The order's number, or cus_<customer id> for a customer event.
     order_number: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     # What happened, as it was then: {"stage", "previous_stage", ...}. The
     # order itself is added as it is when the call is made.

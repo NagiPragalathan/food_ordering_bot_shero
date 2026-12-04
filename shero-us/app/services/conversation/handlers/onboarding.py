@@ -10,7 +10,7 @@ from app.integrations.gallabox.messages import Button
 from app.services.conversation import prompts as p
 from app.services.conversation.context import FlowContext
 from app.services.conversation.validators import clean_email, clean_name
-from app.services import dst_crm, reply_triggers
+from app.services import dst_crm, ops_webhooks, reply_triggers
 from app.services.crm_sync import ensure_record, push_details
 
 log = get_logger(__name__)
@@ -41,6 +41,8 @@ async def handle_name(ctx: FlowContext) -> None:
         return
 
     ctx.customer.name = name
+    ops_webhooks.customer_event(ctx.session, ctx.customer, ops_webhooks.CUSTOMER_NAME_CAPTURED,
+                                {"name": name})
     if not settings.asks_customer_email:
         # Switched off on the Bot replies page: the name is all we ask.
         await _details_captured(ctx)

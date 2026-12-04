@@ -20,9 +20,9 @@ from fastapi.staticfiles import StaticFiles
 from app.admin import router as admin_router
 from app.admin.deps import NotAuthenticated
 
-from app.api.routes import (cron, health, integration, media_thumbs, ops, order_addresses,
-                            order_web, receipts, pay, webhooks_gallabox, webhooks_razorpay,
-                            webhooks_shadowfax, webhooks_stripe)
+from app.api.routes import (cron, health, integration, integration_crm, media_thumbs, ops,
+                            order_addresses, order_web, receipts, pay, webhooks_gallabox,
+                            webhooks_razorpay, webhooks_shadowfax, webhooks_stripe)
 from app.core.http_cache import ImmutableStaticFiles
 from app.core import tenants
 from app.core.config import settings
@@ -157,6 +157,8 @@ app.mount(media.MEDIA_URL_PREFIX,
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(ops.router)
 app.include_router(integration.router)
+# SMO India's own CRM: customers, retargeting, offers, payouts (/dst/api/v1/...).
+app.include_router(integration_crm.router)
 # The Shero POS's calls for SMO India (/dst/pos/api/v1/...): app/pos/.
 app.include_router(pos_web.router)
 app.include_router(admin_router)
