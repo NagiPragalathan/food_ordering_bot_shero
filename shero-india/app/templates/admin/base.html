@@ -130,7 +130,7 @@
        with the same pages; a tab opens the same section of the other one. #}
     {% if tenant_tabs is defined and tenant_tabs | length > 1 %}
     <div class="border-b border-stone-200 bg-white px-5 lg:px-8" data-business-tabs>
-      <nav class="-mb-px flex gap-1 overflow-x-auto" aria-label="Business">
+      <nav class="no-scrollbar -mb-px flex gap-1 overflow-x-auto" aria-label="Business">
         {% for tab in tenant_tabs %}
         <a href="{{ tab.url }}"
            class="whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition

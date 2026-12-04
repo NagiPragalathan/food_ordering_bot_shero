@@ -70,7 +70,9 @@
 {% if ranged and not (tab == 'nudges' and q.get('section', 'rules') in ('rules', 'templates')) %}
   {{ sft.range_bar(rng, presets, tab, {'view': q.get('view', ''), 'q': q.get('q', ''), 'source': q.get('source', ''),
                                          'layout': q.get('layout', ''), 'section': q.get('section', ''),
-                                         'flow': q.get('flow', ''), 'access': q.get('access', '')}) }}
+                                         'flow': q.get('flow', ''), 'access': q.get('access', '')},
+                    bases=bases, by=by,
+                    basis_links=basis_links) }}
 {% endif %}
 
 {% include "admin/sft/tabs/" ~ tab ~ ".html" %}

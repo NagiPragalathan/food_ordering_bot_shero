@@ -14,6 +14,27 @@ PRESETS: dict[str, str] = {
 }
 CUSTOM = "custom"
 DEFAULT = "30"
+# What a range counts by (?by=): when each step happened (a conversion on the
+# day it converted), or the day the lead first came in.
+BASES: dict[str, str] = {"converted": "Converted", "lead": "Lead came in"}
+CONVERTED, LEAD = "converted", "lead"
+
+
+def basis(value: str | None, default: str = CONVERTED) -> str:
+    """The `by` from the URL, or the default when it is not one we know."""
+    value = (value or "").strip()
+    return value if value in BASES else default
+
+
+def when(value) -> datetime | None:
+    """A stored stage time (ISO text or datetime) as an aware datetime."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 # A daily chart draws at most this many days.
 CHART_DAYS = 92
 

@@ -45,10 +45,13 @@
 {% endmacro %}
 
 {# The date range: preset chips, or From-To. Other filters ride along as hidden fields. #}
-{% macro range_bar(rng, presets, tab, keep_fields={}) %}
+{# With `bases` (Overview, Leads) it also offers Count by: Converted / Lead came
+   in, as links (`basis_links`) that keep the range; the form keeps `by`. #}
+{% macro range_bar(rng, presets, tab, keep_fields={}, bases=None, by=None, basis_links={}) %}
 <form method="get" class="mb-5 rounded-2xl border border-stone-200/70 bg-white px-4 py-3 shadow-card" data-sft-range>
   <input type="hidden" name="tab" value="{{ tab }}">
   {% for k, v in keep_fields.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% if bases %}<input type="hidden" name="by" value="{{ by }}">{% endif %}
   <div class="flex flex-wrap items-center gap-1.5">
     <span class="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-stone-500">
       <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>Dates</span>
@@ -66,7 +69,22 @@
       <button name="range" value="custom" class="rounded-lg bg-stone-900 px-3 py-1 text-xs font-semibold text-white hover:bg-stone-700">Apply</button>
     </span>
   </div>
-  <p class="mt-1.5 text-[11px] text-stone-500">Showing <b class="text-stone-700">{{ rng.label }}</b>{% if rng.first and rng.key not in ('custom',) %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %} ({{ rng.tz.split('/')[-1] | replace('_', ' ') }} time)</p>
+  <div class="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <p class="text-[11px] text-stone-500">Showing <b class="text-stone-700">{{ rng.label }}</b>{% if rng.first and rng.key not in ('custom',) %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %} ({{ rng.tz.split('/')[-1] | replace('_', ' ') }} time){% if bases and rng.key != 'all' %} · <span data-sft-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in' }}</span>{% endif %}</p>
+    {% if bases %}
+    <div class="inline-flex items-center gap-2 text-[11px]">
+      <span class="font-semibold text-stone-500">Count by</span>
+      <span class="inline-grid grid-cols-2 gap-0.5 rounded-lg bg-stone-100 p-0.5" role="group" aria-label="Count by" data-sft-count-by>
+        {% for key, label in bases.items() %}
+        <a href="{{ basis_links[key] }}" {% if by == key %}aria-current="true"{% endif %}
+           title="{{ 'Each step on the day it happened: a lead from last month who pays today counts today' if key == 'converted' else 'Only leads who came in during these dates, and how far they got' }}"
+           class="whitespace-nowrap rounded-md px-2.5 py-1 text-center font-semibold transition
+                  {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if by == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}</a>
+        {% endfor %}
+      </span>
+    </div>
+    {% endif %}
+  </div>
 </form>
 {% endmacro %}
 

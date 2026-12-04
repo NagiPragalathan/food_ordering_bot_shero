@@ -97,7 +97,7 @@
 
 {# Tabs with counts. `items`: (label, count, url, active, tone). #}
 {% macro tabs(items) %}
-<nav class="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1" aria-label="Filter">
+<nav class="no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 pb-1" aria-label="Filter">
   {% for label, count, url, active, tone in items %}
   <a href="{{ url }}" {% if active %}aria-current="page"{% endif %}
      class="inline-flex shrink-0 items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium transition

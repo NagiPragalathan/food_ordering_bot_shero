@@ -82,7 +82,6 @@ def test_a_preset_narrows_every_dated_figure(admin, history):
     assert stat(page, "Paid orders") == "1"
     assert stat(page, "Revenue") == "$100.00"
     assert stat(page, "Average order") == "$100.00"
-    assert stat(page, "New customers") == "1"
     assert "RANGE-NEW" in page and "RANGE-OLD" not in page
     assert "Showing <b" in page and "Last 7 days" in page
     assert 'value="7" data-range-preset aria-pressed="true"' in page
@@ -104,6 +103,61 @@ def test_an_empty_range_says_so(admin, history):
     page = admin.get("/admin/?range=custom&from=2020-01-01&to=2020-01-31").text
     assert stat(page, "Paid orders") == "0"
     assert "No orders in this date range." in page
+
+
+@pytest.fixture
+async def late_convert(session):
+    """A lead from 60 days ago who converted today, and a lead from today who
+    has not converted."""
+    session.add(Customer(whatsapp_number="17325550300", name="Late", created_at=OLD,
+                         is_converted=True,
+                         stage_timestamps={"New Enquiry": OLD.isoformat(),
+                                           "Payment Link Sent": NOW.isoformat(),
+                                           "Converted": NOW.isoformat()}))
+    session.add(Customer(whatsapp_number="17325550400", name="Fresh", created_at=NOW,
+                         stage_timestamps={"New Enquiry": NOW.isoformat()}))
+    await session.flush()
+
+
+def funnel(html: str) -> dict[str, int]:
+    block = html.split(">Drop-off funnel<", 1)[1].split("</section>", 1)[0]
+    return {stage: int(n) for stage, n in re.findall(
+        r'font-medium text-stone-700">([^<]+)</span>\s*<span class="tabular-nums text-stone-500">\s*(\d+)', block)}
+
+
+def test_converted_is_the_default_and_counts_a_conversion_on_its_day(admin, late_convert):
+    page = admin.get("/admin/?range=7").text
+    # Converted is the default count-by.
+    assert re.search(r'aria-current="true"[^>]*>Converted</a>', page)
+    assert "by conversion date" in page
+    assert stat(page, "Converted") == "1"                 # the late lead, converted today
+    steps = funnel(page)
+    assert steps["New Enquiry"] == 1 and steps["Converted"] == 1
+    assert steps["Payment Link Sent"] == 1
+    # The range form keeps the count-by.
+    assert '<input type="hidden" name="by" value="converted">' in page
+
+
+def test_lead_came_in_counts_only_this_ranges_leads(admin, late_convert):
+    page = admin.get("/admin/?range=7&by=lead").text
+    assert re.search(r'aria-current="true"[^>]*>Lead came in</a>', page)
+    assert "by the date leads came in" in page and "· Lead date" in page
+    assert stat(page, "New customers") == "1"             # only today's lead
+    steps = funnel(page)
+    assert steps["New Enquiry"] == 1 and steps["Converted"] == 0
+
+
+def test_all_time_is_the_same_in_both_modes(admin, late_convert):
+    def numbers(by):
+        page = admin.get(f"/admin/?by={by}").text
+        return stat(page, "Customers"), funnel(page)
+    assert numbers("converted") == numbers("lead")
+
+
+def test_switching_count_by_keeps_the_range(admin):
+    page = admin.get("/admin/?range=custom&from=2026-11-01&to=2026-11-30").text
+    links = re.findall(r'href="([^"]*by=lead[^"]*)"', page)
+    assert links and all("range=custom" in l and "from=2026-11-01" in l for l in links)
 
 
 def test_smo_india_dashboard_has_the_same_range(admin):

@@ -4,6 +4,7 @@ question's switch, the bulk rules) and the bot's wording."""
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -120,6 +121,32 @@ async def test_the_list_and_csv_filter_by_event_date(session, cfg, rec, client):
 
     assert order.number in client.get(f"{PAGE}/export.csv?from=2027-01-15").text
     assert order.number not in client.get(f"{PAGE}/export.csv?to=2027-01-14").text
+
+
+async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, client):
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    order = await to_link(session, cfg)
+    order.event_date = date(2027, 1, 15)                    # next month's party...
+    order.paid_at = datetime.now(timezone.utc)              # ...paid today
+    await session.flush()
+    today = datetime.now(ZoneInfo(cfg.timezone)).date()
+    day = f"from={today}&to={today}"
+    assert order.number not in client.get(f"{PAGE}?{day}").text            # event date: not today
+    paid = client.get(f"{PAGE}?{day}&by=paid").text
+    assert order.number in paid
+    # The Paid date choice is on, and the links and CSV keep it.
+    assert re.search(r'name="by" value="paid"[^>]*checked', paid)
+    assert "Paid day:" in paid and ">Tomorrow<" not in paid
+    assert "by=paid" in paid.split("data-party-stages", 1)[0]
+    assert order.number in client.get(f"{PAGE}/export.csv?{day}&by=paid").text
+    yesterday = today - timedelta(days=1)
+    assert order.number not in client.get(
+        f"{PAGE}?from={yesterday}&to={yesterday}&by=paid").text
+    # Event date is the default and keeps the URL clean.
+    plain = client.get(PAGE).text
+    assert re.search(r'name="by" value="event"[^>]*checked', plain) and "by=event" not in plain
 
 
 async def test_an_executive_takes_a_bulk_order_quotes_it_and_the_customer_pays(

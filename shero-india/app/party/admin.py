@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
@@ -104,9 +104,27 @@ def _shortcuts(today: date) -> dict[str, str]:
     return {"Today": today.isoformat(), "Tomorrow": (today + timedelta(days=1)).isoformat()}
 
 
-def _between(first: date | None, last: date | None) -> list:
-    """Party orders whose event falls between the two dates (an open end is no limit)."""
+# What the From/To dates filter on (?by=): the event (the kitchen's plan, the
+# default) or the day the order was paid (its conversion).
+DATE_BY = {"event": "Event date", "paid": "Paid date"}
+
+
+def date_by(value: str | None) -> str:
+    return value if value in DATE_BY else "event"
+
+
+def _between(first: date | None, last: date | None, by: str = "event", tz=None) -> list:
+    """Party orders whose event (or payment, `by="paid"`, on local days in `tz`)
+    falls between the two dates, both included; an open end is no limit."""
     where = []
+    if by == "paid":
+        def start(day: date) -> datetime:
+            return datetime.combine(day, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+        if first:
+            where.append(PartyOrder.paid_at >= start(first))
+        if last:
+            where.append(PartyOrder.paid_at < start(last + timedelta(days=1)))
+        return where
     if first:
         where.append(PartyOrder.event_date >= first)
     if last:
@@ -123,9 +141,11 @@ async def _count(session, *conditions) -> int:
 async def party_page(request: Request, tab: str = "orders", order: str = "", view: str = "",
                      q: str = "", page: int = 1,
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
+                     by: str = "",
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
+    by = date_by(by)
     tab = tab if tab in TABS else "orders"
     context = {"current_user": current_user, "cfg": cfg, "tab": tab, "tabs": TABS,
                "modes": MODES, "c": c, "show": rules.show, "url": lambda **kw: _url(request, **kw),
@@ -162,7 +182,8 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
 
     if tab == "orders":
         first, last = event_days(day_from, day_to)
-        where = _filter(view) + _between(first, last)
+        between = _between(first, last, by, cfg.tz)
+        where = _filter(view) + between
         if q.strip():
             term = f"%{q.strip()}%"
             where.append(or_(PartyOrder.number.ilike(term), PartyOrder.customer_name.ilike(term),
@@ -177,15 +198,17 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         revenue = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.amount_paid), 0))
             .where(PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False))) or 0
-        stages = {stage: await _count(session, open_, PartyOrder.stage == stage,
-                                      *_between(first, last))
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
                   for stage in c.STAGES}
         context.update(
             rows=rows, total=total, page=page, pages=max(1, -(-total // PAGE_SIZE)),
             view=view, views=VIEWS, query=q, stages=stages,
-            # The event-date filter, kept on every tab, page and the CSV link.
+            # The date filter (event or paid date), kept on every tab, page and
+            # the CSV link; `by` only when it is not the default.
             days={"from": first.isoformat() if first else "",
-                  "to": last.isoformat() if last else ""},
+                  "to": last.isoformat() if last else "",
+                  **({"by": by} if by != "event" else {})},
+            by=by, date_by=DATE_BY,
             shortcuts=_shortcuts(datetime.now(cfg.tz).date()),
             next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
             subtotals={row.number: rules.subtotal(row) for row in rows},
@@ -570,11 +593,13 @@ CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "E
 @router.get("/export.csv", name="admin_party_export")
 async def export(view: str = "all",
                  day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
+                 by: str = "",
                  session: AsyncSession = Depends(get_session),
                  current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session)
     rows = (await session.execute(
-        select(PartyOrder).where(*_filter(view), *_between(*event_days(day_from, day_to)))
+        select(PartyOrder).where(*_filter(view), *_between(*event_days(day_from, day_to),
+                                                           date_by(by), cfg.tz))
         .order_by(PartyOrder.created_at.desc())
         .limit(5000))).scalars().all()
     out = io.StringIO()

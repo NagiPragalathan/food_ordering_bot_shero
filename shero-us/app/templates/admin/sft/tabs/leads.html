@@ -25,7 +25,7 @@
 </form>
 
 {# The stages, with how many leads (in these dates) sit at each. #}
-<div class="mb-4 flex gap-1.5 overflow-x-auto pb-1" data-sft-stage-chips>
+<div class="no-scrollbar mb-4 flex gap-1.5 overflow-x-auto pb-1" data-sft-stage-chips>
   <a href="{{ url('leads', q=search, source=source, layout=layout) }}"
      class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold {{ 'bg-stone-900 text-white' if not view else 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50' }}">
     All <span class="tabular-nums opacity-70">{{ by_stage.values() | sum }}</span></a>

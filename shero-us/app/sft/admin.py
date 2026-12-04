@@ -70,6 +70,9 @@ TABS = {"overview": "Overview", "leads": "Leads", "customers": "Customers",
 MOVED = {"payments": "customers", "journey": "replies", "templates": "nudges"}
 # The tabs with a date range, and the range each starts on.
 RANGED = {"overview": "30", "leads": "all", "customers": "all", "nudges": "all"}
+# The ranged tabs whose figures can count by conversion date or by the day the
+# lead came in (?by=, periods.BASES). Customers already counts by payment date.
+COUNT_BY = {"overview", "leads"}
 NUDGE_SECTIONS = {"rules": "Rules", "flows": "Leads by flow", "sent": "Messages sent",
                   "templates": "WhatsApp templates"}
 VIEWS = {"": "All", "attention": "Needs the team", "team": "With the team",
@@ -112,7 +115,10 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
     tab = tab if tab in TABS else "overview"
     cfg = await config.load(session, fresh=True)
     rng = _range(request, cfg, tab)
+    by = periods.basis(q.get("by"))
     keep = rng.query() if "range" in q else {}
+    if "by" in q:
+        keep["by"] = by
 
     def url(t: str, **kw) -> str:
         return _url(request, t, **{**keep, **kw})
@@ -122,6 +128,10 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
         "modes": MODES, "url": url, "local": lambda when: _local(cfg, when),
         "missing": sft_router.ready(), "zoho_connected": crm.connected(), "rng": rng,
         "presets": periods.PRESETS, "ranged": tab in RANGED,
+        "by": by, "bases": periods.BASES if tab in COUNT_BY else None,
+        # Count-by links keep the tab, range and filters; a new count starts on page 1.
+        "basis_links": {k: str(request.url.remove_query_params("page")
+                               .include_query_params(by=k, tab=tab)) for k in periods.BASES},
         "keep": ("&" + urlencode(keep)) if keep else "", "money": cfg.money,
         "attention_count": await _count(session, SftLead.needs_attention.is_(True)),
         "team_count": await _count(session, SftLead.with_team.is_(True)),
@@ -137,7 +147,8 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
 
 # --- Overview ----------------------------------------------------------------------
 async def _overview(request, session, cfg, rng, page, url) -> dict:
-    report = await analytics.report(session, rng, money=cfg.money)
+    report = await analytics.report(session, rng, money=cfg.money,
+                                    by=periods.basis(request.query_params.get("by")))
     queue = (await session.execute(
         select(SftLead).where(or_(SftLead.needs_attention.is_(True), SftLead.with_team.is_(True)))
         .order_by(SftLead.attention_priority.desc(), SftLead.attention_since)
@@ -147,9 +158,12 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
 
 
 # --- Leads -------------------------------------------------------------------------
-def _lead_filters(rng, view: str, q: str, source: str) -> list:
+def _lead_filters(rng, view: str, q: str, source: str, by: str = periods.LEAD) -> list:
+    """The Leads list's conditions. Counting by conversion (`by`), a range keeps
+    the leads who paid in it, whenever they came in; by lead, those who came
+    in during it. With no date limit both list everyone."""
     where = [SftLead.source == TEST_SOURCE] if view == "test" else [SftLead.source != TEST_SOURCE]
-    where += rng.where(SftLead.created_at)
+    where += rng.where(SftLead.paid_at if by == periods.CONVERTED else SftLead.created_at)
     if view == "attention":
         where.append(SftLead.needs_attention.is_(True))
     elif view == "team":
@@ -171,12 +185,13 @@ async def _leads(request, session, cfg, rng, page, url) -> dict:
     view = qp.get("view", "") if qp.get("view", "") in VIEWS else ""
     q, source = qp.get("q", ""), qp.get("source", "")
     layout = "board" if qp.get("layout") == "board" else "list"
-    where = _lead_filters(rng, view, q, source)
+    by = periods.basis(qp.get("by"))
+    where = _lead_filters(rng, view, q, source, by)
     sources = (await session.execute(
         select(SftLead.source).where(SftLead.source != TEST_SOURCE).distinct()
         .order_by(SftLead.source))).scalars().all()
     by_stage = dict((await session.execute(
-        select(SftLead.stage, func.count()).where(*_lead_filters(rng, "", q, source)
+        select(SftLead.stage, func.count()).where(*_lead_filters(rng, "", q, source, by)
                                                   if view not in c.STAGES else where)
         .group_by(SftLead.stage))).all())
     out = {"view": view, "views": VIEWS, "search": q, "source": source, "sources": sources,
@@ -1115,7 +1130,8 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
     rng = _range(request, cfg, "payments" if what == "payments" else what)
     qp = request.query_params
     if what == "leads":
-        where = _lead_filters(rng, qp.get("view", ""), qp.get("q", ""), qp.get("source", ""))
+        where = _lead_filters(rng, qp.get("view", ""), qp.get("q", ""), qp.get("source", ""),
+                              periods.basis(qp.get("by")))
         order = SftLead.created_at.desc()
     else:
         where = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),

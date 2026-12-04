@@ -135,7 +135,7 @@
     {# The dashboard's tabs (admin/deps.py tenant_tabs), here on Shero Food Training. #}
     {% if tenant_tabs is defined and tenant_tabs | length > 1 %}
     <div class="border-b border-stone-200 bg-white px-5 lg:px-8" data-business-tabs>
-      <nav class="-mb-px flex gap-1 overflow-x-auto" aria-label="Business">
+      <nav class="no-scrollbar -mb-px flex gap-1 overflow-x-auto" aria-label="Business">
         {% for tab in tenant_tabs %}
         <a href="{{ tab.url }}"
            class="whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition
@@ -183,7 +183,7 @@
 </div>
 
 <!-- Phone bottom nav: the same sections, scrolling sideways. -->
-<nav class="fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-stone-200 bg-white/95 backdrop-blur lg:hidden" data-sft-phone-nav>
+<nav class="no-scrollbar fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-stone-200 bg-white/95 backdrop-blur lg:hidden" data-sft-phone-nav>
   {% for heading, items in sections %}{% for key, label, icon in items %}
     {% set active = here == key %}
     <a href="{{ home }}?tab={{ key }}{{ carry if key in dated else '' }}" class="relative flex min-w-[4.25rem] flex-1 shrink-0 flex-col items-center gap-1 py-2.5 text-[10px]

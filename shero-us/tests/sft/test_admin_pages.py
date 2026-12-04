@@ -64,13 +64,15 @@ async def test_a_custom_date_range_filters_the_leads(admin, session, cfg, rec):
     lead = await leads.get(session, NUMBER)
     lead.created_at = leads.now() - timedelta(days=40)
     await session.flush()
-    assert "Priya" not in admin.get("/admin/sft?tab=leads&range=7").text
-    old = admin.get(f"/admin/sft?tab=leads&range=custom&from="
+    # Counting by the day leads came in (the default counts by conversion).
+    assert "Priya" not in admin.get("/admin/sft?tab=leads&range=7&by=lead").text
+    old = admin.get(f"/admin/sft?tab=leads&by=lead&range=custom&from="
                     f"{(leads.now() - timedelta(days=45)).date()}&to="
                     f"{(leads.now() - timedelta(days=35)).date()}").text
     assert "+15551230001" in old
-    # The sidebar keeps the chosen dates on the other dated pages.
+    # The sidebar keeps the chosen dates, and the count-by, on the other dated pages.
     assert "tab=customers&amp;range=custom" in old or "tab=customers&range=custom" in old
+    assert "by=lead" in old.split("data-sft-sidebar", 1)[1]
 
 
 async def test_nudges_show_who_is_in_which_flow_and_what_was_sent(admin, session, rec):

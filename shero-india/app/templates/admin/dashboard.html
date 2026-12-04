@@ -7,6 +7,7 @@
 {% if rng.key != 'all' %}
 <p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
   Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key != 'custom' and rng.first %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
+  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in' }}</span>
   <a href="{{ request.url.path }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>
 </p>
 {% endif %}
@@ -25,10 +26,27 @@
                   {{ 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100' if ranged else 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50' }}">
     <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
     <span data-range-pill>{{ pill }}</span>
+    {% if by == 'lead' %}<span class="font-medium opacity-70">· Lead date</span>{% endif %}
     <svg class="h-3 w-3 opacity-60 transition group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
   </summary>
-  <form method="get" action="{{ request.url.path }}"
-        class="absolute right-0 z-20 mt-2 w-72 rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200">
+  {# Left-aligned on a phone (the pills wrap under the title), right-aligned from sm up. #}
+  <div class="absolute left-0 z-20 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200 sm:left-auto sm:right-0">
+    {# Count by: links, so switching keeps the range (and the range form keeps this). #}
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Count by</p>
+    <div class="grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1" role="group" aria-label="Count by" data-range-basis>
+      {% for key, label in bases.items() %}
+      <a href="{{ request.url.include_query_params(by=key) }}" {% if by == key %}aria-current="true"{% endif %}
+         class="rounded-md px-2 py-1.5 text-center font-semibold transition
+                {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if by == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    <p class="mt-1.5 px-1 text-[11px] leading-snug text-stone-500">
+      {% if by == 'converted' %}Each step on the day it happened: a lead from last month who pays today is today's conversion.
+      {% else %}Only customers who first messaged in the range, and how far they got.{% endif %}
+    </p>
+    <div class="my-3 border-t border-stone-100"></div>
+  <form method="get" action="{{ request.url.path }}">
+    <input type="hidden" name="by" value="{{ by }}">
     <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Quick ranges</p>
     <div class="grid grid-cols-2 gap-1.5">
       {% for key, label in presets.items() %}
@@ -51,6 +69,7 @@
             class="mt-3 w-full rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply dates</button>
     <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time.</p>
   </form>
+  </div>
 </details>
 {% endblock %}
 
@@ -142,7 +161,12 @@
   {% else %}
   {{ ui.stat('Last 30 days', locale.money(stats.revenue_30d), icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
   {% endif %}
-  {{ ui.stat('New customers' if ranged else 'Customers', stats.customers, '%d converted' | format(stats.converted), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8') }}
+  {% set people = 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8' %}
+  {% if by_event %}
+  {{ ui.stat('Converted', stats.converted, '%d new lead(s) in the range' | format(stats.customers), 'accent', icon=people) }}
+  {% else %}
+  {{ ui.stat('New customers' if ranged else 'Customers', stats.customers, '%d converted' | format(stats.converted), 'accent', icon=people) }}
+  {% endif %}
 </div>
 
 <div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-4">
@@ -155,7 +179,9 @@
 <div class="mt-6 grid gap-5 lg:grid-cols-5">
 
   <div class="lg:col-span-2">
-    {% call ui.card('Drop-off funnel', 'Customers who first messaged: %s' | format(rng.label) if rng.key != 'all' else 'How far customers get before leaving') %}
+    {% call ui.card('Drop-off funnel', ('Each step on the day it happened: %s' | format(rng.label)) if by_event
+                    else ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
+                    else 'How far customers get before leaving') %}
       {% if funnel and funnel[0].count %}
         <div class="space-y-3">
           {% for row in funnel %}
@@ -168,7 +194,7 @@
             </div>
             <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
               <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
-                   style="width: {{ row.percent }}%"></div>
+                   style="width: {{ row.bar }}%"></div>
             </div>
           </div>
           {% endfor %}

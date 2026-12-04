@@ -1,9 +1,11 @@
 """The SFT numbers the admin page shows (the KPI list in the journey design).
 
-Computed from the leads that came in during the chosen date range
-(created_at), so every rate compares like with like: of the leads who came
-in, how many got how far. The daily chart counts leads by the day they came
-in and enrollments by the day they paid.
+Counted by lead (?by=lead): from the leads that came in during the chosen
+date range (created_at), so every rate compares like with like: of the leads
+who came in, how many got how far. Counted by conversion (?by=converted, the
+default): the funnel and the payment rates count each step on the day it
+happened. The daily chart counts leads by the day they came in and
+enrollments by the day they paid, either way.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import SftEvent, SftLead
 from app.sft import content as c
-from app.sft.periods import Range
+from app.sft.periods import CONVERTED, LEAD, Range, when
 
 TEST_SOURCE = "Test chat"
 
@@ -55,8 +57,12 @@ class Report:
     offers_used: int = 0
 
 
-async def report(session: AsyncSession, rng: Range, money=None) -> Report:
+async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) -> Report:
+    """`by` is what a bounded range counts by: LEAD (the leads who came in
+    during it, and how far they got) or CONVERTED (each step on the day it
+    happened, so a lead from last month who paid today counts today)."""
     money = money or (lambda amount: f"${Decimal(amount or 0):,.2f}".removesuffix(".00"))
+    by_event = by == CONVERTED and (rng.start is not None or rng.end is not None)
     query = select(SftLead).where(SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at))
     rows = (await session.execute(query)).scalars().all()
     out = Report(leads=len(rows))
@@ -71,7 +77,7 @@ async def report(session: AsyncSession, rng: Range, money=None) -> Report:
     out.paid = len(real)
     out.revenue = money(sum((r.amount_paid or 0) for r in real)) if real else money(0)
     out.offers_used = sum(1 for r in real if r.offer_id)
-    if not rows:
+    if not rows and not by_event:
         out.now_at = [(c.STAGES[s], 0) for s in c.STAGES]
         out.funnel = [(c.STAGES[s], 0) for s in c.FUNNEL]
         return out
@@ -143,4 +149,47 @@ async def report(session: AsyncSession, rng: Range, money=None) -> Report:
             moved.add(e.lead_id)
     out.recovered = Rate("Recovered after a follow-up", len(moved), len(nudged),
                          "moved forward after a follow-up or the team")
+    if by_event:
+        await _count_by_event(session, rng, out, real)
     return out
+
+
+async def _count_by_event(session: AsyncSession, rng: Range, out: Report, real: list) -> None:
+    """Counting by conversion date: the funnel, the payment rates, goals and
+    sources' enrollments by when each happened inside the range, whoever the
+    lead is. The top of the funnel rates (contact, interest, brochure) and
+    "sitting at each stage" stay on the leads who came in during the range."""
+    # Any lead with a step inside the range was updated at or after its start.
+    pool = (await session.execute(select(SftLead).where(
+        SftLead.source != TEST_SOURCE,
+        *([SftLead.updated_at >= rng.start] if rng.start is not None else []))
+    )).scalars().all()
+
+    def happened(lead: SftLead, stage: str) -> bool:
+        return rng.has(when((lead.stage_times or {}).get(stage)))
+
+    out.funnel = [(c.STAGES[s], sum(1 for r in pool if happened(r, s))) for s in c.FUNNEL]
+    sent = sum(1 for r in pool if rng.has(r.link_sent_at))
+    opened = sum(1 for r in pool if rng.has(r.link_clicked_at))
+    accessed = sum(1 for r in real if r.access_confirmed_at)
+    swap = {
+        "Payment link opened": Rate("Payment link opened", opened, sent,
+                                    "links opened / links sent in the range"),
+        "Link to paid": Rate("Link to paid", len(real), sent, "paid / links sent in the range"),
+        "Overall conversion": Rate("Overall conversion", len(real), out.leads,
+                                   "paid in the range / leads who came in"),
+        "Course access": Rate("Course access", accessed, len(real),
+                              "of those who paid in the range"),
+    }
+    out.rates = [swap.get(rate.label, rate) for rate in out.rates] or list(swap.values())
+    out.goals = [(c.GOALS[g], sum(1 for r in real if r.goal == g)) for g in c.GOALS]
+    by_source = {row["source"]: row for row in out.sources}
+    for row in by_source.values():
+        row["paid"] = 0
+    for r in real:
+        row = by_source.setdefault(r.source, {"source": r.source, "leads": 0, "brochure": 0,
+                                              "links": 0, "paid": 0})
+        row["paid"] += 1
+    for row in by_source.values():
+        row["rate"] = f"{100 * row['paid'] / row['leads']:.0f}%" if row["leads"] else "-"
+    out.sources = sorted(by_source.values(), key=lambda r: (-r["leads"], -r["paid"]))

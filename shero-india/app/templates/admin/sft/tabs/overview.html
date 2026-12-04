@@ -36,7 +36,8 @@
 
 <div class="mt-6 grid gap-5 lg:grid-cols-3">
   <div class="space-y-5 lg:col-span-2">
-    {% call ui.card('Key numbers', 'Of the leads who came in during these dates') %}
+    {% call ui.card('Key numbers', 'Payments counted on the day they happened; the first three, of the leads who came in'
+                    if by == 'converted' and rng.key != 'all' else 'Of the leads who came in during these dates') %}
       <div class="grid gap-3 sm:grid-cols-2">
         {% for rate in r.rates + ([r.recovered] if r.recovered else []) %}
         <div class="rounded-xl bg-stone-50 px-4 py-3">
@@ -61,7 +62,8 @@
       </div>
     {% endcall %}
 
-    {% call ui.card('Funnel', 'How many reached each stage · click a stage to see them') %}
+    {% set by_event = by == 'converted' and rng.key != 'all' %}
+    {% call ui.card('Funnel', ('Each stage counted on the day it was reached' if by_event else 'How many of these leads reached each stage') ~ ' · click a stage to see them') %}
       {% set top = (r.funnel[0][1] if r.funnel else 0) or 1 %}
       <div class="space-y-2" data-sft-funnel>
         {% for name, reached in r.funnel %}
@@ -69,7 +71,7 @@
         <a href="{{ url('leads', view=key) }}" class="block rounded-lg px-1 py-0.5 hover:bg-stone-50">
           <div class="flex justify-between text-xs text-stone-600"><span>{{ name }}</span>
             <span class="tabular-nums">{{ reached }}{% if loop.index0 %} · {{ ((100 * reached / top) | round | int) }}%{% endif %}</span></div>
-          <div class="mt-1 h-2 rounded-full bg-stone-100"><div class="h-2 rounded-full bg-brand-500" style="width: {{ (100 * reached / top) | round(1) }}%"></div></div>
+          <div class="mt-1 h-2 rounded-full bg-stone-100"><div class="h-2 rounded-full bg-brand-500" style="width: {{ [100 * reached / top, 100] | min | round(1) }}%"></div></div>
         </a>
         {% endfor %}
       </div>

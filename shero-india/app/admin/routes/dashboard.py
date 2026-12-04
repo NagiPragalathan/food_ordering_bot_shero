@@ -58,7 +58,13 @@ async def dashboard(
     # The header's date range (?range=, or ?range=custom&from=&to=), in this
     # business's timezone. "All time" by default, so the page opens as before.
     rng = dashboard_range(request)
-    # A paid order counts on the day it was paid; customers on the day they
+    # What the range counts by (?by=): "converted" (default) counts each funnel
+    # step and each conversion on the day it happened; "lead" counts the
+    # customers who first messaged in the range, as before. All time is the
+    # same either way.
+    by = periods.basis(request.query_params.get("by"))
+    by_event = by == periods.CONVERTED and (rng.start is not None or rng.end is not None)
+    # A paid order counts on the day it was paid; new customers on the day they
     # first messaged.
     paid_on = func.coalesce(Order.paid_at, Order.created_at)
     paid = [Order.payment_status == PaymentStatus.PAID, *rng.where(paid_on)]
@@ -85,7 +91,10 @@ async def dashboard(
     )
     category_count = await session.scalar(select(func.count(Category.id)))
 
-    funnel = await _funnel_counts(session, joined)
+    funnel = await _funnel_counts(session, joined, rng if by_event else None)
+    if by_event:
+        # Customers whose conversion fell inside the range, whenever they came in.
+        converted = next(r["count"] for r in funnel if r["stage"] == str(LeadStage.CONVERTED))
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -116,6 +125,9 @@ async def dashboard(
         "recent_orders": list(recent.scalars()),
         "rng": rng,
         "presets": periods.PRESETS,
+        "by": by,
+        "by_event": by_event,
+        "bases": periods.BASES,
         "missing_credentials": settings.missing_credentials(),
         "channel": whatsapp_channel(),
         # Party Orders runs on the same number: its name and whether it is on.
@@ -131,9 +143,14 @@ def dashboard_range(request: Request) -> periods.Range:
                            tz=settings.default_timezone, default="all")
 
 
-async def _funnel_counts(session: AsyncSession, joined: list | None = None) -> list[dict]:
+async def _funnel_counts(session: AsyncSession, joined: list | None = None,
+                         happened: periods.Range | None = None) -> list[dict]:
     """Customers who reached *at least* each stage (spec section 2), among
     those who first messaged inside the dashboard's range (`joined`).
+
+    With `happened` (the "Converted" count-by), each stage instead counts the
+    customers who reached it inside that range, whenever they came in - so a
+    lead from last month who paid today is today's conversion.
 
     `stage_timestamps` records every stage a customer passed through, so a key
     check is more honest than comparing only their current stage - somebody
@@ -143,7 +160,14 @@ async def _funnel_counts(session: AsyncSession, joined: list | None = None) -> l
     falls back to counting in Python.
     """
     joined = joined or []
-    if session.bind is not None and session.bind.dialect.name == "postgresql":
+    if happened is not None:
+        result = await session.execute(select(Customer.stage_timestamps))
+        histories = [row or {} for row in result.scalars()]
+        counts = {
+            str(stage): sum(1 for h in histories if happened.has(periods.when(h.get(str(stage)))))
+            for stage in FUNNEL
+        }
+    elif session.bind is not None and session.bind.dialect.name == "postgresql":
         counts = {}
         for stage in FUNNEL:
             counts[str(stage)] = int(await session.scalar(
@@ -164,4 +188,7 @@ async def _funnel_counts(session: AsyncSession, joined: list | None = None) -> l
     top = funnel[0]["count"] if funnel else 0
     for row in funnel:
         row["percent"] = round(row["count"] / top * 100) if top else 0
+        # Counted by when each step happened, a later step can outnumber the
+        # first (earlier leads converting now); the bar stops at full width.
+        row["bar"] = min(row["percent"], 100)
     return funnel
