@@ -45,7 +45,7 @@ from app.integrations.gallabox.client import use_channel
 from app.integrations.gallabox.sender import use_sender
 from app.services import settings_store
 from app.schemas.inbound import InboundEvent, InboundKind
-from app.sft import analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
+from app.sft import ad_clicks, analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
 from app.sft import payments, platform, receipt
 from app.sft import periods, sending, views
 from app.sft import router as sft_router
@@ -154,6 +154,8 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
         "attention_count": await _count(session, SftLead.needs_attention.is_(True)),
         "team_count": await _count(session, SftLead.with_team.is_(True)),
         "q": q,
+        # Ad clicks neither bot recognised: shown on every SFT page until placed.
+        "unknown_ads": ad_clicks.pending(cfg),
     }
     build = {"overview": _overview, "leads": _leads,
              "customers": _customers, "nudges": _nudges, "offers": _offers,
@@ -882,6 +884,36 @@ async def import_leads(request: Request, session: AsyncSession = Depends(get_ses
                                  report.message() + note))
 
 
+@router.post("/ad", name="admin_sft_ad")
+async def place_ad(request: Request, session: AsyncSession = Depends(get_session),
+                   current_user: AdminUser = Depends(require_admin)):
+    """Whose is an ad neither bot recognised (app/sft/ad_clicks.py): SFT's -
+    list it and add everyone who clicked it as a lead - or the ordering bot's."""
+    form = await request.form()
+    ad_id = str(form.get("ad_id") or "").strip()
+    tab = str(form.get("tab") or "")
+    back = _url(request, tab if tab in TABS else "leads")
+    cfg = await config.load(session, fresh=True)
+    if ad_id not in cfg.unknown_ads:
+        return redirect(back, flash=("warning", "That ad has already been placed."))
+    if form.get("action") != "sft":
+        await ad_clicks.decide(session, ad_id, sft=False, by=current_user.email)
+        return redirect(back, flash=("success", "Marked as not an SFT ad: the ordering bot keeps "
+                                                "its chats, and you will not be asked again."))
+    try:
+        added = await ad_clicks.decide(session, ad_id, sft=True,
+                                       by=current_user.name or current_user.email)
+    except SftConfigError as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    note = ""
+    if added and not cfg.is_on:
+        note = " SFT is off, so nothing is sent until it is switched on."
+    elif added:
+        note = " Each gets the first follow-up within about 5 minutes, then the nudges."
+    return redirect(back, flash=("success", f"Saved as an SFT ad: its chats start the journey from "
+                                            f"now on. {added} lead(s) added.{note}"))
+
+
 @router.post("/replies", name="admin_sft_replies")
 async def save_replies(request: Request, session: AsyncSession = Depends(get_session),
                        current_user: AdminUser = Depends(require_admin)):
@@ -894,7 +926,7 @@ async def save_replies(request: Request, session: AsyncSession = Depends(get_ses
     for name in ("test_numbers", "keywords"):
         if name in form:
             data[name] = ", ".join(str(v) for v in form.getlist(name))
-    for name in ("mode", "channel_id", "ad_ids", "source_codes"):
+    for name in ("mode", "channel_id", "ad_ids", "ad_words", "other_ad_ids", "source_codes"):
         if name in form:
             data[name] = str(form.get(name) or "").strip()
     if "has_ask_name" in form:

@@ -23,6 +23,7 @@ from app.schemas.inbound import parse_inbound
 from app.services import allowlist, reply_triggers, welcome_menu
 from app.services.conversation.engine import handle_event
 from app.services.nudges import delivery
+from app.sft import ad_clicks
 from app.sft import router as sft
 
 log = get_logger(__name__)
@@ -119,6 +120,12 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     number = event.whatsapp_number
     # The welcome menu: a new chat gets it; a button for a Gallabox flow is
     # left to that flow (Gallabox starts it on the button's words).
+    if (decision.action == welcome_menu.SEND or not decision.answer) \
+            and decision.action != welcome_menu.LEFT_TO_GALLABOX and tenants.current().is_default:
+        # An ad click neither bot recognised (not SFT's above, no ordering
+        # keyword here): kept for the SFT team to place, so nobody who clicked
+        # an ad is out of sight (app/sft/ad_clicks.py).
+        await ad_clicks.note(session, event)
     if decision.action == welcome_menu.SEND:
         sent = await welcome_menu.send(session, number)
         return {"status": "ok" if sent else "ignored", "reason": "welcome menu"}

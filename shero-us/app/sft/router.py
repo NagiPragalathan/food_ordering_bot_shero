@@ -64,7 +64,8 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
         return None
 
     lead = await leads.get(session, event.whatsapp_number)
-    if not own_number and not _wants_sft(event, lead, cfg) and             not await _has_code(session, event, cfg):
+    if not own_number and not _wants_sft(event, lead, cfg) and \
+            not await _has_code(session, event, cfg):
         return None
     try:
         outcome = await flow.handle(session, event, cfg, lead)

@@ -50,8 +50,15 @@ def from_listed_ad(event: InboundEvent, cfg: SftConfig) -> bool:
     if event.ad_id and event.ad_id in cfg.ad_ids:
         return True
     referral = event.referral or {}
+    if not referral:
+        return False
     words = " ".join(str(referral.get(k) or "") for k in ("headline", "body", "source_url"))
-    return bool(referral) and has_keyword(words, cfg)
+    if has_keyword(words, cfg):
+        return True
+    # The ad's own wording ("online course", "food business"): a new SFT ad is
+    # SFT's before anyone lists its id.
+    copy = f" {normalise(' '.join(str(referral.get(k) or '') for k in ('headline', 'body')))} "
+    return any(f" {normalise(w)} " in copy for w in cfg.ad_words if normalise(w))
 
 
 def intent(event: InboundEvent) -> str | None:

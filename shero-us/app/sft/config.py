@@ -72,6 +72,16 @@ class SftConfig(BaseModel):
     source_codes: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_SOURCE_CODES))
     # Click-to-WhatsApp ads that are SFT's: their chats start the journey.
     ad_ids: list[str] = Field(default_factory=list)
+    # Words that mark an ad as SFT's when its headline or text has them, so a
+    # new SFT ad starts the journey before anyone lists its id. (Not "course"
+    # alone: a food ad can say "main course".)
+    ad_words: list[str] = Field(default_factory=lambda: ["online course", "food business",
+                                                         "training"])
+    # Ads the team said are not SFT's: the ordering bot's, never asked about again.
+    other_ad_ids: list[str] = Field(default_factory=list)
+    # Clicks on ads neither bot recognised, by ad id, until the team says whose
+    # the ad is (app/sft/ad_clicks.py). Kept here so every save carries them.
+    unknown_ads: dict[str, dict] = Field(default_factory=dict)
 
     ask_name: bool = True
     course_fee: Decimal = Field(default=Decimal("99"), gt=0, le=10000)
@@ -160,7 +170,7 @@ class SftConfig(BaseModel):
             raise ValueError("the course platform's addresses start with https://")
         return url
 
-    @field_validator("keywords", "ad_ids", mode="before")
+    @field_validator("keywords", "ad_ids", "ad_words", "other_ad_ids", mode="before")
     @classmethod
     def _words(cls, value):
         items = re.split(r"[,\n]", value) if isinstance(value, str) else (value or [])

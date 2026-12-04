@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from app.sft import config, leads, router
+from app.sft import ad_clicks, config, leads, router
 from app.sft import content as c
 from tests.sft.conftest import NUMBER, event
 
@@ -214,3 +214,81 @@ async def test_a_food_keyword_mid_journey_still_reaches_the_ordering_bot(session
 async def test_the_webhook_is_unchanged_while_sft_is_off(session, rec, monkeypatch):
     result, food = await _webhook(session, monkeypatch, "SFT")
     assert len(food) == 1 and rec.sent == []
+
+
+# --- ads nobody listed ---------------------------------------------------------------------
+SFT_AD = {"source_id": "52585792889603", "source_type": "ad",
+          "headline": "Turn Your Cooking Into a Food Business!",
+          "body": "Love cooking? Learn recipes, food safety, permits and packaging through "
+                  "Shero's online course."}
+FOOD_AD = {"source_id": "52574285341403", "source_type": "ad",
+           "headline": "Missing South Indian Food?",
+           "body": "Shero brings authentic South Indian home food to Maryland."}
+ODD_AD = {"source_id": "777", "source_type": "ad", "headline": "Chat with us",
+          "body": "Something new from Shero."}
+AD_TEXT = "Hello! Can I get more info on this?"
+
+
+def ad(referral: dict, text: str = AD_TEXT, **kw):
+    return event(text, ad_id=referral["source_id"], referral=referral, **kw)
+
+
+async def test_an_unlisted_ad_about_the_course_starts_the_journey(session, cfg, rec):
+    # Production, 3 Dec: seven people clicked this ad. Its prefilled text has no
+    # keyword and nobody had listed its id, so the ordering bot answered them.
+    taken = await router.route(session, ad(SFT_AD))
+    assert taken is not None and taken["status"] == "ok"
+    lead = await leads.get(session, NUMBER)
+    assert lead is not None and lead.source == "Meta Ad" and lead.ad_id == SFT_AD["source_id"]
+
+
+async def test_a_listed_ad_is_never_asked_about(session, rec):
+    await config.save(session, {"mode": "live", "other_ad_ids": FOOD_AD["source_id"]}, "t")
+    await ad_clicks.note(session, ad(FOOD_AD, "Do you deliver to Hagerstown?"))
+    assert ad_clicks.pending(await config.load(session, fresh=True)) == []
+
+
+async def test_nothing_is_kept_while_sft_is_off(session, rec):
+    await ad_clicks.note(session, ad(ODD_AD))
+    assert ad_clicks.pending(await config.load(session, fresh=True)) == []
+
+
+async def test_an_ad_click_neither_bot_knows_is_kept_for_the_team(session, cfg, rec):
+    assert await router.route(session, ad(ODD_AD, name="Meg")) is None     # not SFT's
+    for _ in range(2):                                                     # counted once
+        await ad_clicks.note(session, ad(ODD_AD, name="Meg"))
+    await ad_clicks.note(session, ad(ODD_AD, number="15559990010", name="Ang"))
+    [waiting] = ad_clicks.pending(await config.load(session, fresh=True))
+    assert waiting["ad_id"] == "777" and waiting["headline"] == "Chat with us"
+    assert waiting["people"] == 2 and rec.sent == []
+
+
+async def test_saying_the_ad_is_sfts_adds_everyone_who_clicked_it(session, cfg, rec):
+    await ad_clicks.note(session, ad(ODD_AD, name="Meg"))
+    await ad_clicks.note(session, ad(ODD_AD, number="15559990010", name="Ang"))
+    added = await ad_clicks.decide(session, "777", sft=True, by="team@shero")
+    assert added == 2
+    saved = await config.load(session, fresh=True)
+    assert "777" in saved.ad_ids and ad_clicks.pending(saved) == []
+    lead = await leads.get(session, "15559990010")
+    assert lead.name == "Ang" and lead.source == "Meta Ad" and lead.ad_id == "777"
+    # The next click on that ad goes straight to SFT.
+    taken = await router.route(session, ad(ODD_AD, number="15559990011"))
+    assert taken is not None and taken["status"] == "ok"
+
+
+async def test_saying_the_ad_is_not_sfts_stops_the_question(session, cfg, rec):
+    await ad_clicks.note(session, ad(ODD_AD))
+    assert await ad_clicks.decide(session, "777", sft=False, by="team@shero") == 0
+    saved = await config.load(session, fresh=True)
+    assert "777" in saved.other_ad_ids and "777" not in saved.ad_ids
+    assert ad_clicks.pending(saved) == [] and await leads.get(session, NUMBER) is None
+    await ad_clicks.note(session, ad(ODD_AD, number="15559990012"))
+    assert ad_clicks.pending(await config.load(session, fresh=True)) == []
+
+
+async def test_saving_other_settings_keeps_the_waiting_ad_clicks(session, cfg, rec):
+    await ad_clicks.note(session, ad(ODD_AD))
+    fresh = await config.load(session, fresh=True)
+    await config.save(session, {**fresh.model_dump(mode="json"), "ask_name": False}, "t")
+    assert len(ad_clicks.pending(await config.load(session, fresh=True))) == 1

@@ -46,7 +46,10 @@ GOALS = {**{label.lower(): k for k, label in c.GOALS.items()}, **{k: k for k in 
 
 
 async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[int, dict]], *,
-                       country_code: str, filename: str, by: str) -> uploads.Report:
+                       country_code: str, filename: str, by: str,
+                       source: str | None = None, ad_id: str | None = None) -> uploads.Report:
+    """`source` and `ad_id` are for leads that are not from a file: the people
+    who clicked an ad the team has just said is SFT's (app/sft/ad_clicks.py)."""
     report = uploads.Report()
     numbers = {}
     for line, row in rows:
@@ -68,14 +71,16 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
         if number in existing:
             report.existing += 1
             continue
-        source = row.get("source", "").strip()
+        named = row.get("source", "").strip()
+        lead_source = source or (
+            SOURCE if not named or named == "WhatsApp" else f"{SOURCE}: {named}"[:60])
         try:
             # One row at a time: a number that arrived since the check above
             # (a WhatsApp message, another upload) is counted, not a failure.
             async with session.begin_nested():
                 lead = await leads.create(
                     session, number, profile_name=row.get("name") or None,
-                    source=SOURCE if not source or source == "WhatsApp" else f"{SOURCE}: {source}"[:60],
+                    source=lead_source, ad_id=ad_id,
                     source_detail=row.get("source_detail") or detail)
                 await session.flush()
         except IntegrityError:
@@ -88,8 +93,10 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
         # Not a team task for "a new lead who never answered": an uploaded lead
         # has not written yet. The team still gets it after the last follow-up.
         lead.attention_raised = [*(lead.attention_raised or []), c.NEW]
-        await leads.event(session, lead, "note", f"Uploaded from {detail} (line {line}): the "
-                          "first follow-up goes with the next nudge run")
+        await leads.event(session, lead, "note",
+                          (f"Clicked {filename}, which {by} marked as an SFT ad"
+                           if source else f"Uploaded from {detail} (line {line})")
+                          + ": the first follow-up goes with the next nudge run")
         report.added += 1
     await session.flush()
     log.info("sft_leads_uploaded", added=report.added, existing=report.existing,

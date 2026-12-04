@@ -221,6 +221,8 @@
       </div>
       {{ sft.area('Source codes', 'source_codes', cfg.source_codes.items() | map('join', '=') | join('\n'), 'code=Source, one per line. A lead who writes "SFT IG" (or taps a wa.me link with that text) is filed under Instagram. Ads are filed as Meta Ad.', 5) }}
       {{ sft.area('SFT ad ids', 'ad_ids', cfg.ad_ids | join(', '), 'Click-to-WhatsApp ads whose chats start the journey (an ad whose headline says SFT does anyway).', 2) }}
+      {{ sft.area('Words that mark an SFT ad', 'ad_words', cfg.ad_words | join(', '), 'An ad whose headline or text has one of these starts the journey without its id being listed. An ad neither bot recognises is shown at the top of these pages for you to place.', 2) }}
+      {{ sft.area('Ads that are not SFT\'s', 'other_ad_ids', cfg.other_ad_ids | join(', '), 'Ads you marked as the ordering bot\'s. Remove an id to be asked about it again.', 2) }}
       {{ sft.field('SFT\'s own WhatsApp channel id (Gallabox)', 'channel_id', cfg.channel_id, 'Empty: SFT runs on SMO US\'s shared number with the keywords above. Set: every message on that number is SFT\'s, and the shared number is left alone.') }}
     </div>
     <div class="flex border-t border-stone-200 bg-stone-50 px-5 py-3">
