@@ -102,6 +102,25 @@ async def test_razorpays_webhook_confirms_the_order_once(
     assert again["paid"] is False and len(rec.bodies()) == 1          # told once
 
 
+async def test_the_webhook_and_the_return_page_together_confirm_once(
+        session, cfg, rec, client, dishes, kitchen):
+    """Each request loaded the order unpaid; the other one got there first."""
+    from sqlalchemy import update
+
+    from app.db.models import PartyOrder
+
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    await session.flush()
+    await session.execute(
+        update(PartyOrder).where(PartyOrder.id == order.id).values(paid_at=orders.now())
+        .execution_options(synchronize_session=False))
+    assert order.paid_at is None                       # this request's copy is the old one
+    rec.clear()
+    assert await payments.mark_paid(session, order, cfg, payment_id="pay_2") is False
+    assert rec.sent == [] and order.paid_at is not None and order.payment_id != "pay_2"
+
+
 async def test_a_webhook_with_a_bad_signature_is_refused(
         session, cfg, rec, client, dishes, kitchen, razorpay_keys, razorpay):
     order, _ = await _awaiting_payment(session, cfg, client)

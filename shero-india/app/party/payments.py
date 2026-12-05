@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -167,6 +167,17 @@ async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, 
     `report["told"]` says whether the confirmation reached WhatsApp."""
     if order.paid_at is not None:
         return False
+    # Razorpay's webhook and the customer's return page arrive together, each
+    # in its own request: the database lets one of them have the order, so
+    # the confirmation and the team alert go once.
+    paid_at = now()
+    claimed = await session.execute(
+        update(PartyOrder).where(PartyOrder.id == order.id, PartyOrder.paid_at.is_(None))
+        .values(paid_at=paid_at).returning(PartyOrder.id)
+        .execution_options(synchronize_session=False))
+    if claimed.first() is None:
+        await session.refresh(order)
+        return False
     if by:
         # Paid outside the gateway (bank transfer, cash): the Pay Now link is
         # closed, so the customer cannot pay the same order a second time.
@@ -174,7 +185,7 @@ async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, 
             await _cancel_link(order)
         except Exception as exc:  # noqa: BLE001 - the payment is still recorded
             log.warning("party_link_not_closed", number=order.number, error=str(exc))
-    order.paid_at = now()
+    order.paid_at = paid_at
     order.payment_status = PAID
     order.payment_id = payment_id or order.payment_id
     order.amount_paid = rules.money(amount if amount is not None else order.total)
