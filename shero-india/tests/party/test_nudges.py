@@ -65,13 +65,81 @@ async def test_still_quiet_after_the_limit_becomes_an_executives_task_once(sessi
     await _quiet_since(order, NOON - timedelta(hours=27))
     rec.clear()
     assert await nudges.run(session, at=NOON) == 1
-    assert order.needs_executive and order.executive_reason.startswith("No response at event")
+    assert order.needs_executive
+    assert order.executive_reason == "No response for 26 hours: event details pending"
     assert any("no response" in s[1] for s in rec.sent if s[3] == "919000000001")
     assert not order.with_team                         # the bot still answers if they return
 
     await orders.resolve(session, order, "called them", by="Ops")
     assert await nudges.run(session, at=NOON + timedelta(hours=5)) == 0
     assert not order.needs_executive                   # raised once for the stage
+
+
+async def test_reminders_keep_their_distance_and_the_hand_over_comes_after_them(session, cfg, rec):
+    """A lead found quiet for days (reminders were off, or it is morning after
+    a night) gets one reminder, not both five minutes apart with the team's
+    task in the same minute. Event details: 1 h, 24 h, an executive at 26 h."""
+    order = await to_link(session, cfg)
+    await _quiet_since(order, NOON - timedelta(days=3))
+    rec.clear()
+    assert await nudges.run(session, at=NOON) == 1
+    assert order.nudges_sent == {c.LINK_SENT: 1} and not order.needs_executive
+    assert nudges.next_nudge(order, cfg).startswith("Reminder 2 at ")
+
+    assert await nudges.run(session, at=NOON + timedelta(minutes=5)) == 0
+    assert await nudges.run(session, at=NOON + timedelta(hours=22)) == 0
+    # 23 hours after the first, as the settings space them (1 h and 24 h).
+    assert await nudges.run(session, at=NOON + timedelta(hours=23, minutes=1)) == 1
+    assert order.nudges_sent == {c.LINK_SENT: 2} and not order.needs_executive
+    assert nudges.next_nudge(order, cfg).startswith("To an executive at ")
+
+    # The hand-over two hours after the last reminder (26 h against 24 h).
+    assert await nudges.run(session, at=NOON + timedelta(hours=24)) == 0
+    assert await nudges.run(session, at=NOON + timedelta(hours=25, minutes=2)) == 1
+    assert order.needs_executive
+
+
+async def test_a_quote_sent_late_is_not_chased_at_once(session, cfg, rec):
+    """An executive quotes a day after the customer confirmed: the reminders
+    count from the quote, not from the customer's last move. Quote: 4 h, 24 h,
+    an executive at 48 h."""
+    order = await to_link(session, cfg)
+    await _quiet_since(order, NOON - timedelta(hours=50))
+    order.stage, order.payment_status = c.QUOTE_SENT, "link_sent"
+    order.payment_requested_at = NOON - timedelta(minutes=10)
+    order.payment_link_expires_at = NOON + timedelta(hours=72)
+    order.total = 5000
+    rec.clear()
+    assert await nudges.run(session, at=NOON) == 0
+    assert rec.to_customer() == [] and not order.needs_executive
+    assert await nudges.run(session, at=NOON + timedelta(hours=3)) == 0
+    assert await nudges.run(session, at=NOON + timedelta(hours=4)) == 1
+    assert order.nudges_sent == {c.QUOTE_SENT: 1} and not order.needs_executive
+
+
+async def test_an_expired_pay_link_is_not_followed_by_pay_reminders(session, cfg, rec):
+    order = await to_link(session, cfg)
+    await _quiet_since(order, NOON - timedelta(hours=30))
+    order.stage, order.payment_status = c.PAYMENT_PENDING, "expired"
+    order.payment_requested_at = NOON - timedelta(hours=30)
+    order.total = 5000
+    rec.clear()
+    assert await nudges.run(session, at=NOON) == 0
+    assert rec.to_customer() == [] and nudges.next_nudge(order, cfg) == ""
+
+
+async def test_every_open_order_is_reached_however_many_there_are(session, cfg, rec, monkeypatch):
+    monkeypatch.setattr(nudges, "BATCH", 2)
+    cfg = await config.save(session, {**cfg.model_dump(), "mode": "live"}, "t")
+    made = []
+    for i in range(5):
+        order = await orders.create(session, f"9198765{i:05d}")
+        order.stage = c.LINK_SENT
+        await _quiet_since(order, NOON - timedelta(hours=2, minutes=i))
+        made.append(order)
+    await session.flush()
+    assert await nudges.run(session, at=NOON) == 5
+    assert all(order.nudges_sent == {c.LINK_SENT: 1} for order in made)
 
 
 async def test_a_no_response_task_closes_itself_when_the_customer_moves_on(session, cfg, rec):

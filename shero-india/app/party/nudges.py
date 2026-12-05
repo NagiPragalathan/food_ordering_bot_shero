@@ -48,19 +48,25 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
     if not cfg.is_on:
         return 0
     at = at or now()
-    rows = (await session.execute(
-        select(PartyOrder).where(PartyOrder.closed_at.is_(None), PartyOrder.paid_at.is_(None))
-        .order_by(PartyOrder.last_activity_at).limit(BATCH))).scalars().all()
+    # Every open order, a batch at a time: a fixed "oldest 300" would stop
+    # reaching newer orders once that many leads sit open (a CSV upload).
+    ids = (await session.execute(
+        select(PartyOrder.id).where(PartyOrder.closed_at.is_(None), PartyOrder.paid_at.is_(None))
+        .order_by(PartyOrder.last_activity_at))).scalars().all()
     done = 0
-    for order in rows:
-        if not cfg.answers(order.whatsapp_number):
-            continue
-        try:
-            async with session.begin_nested():
-                if await one(session, order, cfg, at):
-                    done += 1
-        except Exception as exc:  # noqa: BLE001 - one order never stops the rest
-            log.error("party_nudge_failed", number=order.number, error=str(exc))
+    for start in range(0, len(ids), BATCH):
+        rows = (await session.execute(
+            select(PartyOrder).where(PartyOrder.id.in_(ids[start:start + BATCH]))
+            .order_by(PartyOrder.last_activity_at))).scalars().all()
+        for order in rows:
+            if not cfg.answers(order.whatsapp_number):
+                continue
+            try:
+                async with session.begin_nested():
+                    if await one(session, order, cfg, at):
+                        done += 1
+            except Exception as exc:  # noqa: BLE001 - one order never stops the rest
+                log.error("party_nudge_failed", number=order.number, error=str(exc))
     if done:
         log.info("party_nudges_run", acted=done)
     return done
@@ -113,38 +119,78 @@ async def _later(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> 
     return True
 
 
-async def _stage(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> bool:
+class Plan:
+    """What is next for a quiet order at its stage, and when."""
+
+    def __init__(self, key: str, tag: str, sent: int, reminder: datetime | None,
+                 escalation: datetime | None, limit: float):
+        self.key, self.tag, self.sent = key, tag, sent
+        self.reminder, self.escalation, self.limit = reminder, escalation, limit
+
+
+def plan(order: PartyOrder, cfg: PartyConfig) -> Plan | None:
+    """The next reminder and the hand-over to an executive, each with its time.
+
+    The wait runs from the customer's last move, or from the moment Pay Now or
+    the quote went out when that is later (an executive may quote a day after
+    the customer confirmed). Reminders keep their distance from one another: a
+    late first one pushes the second back by the gap the settings give them.
+    The hand-over comes after the reminders, not with them.
+    """
     rule = c.NUDGE_STAGES.get(order.stage)
     since = aware(order.last_activity_at)
     if rule is None or since is None:
-        return False
+        return None
     key, tag = rule
-    quiet_hours = (at - since).total_seconds() / 3600
-    acted = False
-
-    waits = cfg.nudge_hours.get(key) or []
+    if key in ("quote", "payment"):
+        if order.payment_status == payments.EXPIRED:
+            return None                # the link is closed: an executive has it (payments.lapse)
+        asked = aware(order.payment_requested_at)
+        if asked is not None and asked > since:
+            since = asked
+    waits = [float(w) for w in (cfg.nudge_hours.get(key) or [])] if cfg.nudges_on else []
     sent = int((order.nudges_sent or {}).get(order.stage, 0))
-    if cfg.nudges_on and sent < len(waits) and quiet_hours >= waits[sent] \
-            and sending_hours(cfg, at):
-        await _nudge(session, order, cfg, key, sent + 1, at)
-        order.nudges_sent = {**(order.nudges_sent or {}), order.stage: sent + 1}
-        order.nudged_at = at
-        order.retarget_tag = tag
-        order.response_tag = c.RESP_NONE
-        acted = True
+    last = aware(order.nudged_at) if sent else None
+    before = waits[min(sent, len(waits)) - 1] if sent and waits else None
 
+    reminder = None
+    if sent < len(waits):
+        reminder = since + timedelta(hours=waits[sent])
+        if last is not None and before is not None:
+            reminder = max(reminder, last + timedelta(hours=max(waits[sent] - before, 0)))
+
+    escalation = None
     limit = float(cfg.escalate_hours.get(key) or 0)
-    if limit > 0 and quiet_hours >= limit and not order.needs_executive \
-            and not _escalated(order):
+    if limit > 0 and not order.needs_executive and not _escalated(order) \
+            and not any(wait < limit for wait in waits[sent:]):
+        escalation = since + timedelta(hours=limit)
+        if last is not None and before is not None and before < limit:
+            escalation = max(escalation, last + timedelta(hours=limit - before))
+    return Plan(key, tag, sent, reminder, escalation, limit)
+
+
+async def _stage(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> bool:
+    todo = plan(order, cfg)
+    if todo is None:
+        return False
+    if todo.reminder is not None and todo.reminder <= at and sending_hours(cfg, at):
+        await _nudge(session, order, cfg, todo.key, todo.sent + 1, at)
+        order.nudges_sent = {**(order.nudges_sent or {}), order.stage: todo.sent + 1}
+        order.nudged_at = at
+        order.retarget_tag = todo.tag
         order.response_tag = c.RESP_NONE
-        order.retarget_tag = tag
-        hours = int(limit) if limit.is_integer() else limit
+        return True
+    if todo.escalation is not None and todo.escalation <= at:
+        order.response_tag = c.RESP_NONE
+        order.retarget_tag = todo.tag
+        hours = int(todo.limit) if todo.limit.is_integer() else todo.limit
         await orders.need_executive(
-            session, order, f"{NO_RESPONSE} at {c.NUDGE_RULES[key].lower()} for {hours} hours")
+            session, order,
+            f"{NO_RESPONSE} for {hours} hours: {c.NUDGE_RULES[todo.key].lower()}")
         order.nudges_sent = {**(order.nudges_sent or {}), f"{order.stage}:escalated": 1}
         await sending.alert_team(session, order, cfg, "no response: please follow up")
-        acted = True
-    return acted
+        return True
+    return False
 
 
 def _escalated(order: PartyOrder) -> bool:
@@ -198,18 +244,13 @@ def next_nudge(order: PartyOrder, cfg: PartyConfig) -> str:
     if order.followup_at is not None:
         when = aware(order.followup_at).astimezone(cfg.tz)
         return f"Later check-in on {when:%a %d %b, %I:%M %p}"
-    rule = c.NUDGE_STAGES.get(order.stage)
-    since = aware(order.last_activity_at)
-    if rule is None or since is None:
+    todo = plan(order, cfg)
+    if todo is None:
         return ""
-    key, _ = rule
-    waits = cfg.nudge_hours.get(key) or []
-    sent = int((order.nudges_sent or {}).get(order.stage, 0))
-    if cfg.nudges_on and sent < len(waits):
-        due = (since + timedelta(hours=waits[sent])).astimezone(cfg.tz)
-        return f"Reminder {sent + 1} at {due:%a %d %b, %I:%M %p}"
-    limit = float(cfg.escalate_hours.get(key) or 0)
-    if limit > 0 and not order.needs_executive and not _escalated(order):
-        due = (since + timedelta(hours=limit)).astimezone(cfg.tz)
+    if todo.reminder is not None:
+        due = todo.reminder.astimezone(cfg.tz)
+        return f"Reminder {todo.sent + 1} at {due:%a %d %b, %I:%M %p}"
+    if todo.escalation is not None:
+        due = todo.escalation.astimezone(cfg.tz)
         return f"To an executive at {due:%a %d %b, %I:%M %p}"
     return ""
