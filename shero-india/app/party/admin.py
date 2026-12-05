@@ -526,11 +526,28 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
     if action == "link":
         # A quoted or reviewed order stays at its step: the customer's next
         # message still gets Pay Now (or "with our team"), not the page again.
-        sent = await sending.page_link(session, order, cfg, "link_again")
+        done = "The party page's link was sent again."
+        if sending.in_window(order):
+            sent = await sending.page_link(session, order, cfg, "link_again")
+        else:
+            # WhatsApp's 24 hours are over: only the stage's reminder template
+            # reaches them, as the follow-ups themselves do.
+            rule = (c.NUDGE_STAGES.get(order.stage) or ("details",))[0]
+            name = cfg.template_for(rule, 1)
+            if not name:
+                raise ValueError("WhatsApp's 24 hours are over for this customer and no "
+                                 "reminder template is chosen for this stage (Nudges tab), "
+                                 "so the link was NOT sent. " + NOT_TOLD)
+            sent = await sending.template(
+                session, order, name,
+                sending.template_values(order, pay=rule in ("quote", "payment")),
+                what="link_again")
+            done = (f"WhatsApp's 24 hours are over, so the reminder template {name} was sent "
+                    "instead of the bot's own message. They get the link when they reply.")
         if order.step not in (c.PAY, c.REVIEW):
             order.step = c.ON_PAGE
         await orders.move(session, order, c.LINK_SENT, forward_only=True)
-        return ("The party page's link was sent again." if sent else
+        return (done if sent else
                 "WhatsApp did not accept the message, so the link was NOT sent. " + NOT_TOLD)
 
     if action == "quote":

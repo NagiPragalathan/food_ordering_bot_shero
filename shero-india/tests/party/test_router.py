@@ -58,6 +58,52 @@ async def test_the_ordering_bots_own_keywords_stay_its_own(session, cfg, rec):
     assert await router.route(session, event("ok")) is not None
 
 
+async def _typing_an_address(session, *, ago: timedelta = timedelta(0)) -> None:
+    """The ordering bot asked this customer for their address."""
+    from app.db.models import Conversation, ConversationStep
+    from app.services.customers import get_or_create_customer
+
+    customer, _ = await get_or_create_customer(session, NUMBER)
+    session.add(Conversation(customer_id=customer.id, step=ConversationStep.AWAIT_ADDRESS,
+                             last_message_at=orders.now() - ago))
+    await session.flush()
+
+
+async def test_an_address_typed_for_a_food_order_is_not_taken(session, cfg, rec):
+    order = await to_link(session, cfg)
+    order.last_outbound_at = orders.now() - timedelta(hours=2)       # the party link, earlier
+    await _typing_an_address(session)
+    rec.clear()
+    assert await router.route(session, event("12 Lake View Road, Anna Nagar")) is None
+    assert rec.sent == []
+    # Party Orders by name still gets there.
+    assert await router.route(session, event("party order")) is not None
+
+
+async def test_when_party_orders_spoke_last_the_answer_is_its_own(session, cfg, rec):
+    await router.route(session, event("party order"))
+    await _typing_an_address(session, ago=timedelta(hours=3))        # an older food order
+    await router.route(session, event(button="party:start", title="Start Party Order"))
+    taken = await router.route(session, event("Priya"))
+    assert taken["reason"] == "party: asked to proceed"
+
+
+async def test_with_an_executive_the_food_bots_keywords_still_reach_it(session, cfg, rec):
+    order = await to_link(session, cfg)
+    await router.route(session, event("help"))
+    assert order.with_team
+    assert await router.route(session, event("Hungry Now? Order Food")) is None
+
+
+async def test_a_closed_task_does_not_hold_the_chat_for_ever(session, cfg, rec):
+    order = await to_link(session, cfg)
+    await router.route(session, event("help"))
+    order.executive_since = None                         # the task was closed, not handed back
+    order.last_outbound_at = orders.now() - timedelta(days=8)
+    order.last_activity_at = orders.now()                # they wrote a minute ago
+    assert await router.route(session, event("is anyone there")) is None
+
+
 async def test_an_order_with_an_executive_keeps_its_chat_and_the_bot_stays_silent(
         session, cfg, rec):
     order = await to_link(session, cfg)

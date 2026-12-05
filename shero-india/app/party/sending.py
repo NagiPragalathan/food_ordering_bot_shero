@@ -123,6 +123,39 @@ async def update(session, order: PartyOrder, cfg: PartyConfig, key: str, body: s
     return await template(session, order, name, template_values(order), what=key)
 
 
+# What carries Pay Now once WhatsApp's 24 hours are over, when the Nudges tab
+# chose no template with a link for that stage.
+PAY_TEMPLATES = {"quote": "dst_quotation_party", "payment": "smo_payment_retry"}
+
+
+def pay_template(cfg: PartyConfig, key: str) -> str:
+    """The template that takes the pay link to them: the first one chosen for
+    this stage's reminders that holds a link, else the usual one."""
+    from app.party import wa_templates
+
+    for name in cfg.nudge_templates.get(key) or []:
+        known = wa_templates.CATALOGUE.get(name)
+        if known and "link" in known.values:
+            return name
+    return PAY_TEMPLATES.get(key, "")
+
+
+async def pay_request(session, order: PartyOrder, cfg: PartyConfig, key: str, body: str, *,
+                      label: str) -> bool:
+    """The quote or Pay Now: the bot's own words with its button inside
+    WhatsApp's 24 hours; after them (an executive quoting the next day, a
+    customer confirming on the page two days on) only a template arrives."""
+    if in_window(order):
+        return await link(session, order, body, url=pay_url(order), label=label, what=key)
+    name = pay_template(cfg, key)
+    if not name:
+        await event(session, order, "not_sent",
+                    f"{key}: WhatsApp's 24-hour window is closed and no template carries "
+                    "the pay link (Nudges tab)", data={"what": key})
+        return False
+    return await template(session, order, name, template_values(order, pay=True), what=key)
+
+
 def page_url(order: PartyOrder) -> str:
     return f"{settings.public_base_url.rstrip('/')}/party/{order.token}"
 

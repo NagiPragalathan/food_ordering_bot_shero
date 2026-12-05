@@ -81,8 +81,8 @@ async def request(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, *,
     body = c.say(cfg, key, first=orders.first(order), number=order.number,
                  summary=rules.summary(order), total=rules.show(order.total),
                  hours=cfg.payment_link_hours, note=note)
-    sent = await sending.link(session, order, body, url=sending.pay_url(order),
-                              label=c.VIEW_QUOTE if quote else c.PAY_NOW, what=key)
+    sent = await sending.pay_request(session, order, cfg, key, body,
+                                     label=c.VIEW_QUOTE if quote else c.PAY_NOW)
     await orders.event(session, order, "payment",
                        f"Payment requested: {order.currency} {order.total}"
                        + (" (quote)" if quote else ""))

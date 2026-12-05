@@ -43,6 +43,9 @@ log = get_logger(__name__)
 
 ASKED_FOR_TEAM = "Asked for the team"       # an executive task the customer asked for
 RATE_PREFIX = "party:rate:"
+# In PartyOrder.nudges_sent: delivered after WhatsApp's 24 hours, so the
+# feedback question could not go yet.
+FEEDBACK_WAITS = "feedback:waiting"
 LATER_PREFIX = "party:later:"
 LATER_WORDS_DAYS = {"tomorrow": 1, "in 3 days": 3, "3 days": 3, "next week": 7, "in a week": 7,
                     "a week": 7}
@@ -382,9 +385,19 @@ async def fulfilment(session, order, cfg, status: str, *, by: str) -> bool:
 async def ask_feedback(session, order, cfg) -> str:
     choices = [c.Button(f"{RATE_PREFIX}{key}:{order.number}", title)
                for key, title in c.RATINGS.items()]
+    order.step = c.FEEDBACK
+    if not sending.in_window(order):
+        # WhatsApp would not carry the buttons now. The step is kept: when
+        # they answer the delivery message, they are asked then.
+        await event(session, order, "not_sent",
+                    "feedback_ask: WhatsApp's 24-hour window is closed. They are asked "
+                    "when they next write.", data={"what": "feedback_ask"})
+        order.nudges_sent = {**(order.nudges_sent or {}), FEEDBACK_WAITS: 1}
+        return "feedback waits"
+    order.nudges_sent = {k: v for k, v in (order.nudges_sent or {}).items()
+                         if k != FEEDBACK_WAITS}
     await sending.buttons(session, order, c.say(cfg, "feedback_ask", first=orders.first(order)),
                           choices, what="feedback_ask")
-    order.step = c.FEEDBACK
     return "asked feedback"
 
 
@@ -422,6 +435,10 @@ async def _at_feedback(session, order, cfg, ev, said) -> str:
     words = {normalise(title): key for key, title in c.RATINGS.items()}
     if said in words:
         return await _rated(session, order, cfg, words[said])
+    if (order.nudges_sent or {}).get(FEEDBACK_WAITS):
+        # They were never asked (the 24 hours were over at delivery): this
+        # "thank you" is not their feedback. Ask now that WhatsApp carries it.
+        return await ask_feedback(session, order, cfg)
     if ev.kind is InboundKind.TEXT and ev.text.strip():
         # Their own words, with no rating put in their mouth.
         order.feedback_text = ev.text.strip()[:600]

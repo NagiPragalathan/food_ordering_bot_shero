@@ -49,6 +49,8 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
     order = await orders.current(session, event.whatsapp_number)
     if not wants(event, order, cfg):
         return None
+    if not asked_for(event, cfg) and await _typing_a_food_order(session, event, order):
+        return None
     if not await _claim(session, event):
         return {"status": "ignored", "reason": "party: duplicate"}
     try:
@@ -60,16 +62,41 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
     return {"status": "ok", "reason": f"party: {outcome}"}
 
 
+def asked_for(event: InboundEvent, cfg: PartyConfig) -> bool:
+    """A party button, or the keyword: Party Orders by name."""
+    return (event.reply_id or "").startswith(c.PREFIX) \
+        or cfg.has_keyword(event.reply_title or event.text)
+
+
+async def _typing_a_food_order(session: AsyncSession, event: InboundEvent,
+                               order: PartyOrder | None) -> bool:
+    """The ordering bot asked them to type something (an address, a contact
+    number) after Party Orders last spoke: this answer is its own. Without
+    this, a party order waiting at its link took the address and sent the
+    party link back, and the food order never moved."""
+    from app.services import reply_triggers
+    from app.services.conversation.engine import FREE_TEXT_STEPS
+
+    conversation = await reply_triggers._conversation(session, event.whatsapp_number)
+    if reply_triggers._in_flow(conversation, orders.now()) not in FREE_TEXT_STEPS:
+        return False
+    asked = orders.aware(reply_triggers._last_active(conversation))
+    ours = orders.aware(order.last_outbound_at) if order is not None else None
+    return ours is None or (asked is not None and asked > ours)
+
+
 def wants(event: InboundEvent, order: PartyOrder | None, cfg: PartyConfig) -> bool:
-    tap = event.reply_id or ""
-    if tap.startswith(c.PREFIX):
+    if asked_for(event, cfg):
         return True
-    if cfg.has_keyword(event.reply_title or event.text):
-        return True
-    if tap or order is None:
+    if event.reply_id or order is None:
         return False                  # another flow's button, or nobody we know
     if order.with_team:
-        since = orders.aware(order.executive_since) or orders.aware(order.last_activity_at)
+        if _for_the_ordering_bot(event):
+            return False              # "Order Food" is not for the executive
+        # From the hand-over (or the bot's last message, once the task is
+        # closed): not from their own last message, or every message would
+        # keep the chat from the ordering bot for another week.
+        since = orders.aware(order.executive_since) or orders.aware(order.last_outbound_at)
         return since is not None and orders.now() - since < timedelta(days=WITH_TEAM_DAYS)
     recent = orders.aware(order.last_outbound_at)
     if recent is None or orders.now() - recent >= timedelta(hours=TYPING_HOURS):

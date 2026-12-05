@@ -11,7 +11,7 @@ from app.integrations.gallabox import template_admin, template_status
 from app.party import config, nudges, orders, wa_templates
 from app.party import content as c
 from app.party.wa_templates import live as real_live
-from tests.party.conftest import approve, to_link
+from tests.party.conftest import approve, say, to_link
 from tests.party.test_web import _planned
 
 PAGE = "/dst/admin/party"
@@ -102,6 +102,79 @@ async def test_an_update_after_24_hours_goes_as_its_template(
     rec.clear()
     client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "dispatched"})
     assert rec.last() == ("template", "dst_order_out_for_delivery", (order.number,))
+
+
+RETRY = "Hi {{1}}, let's complete your order. Here's a new payment link: {{2}}. Thank you!"
+QUOTATION = "Hi {{1}}, your party order quotation is ready! Open the link: {{2}}"
+
+
+async def test_pay_now_after_24_hours_goes_as_a_template_with_the_pay_link(
+        session, cfg, rec, client, dishes, kitchen, templates_on_the_number):
+    """They got the link, and confirm on the page two days later."""
+    approve(templates_on_the_number, "smo_payment_retry", RETRY)
+    order = await _planned(session, cfg, client)
+    order.last_inbound_at = orders.now() - timedelta(days=2)
+    rec.clear()
+    assert client.post(f"/dst/party/{order.token}/confirm", json={}).json()["ok"]
+    kind, name, values = rec.last()
+    assert (kind, name) == ("template", "smo_payment_retry")
+    assert values[1].endswith(f"/party/pay/{order.token}")
+    assert "link" not in rec.kinds()                   # the bot's own message would not arrive
+
+
+async def test_a_quote_the_next_day_goes_as_the_quotation_template(
+        session, cfg, rec, client, dishes, kitchen, templates_on_the_number):
+    approve(templates_on_the_number, "dst_quotation_party", QUOTATION)
+    order = await _planned(session, cfg, client)
+    order.last_inbound_at = orders.now() - timedelta(days=2)
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/quote",
+                data={"food": "9000", "delivery": "0", "discount": "0"})
+    kind, name, values = rec.last()
+    assert (kind, name) == ("template", "dst_quotation_party")
+    assert values[1].endswith(f"/party/pay/{order.token}")
+
+
+async def test_without_an_approved_template_the_timeline_says_pay_now_did_not_go(
+        session, cfg, rec, client, dishes, kitchen, templates_on_the_number):
+    order = await _planned(session, cfg, client)
+    order.last_inbound_at = orders.now() - timedelta(days=2)
+    rec.clear()
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    assert rec.to_customer() == []
+    missed = [e.detail for e in await orders.timeline(session, order) if e.kind == "not_sent"]
+    assert any(detail.startswith("payment:") for detail in missed)
+
+
+async def test_feedback_is_asked_when_they_write_after_a_late_delivery(
+        session, cfg, rec, client, dishes, kitchen, templates_on_the_number):
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+    order.last_inbound_at = orders.now() - timedelta(days=2)
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "delivered"})
+    assert rec.to_customer() == [] and order.step == c.FEEDBACK
+    # Their "thank you" is not taken as the feedback they were never asked for.
+    await say(session, cfg, "thank you, received")
+    kind, body, _ = rec.last()
+    assert kind == "buttons" and "How was your party order" in body
+    assert order.feedback_text is None and order.closed_at is None
+    await say(session, cfg, "The food was lovely")
+    assert order.feedback_text == "The food was lovely" and order.closed_reason == "completed"
+
+
+async def test_the_link_again_after_24_hours_goes_as_the_reminder_template(
+        session, cfg, rec, client, templates_on_the_number):
+    order = await to_link(session, cfg)
+    order.last_inbound_at = orders.now() - timedelta(days=2)
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/link")
+    assert rec.to_customer() == []                     # not approved on the number: nothing goes
+    approve(templates_on_the_number, cfg.template_for("details", 1), RNR_1)
+    client.post(f"{PAGE}/order/{order.number}/link")
+    assert rec.last()[:2] == ("template", cfg.template_for("details", 1))
+    assert "link" not in rec.kinds()                   # the bot's own message would not arrive
 
 
 async def test_inside_24_hours_the_bots_own_messages_go_as_before(
