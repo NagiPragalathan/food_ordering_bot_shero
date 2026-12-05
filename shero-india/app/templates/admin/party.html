@@ -285,7 +285,8 @@
       {% if courier.error %}<p class="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">{{ courier.error }}</p>{% endif %}
       {% endif %}
       {% if can_book %}
-      <form method="post" action="{{ action('rider_book') }}" class="mt-3 grid gap-3">
+      <form method="post" action="{{ action('rider_book') }}" class="mt-3 grid gap-3" data-book-once
+            onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Booking…';">
         <p class="text-xs text-stone-500">When the food is packed. A rider comes to {{ order.outlet_name or 'the kitchen' }} and takes it to the customer's pin. The customer is told it is packed, then on the way, then delivered.</p>
         <label class="block"><span class="text-xs font-medium text-stone-600">Packed weight (kg, up to {{ max_weight | round | int }})</span>
           <input name="weight" value="{{ courier.weight_kg or cfg.delivery_weight_kg }}" class="mt-1 w-28 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></label>

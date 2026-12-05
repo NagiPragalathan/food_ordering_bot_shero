@@ -270,8 +270,22 @@ async def handle_webhook(session: AsyncSession, kind: str, link: dict,
         return None
     cfg = await party_config.load(session)
     if kind in PAID_EVENTS:
+        amount = _rupees(payment.get("amount"))
+        problem = _not_the_orders_total(order, amount, payment.get("currency"))
+        if problem and order.paid_at is None:
+            # Money came in, but not what this order costs (an older link paid
+            # after the quote changed, say). A person decides: confirming it
+            # would send the kitchen an order that is not paid for.
+            if order.executive_reason != problem[:300]:
+                await orders.event(session, order, "payment", problem,
+                                   data={"payment_id": payment.get("id") or None})
+                order.needs_executive = False
+                await orders.need_executive(session, order, problem)
+                await sending.alert_team(session, order, cfg, "PAYMENT TO CHECK - " + problem)
+            return {"status": "ok", "type": kind, "party_order": order.number,
+                    "paid": False, "check": True}
         paid = await mark_paid(session, order, cfg, payment_id=payment.get("id") or None,
-                               amount=_rupees(payment.get("amount")))
+                               amount=amount)
         return {"status": "ok", "type": kind, "party_order": order.number, "paid": paid}
     if kind in CLOSED_EVENTS and order.paid_at is None \
             and str(link.get("id") or "") == (order.payment_link_id or ""):
@@ -279,6 +293,19 @@ async def handle_webhook(session: AsyncSession, kind: str, link: dict,
         # while Pay Now itself is still open.
         order.payment_link_id, order.checkout_url = None, None
     return {"status": "ok", "type": kind, "party_order": order.number}
+
+
+def _not_the_orders_total(order: PartyOrder, amount: Decimal | None, currency) -> str:
+    """What is wrong with a payment Razorpay reports, or "" when it is the
+    order's own total (or Razorpay gave no amount to compare)."""
+    paid_in = str(currency or "").upper()
+    if paid_in and order.currency and paid_in != order.currency.upper():
+        return (f"Razorpay took a payment in {paid_in}, but {order.number} is in "
+                f"{order.currency}. Check it before confirming.")
+    if amount is not None and rules.money(amount) != rules.money(order.total):
+        return (f"Razorpay took {rules.show(amount)}, but {order.number} costs "
+                f"{rules.show(order.total)}. Check it, then mark it paid or refund it.")
+    return ""
 
 
 def _rupees(paise) -> Decimal | None:

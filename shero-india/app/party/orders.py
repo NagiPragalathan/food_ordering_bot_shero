@@ -68,10 +68,15 @@ async def by_token(session: AsyncSession, token: str, *, lock: bool = False) -> 
     return (await session.execute(query)).scalar_one_or_none()
 
 
-async def by_number(session: AsyncSession, number: str) -> PartyOrder | None:
-    return (await session.execute(
-        select(PartyOrder).where(PartyOrder.number == (number or "").strip().upper())
-    )).scalar_one_or_none()
+async def by_number(session: AsyncSession, number: str, *,
+                    lock: bool = False) -> PartyOrder | None:
+    """`lock` holds the row until the change is committed (as by_token): two
+    presses of "Book a rider" then run one after the other, and the second
+    finds the rider already booked."""
+    query = select(PartyOrder).where(PartyOrder.number == (number or "").strip().upper())
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return (await session.execute(query)).scalar_one_or_none()
 
 
 async def create(session: AsyncSession, number: str, *, profile_name: str | None = None,

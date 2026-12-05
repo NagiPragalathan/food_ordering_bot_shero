@@ -183,6 +183,35 @@ async def test_the_cards_follow_the_dates_and_leave_test_payments_out(session, c
     assert _card(page, "Confirmed orders") == "0" and _card(page, "Revenue") == rules.show(0)
 
 
+async def test_settings_refuse_an_unknown_cuisine_and_a_keyword_that_takes_food_orders(
+        session, cfg, client, dishes):
+    for change in ({"cuisines": "Chetinad"},                 # misspelt: an empty party menu
+                   {"keywords": "hi"},                        # every greeting would start one
+                   {"keywords": "Hungry Now? Order Food"}):   # the food bot's own
+        client.post(f"{PAGE}/settings", data=_settings_form(cfg, mode="live", **change))
+        assert (await config.load(session, fresh=True)).mode != "live", change
+    client.post(f"{PAGE}/settings", data=_settings_form(
+        cfg, mode="live", cuisines="chettinad\nSweets", keywords="party order\ncatering"))
+    saved = await config.load(session, fresh=True)
+    assert saved.mode == "live" and saved.cuisines == ["chettinad", "Sweets"]
+    assert saved.keywords == ["party order", "catering"]
+
+
+async def test_two_presses_on_an_order_run_one_after_the_other(
+        session, cfg, rec, client, monkeypatch):
+    order = await to_link(session, cfg)
+    asked = []
+    real = orders.by_number
+
+    async def by_number(session, number, **how):
+        asked.append(how)
+        return await real(session, number, **how)
+    monkeypatch.setattr(orders, "by_number", by_number)
+    client.post(f"{PAGE}/order/{order.number}/note", data={"note": "called"})
+    assert asked == [{"lock": True}]
+    assert 'data-book-once' in open("app/templates/admin/party.html", encoding="utf-8").read()
+
+
 async def test_the_csv_follows_the_view_and_the_search(session, cfg, rec, client):
     order = await to_link(session, cfg)
     page = client.get(f"{PAGE}?view={order.stage}&q=priya").text

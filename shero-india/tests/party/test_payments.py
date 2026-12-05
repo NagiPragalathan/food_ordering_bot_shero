@@ -102,6 +102,30 @@ async def test_razorpays_webhook_confirms_the_order_once(
     assert again["paid"] is False and len(rec.bodies()) == 1          # told once
 
 
+async def test_a_payment_that_is_not_the_orders_total_goes_to_a_person(
+        session, cfg, rec, client, dishes, kitchen, razorpay_keys, razorpay):
+    _, answers = razorpay
+    answers[("POST", "/payment_links")] = {"id": "plink_7", "short_url": "https://rzp.io/i/x"}
+    order, _ = await _awaiting_payment(session, cfg, client)
+    client.post(f"/dst/party/pay/{order.token}/go")
+    rec.clear()
+    body, headers = _signed({"event": "payment_link.paid", "payload": {
+        "payment_link": {"entity": {"id": "plink_7", "notes": {"party_order": order.number}}},
+        "payment": {"entity": {"id": "pay_short", "amount": 500000, "currency": "INR"}}}})
+    answer = client.post("/dst/webhooks/razorpay", content=body, headers=headers).json()
+    assert answer["paid"] is False and answer["check"] is True
+    assert not order.is_paid and order.stage != c.CONFIRMED
+    assert order.needs_executive and "₹5,000" in order.executive_reason
+    assert rec.to_customer() == []                     # no "Payment received" for half of it
+    alerts = [s for s in rec.sent if s[3] == "919000000001"]
+    assert len(alerts) == 1 and "PAYMENT TO CHECK" in alerts[0][1]
+    client.post("/dst/webhooks/razorpay", content=body, headers=headers)
+    assert len([s for s in rec.sent if s[3] == "919000000001"]) == 1      # told once
+    # The executive checks it and marks it paid.
+    client.post(f"/dst/admin/party/order/{order.number}/paid", data={"sure": "1"})
+    assert order.is_paid
+
+
 async def test_the_webhook_and_the_return_page_together_confirm_once(
         session, cfg, rec, client, dishes, kitchen):
     """Each request loaded the order unpaid; the other one got there first."""

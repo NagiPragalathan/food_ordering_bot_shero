@@ -26,6 +26,20 @@ def _location(client, order, pin="600001"):
         "postal_code": pin, "address": "Lakshmi Hall, 4 Mount Road, Chennai"}).json()
 
 
+async def test_a_dish_that_went_off_the_menu_is_named_at_confirm(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client)
+    assert _cart(client, order, "gulab-jamun", 20)["ok"]
+    client.post(f"/dst/party/{order.token}/analyse", json={})
+    await session.delete(dishes["gulab-jamun"])
+    await session.flush()
+    rec.clear()
+    answer = client.post(f"/dst/party/{order.token}/confirm", json={}).json()
+    assert answer["ok"] is False and answer["reanalyse"] and answer["removed"] == ["Gulab Jamun"]
+    assert "Gulab Jamun" in answer["error"] and rec.to_customer() == []
+    assert [line["id"] for line in answer["cart"]] == ["chicken-biryani"]
+
+
 def _cart(client, order, dish="chicken-biryani", quantity=50):
     return client.post(f"/dst/party/{order.token}/cart",
                        json={"id": dish, "quantity": quantity}).json()

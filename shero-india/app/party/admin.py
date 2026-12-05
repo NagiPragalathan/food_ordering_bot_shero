@@ -293,6 +293,32 @@ def _int(raw, name: str) -> int:
         raise PartyConfigError(f"{name}: {raw!r} is not a whole number") from None
 
 
+async def _settings_problem(session, data: dict) -> None:
+    """Raise for a setting that would quietly break the journey: a cuisine the
+    Menu page does not have (an empty party menu), or a keyword so short, or
+    so much the ordering bot's own, that food orders would land here."""
+    from app.services import menu as menu_service
+    from app.services import reply_triggers
+
+    typed = config.PartyConfig.model_validate({"cuisines": data.get("cuisines") or [],
+                                        "keywords": data.get("keywords") or ["party order"]})
+    on_menu = await menu_service.list_cuisines(session)
+    known = {c_.slug.lower() for c_ in on_menu} | {c_.name.lower() for c_ in on_menu}
+    unknown = [name for name in typed.cuisines if name.lower() not in known]
+    if unknown and on_menu:
+        raise ValueError(f"no cuisine called {', '.join(unknown)} on the Menu page. "
+                         f"Choose from: {', '.join(c_.name for c_ in on_menu)}")
+    for keyword in typed.keywords:
+        letters = "".join(ch for ch in keyword if ch.isalnum())
+        if len(letters) < 4:
+            raise ValueError(f"the keyword {keyword!r} is too short: every message holding "
+                             "it would start a party order")
+        if reply_triggers.matching(keyword) \
+                or reply_triggers.normalise(keyword) in reply_triggers.BUILT_IN:
+            raise ValueError(f"the keyword {keyword!r} is one the food-ordering bot answers: "
+                             "choose another")
+
+
 @router.post("/settings", name="admin_party_settings")
 async def save_settings(request: Request, session: AsyncSession = Depends(get_session),
                         current_user: AdminUser = Depends(require_admin)):
@@ -325,6 +351,7 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
             "delivery_weight_kg": str(form.get("delivery_weight_kg")
                                       or cfg.delivery_weight_kg).strip(),
         }
+        await _settings_problem(session, data)
         saved = await config.save(session, data, current_user.email)
     except (PartyConfigError, ValueError) as exc:
         return redirect(back, flash=("error", f"Not saved: {exc}"))
@@ -476,7 +503,9 @@ async def track_rider_live(number: str, request: Request, now: int = 0,
 async def order_action(number: str, action: str, request: Request,
                        session: AsyncSession = Depends(get_session),
                        current_user: AdminUser = Depends(require_admin)):
-    order = await orders.by_number(session, number)
+    # Locked: a double click, or two people on the same order, must not book
+    # two riders or send the same update twice.
+    order = await orders.by_number(session, number, lock=True)
     if order is None:
         return redirect(_url(request), flash=("error", f"No party order {number}."))
     cfg = await config.load(session, fresh=True)

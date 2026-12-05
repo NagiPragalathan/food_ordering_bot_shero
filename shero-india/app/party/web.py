@@ -680,9 +680,14 @@ async def confirm(token: str, request: Request,
     if gone or notice or str(body.get("kind") or kind) != kind or (
             kind == rules.STANDARD and "total" in body
             and _amount(body.get("total")) != bill.total):
-        return {"ok": False, "reanalyse": True,
-                "error": notice or "Your order changed since you reviewed it. Please check "
-                                   "it again."}
+        changed = "Your order changed since you reviewed it. Please check it again."
+        if gone:
+            # Said by name: the dish is already out of the cart, so the next
+            # check would show a smaller bill with no word of why.
+            changed = ("No longer available, so taken off your order: " + ", ".join(gone[:6])
+                       + ". Please check your order again.")
+        return {"ok": False, "reanalyse": True, "removed": gone,
+                "error": notice or changed, **cart_json(order)}
     try:
         outcome = await flow.submitted(session, order, cfg, promotion)
     except PaymentError as exc:
