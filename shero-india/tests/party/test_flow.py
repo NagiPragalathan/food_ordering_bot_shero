@@ -118,6 +118,62 @@ async def test_writing_again_while_on_the_page_sends_the_link_again(session, cfg
     assert kind == "link" and url.endswith(order.token) and "still" not in body.lower()
 
 
+async def test_a_closed_task_does_not_leave_the_chat_silent_for_good(session, cfg, rec):
+    """The executive closes the task but does not hand the chat back: the bot
+    stays quiet to ordinary messages, and answers once the customer starts
+    again. While the task is open it stays quiet even then."""
+    order = await to_link(session, cfg)
+    await say(session, cfg, "help")
+    assert await say(session, cfg, "Party Order") == "with team"         # task still open
+    await orders.resolve(session, order, "called them", by="Ops")
+    assert order.with_team
+    assert await say(session, cfg, "thanks") == "with team"
+    rec.clear()
+    assert await say(session, cfg, "Party Order") == "link sent"
+    assert not order.with_team and rec.last()[0] == "link"
+
+
+async def test_a_paid_customer_mentioning_the_party_does_not_start_a_new_order(session, cfg, rec):
+    from datetime import datetime, timezone
+
+    order = await to_link(session, cfg)
+    order.paid_at, order.step = datetime.now(timezone.utc), c.FEEDBACK
+    await session.flush()
+    rec.clear()
+    # Their feedback holds the word "party": it is kept as feedback.
+    assert await say(session, cfg, "The party was great, thank you") == "feedback"
+    assert order.feedback_text == "The party was great, thank you"
+    assert (await orders.current(session, NUMBER)) is None            # closed, and no new lead
+    assert "Welcome" not in " ".join(str(s[1]) for s in rec.to_customer())
+
+
+async def test_a_paid_customer_asking_about_their_party_order_gets_its_status(session, cfg, rec):
+    from datetime import datetime, timezone
+
+    order = await to_link(session, cfg)
+    order.paid_at, order.step = datetime.now(timezone.utc), c.PAID
+    await session.flush()
+    assert await say(session, cfg, "when will my party order arrive?") == "paid status"
+    assert (await orders.current(session, NUMBER)).id == order.id
+    # The keyword by itself, or the button, still plans the next one.
+    assert await say(session, cfg, "Party Order") == "welcome"
+    assert (await orders.current(session, NUMBER)).id != order.id
+
+
+async def test_no_is_understood_after_later_and_on_the_page(session, cfg, rec):
+    await say(session, cfg, "party order")
+    await say(session, cfg, button="party:start")
+    await say(session, cfg, "Priya")
+    await say(session, cfg, button="party:later")
+    order = await _order(session)
+    assert await say(session, cfg, "no") == "declined"
+    assert order.closed_at is not None and order.response_tag == c.RESP_NO
+
+    order = await to_link(session, cfg)                      # a new one, up to the page
+    assert await say(session, cfg, "No") == "declined"
+    assert order.closed_at is not None
+
+
 async def test_stop_ends_the_reminders(session, cfg, rec):
     order = await to_link(session, cfg)
     assert await say(session, cfg, "STOP") == "stopped"

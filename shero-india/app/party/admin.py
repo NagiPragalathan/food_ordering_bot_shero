@@ -514,7 +514,12 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
         raise ValueError("This party order is closed.")
 
     if action == "link":
+        # A quoted or reviewed order stays at its step: the customer's next
+        # message still gets Pay Now (or "with our team"), not the page again.
+        step = order.step
         await flow.send_link(session, order, cfg, "link_again")
+        if step in (c.PAY, c.REVIEW):
+            order.step = step
         return "The party page's link was sent again."
 
     if action == "quote":

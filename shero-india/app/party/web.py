@@ -712,7 +712,12 @@ async def reopen(token: str, session: AsyncSession = Depends(get_session)) -> di
     # The code stays applied (and is checked again); its use is given back.
     order.promotion_id, order.promo_title = None, None
     order.step = c.ON_PAGE
-    order.needs_executive = False
+    if not (order.executive_reason or "").startswith(flow.ASKED_FOR_TEAM):
+        # A task the bot raised (the link expired, no response) is settled by
+        # their change, and the bot answers this chat again. A customer who
+        # asked for a person keeps that person.
+        order.with_team = False
+        await orders.resolve(session, order, "changed the order on the page", by="the customer")
     order.retarget_tag = None
     orders.touch(order)
     await orders.move(session, order, c.CART, "changing the order")

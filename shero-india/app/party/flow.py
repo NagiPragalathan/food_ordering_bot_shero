@@ -41,6 +41,7 @@ from app.services.reply_triggers import normalise
 
 log = get_logger(__name__)
 
+ASKED_FOR_TEAM = "Asked for the team"       # an executive task the customer asked for
 RATE_PREFIX = "party:rate:"
 LATER_PREFIX = "party:later:"
 LATER_WORDS_DAYS = {"tomorrow": 1, "in 3 days": 3, "3 days": 3, "next week": 7, "in a week": 7,
@@ -58,6 +59,11 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
     if tap.startswith(RATE_PREFIX):
         return await _feedback_tap(session, ev, cfg, order)
 
+    if order is not None and order.is_paid:
+        # A confirmed customer who mentions the party ("the party was great",
+        # "when will my party order arrive?") is not planning a new one: only
+        # the keyword by itself, or the button, starts again.
+        keyword = keyword and cfg.is_keyword(ev.reply_title or ev.text)
     wants_start = keyword or tap == c.B_START.id
     fresh = order is None or (wants_start and order.is_paid)
     if fresh:
@@ -78,13 +84,20 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
         order.opted_out = False
         order.retarget_tag = None
 
+    if order.with_team and wants_start and not order.needs_executive:
+        # The executive closed the task without handing the chat back, and the
+        # customer is starting again: the bot answers, or nobody ever would.
+        order.with_team = False
+        await event(session, order, "team",
+                    "Back with the bot: the customer started again after the task was closed")
     if order.with_team:
         # A person has this chat. The bot says nothing until they hand it back.
         log.info("party_with_team_silent", number=order.number)
         return "with team"
 
     if tap == c.B_TEAM.id or (said in c.TEAM_WORDS and order.step not in c.TYPING_STEPS):
-        await to_team(session, order, cfg, f"Asked for the team at {c.STEP_LABELS[order.step]}")
+        await to_team(session, order, cfg,
+                      f"{ASKED_FOR_TEAM} at {c.STEP_LABELS[order.step]}")
         return "to team"
 
     if tap == c.B_START.id:
@@ -177,11 +190,7 @@ async def _at_proceed(session, order, cfg, ev, said) -> str:
     if tap == c.B_YES.id or (not tap and said in c.YES_WORDS):
         return await _after_yes(session, order, cfg)
     if tap == c.B_NO.id or (not tap and said in c.NO_WORDS):
-        order.response_tag = c.RESP_NO
-        await sending.text(session, order, c.say(cfg, "declined", first=orders.first(order)),
-                           what="declined")
-        await orders.close(session, order, "declined by the customer")
-        return "declined"
+        return await _declined(session, order, cfg)
     if tap == c.B_LATER.id or (not tap and said in c.LATER_WORDS):
         order.response_tag = c.RESP_LATER
         await sending.buttons(session, order, c.say(cfg, "later_ask"), list(c.LATER_CHOICES),
@@ -191,8 +200,19 @@ async def _at_proceed(session, order, cfg, ev, said) -> str:
     return await _after_name(session, order, cfg)
 
 
+async def _declined(session, order, cfg) -> str:
+    """They said no: a thank-you, and the order is closed (no more reminders)."""
+    order.response_tag = c.RESP_NO
+    await sending.text(session, order, c.say(cfg, "declined", first=orders.first(order)),
+                       what="declined")
+    await orders.close(session, order, "declined by the customer")
+    return "declined"
+
+
 async def _at_later(session, order, cfg, ev, said) -> str:
     tap = ev.reply_id or ""
+    if tap == c.B_NO.id or (not tap and said in c.NO_WORDS):
+        return await _declined(session, order, cfg)
     days = None
     if tap.startswith(LATER_PREFIX) and tap[len(LATER_PREFIX):].isdigit():
         days = int(tap[len(LATER_PREFIX):])
@@ -234,6 +254,9 @@ async def _at_email(session, order, cfg, ev, said) -> str:
 
 # --- 3-5: the page, the quote, the payment -------------------------------------------
 async def _on_page(session, order, cfg, ev, said) -> str:
+    if not ev.reply_id and said in c.NO_WORDS:
+        # "No" to a reminder's "are you still planning your order with us?"
+        return await _declined(session, order, cfg)
     return await send_link(session, order, cfg, "link_again")
 
 

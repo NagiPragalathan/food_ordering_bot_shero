@@ -287,6 +287,13 @@ class PartyConfig(BaseModel):
         return any(re.search(rf"(?<!\w){re.escape(k.lower())}(?!\w)", said)
                    for k in self.keywords)
 
+    def is_keyword(self, text: str) -> bool:
+        """The message is a keyword and nothing else ("Party Order"), not a
+        sentence that happens to hold one ("the party was great")."""
+        said = " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
+        return bool(said) and any(
+            said == " ".join(re.sub(r"[^\w\s]", " ", k.lower()).split()) for k in self.keywords)
+
 
 _cache: tenants.PerTenant[list] = tenants.PerTenant(lambda: [0.0, None])
 
