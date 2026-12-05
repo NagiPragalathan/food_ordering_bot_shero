@@ -55,6 +55,10 @@ UPDATE_LABELS = {"paid": "Payment received", **c.FULFILMENT}
 VIEWS = {"": "All open", "executive": "Needs an executive", "team": "With the team",
          "later": "Later", "paid": "Confirmed", "closed": "Closed", "all": "Everything"}
 PAGE_SIZE = 50
+# Why a message to the customer may not have gone, said on the flash.
+NOT_TOLD = ("WhatsApp only delivers the bot's own words within 24 hours of their last "
+            "message; after that it needs a template chosen on the Nudges tab. "
+            "The order's timeline shows what happened.")
 
 
 def _url(request: Request, **query) -> str:
@@ -516,11 +520,12 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
     if action == "link":
         # A quoted or reviewed order stays at its step: the customer's next
         # message still gets Pay Now (or "with our team"), not the page again.
-        step = order.step
-        await flow.send_link(session, order, cfg, "link_again")
-        if step in (c.PAY, c.REVIEW):
-            order.step = step
-        return "The party page's link was sent again."
+        sent = await sending.page_link(session, order, cfg, "link_again")
+        if order.step not in (c.PAY, c.REVIEW):
+            order.step = c.ON_PAGE
+        await orders.move(session, order, c.LINK_SENT, forward_only=True)
+        return ("The party page's link was sent again." if sent else
+                "WhatsApp did not accept the message, so the link was NOT sent. " + NOT_TOLD)
 
     if action == "quote":
         if order.is_paid:
@@ -565,6 +570,12 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
         order.with_team = False
         order.submitted_at = order.submitted_at or orders.now()
         await orders.resolve(session, order, "Pay Now sent", by=who)
+        if order.promo_code and order.discount > 0 and order.promotion_id is None:
+            # Approved at the customer's own total: their coupon's discount is
+            # in it, so it is a use of that code (as it is on a quote).
+            promotion = await promotions.find_by_code(session, order.promo_code)
+            if promotion is not None:
+                order.promotion_id, order.promo_title = promotion.id, promotion.title
         sent = await payments.request(session, order, cfg, quote=order.quoted_at is not None)
         return (f"Pay Now for {rules.show(order.total)} was sent." if sent else
                 "WhatsApp did not accept the message. Share the pay link below with the customer.")
@@ -574,9 +585,12 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
             raise ValueError("Tick the box to confirm the payment was received.")
         if order.total <= 0:
             raise ValueError("There is no total yet: send a quote first.")
-        if not await payments.mark_paid(session, order, cfg, by=who):
+        report: dict = {}
+        if not await payments.mark_paid(session, order, cfg, by=who, report=report):
             raise ValueError("This order is already paid.")
-        return "Marked as paid. The customer has the confirmation."
+        if report.get("told"):
+            return "Marked as paid. The customer has the confirmation."
+        return "Marked as paid, but the customer was NOT sent the confirmation. " + NOT_TOLD
 
     if action == "sfx_ready":
         return await party_shadowfax.book(session, order, by=who)
@@ -591,8 +605,9 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
             raise ValueError("Choose the update to send.")
         if not order.is_paid:
             raise ValueError("Only a confirmed (paid) order has kitchen and delivery updates.")
-        await flow.fulfilment(session, order, cfg, status, by=who)
-        return f"{c.FULFILMENT[status]}: the customer was told."
+        if await flow.fulfilment(session, order, cfg, status, by=who):
+            return f"{c.FULFILMENT[status]}: the customer was told."
+        return (f"{c.FULFILMENT[status]}: saved, but the customer was NOT told. " + NOT_TOLD)
 
     if action == "rider_book":
         # Real: Shiprocket sends a rider and charges its wallet. The page asks first.

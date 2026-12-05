@@ -266,6 +266,68 @@ async def test_an_order_paid_outside_the_bot_is_marked_paid_only_when_confirmed(
     assert "Payment received" in rec.last()[1]
 
 
+async def test_the_page_says_so_when_an_update_could_not_reach_the_customer(
+        session, cfg, rec, client, dishes, kitchen):
+    """Paid days before the event: by then WhatsApp's 24 hours are over, and
+    "Preparing" has no template. The page must not claim the customer was told."""
+    from datetime import datetime, timedelta, timezone
+
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "allocated"})
+    assert "the customer was told" in client.get(f"{PAGE}?order={order.number}").text
+
+    order.last_inbound_at = datetime.now(timezone.utc) - timedelta(days=3)
+    await session.flush()
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "preparing"})
+    page = client.get(f"{PAGE}?order={order.number}").text
+    assert order.fulfilment == "preparing" and rec.to_customer() == []
+    assert "NOT told" in page and "the customer was told." not in page
+
+
+async def test_marking_paid_by_hand_closes_the_pay_link(
+        session, cfg, rec, client, dishes, kitchen, monkeypatch):
+    """Paid by bank transfer while Pay Now is still open: the link is closed,
+    so the same order cannot be paid a second time online."""
+    from app.party import payments as party_payments
+
+    closed = []
+
+    async def expire(link_id):
+        closed.append(link_id)
+
+    monkeypatch.setattr(party_payments.razorpay, "expire_session", expire)
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    order.payment_link_id, order.checkout_url = "plink_test_000", "https://rzp.example/l/000"
+    await session.flush()
+    client.post(f"{PAGE}/order/{order.number}/paid", data={"sure": "1"})
+    assert order.is_paid and closed == ["plink_test_000"]
+    assert order.payment_link_id is None and order.checkout_url is None
+
+
+async def test_sending_the_link_again_keeps_a_quoted_order_at_its_pay_step(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    assert order.step == c.PAY
+    client.post(f"{PAGE}/order/{order.number}/link")
+    assert order.step == c.PAY
+    assert await say(session, cfg, "ok") == "pay link again"
+
+
+async def test_sending_hours_that_can_never_be_true_are_refused(session, cfg):
+    for start, end in ((9, 9), (21, 9)):
+        with pytest.raises(config.PartyConfigError, match="Sending hours"):
+            await config.save(session, {**cfg.model_dump(), "send_from_hour": start,
+                                        "send_until_hour": end}, "t")
+    saved = await config.save(session, {**cfg.model_dump(), "send_from_hour": 8,
+                                        "send_until_hour": 22}, "t")
+    assert (saved.send_from_hour, saved.send_until_hour) == (8, 22)
+
+
 async def test_handing_back_lets_the_bot_answer_again(session, cfg, rec, client):
     order = await to_link(session, cfg)
     await say(session, cfg, "help")

@@ -236,6 +236,19 @@ async def test_on_a_bulk_order_the_executives_quote_decides_the_discount(
     assert order.total == Decimal("8925.00")
 
 
+async def test_a_bulk_order_approved_at_its_own_total_counts_as_a_use_of_the_code(
+        session, cfg, rec, client, dishes, kitchen, party10):
+    """"Approve at this total: send Pay Now" keeps the customer's coupon
+    discount in the total, so it is a use of that code (as a quote is)."""
+    order = await _planned(session, cfg, client, guests=150)
+    _coupon(client, order, "PARTY10")
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    assert order.promotion_id is None and order.discount > 0
+    client.post(f"{PAGE}/order/{order.number}/pay_link")
+    assert order.stage == c.PAYMENT_PENDING
+    assert order.promotion_id == party10.id and order.promo_title == "PARTY10 offer"
+
+
 async def test_an_executive_can_give_a_discount_without_a_code(
         session, cfg, rec, client, dishes, kitchen):
     order = await _planned(session, cfg, client, guests=150)

@@ -292,8 +292,11 @@ def phase(status: str | None) -> str:
         return "cancelled" if "CANCEL" in said else ""
     if "DELIVERED" in said:
         return "delivered"
-    if any(word in said for word in ("PICKED", "OUT FOR DELIVERY", "IN TRANSIT", "SHIPPED",
-                                     "REACHED")):
+    if any(word in said for word in ("PICKED", "OUT FOR DELIVERY", "IN TRANSIT", "SHIPPED")):
+        return "dispatched"
+    # "Reached at destination hub" is on the way; a rider who has reached the
+    # pickup point (the kitchen), or a parcel back with the seller, is not.
+    if "REACHED" in said and not any(word in said for word in ("PICKUP", "SELLER", "BACK")):
         return "dispatched"
     return ""
 

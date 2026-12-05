@@ -323,6 +323,11 @@ async def save(session: AsyncSession, data: dict, actor: str) -> PartyConfig:
         cfg = PartyConfig.model_validate(data)
     except ValidationError as exc:
         raise PartyConfigError(readable(exc)) from None
+    if cfg.send_until_hour <= cfg.send_from_hour:
+        # "From 9 until 9" (or 21 to 9) is never true: no follow-up would go.
+        raise PartyConfigError(
+            "Sending hours: 'until' must be later than 'from', on the 24-hour clock "
+            "(9 to 21 is 9 AM to 9 PM).")
     row = (await session.execute(
         select(AppSetting).where(AppSetting.key == KEY))).scalar_one_or_none()
     if row is None:

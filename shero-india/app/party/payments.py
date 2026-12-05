@@ -160,11 +160,20 @@ async def _cancel_link(order: PartyOrder) -> None:
 
 async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, *,
                     payment_id: str | None = None, amount: Decimal | None = None,
-                    test: bool = False, by: str | None = None) -> bool:
+                    test: bool = False, by: str | None = None,
+                    report: dict | None = None) -> bool:
     """The order is paid: confirm it and tell the customer and the team.
-    False when it already was (webhook and return page may both arrive)."""
+    False when it already was (webhook and return page may both arrive).
+    `report["told"]` says whether the confirmation reached WhatsApp."""
     if order.paid_at is not None:
         return False
+    if by:
+        # Paid outside the gateway (bank transfer, cash): the Pay Now link is
+        # closed, so the customer cannot pay the same order a second time.
+        try:
+            await _cancel_link(order)
+        except Exception as exc:  # noqa: BLE001 - the payment is still recorded
+            log.warning("party_link_not_closed", number=order.number, error=str(exc))
     order.paid_at = now()
     order.payment_status = PAID
     order.payment_id = payment_id or order.payment_id
@@ -187,9 +196,11 @@ async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, 
     await orders.resolve(session, order, "paid", by=by or "the customer")
     # A quote may be paid days after their last message: after WhatsApp's 24
     # hours the confirmation goes as the template chosen for it.
-    await sending.update(session, order, cfg, "paid", c.say(
+    told = await sending.update(session, order, cfg, "paid", c.say(
         cfg, "paid", first=orders.first(order), number=order.number,
         event=orders.event_line(order), total=rules.show(order.amount_paid)))
+    if report is not None:
+        report["told"] = bool(told)
     await sending.alert_team(session, order, cfg, "PAID - confirm the kitchen")
     log.info("party_order_paid", number=order.number, test=test)
     return True

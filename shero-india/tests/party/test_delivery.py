@@ -199,6 +199,8 @@ async def test_without_a_shiprocket_user_nothing_books(session, cfg, rec, client
 @pytest.mark.parametrize("status,update", [
     ("PICKED UP", "dispatched"), ("Out For Delivery", "dispatched"), ("IN TRANSIT", "dispatched"),
     ("DELIVERED", "delivered"), ("UNDELIVERED", ""), ("RTO DELIVERED", ""),
-    ("CANCELED", "cancelled"), ("Pickup Scheduled", ""), ("Out For Pickup", ""), ("", "")])
+    ("CANCELED", "cancelled"), ("Pickup Scheduled", ""), ("Out For Pickup", ""), ("", ""),
+    ("REACHED PICKUP", ""), ("Reached at destination hub", "dispatched"),
+    ("REACHED BACK AT SELLER CITY", "")])
 def test_shiprocket_statuses_as_the_customers_updates(status, update):
     assert delivery.phase(status) == update
