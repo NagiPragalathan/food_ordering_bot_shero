@@ -199,9 +199,11 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         kept = {"from": first.isoformat() if first else "", "to": last.isoformat() if last else "",
                 **({"by": by} if by != "event" else {})}
         open_ = PartyOrder.closed_at.is_(None)
+        # The cards follow the date filter, as the list and the stage chips do;
+        # a test payment is neither a confirmed order nor revenue.
+        real = [PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False), *between]
         revenue = await session.scalar(
-            select(func.coalesce(func.sum(PartyOrder.amount_paid), 0))
-            .where(PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False))) or 0
+            select(func.coalesce(func.sum(PartyOrder.amount_paid), 0)).where(*real)) or 0
         stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
                   for stage in c.STAGES}
         context.update(
@@ -219,11 +221,12 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
             subtotals={row.number: rules.subtotal(row) for row in rows},
             kpis={
-                "open": await _count(session, open_, PartyOrder.paid_at.is_(None)),
-                "executive": await _count(session, open_, PartyOrder.needs_executive.is_(True)),
+                "open": await _count(session, open_, PartyOrder.paid_at.is_(None), *between),
+                "executive": await _count(session, open_, PartyOrder.needs_executive.is_(True),
+                                          *between),
                 "pending": await _count(session, open_, PartyOrder.paid_at.is_(None),
-                                        PartyOrder.payment_status == payments.LINK_SENT),
-                "confirmed": await _count(session, PartyOrder.paid_at.is_not(None)),
+                                        PartyOrder.payment_status == payments.LINK_SENT, *between),
+                "confirmed": await _count(session, *real),
                 "revenue": rules.show(revenue),
             })
     elif tab == "nudges":

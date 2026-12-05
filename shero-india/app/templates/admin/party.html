@@ -343,7 +343,7 @@
 
 <div class="mb-4 flex flex-wrap items-center gap-2">
   {% for key, label in views.items() %}
-  <a href="{{ url(view=key, **days) }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
+  <a href="{{ url(view=key, q=query, **days) }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
   {% endfor %}
   <form method="get" action="{{ url() }}" class="ml-auto flex flex-wrap items-center gap-2">
     {% if view %}<input type="hidden" name="view" value="{{ view }}">{% endif %}
@@ -386,7 +386,7 @@
 
 <div class="mb-4 flex flex-wrap gap-1.5 text-xs" data-party-stages>
   {% for stage, count in stages.items() %}{% if count %}
-  <a href="{{ url(view=stage, **days) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if view == stage %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ c.STAGES[stage] }} <b>{{ count }}</b></a>
+  <a href="{{ url(view=stage, q=query, **days) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if view == stage %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ c.STAGES[stage] }} <b>{{ count }}</b></a>
   {% endif %}{% endfor %}
 </div>
 

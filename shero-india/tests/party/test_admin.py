@@ -149,6 +149,48 @@ async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, clien
     assert re.search(r'name="by" value="event"[^>]*checked', plain) and "by=event" not in plain
 
 
+def _card(page: str, label: str) -> str:
+    found = re.search(re.escape(label) + r"</div>.*?tabular-nums[^>]*>\s*([^<]*?)\s*</div>",
+                      page, re.S)
+    assert found, label
+    return found.group(1)
+
+
+async def test_the_cards_follow_the_dates_and_leave_test_payments_out(session, cfg, rec, client):
+    from datetime import datetime, timezone
+
+    from app.party import rules
+
+    order = await to_link(session, cfg)
+    order.event_date = date(2031, 3, 7)
+    await session.flush()
+    inside, outside = "from=2031-03-07&to=2031-03-07", "from=2031-04-01&to=2031-04-30"
+    assert _card(client.get(f"{PAGE}?{inside}").text, "Open leads") == "1"
+    assert _card(client.get(f"{PAGE}?{outside}").text, "Open leads") == "0"
+
+    # A test payment is neither a confirmed order nor revenue.
+    order.paid_at, order.amount_paid, order.test_payment = (
+        datetime.now(timezone.utc), Decimal("500"), True)
+    await session.flush()
+    page = client.get(f"{PAGE}?{inside}").text
+    assert _card(page, "Confirmed orders") == "0" and _card(page, "Revenue") == rules.show(0)
+
+    order.test_payment = False
+    await session.flush()
+    page = client.get(f"{PAGE}?{inside}").text
+    assert _card(page, "Confirmed orders") == "1" and _card(page, "Revenue") == rules.show(500)
+    page = client.get(f"{PAGE}?{outside}").text
+    assert _card(page, "Confirmed orders") == "0" and _card(page, "Revenue") == rules.show(0)
+
+
+async def test_the_view_and_stage_chips_keep_the_search(session, cfg, rec, client):
+    order = await to_link(session, cfg)
+    page = client.get(f"{PAGE}?q=priya").text
+    assert order.number in page
+    assert re.search(r"view=paid&(amp;)?q=priya", page)
+    assert re.search(rf"view={re.escape(order.stage)}&(amp;)?q=priya", page)
+
+
 async def test_an_executive_takes_a_bulk_order_quotes_it_and_the_customer_pays(
         session, cfg, rec, client, dishes, kitchen):
     order = await _planned(session, cfg, client, guests=150)
