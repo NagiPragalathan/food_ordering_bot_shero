@@ -360,6 +360,10 @@ class Settings(BaseSettings):
     # US books Uber ahead, so it stays on its day's notice.
     instant_orders: bool = False
     instant_lead_minutes: int = Field(default=45, ge=10, le=240)
+    # Menu tabs cooked to order even where orders are taken for now (names or
+    # slugs, comma-separated, e.g. "Sweets & Snacks"): a cart holding one of
+    # their dishes follows SLOT_MIN_LEAD_HOURS and is not offered "Now".
+    preorder_cuisines: str = ""
     # The kitchen's new-order alert goes out at this hour (kitchen local
     # time) on the delivery day - never later than the Uber booking.
     kitchen_alert_hour: float = Field(default=7.0, ge=0, lt=24)

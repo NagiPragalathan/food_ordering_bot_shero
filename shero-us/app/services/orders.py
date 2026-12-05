@@ -79,6 +79,8 @@ async def create_draft_order(
         raise NoSlotsAvailableError("kitchen no longer eligible", customer_message=(
             "This kitchen is no longer available for your address. Please update your location and choose a new slot."))
     if slot_id:
+        # Checked on what is being bought: a dish cooked to order keeps its notice.
+        await slots.for_cart(session, [line.retailer_id for line in priced.lines])
         slot = await slots.get_slot(session, slot_id)
         if (slot is None or slot.outlet_id != outlet.id or not slot.is_available
                 or not slots.is_bookable(slot.starts_at, slot.ends_at)):

@@ -75,6 +75,10 @@ SETTING_GROUPS: dict[str, list[tuple[str, str, bool]]] = {
         ("INSTANT_LEAD_MINUTES",
          "Pre-ordering lead time: minutes from ordering to the door, cooking and riding "
          "(60 = 1 hour)", False),
+        ("PREORDER_CUISINES",
+         "Menu tabs cooked to order: an order with one of their dishes needs the "
+         "hours of notice above and is not offered Now (tab names, comma-separated, "
+         "e.g. Sweets & Snacks)", False),
         ("PUBLIC_BASE_URL", "Public API URL", False),
         ("PAY_REDIRECT_BASE_URL", "Pay redirect URL", False),
     ],
@@ -111,7 +115,7 @@ UBER_ONLY = {"UBER_DISPATCH_HOURS_BEFORE", "DELIVERY_MAX_MILES"}
 OWN_DELIVERY_ONLY = {"OWN_DELIVERY_FEE", "FREE_DELIVERY_ABOVE", "OWN_DELIVERY_MAX_KM"}
 # Shown only to a business that takes orders for now (INSTANT_ORDERS), and
 # only to one that does not: each sees its own pre-ordering lead time.
-INSTANT_ONLY = {"INSTANT_LEAD_MINUTES"}
+INSTANT_ONLY = {"INSTANT_LEAD_MINUTES", "PREORDER_CUISINES"}
 SLOTS_ONLY = {"SLOT_MIN_LEAD_HOURS"}
 
 
@@ -125,7 +129,11 @@ def setting_groups() -> dict[str, list[tuple[str, str, bool]]]:
             and settings.shiprocket_password):
         # Shiprocket connected: the customer pays its live rider price, not a flat one.
         hidden.add("OWN_DELIVERY_FEE")
-    hidden |= SLOTS_ONLY if settings.instant_orders else INSTANT_ONLY
+    if not settings.instant_orders:
+        hidden |= INSTANT_ONLY
+    elif not settings.preorder_cuisines.strip():
+        # The hours apply here only to tabs cooked to order: shown once one is named.
+        hidden |= SLOTS_ONLY
     return {title: [f for f in fields if f[0] not in hidden]
             for title, fields in SETTING_GROUPS.items()}
 

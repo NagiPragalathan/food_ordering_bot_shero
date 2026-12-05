@@ -346,6 +346,9 @@ async def check_address(request: Request, token: str,
         return {"ok": False, "error": str(exc)}
 
     _, stored = await cart_service.for_customer(session, customer)
+    # A dish cooked to order (a PREORDER_CUISINES tab) puts the whole order on
+    # the day's notice: no "Now", and only slots that far ahead.
+    cooked_to_order = await slots.for_cart(session, _dishes(_clean_cart(stored)))
     check, point = await _serving(session, address, _dishes(_clean_cart(stored)))
     if not check.is_serviceable:
         return await _refuse(customer, address, check)
@@ -390,6 +393,8 @@ async def check_address(request: Request, token: str,
         # Otherwise "Orders need 24 hours' notice", with the first moment that allows.
         "lead_hours": None if slots.instant() else settings.slot_min_lead_hours,
         "earliest": _when(slots.earliest_bookable(), tz),
+        # Why this order is not offered "Now" where others are.
+        "cooked_to_order": cooked_to_order,
     }
 
 
@@ -519,6 +524,7 @@ async def quote(request: Request, token: str,
     except addresses.AddressError as exc:
         return {"ok": False, "error": str(exc)}
 
+    await slots.for_cart(session, _dishes(cart))
     # Checked again here, on the address being priced.
     check, point = await _serving(session, address, _dishes(cart))
     if not check.is_serviceable:
@@ -601,6 +607,7 @@ async def confirm(request: Request, token: str,
     except addresses.AddressError as exc:
         return {"ok": False, "error": str(exc)}
 
+    await slots.for_cart(session, _dishes(cart))
     # Checked again here, on the address being ordered to: nothing reaches
     # payment unless a kitchen delivers to it.
     check, point = await _serving(session, address, _dishes(cart))

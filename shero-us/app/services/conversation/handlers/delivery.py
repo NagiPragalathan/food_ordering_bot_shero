@@ -30,7 +30,7 @@ from app.services.conversation.validators import (
     is_skip,
 )
 from app.services.crm_sync import push_details
-from app.services.slots import list_available_slots, now_title
+from app.services.slots import for_cart, list_available_slots, now_title
 
 log = get_logger(__name__)
 
@@ -155,6 +155,7 @@ async def show_slots(ctx: FlowContext) -> None:
         await ctx.reply_text(check.reason or p.NO_SLOTS)
         return
 
+    await for_cart(ctx.session, [line.get("retailer_id") for line in ctx.get("cart") or []])
     slots = await list_available_slots(ctx.session, outlet, limit=MAX_SLOT_ROWS)
     if not slots:
         await ctx.reply_text(p.NO_SLOTS)

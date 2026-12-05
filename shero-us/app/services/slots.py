@@ -21,7 +21,9 @@ oversell the same window. A read-then-write in Python would race.
 from __future__ import annotations
 
 import math
+import re
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -41,9 +43,46 @@ WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEFAULT_DAYS_AHEAD = 3
 
 
+# Whether the cart being checked out holds a dish that is cooked to order
+# (a menu tab named in PREORDER_CUISINES). Set once per request from the cart
+# (`for_cart`), so every rule below reads the same answer.
+_cooked_to_order: ContextVar[bool] = ContextVar("slots_cooked_to_order", default=False)
+
+
+def preorder_tabs() -> set[str]:
+    """The menu tabs whose dishes need the day's notice even where orders are
+    taken for now, as slugs: PREORDER_CUISINES, names or slugs, comma-separated."""
+    return {re.sub(r"[^a-z0-9]+", "-", part.lower()).strip("-")
+            for part in (settings.preorder_cuisines or "").split(",") if part.strip()}
+
+
+async def for_cart(session: AsyncSession, retailer_ids) -> bool:
+    """Read the cart once: does it hold a dish from a tab that is cooked to
+    order? If so this order follows SLOT_MIN_LEAD_HOURS, with no "Now", and
+    the rest of the cart waits with it. Returns that answer."""
+    tabs, ids = preorder_tabs(), [str(i) for i in retailer_ids if i]
+    needs = False
+    if tabs and ids and settings.instant_orders:
+        from app.db.models import Category, Cuisine, MenuItem
+        needs = (await session.execute(
+            select(MenuItem.id)
+            .join(Category, MenuItem.category_id == Category.id)
+            .join(Cuisine, Category.cuisine_id == Cuisine.id)
+            .where(MenuItem.retailer_id.in_(ids), Cuisine.slug.in_(tabs))
+            .limit(1))).first() is not None
+    _cooked_to_order.set(needs)
+    return needs
+
+
+def cooked_to_order() -> bool:
+    """Whether this request's cart needs the day's notice (see `for_cart`)."""
+    return _cooked_to_order.get()
+
+
 def instant() -> bool:
-    """Whether this business takes orders for now (DST India)."""
-    return bool(settings.instant_orders)
+    """Whether this order can be for now: the business takes such orders (DST
+    India) and nothing in the cart is cooked to order."""
+    return bool(settings.instant_orders) and not _cooked_to_order.get()
 
 
 def lead_time() -> timedelta:
