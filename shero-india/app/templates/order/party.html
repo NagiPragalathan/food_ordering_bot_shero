@@ -1097,6 +1097,7 @@
   });
 
   // --- 4. the review ------------------------------------------------------------------------
+  var reviewFilled = false;
   function drawReview() {
     $('rv-event').textContent = S.event.line;
     $('rv-location').textContent = S.location.address + ' · ' + S.location.postal_code;
@@ -1105,8 +1106,13 @@
       ? icon('check', 'h-3.5 w-3.5 shrink-0') + '<span>We deliver here</span>'
       : icon('info', 'h-3.5 w-3.5 shrink-0') + '<span>Outside our usual delivery area: our team will review</span>';
     served.className = 'mt-1 flex items-center gap-1.5 text-xs font-medium ' + (S.location.serviceable ? 'text-herb-700' : 'text-amber-800');
-    if (document.activeElement !== $('rv-notes') && !$('rv-notes').value) { $('rv-notes').value = S.notes; }
-    $('rv-custom').checked = $('rv-custom').checked || S.customisation;
+    // Filled from the saved order once. Refilling on every redraw brought a
+    // cleared note and an unticked "custom menu" back by themselves.
+    if (!reviewFilled) {
+      $('rv-notes').value = S.notes || '';
+      $('rv-custom').checked = !!S.customisation;
+      reviewFilled = true;
+    }
     var lines = localLines();
     $('rv-lines').innerHTML = lines.length ? lines.map(function (line) {
       return '<div class="flex items-center justify-between gap-3 py-3"><div class="min-w-0"><p class="text-sm font-medium leading-snug">' + esc(line.name) +

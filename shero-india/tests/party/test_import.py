@@ -98,6 +98,13 @@ def test_dates_are_read_as_india_writes_them():
     assert imports._date("12/24/2026") is None
 
 
+def test_a_guest_count_is_the_first_number_in_the_cell():
+    assert imports._guests("50-60") == 50          # was read as 5060 guests
+    assert imports._guests("120.0") == 120 and imports._guests("1,200") == 1200
+    assert imports._guests("about 80 pax") == 80
+    assert imports._guests("") is None and imports._guests("many") is None
+
+
 def test_excel_shortened_numbers_and_broken_files_are_reported(cfg, client):
     page = client.get(_upload(client, "WhatsApp,Name\n9.8765E+11,Priya\n").headers["location"]).text
     assert "Excel shortened the number" in page and "0 party leads added" in page

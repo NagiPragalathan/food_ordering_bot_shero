@@ -80,6 +80,22 @@ async def test_a_coupon_comes_off_the_dishes_and_tax_is_on_what_is_left(
     assert order.amount_paid == Decimal("8925.00")
 
 
+async def test_a_coupon_for_the_whole_cart_still_leaves_something_to_pay(
+        session, cfg, rec, client, dishes, kitchen):
+    await _promo(session, "ALLFREE", value="100")
+    order = await _planned(session, cfg, client)
+    _coupon(client, order, "ALLFREE")
+    bill = client.post(f"/dst/party/{order.token}/analyse", json={}).json()["bill"]
+    # A total of 0 cannot be charged: the customer was stuck at checkout.
+    assert bill["total"] >= float(rules.MIN_TOTAL) and bill["discount"] < bill["dish_total"]
+    assert bill["total"] == round(bill["dish_total"] + bill["delivery_fee"] + bill["tax"]
+                                  - bill["discount"], 2)
+    sent = client.post(f"/dst/party/{order.token}/confirm", json={}).json()
+    assert sent["ok"] and order.total >= rules.MIN_TOTAL
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+    assert order.is_paid and order.amount_paid == order.total
+
+
 async def test_a_code_the_cart_is_too_small_for_waits_until_it_qualifies(
         session, cfg, rec, client, dishes, kitchen, party10):
     order = await _planned(session, cfg, client, quantity=10)       # ₹1,800: below the minimum

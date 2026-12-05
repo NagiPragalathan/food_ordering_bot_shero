@@ -65,7 +65,13 @@ def _date(raw: str) -> date | None:
 
 
 def _guests(raw: str) -> int | None:
-    value = "".join(ch for ch in (raw or "") if ch.isdigit())
+    # The first number in the cell: "50-60" is 50 guests, "120.0" is 120.
+    value = ""
+    for ch in (raw or "").replace(",", ""):
+        if ch.isdigit():
+            value += ch
+        elif value:
+            break
     return int(value) if value and 0 < int(value) < 100000 else None
 
 

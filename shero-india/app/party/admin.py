@@ -137,6 +137,16 @@ def _between(first: date | None, last: date | None, by: str = "event", tz=None) 
     return where
 
 
+def _search(q: str | None) -> list:
+    """The search box: order number, name or WhatsApp number (list and CSV)."""
+    q = (q or "").strip()
+    if not q:
+        return []
+    term = f"%{q}%"
+    return [or_(PartyOrder.number.ilike(term), PartyOrder.customer_name.ilike(term),
+                PartyOrder.whatsapp_number.like(f"%{orders.digits(q) or q}%"))]
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -188,11 +198,7 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
     if tab == "orders":
         first, last = event_days(day_from, day_to)
         between = _between(first, last, by, cfg.tz)
-        where = _filter(view) + between
-        if q.strip():
-            term = f"%{q.strip()}%"
-            where.append(or_(PartyOrder.number.ilike(term), PartyOrder.customer_name.ilike(term),
-                             PartyOrder.whatsapp_number.like(f"%{orders.digits(q) or q}%")))
+        where = _filter(view) + between + _search(q)
         total = await _count(session, *where)
         paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
         page = paged.number
@@ -605,6 +611,14 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
             raise ValueError("Choose the update to send.")
         if not order.is_paid:
             raise ValueError("Only a confirmed (paid) order has kitchen and delivery updates.")
+        steps = list(c.FULFILMENT)
+        if order.fulfilment == status:
+            raise ValueError(f"{c.FULFILMENT[status]} was already sent for this order.")
+        if order.fulfilment in ("dispatched", "delivered") \
+                and steps.index(status) < steps.index(order.fulfilment):
+            # A mis-click must not tell the customer "being prepared" after delivery.
+            raise ValueError(f"This order is already {c.FULFILMENT[order.fulfilment].lower()}: "
+                             f"{c.FULFILMENT[status]} cannot be sent now.")
         if await flow.fulfilment(session, order, cfg, status, by=who):
             return f"{c.FULFILMENT[status]}: the customer was told."
         return (f"{c.FULFILMENT[status]}: saved, but the customer was NOT told. " + NOT_TOLD)
@@ -662,13 +676,15 @@ CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "E
 @router.get("/export.csv", name="admin_party_export")
 async def export(view: str = "all",
                  day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
-                 by: str = "",
+                 by: str = "", q: str = "",
                  session: AsyncSession = Depends(get_session),
                  current_user: AdminUser = Depends(require_admin)):
+    """The rows the list shows: its view, dates and search. With no `view` at
+    all (a bare link) it is everything."""
     cfg = await config.load(session)
     rows = (await session.execute(
-        select(PartyOrder).where(*_filter(view), *_between(*event_days(day_from, day_to),
-                                                           date_by(by), cfg.tz))
+        select(PartyOrder).where(*_filter(view), *_search(q),
+                                 *_between(*event_days(day_from, day_to), date_by(by), cfg.tz))
         .order_by(PartyOrder.created_at.desc())
         .limit(5000))).scalars().all()
     out = io.StringIO()

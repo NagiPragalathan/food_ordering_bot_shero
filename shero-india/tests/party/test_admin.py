@@ -183,6 +183,35 @@ async def test_the_cards_follow_the_dates_and_leave_test_payments_out(session, c
     assert _card(page, "Confirmed orders") == "0" and _card(page, "Revenue") == rules.show(0)
 
 
+async def test_the_csv_follows_the_view_and_the_search(session, cfg, rec, client):
+    order = await to_link(session, cfg)
+    page = client.get(f"{PAGE}?view={order.stage}&q=priya").text
+    assert re.search(rf"export.csv\?view={re.escape(order.stage)}[^\"]*q=priya", page)
+    assert order.number in client.get(f"{PAGE}/export.csv?q={order.number}").text
+    assert order.number not in client.get(f"{PAGE}/export.csv?q=nobody-by-this-name").text
+    assert order.number not in client.get(f"{PAGE}/export.csv?view=paid").text
+
+
+async def test_an_update_is_not_sent_twice_or_backwards(
+        session, cfg, rec, client, dishes, kitchen):
+    order = await _planned(session, cfg, client)
+    client.post(f"/dst/party/{order.token}/confirm", json={})
+    client.post(f"/dst/party/pay/{order.token}/test-paid")
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "dispatched"})
+    rec.clear()
+    for status in ("dispatched", "preparing"):          # a double click, a mis-click
+        client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": status})
+        assert rec.to_customer() == [] and order.fulfilment == "dispatched", status
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "delivered"})
+    assert order.fulfilment == "delivered"
+
+
+async def test_an_indian_number_typed_without_its_code_gets_91(session, cfg):
+    saved = await config.save(session, {**cfg.model_dump(), "team_numbers": "98765 43210, "
+                                        "+91 98765 43210, 14155550123"}, "t")
+    assert saved.team_numbers == ["919876543210", "14155550123"]
+
+
 async def test_the_view_and_stage_chips_keep_the_search(session, cfg, rec, client):
     order = await to_link(session, cfg)
     page = client.get(f"{PAGE}?q=priya").text

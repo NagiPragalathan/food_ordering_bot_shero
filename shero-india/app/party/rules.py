@@ -82,6 +82,10 @@ class Totals:
     promo_problem: str = ""
 
 
+# The least a coupon may leave to pay (the payment gateway takes no less).
+MIN_TOTAL = Decimal("1.00")
+
+
 def tax_on(amount: Decimal) -> Decimal:
     return money(amount * Decimal(str(settings.tax_percent)) / Decimal("100"))
 
@@ -109,8 +113,16 @@ def totals(order: PartyOrder, cfg: PartyConfig, promotion=None) -> Totals:
             if promotions.comes_off_dishes(promotion):
                 taxable = max(Decimal("0.00"), dishes - discount)
     tax = tax_on(taxable)
-    return Totals(dishes, delivery, tax, money(dishes + delivery + tax - discount),
-                  money(discount), problem)
+    total = money(dishes + delivery + tax - discount)
+    if discount > 0 and total < MIN_TOTAL:
+        # A coupon worth more than the cart: something is left to pay, as in
+        # everyday ordering (services/pricing.py). A total of 0 cannot be
+        # charged, and the customer was stuck on "try again shortly".
+        discount = max(Decimal("0.00"), money(discount - (MIN_TOTAL - total)))
+        if promotions.comes_off_dishes(promotion):
+            tax = tax_on(max(Decimal("0.00"), dishes - discount))
+        total = money(dishes + delivery + tax - discount)
+    return Totals(dishes, delivery, tax, total, money(discount), problem)
 
 
 def quoted(dish_total, delivery_fee, discount=0) -> Totals:

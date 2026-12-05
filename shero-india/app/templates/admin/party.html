@@ -370,7 +370,7 @@
       </span>
     </span>
     <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Find</button>
-    <a href="{{ url_for('admin_party_export') }}?view={{ view or 'all' }}&amp;from={{ days.from }}&amp;to={{ days.to }}{% if by != 'event' %}&amp;by={{ by }}{% endif %}" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">CSV</a>
+    <a href="{{ url_for('admin_party_export') }}?view={{ view }}&amp;from={{ days.from }}&amp;to={{ days.to }}{% if by != 'event' %}&amp;by={{ by }}{% endif %}{% if query %}&amp;q={{ query | urlencode }}{% endif %}" title="Download the orders this list shows" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">CSV</a>
   </form>
 </div>
 

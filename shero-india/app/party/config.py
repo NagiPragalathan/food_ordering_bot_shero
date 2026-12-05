@@ -146,6 +146,10 @@ class PartyConfig(BaseModel):
             if not 10 <= len(digits) <= 15:
                 raise ValueError(f"{str(item).strip()!r} is not a WhatsApp number with its "
                                  "country code")
+            if len(digits) == 10 and digits[0] in "6789":
+                # An Indian mobile typed without its code: WhatsApp needs 91 in
+                # front, or the alert goes nowhere.
+                digits = "91" + digits
             if digits not in found:
                 found.append(digits)
         return found

@@ -95,13 +95,13 @@ async def test_an_update_after_24_hours_goes_as_its_template(
     client.post(f"/dst/party/{order.token}/confirm", json={})
     client.post(f"/dst/party/pay/{order.token}/test-paid")
     order.last_inbound_at = orders.now() - timedelta(days=2)
-    rec.clear()
-    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "dispatched"})
-    assert rec.last() == ("template", "dst_order_out_for_delivery", (order.number,))
     # Preparing has no template unless one is chosen: nothing goes then.
     rec.clear()
     client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "preparing"})
     assert rec.to_customer() == [] and order.fulfilment == "preparing"
+    rec.clear()
+    client.post(f"{PAGE}/order/{order.number}/fulfil", data={"status": "dispatched"})
+    assert rec.last() == ("template", "dst_order_out_for_delivery", (order.number,))
 
 
 async def test_inside_24_hours_the_bots_own_messages_go_as_before(
