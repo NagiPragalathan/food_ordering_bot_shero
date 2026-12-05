@@ -96,6 +96,24 @@ async def gallabox_webhook(
     return await _handle(body, event, event_name, session)
 
 
+def _shape(body: dict) -> dict:
+    """Each top-level field as its type, a dict as its own keys. No values:
+    the body holds the customer's number and words."""
+    return {str(key)[:40]: sorted(str(k)[:40] for k in value)[:20] if isinstance(value, dict)
+            else type(value).__name__ for key, value in list(body.items())[:30]}
+
+
+def _status_words(body: dict) -> list[str]:
+    """Which known receipt words (delivered, read...) the body holds, and
+    where; any other value is not logged."""
+    found = []
+    for name, place in [("", body)] + [(k, v) for k, v in body.items() if isinstance(v, dict)]:
+        for key, value in place.items():
+            if isinstance(value, str) and value.strip().lower() in delivery.STATUSES:
+                found.append(f"{name + '.' if name else ''}{key}={value.strip().lower()}")
+    return found[:10]
+
+
 async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> dict:
     """One message (or receipt) on one business's own number."""
     # A delivery or read receipt for a message we sent (Gallabox's
@@ -153,7 +171,11 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
                     body_keys=sorted(body.keys()),
                     whatsapp_keys=sorted((body.get("whatsapp") or {}).keys())
                     if isinstance(body.get("whatsapp"), dict) else [],
-                    event_name=str(body.get("event") or body.get("type") or ""))
+                    event_name=str(body.get("event") or body.get("type") or ""),
+                    # Shape only, never values: these may be the delivery
+                    # receipts the Nudges report is missing, in a form
+                    # delivery.read does not know yet.
+                    shape=_shape(body), status_words=_status_words(body))
 
     handled = await handle_event(session, event, fresh_start=decision.fresh_start,
                                  reply=decision.reply)
