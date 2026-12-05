@@ -68,8 +68,21 @@ async def test_an_address_the_map_cannot_find_is_reported(session, monkeypatch):
 
 async def test_codes_stay_unique(session, geocoded):
     first = await kitchen_admin.save(session, None, kitchen_admin.parse_form(FORM))
-    second = await kitchen_admin.save(session, None, kitchen_admin.parse_form(FORM))
+    # The same name at another address is another kitchen, with its own code.
+    second = await kitchen_admin.save(session, None, kitchen_admin.parse_form(
+        {**FORM, "address_line1": "5814 Hunt Club Road"}))
     assert first.code != second.code
+
+
+async def test_saving_the_same_new_kitchen_twice_keeps_one(session, geocoded):
+    """Save pressed twice on a new kitchen (4 Dec 2026: SKID-US-1026 A was
+    added twice, 2 seconds apart): the second is refused, naming the first."""
+    first = await kitchen_admin.save(session, None, kitchen_admin.parse_form(FORM))
+    again = {**FORM, "name": " shero  ELKRIDGE ", "address_line1": "6639 cambria terrace"}
+    with pytest.raises(kitchen_admin.KitchenFormError, match=f"already a kitchen \\(code {first.code}\\)"):
+        await kitchen_admin.save(session, None, kitchen_admin.parse_form(again))
+    # Editing the saved one is still fine.
+    assert (await kitchen_admin.save(session, first, kitchen_admin.parse_form(FORM))).id == first.id
 
 
 async def test_make_primary_moves_the_default(session, outlet, far_outlet):

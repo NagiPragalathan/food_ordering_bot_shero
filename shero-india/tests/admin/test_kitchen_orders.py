@@ -60,6 +60,19 @@ async def test_kitchens_link_to_their_queue_with_active_counts(admin, session, c
     edit = admin.get(f"/admin/kitchens/{outlet.id}")
     assert edit.status_code == 200
     assert "New paid orders are sent here automatically" in edit.text
+    # One save per click: the form locks Save while it is on its way.
+    assert "Saving…" in edit.text and "if (saving) { e.preventDefault(); return; }" in edit.text
+
+
+async def test_kitchens_are_found_by_code_and_narrow_as_you_type(admin, outlet, far_outlet):
+    page = admin.get("/admin/kitchens").text
+    # Each card shows its code, and carries what the as-you-type filter reads.
+    assert outlet.code in page and f'data-find="{outlet.name.lower()} {outlet.code.lower()}' in page
+    assert "data-find-none" in page and "box.addEventListener('input', apply)" in page
+    # Search (the server) finds a kitchen by its code too.
+    found = admin.get("/admin/kitchens", params={"find": outlet.code.lower()}).text
+    card = '<h2 class="text-[15px] font-semibold text-stone-900">{}</h2>'
+    assert card.format(outlet.name) in found and card.format(far_outlet.name) not in found
 
 
 async def test_admin_retry_sends_then_displays_accepted_status(admin, session, customer, outlet, monkeypatch):

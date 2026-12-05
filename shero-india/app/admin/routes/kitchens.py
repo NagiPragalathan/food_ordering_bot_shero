@@ -54,7 +54,7 @@ async def kitchens_page(
     chosen = listing.choice(status, STATUS_FILTERS, "")
 
     def shown(k: Outlet) -> bool:
-        text = " ".join(str(v or "") for v in (k.name, k.address_line1, k.city, k.state,
+        text = " ".join(str(v or "") for v in (k.name, k.code, k.address_line1, k.city, k.state,
                                                 k.postal_code)).lower()
         if find.strip() and find.strip().lower() not in text:
             return False

@@ -152,6 +152,15 @@ async def test_a_kitchen_becomes_a_vendor(outlet, zoho):
     assert "Andhra, Kerala" in fields[f.V_DESCRIPTION]
 
 
+async def test_the_radius_goes_to_zoho_with_two_decimals(outlet, zoho):
+    """Zoho's Delivery Radius (KM) refuses a third decimal, and 10 miles is
+    16.0934 km: every kitchen saved at 10 miles failed with INVALID_DATA."""
+    outlet.delivery_radius_km = 16.093
+    assert await catalogue_sync.ensure_vendor(outlet) == "vendor-new"
+    (_, fields), = _writes(zoho, "create_vendor")
+    assert fields[f.V_DELIVERY_RADIUS_KM] == 16.09
+
+
 async def test_a_vendor_already_in_zoho_is_linked_not_duplicated(outlet, zoho):
     zoho.found = {"id": "vendor-9"}
     assert await catalogue_sync.ensure_vendor(outlet) == "vendor-9"

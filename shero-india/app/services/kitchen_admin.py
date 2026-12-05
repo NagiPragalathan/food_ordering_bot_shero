@@ -168,6 +168,13 @@ def timezone_for(latitude: float, longitude: float) -> str | None:
 
 async def save(session: AsyncSession, kitchen: Outlet | None, data: KitchenForm) -> Outlet:
     """Create the kitchen (kitchen=None) or update it from the form."""
+    if kitchen is None:
+        twin = await same_kitchen(session, data)
+        if twin is not None:
+            # Save pressed twice (or the form sent again): one kitchen, not two.
+            raise KitchenFormError(
+                f"{twin.name} at {twin.address_line1} is already a kitchen (code {twin.code}). "
+                "Edit that one instead of adding it again.")
     latitude, longitude = await locate(data)
     if kitchen is None:
         kitchen = Outlet(code=await unique_code(session, data.name), name=data.name,
@@ -201,6 +208,18 @@ async def save(session: AsyncSession, kitchen: Outlet | None, data: KitchenForm)
         kitchen.shiprocket_pickup = data.shiprocket_pickup
     await session.flush()
     return kitchen
+
+
+async def same_kitchen(session: AsyncSession, data: KitchenForm) -> Outlet | None:
+    """A kitchen already saved with this name at this address (and postcode)."""
+    def same(value) -> str:
+        return " ".join(str(value or "").split()).lower()
+
+    wanted = (same(data.name), same(data.address_line1), same(data.postal_code))
+    for other in (await session.execute(select(Outlet))).scalars():
+        if (same(other.name), same(other.address_line1), same(other.postal_code)) == wanted:
+            return other
+    return None
 
 
 async def make_primary(session: AsyncSession, kitchen: Outlet) -> None:

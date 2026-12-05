@@ -489,7 +489,20 @@
   form.addEventListener('input', () => {
     if (!dirty) { dirty = true; form.querySelectorAll('[data-dirty]').forEach((el) => el.classList.remove('hidden')); }
   });
-  form.addEventListener('submit', () => { saving = true; });
+  // One save per click: a second click (or Enter) while the first is on its
+  // way is ignored, so a new kitchen is never added twice.
+  const saveButtons = [...form.querySelectorAll('button:not([type="button"])')];
+  form.addEventListener('submit', (e) => {
+    if (saving) { e.preventDefault(); return; }
+    saving = true;
+    saveButtons.forEach((b) => { b.disabled = true; b.classList.add('opacity-60', 'cursor-wait'); b.textContent = 'Saving…'; });
+  });
+  // Back from the next page (the browser's page cache): usable again.
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    saving = false;
+    saveButtons.forEach((b) => { b.disabled = false; b.classList.remove('opacity-60', 'cursor-wait'); b.textContent = 'Save kitchen'; });
+  });
   window.addEventListener('beforeunload', (e) => { if (dirty && !saving) { e.preventDefault(); e.returnValue = ''; } });
   window.__kitchenForm.markDirty = () => form.dispatchEvent(new Event('input'));
 

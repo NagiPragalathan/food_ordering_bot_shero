@@ -529,7 +529,10 @@ def vendor_fields(outlet) -> dict:
         f.V_LATITUDE: float(outlet.latitude) if outlet.latitude is not None else None,
         f.V_LONGITUDE: float(outlet.longitude) if outlet.longitude is not None else None,
         f.V_KITCHEN_WHATSAPP: phone(outlet.kitchen_whatsapp) if outlet.kitchen_whatsapp else None,
-        f.V_DELIVERY_RADIUS_KM: outlet.delivery_radius_km,
+        # Zoho's Delivery Radius (KM) takes at most 2 decimals: 10 miles is
+        # 16.093 km, which it refuses (INVALID_DATA, maximum_decimal_place 2).
+        f.V_DELIVERY_RADIUS_KM: (round(float(outlet.delivery_radius_km), 2)
+                                 if outlet.delivery_radius_km is not None else None),
         f.V_DESCRIPTION: (f"Kitchen of the Shero WhatsApp ordering bot. Cuisines: {cuisines}."
                           if cuisines else "Kitchen of the Shero WhatsApp ordering bot."),
     }
