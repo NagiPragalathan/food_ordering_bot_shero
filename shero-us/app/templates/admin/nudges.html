@@ -370,7 +370,7 @@
     <tbody class="divide-y divide-stone-100">
       {% for c, lead in rows %}{% set s = last.get(c.id) %}
       <tr class="align-top">
-        <td class="px-4 py-2.5"><div class="font-medium text-stone-900">{{ c.name or 'No name' }}</div><div class="font-mono text-xs text-stone-500">+{{ c.whatsapp_number }}</div></td>
+        <td class="px-4 py-2.5"><div class="font-medium text-stone-900">{{ c.shown_name or 'No name' }}</div><div class="font-mono text-xs text-stone-500">+{{ c.whatsapp_number }}</div></td>
         <td class="px-4 py-2.5">{{ lead.stage }}</td>
         <td class="px-4 py-2.5">{% if lead.bucket %}{{ ui.badge(bucket_names.get(lead.bucket, lead.bucket), 'bad' if lead.bucket == 'dead' else 'warn') }}
           <div class="mt-0.5 text-xs text-stone-500">{{ lead.attempts }} sent{% if lead.bucket_from %} · from {{ lead.bucket_from }}{% endif %}</div>{% else %}<span class="text-stone-400">&mdash;</span>{% endif %}</td>
@@ -400,7 +400,7 @@
       {% for s, c in sends %}
       <tr>
         <td class="whitespace-nowrap px-4 py-2.5 text-xs text-stone-600">{{ local(s.sent_at) }}</td>
-        <td class="px-4 py-2.5">{{ c.name or 'No name' }} <span class="font-mono text-xs text-stone-500">+{{ c.whatsapp_number }}</span></td>
+        <td class="px-4 py-2.5">{{ c.shown_name or 'No name' }} <span class="font-mono text-xs text-stone-500">+{{ c.whatsapp_number }}</span></td>
         <td class="px-4 py-2.5 text-xs">{{ about(s.kind, s.stage, s.attempt) }}</td>
         <td class="px-4 py-2.5 font-mono text-xs">{{ s.template }}</td>
         <td class="px-4 py-2.5">{{ send_badge(s) }}{% if s.error %}<div class="max-w-xs truncate text-xs text-red-600" title="{{ s.error }}">{{ s.error }}</div>{% endif %}</td>

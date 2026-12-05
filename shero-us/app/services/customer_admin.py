@@ -69,6 +69,11 @@ class CustomerRow:
     zoho_state: str = ZOHO_UNVERIFIED
 
     @property
+    def repeat_orders(self) -> int:
+        """Paid orders after their first paid one."""
+        return max(self.paid_orders - 1, 0)
+
+    @property
     def zoho_label(self) -> str | None:
         """What the customer is in Zoho: "Contact" once paid, else "Lead"."""
         if self.customer.zoho_contact_id:
@@ -96,10 +101,25 @@ def zoho_connected() -> bool:
 
 
 # Filters and sorts the Customers page offers (the keys are the URL values).
-ACTIVITY = {"ordered": "Has ordered", "paid": "Has paid", "none": "No orders yet"}
+ACTIVITY = {"ordered": "Has ordered", "paid": "Has paid", "repeat": "Repeat orders",
+            "none": "No orders yet"}
 ZOHO_FILTERS = {"linked": "In Zoho", "unlinked": "Not in Zoho"}
 SORTS = {"recent": "Last active", "newest": "Newest first", "oldest": "Oldest first",
-         "name": "Name A-Z"}
+         "name": "Name A-Z", "orders": "Most orders"}
+
+
+def _paid_orders():
+    """How many paid orders this customer has (a correlated count)."""
+    return (select(func.count()).select_from(Order)
+            .where(Order.customer_id == Customer.id,
+                   Order.payment_status == str(PaymentStatus.PAID))
+            .correlate(Customer).scalar_subquery())
+
+
+def _shown_name():
+    """The name the list shows: typed, else the WhatsApp profile's (Customer.shown_name)."""
+    return func.coalesce(func.nullif(func.trim(Customer.name), ""),
+                         func.nullif(func.trim(Customer.whatsapp_profile_name), ""))
 
 
 def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
@@ -110,6 +130,7 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
         term = f"%{query.strip().lstrip('+')}%"
         stmt = stmt.where(or_(Customer.whatsapp_number.ilike(term),
                               Customer.name.ilike(term),
+                              Customer.whatsapp_profile_name.ilike(term),
                               Customer.email.ilike(term)))
     if stage:
         stmt = stmt.where(Customer.lead_stage == stage)
@@ -119,6 +140,8 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
     elif activity == "paid":
         stmt = stmt.where(has_order.where(
             Order.payment_status == str(PaymentStatus.PAID)).exists())
+    elif activity == "repeat":
+        stmt = stmt.where(_paid_orders() >= 2)
     elif activity == "none":
         stmt = stmt.where(~has_order.exists())
     linked = or_(Customer.zoho_contact_id.is_not(None), Customer.zoho_lead_id.is_not(None))
@@ -135,7 +158,8 @@ def _ordering(sort: str):
         "newest": (Customer.created_at.desc(),),
         "oldest": (Customer.created_at.asc(),),
         # Nameless customers last, then alphabetical.
-        "name": (Customer.name.is_(None), func.lower(Customer.name), last_active.desc()),
+        "name": (_shown_name().is_(None), func.lower(_shown_name()), last_active.desc()),
+        "orders": (_paid_orders().desc(), last_active.desc()),
     }.get(sort, (last_active.desc(),))
 
 
@@ -154,6 +178,7 @@ async def customer_stats(session: AsyncSession, *, since) -> dict[str, int]:
     unlinked = (Customer.zoho_contact_id.is_(None), Customer.zoho_lead_id.is_(None))
     results = {}
     for key, stmt in {"total": count(), "paying": count(paying),
+                      "repeat": count(_paid_orders() >= 2),
                       "new": count(Customer.created_at >= since),
                       "unlinked": count(*unlinked)}.items():
         results[key] = int((await session.execute(stmt)).scalar_one())

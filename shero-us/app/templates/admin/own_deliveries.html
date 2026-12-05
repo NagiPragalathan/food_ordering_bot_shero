@@ -93,7 +93,7 @@
               <div class="flex items-start gap-3">
                 {{ ui.avatar(c.name if c else '', c.whatsapp_number if c else '') }}
                 <div class="min-w-0">
-                  <div class="font-semibold text-stone-900">{{ c.name if c and c.name else 'Customer' }}</div>
+                  <div class="font-semibold text-stone-900">{{ c.shown_name if c and c.shown_name else 'Customer' }}</div>
                   {% set phone = o.contact_number or (c.whatsapp_number if c else '') %}
                   {% if phone %}<a href="tel:+{{ phone | replace('+', '') }}"
                      class="font-mono text-[11px] text-stone-500 hover:text-emerald-700">+{{ phone | replace('+', '') }}</a>{% endif %}

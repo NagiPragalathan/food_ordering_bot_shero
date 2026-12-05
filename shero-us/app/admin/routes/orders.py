@@ -9,6 +9,7 @@ from urllib.parse import urlencode, urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
@@ -45,12 +46,47 @@ TRANSITIONS = {
 }
 
 
+def _repeat_order():
+    """A repeat order: paid, by a customer who had paid for an earlier one."""
+    earlier = aliased(Order)
+    paid = str(PaymentStatus.PAID)
+    return [Order.payment_status == paid,
+            select(earlier.id).where(earlier.customer_id == Order.customer_id,
+                                     earlier.payment_status == paid,
+                                     earlier.created_at < Order.created_at).exists()]
+
+
+async def _paid_before(session: AsyncSession, rows: list[Order]) -> dict[uuid.UUID, int]:
+    """For each paid order shown: how many orders its customer had paid for
+    before it (0 = their first order). One query for the page."""
+    shown = [order for order in rows if order.payment_status == PaymentStatus.PAID]
+    if not shown:
+        return {}
+    history: dict[uuid.UUID, list] = {}
+    for customer_id, created_at in (await session.execute(
+            select(Order.customer_id, Order.created_at)
+            .where(Order.customer_id.in_({order.customer_id for order in shown}),
+                   Order.payment_status == str(PaymentStatus.PAID)))).all():
+        history.setdefault(customer_id, []).append(created_at)
+    return {order.id: sum(1 for when in history.get(order.customer_id, ())
+                          if when < order.created_at)
+            for order in shown}
+
+
+def ordinal(number: int) -> str:
+    """1 -> "1st", 2 -> "2nd", 11 -> "11th"."""
+    if 10 <= number % 100 <= 20:
+        return f"{number}th"
+    return f"{number}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th') }"
+
+
 @router.get("", name="admin_orders")
 async def orders_index(
     request: Request,
     stage: str | None = None,
     q: str | None = None,
     kitchen_id: str | None = None,
+    repeat: str | None = None,
     session: AsyncSession = Depends(get_session),
     current_user: AdminUser = Depends(require_admin),
 ):
@@ -64,7 +100,9 @@ async def orders_index(
     days = listing.day_range(request, kitchens[0].timezone if kitchens
                              else settings.default_timezone)
     delivery_day = func.coalesce(Order.slot_starts_at, Order.created_at)
-    query = select(Order).where(*days.where(delivery_day))
+    # ?repeat=1: only repeat orders, on the list and in the stage counts.
+    only_repeat = _repeat_order() if repeat == "1" else []
+    query = select(Order).where(*days.where(delivery_day), *only_repeat)
     if kitchen_id:
         query = query.where(Order.outlet_id == kitchen_id)
     if stage:
@@ -82,6 +120,7 @@ async def orders_index(
     # Attach the customer and kitchen names, and the kitchen's share, for display.
     counted = [order for order in rows if order.payment_status in payouts.COUNTED]
     shares = {s.order.id: s for s in await payouts.splits(session, counted)}
+    paid_before = await _paid_before(session, rows)
     enriched = []
     for order in rows:
         customer = await session.get(Customer, order.customer_id)
@@ -94,6 +133,9 @@ async def orders_index(
             "next_label": next_action[0] if next_action else None,
             "next_stage": str(next_action[1]) if next_action else None,
             "split": shares.get(order.id),
+            # Paid orders only: 0 for the customer's first, 1 for their second...
+            "repeat": paid_before.get(order.id),
+            "nth": ordinal(paid_before[order.id] + 1) if order.id in paid_before else None,
         })
 
     counts = {}
@@ -101,7 +143,7 @@ async def orders_index(
         counts[str(value)] = int(await session.scalar(
             select(func.count(Order.id)).where(Order.stage == str(value),
                 *([Order.outlet_id == kitchen_id] if kitchen_id else []),
-                *days.where(delivery_day))
+                *days.where(delivery_day), *only_repeat)
         ) or 0)
 
     return render(request, "admin/orders.html", {
@@ -111,6 +153,7 @@ async def orders_index(
         "counts": counts,
         "stages": [str(s) for s in OrderStage],
         "selected_stage": stage or "",
+        "only_repeat": bool(only_repeat),
         "query": q or "",
         "kitchens": kitchens,
         "days": days,

@@ -89,3 +89,15 @@ class Customer(Base, UUIDPrimaryKey, Timestamps):
         Every outgoing greeting goes through here so that cannot happen.
         """
         return (self.name or "").strip() or "there"
+
+    @property
+    def shown_name(self) -> str | None:
+        """Who the team sees on the admin: the name they typed, else the one on
+        their WhatsApp profile. Display only: `name` stays what they typed, so
+        the bot still asks for it and greets with it."""
+        return ((self.name or "").strip() or (self.whatsapp_profile_name or "").strip()) or None
+
+    @property
+    def name_from_whatsapp(self) -> bool:
+        """`shown_name` is the WhatsApp profile's, not one they typed."""
+        return not (self.name or "").strip() and bool((self.whatsapp_profile_name or "").strip())

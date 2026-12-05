@@ -300,7 +300,7 @@
             <div class="text-xs text-stone-500">{{ row.order.created_at.strftime('%d %b, %H:%M') }}</div>
           </td>
           <td class="px-4 py-3">
-            <div>{{ row.customer.name or '—' }}</div>
+            <div>{{ row.customer.shown_name or '—' }}</div>
             <div class="text-xs text-stone-500">{{ row.customer.whatsapp_number }}</div>
           </td>
           <td class="px-4 py-3 text-right font-semibold tabular-nums text-emerald-700">−{{ locale.money(row.order.discount) }}</td>

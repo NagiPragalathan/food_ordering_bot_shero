@@ -113,7 +113,7 @@
               <div class="flex items-start gap-3">
                 {{ ui.avatar(c.name if c else '', c.whatsapp_number if c else '') }}
                 <div class="min-w-0">
-                  <div class="font-semibold text-stone-900">{{ c.name if c and c.name else 'Customer' }}</div>
+                  <div class="font-semibold text-stone-900">{{ c.shown_name if c and c.shown_name else 'Customer' }}</div>
                   {% if c %}<a href="https://wa.me/{{ c.whatsapp_number }}" target="_blank" rel="noopener"
                      class="font-mono text-[11px] text-stone-500 hover:text-emerald-700">+{{ c.whatsapp_number }}</a>{% endif %}
                   <div class="mt-0.5 max-w-xs text-xs text-stone-500">{{ o.delivery_address or '' }}{% if o.postal_code %}, {{ o.postal_code }}{% endif %}</div>

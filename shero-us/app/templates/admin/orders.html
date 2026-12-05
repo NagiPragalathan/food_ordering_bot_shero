@@ -24,9 +24,18 @@
     </a>
     {% endif %}
   {% endfor %}
+  {# Only the orders of customers who had paid for one before. #}
+  <a href="{{ url_with(repeat=None if only_repeat else '1') }}" data-repeat-filter
+     title="Paid orders by a customer who had ordered before"
+     class="rounded-lg border px-3 py-1.5 text-sm
+       {% if only_repeat %}border-emerald-600 bg-emerald-50 font-semibold text-emerald-700
+       {% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">
+    Repeat orders
+  </a>
 
   <form method="get" action="{{ url_for('admin_orders') }}" class="ml-auto flex gap-2">
     {% if selected_stage %}<input type="hidden" name="stage" value="{{ selected_stage }}">{% endif %}
+    {% if only_repeat %}<input type="hidden" name="repeat" value="1">{% endif %}
     <select name="kitchen_id" aria-label="Kitchen partner" class="rounded-lg border border-stone-300 px-3 py-1.5 text-sm">
       <option value="">All kitchen partners</option>
       {% for kitchen in kitchens %}<option value="{{ kitchen.id }}" {% if selected_kitchen == kitchen.id|string %}selected{% endif %}>{{ kitchen.name }}</option>{% endfor %}
@@ -82,6 +91,12 @@
               {{ row.order.created_at.strftime('%d %b, %H:%M') }} ·
               {{ row.order.item_count }} item(s)
             </div>
+            {% if row.repeat is not none %}
+            <div class="mt-1.5" data-repeat="{{ row.repeat }}">
+              {% if row.repeat %}{{ ui.badge('Repeat · ' ~ row.nth ~ ' order', 'good') }}
+              {% else %}<span class="whitespace-nowrap text-[11px] text-stone-400">First order</span>{% endif %}
+            </div>
+            {% endif %}
           </td>
           <td class="min-w-[16rem] px-4 py-3">
             <ul class="space-y-1">
@@ -94,7 +109,7 @@
             </ul>
           </td>
           <td class="min-w-[14rem] max-w-[18rem] px-4 py-3" data-order-address>
-            <div class="font-medium text-stone-900">{{ row.customer.name or '—' if row.customer else '—' }}</div>
+            <div class="font-medium text-stone-900">{{ row.customer.shown_name or '—' if row.customer else '—' }}</div>
             {% set phone = row.order.contact_number or (row.customer.whatsapp_number if row.customer else '') %}
             {% if phone %}<div class="font-mono text-[11px] text-stone-500">+{{ phone | replace('+', '') }}</div>{% endif %}
             {% if row.order.delivery_address %}

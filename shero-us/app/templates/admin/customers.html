@@ -44,11 +44,13 @@
 <div class="space-y-5">
 
   {# --- Numbers ---------------------------------------------------------- #}
-  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-5" data-repeat-customers="{{ stats.repeat }}">
     {{ ui.stat('Customers', stats.total, 'everyone who has messaged',
                icon='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8') }}
     {{ ui.stat('Paying', stats.paying, 'have paid at least once', tone='good',
                icon='M20 6 9 17l-5-5') }}
+    {{ ui.stat('Repeat customers', stats.repeat, 'paid for 2 or more orders', tone='good',
+               icon='M17 2l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3') }}
     {{ ui.stat('New this week', stats.new, 'first message in 7 days', tone='accent',
                icon='M12 5v14M5 12h14') }}
     {{ ui.stat('Not in Zoho', stats.unlinked, 'no Lead or Contact yet', tone='warn' if stats.unlinked else 'default',
@@ -96,6 +98,7 @@
             <th class="px-4 py-3 font-semibold">Customer</th>
             <th class="px-4 py-3 font-semibold">Stage</th>
             <th class="px-4 py-3 font-semibold">Orders</th>
+            <th class="whitespace-nowrap px-4 py-3 font-semibold">Repeat orders</th>
             <th class="px-4 py-3 font-semibold">Zoho</th>
             <th class="px-4 py-3 font-semibold">Last active</th>
             <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
@@ -107,9 +110,13 @@
           <tr class="group transition hover:bg-brand-50/30">
             <td class="px-4 py-3">
               <div class="flex items-center gap-3">
-                {{ ui.avatar(c.name, c.whatsapp_number) }}
+                {{ ui.avatar(c.shown_name, c.whatsapp_number) }}
                 <div class="min-w-0">
-                  <div class="truncate font-semibold text-stone-900">{{ c.name or 'No name yet' }}</div>
+                  <div class="truncate font-semibold text-stone-900">{{ c.shown_name or 'No name yet' }}</div>
+                  {% if c.name_from_whatsapp %}
+                  <div class="text-[11px] text-stone-400" data-whatsapp-name
+                       title="They have not typed a name yet. This is the name on their WhatsApp profile.">WhatsApp name</div>
+                  {% endif %}
                   <div class="flex flex-wrap items-center gap-x-2 text-xs text-stone-500">
                     <a href="https://wa.me/{{ c.whatsapp_number }}" target="_blank" rel="noopener"
                        class="inline-flex items-center gap-1 font-mono hover:text-emerald-700" title="Open in WhatsApp">
@@ -131,6 +138,12 @@
                 {% if row.paid_orders %}<span class="text-xs font-medium text-emerald-700">· {{ row.paid_orders }} paid</span>{% endif %}
               </div>
               <div class="text-[11px] text-stone-400">{{ row.addresses }} address{{ '' if row.addresses == 1 else 'es' }}</div>
+            </td>
+            <td class="px-4 py-3" data-repeat="{{ row.repeat_orders }}">
+              {% if row.repeat_orders %}
+              <div class="text-sm font-semibold tabular-nums text-emerald-700">{{ row.repeat_orders }}</div>
+              <div class="whitespace-nowrap text-[11px] text-stone-400">after the first order</div>
+              {% else %}<span class="text-sm text-stone-400">—</span>{% endif %}
             </td>
             <td class="px-4 py-3">
               {# Checked against Zoho on every load - never just the saved id. #}
