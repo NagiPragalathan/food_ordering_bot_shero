@@ -313,6 +313,55 @@
   </section>
 </div>
 
+{% elif tab == 'report' %}
+{# --- Report: what each stage's messages did, in a date range ------------- #}
+{% import "admin/sft/_bits.html" as sft %}
+{{ sft.range_bar(rng, presets, 'report') }}
+<section class="mb-5 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-nudge-report>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-5 py-4">
+    <div><h2 class="text-sm font-semibold text-stone-900">Nudges by stage</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Messages sent in these dates, by the stage the customer was in. Delivered and Read show once WhatsApp reports them. Ordered after: of the customers messaged in that stage, how many paid an order afterwards.</p></div>
+    <a href="{{ url_for('admin_nudges_report_csv') }}?{{ report_query }}" data-nudge-report-csv
+       class="whitespace-nowrap rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50">Download CSV</a>
+  </header>
+  {% if report_total.sent or report_total.failed %}
+  <div class="no-scrollbar overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-2.5">Stage</th>
+        <th class="px-3 py-2.5 text-right">Stage message</th><th class="px-3 py-2.5 text-right">Follow-ups</th>
+        <th class="px-3 py-2.5 text-right">Failed</th><th class="px-3 py-2.5 text-right">Delivered</th>
+        <th class="px-3 py-2.5 text-right">Read</th><th class="px-3 py-2.5">Replied</th>
+        <th class="px-4 py-2.5 text-right">Ordered after</th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+      {% for r in report_rows %}
+      <tr class="{{ '' if r.sent or r.failed else 'text-stone-400' }}" data-report-stage="{{ r.stage }}">
+        <td class="px-4 py-2.5 font-medium {{ 'text-stone-900' if r.sent or r.failed else '' }}">{{ r.stage }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ r.stage_sent }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ r.followups_sent }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums {{ 'text-red-700' if r.failed else '' }}">{{ r.failed }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ r.delivered }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ r.read }}</td>
+        <td class="px-3 py-2.5"><span class="tabular-nums">{{ r.replied }}</span>{% if r.replies_text %}<span class="block text-xs text-stone-500">{{ r.replies_text }}</span>{% endif %}</td>
+        <td class="px-4 py-2.5 text-right tabular-nums"><span class="whitespace-nowrap">{{ r.ordered }} of {{ r.customers }}</span>{% if r.ordered_percent is not none %}<span class="block text-xs text-stone-500">{{ r.ordered_percent }}%</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot class="border-t border-stone-200 bg-stone-50 font-semibold text-stone-900">
+      <tr data-report-total><td class="px-4 py-2.5">All stages</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ report_total.stage_sent }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ report_total.followups_sent }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ report_total.failed }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ report_total.delivered }}</td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ report_total.read }}</td>
+        <td class="px-3 py-2.5 tabular-nums">{{ report_total.replied }}</td>
+        <td class="px-4 py-2.5"></td></tr>
+    </tfoot>
+  </table>
+  </div>
+  {% else %}{{ ui.empty('No nudges were sent in these dates.') }}{% endif %}
+</section>
+
 {% else %}
 {# --- Leads: who got what ----------------------------------------------- #}
 {% macro send_badge(s) -%}

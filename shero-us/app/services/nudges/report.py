@@ -1,0 +1,137 @@
+"""The Nudges report: what was sent for each stage in a date range, what
+WhatsApp did with it, what customers answered, and who ordered afterwards.
+
+One row per stage a customer was in when a message went. A stage's own
+message (the targeting rule) and the follow-ups sent to customers who went
+quiet in that stage (No response / Later / No) are counted apart.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import NudgeSend, Order, PaymentStatus
+from app.services.nudges.config import STAGES
+
+STAGE_KIND = "stage"
+DELIVERED = ("delivered", "read")
+COLUMNS = ("Stage", "Stage message sent", "Follow-ups sent", "Not sent (failed)", "Delivered",
+           "Read", "Replied", "Replies", "Customers messaged", "Ordered after", "Ordered %")
+
+
+@dataclass
+class Row:
+    stage: str
+    stage_sent: int = 0
+    followups_sent: int = 0
+    failed: int = 0
+    delivered: int = 0
+    read: int = 0
+    replied: int = 0
+    replies: dict[str, int] = field(default_factory=dict)
+    customers: int = 0
+    ordered: int = 0
+
+    @property
+    def sent(self) -> int:
+        return self.stage_sent + self.followups_sent
+
+    @property
+    def ordered_percent(self) -> int | None:
+        return round(100 * self.ordered / self.customers) if self.customers else None
+
+    @property
+    def replies_text(self) -> str:
+        return " · ".join(f"{label} {count}" for label, count in
+                          sorted(self.replies.items(), key=lambda item: -item[1]))
+
+    def cells(self) -> list:
+        percent = self.ordered_percent
+        return [self.stage, self.stage_sent, self.followups_sent, self.failed, self.delivered,
+                self.read, self.replied, self.replies_text, self.customers, self.ordered,
+                "" if percent is None else f"{percent}%"]
+
+
+def _between(start: datetime | None, end: datetime | None) -> list:
+    where = []
+    if start is not None:
+        where.append(NudgeSend.sent_at >= start)
+    if end is not None:
+        where.append(NudgeSend.sent_at < end)
+    return where
+
+
+async def build(session: AsyncSession, start: datetime | None = None,
+                end: datetime | None = None) -> list[Row]:
+    """Every stage in the journey's order (then any older stage name that
+    still has messages), for sends from `start` up to `end` (UTC)."""
+    between = _between(start, end)
+    rows: dict[str, Row] = {stage: Row(stage) for stage in STAGES}
+
+    def row(stage: str | None) -> Row:
+        return rows.setdefault(stage or "Unknown stage", Row(stage or "Unknown stage"))
+
+    counted = await session.execute(
+        select(NudgeSend.stage, NudgeSend.kind, NudgeSend.status, NudgeSend.delivery_status,
+               func.count()).where(*between)
+        .group_by(NudgeSend.stage, NudgeSend.kind, NudgeSend.status, NudgeSend.delivery_status))
+    for stage, kind, status, delivery, count in counted:
+        found = row(stage)
+        if status != "sent" or delivery == "failed":
+            found.failed += count
+            continue
+        if kind == STAGE_KIND:
+            found.stage_sent += count
+        else:
+            found.followups_sent += count
+        if delivery in DELIVERED:
+            found.delivered += count
+        if delivery == "read":
+            found.read += count
+
+    answered = await session.execute(
+        select(NudgeSend.stage, NudgeSend.reply, func.count())
+        .where(NudgeSend.reply.is_not(None), *between)
+        .group_by(NudgeSend.stage, NudgeSend.reply))
+    for stage, reply, count in answered:
+        found = row(stage)
+        found.replied += count
+        found.replies[reply] = found.replies.get(reply, 0) + count
+
+    reached = [NudgeSend.status == "sent", *between]
+    people = await session.execute(
+        select(NudgeSend.stage, func.count(func.distinct(NudgeSend.customer_id)))
+        .where(*reached).group_by(NudgeSend.stage))
+    for stage, count in people:
+        row(stage).customers = count
+
+    # Paid an order after a message of this stage reached them.
+    paid_after = (select(Order.id).where(Order.customer_id == NudgeSend.customer_id,
+                                         Order.payment_status == PaymentStatus.PAID,
+                                         Order.paid_at > NudgeSend.sent_at)).exists()
+    buyers = await session.execute(
+        select(NudgeSend.stage, func.count(func.distinct(NudgeSend.customer_id)))
+        .where(*reached, paid_after).group_by(NudgeSend.stage))
+    for stage, count in buyers:
+        row(stage).ordered = count
+    return list(rows.values())
+
+
+def total(rows: list[Row]) -> Row:
+    """The bottom line. A customer messaged in two stages counts in both, so
+    Customers and Ordered are left out of it."""
+    out = Row("All stages")
+    for found in rows:
+        out.stage_sent += found.stage_sent
+        out.followups_sent += found.followups_sent
+        out.failed += found.failed
+        out.delivered += found.delivered
+        out.read += found.read
+        out.replied += found.replied
+        for label, count in found.replies.items():
+            out.replies[label] = out.replies.get(label, 0) + count
+    return out

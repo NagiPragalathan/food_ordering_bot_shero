@@ -5,13 +5,15 @@ services/nudges/runner.py.
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime, timezone
 from functools import partial
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,14 +23,15 @@ from app.core.exceptions import ConfigurationError, IntegrationError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Customer, NudgeBucket, NudgeLead, NudgeSend
 from app.db.session import get_session
-from app.services.nudges import config, crm, messages
+from app.services.nudges import config, crm, messages, report
+from app.sft import periods
 from app.services.nudges.config import BUCKETS, BUTTONS, STAGES, Message, NudgeConfigError
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/nudges", tags=["admin"])
 
 TABS = {"rules": "Targeting Rules", "sequence": "Retargeting Sequence", "messages": "Messages",
-        "leads": "Leads"}
+        "leads": "Leads", "report": "Report"}
 BUCKET_NAMES = {**BUCKETS, NudgeBucket.DEAD: "Dead Lead"}
 PAGE_SIZE = 100
 
@@ -98,7 +101,42 @@ async def nudges_page(request: Request, tab: str = "rules", stage: str | None = 
     if tab == "leads":
         context.update(await _leads(session, cfg, stage=stage, bucket=bucket, page=page))
         context["url_with"] = partial(listing.url_with, request)
+    if tab == "report":
+        rng = _report_range(request, cfg)
+        rows = await report.build(session, rng.start, rng.end)
+        context.update({"report_rows": rows, "report_total": report.total(rows), "rng": rng,
+                        "presets": periods.PRESETS,
+                        "report_query": urlencode(rng.query())})
     return render(request, "admin/nudges.html", context)
+
+
+def _report_range(request: Request, cfg: config.NudgeSettings) -> periods.Range:
+    """The Report tab's dates: a preset (?range=30) or From/To, in the
+    business's own timezone. Last 30 days when nothing is chosen."""
+    q = request.query_params
+    custom = q.get("from") or q.get("to")
+    # A preset chip is pressed with the date boxes still filled: the chip wins.
+    return periods.resolve(q.get("range") or (periods.CUSTOM if custom else None),
+                           q.get("from"), q.get("to"), tz=cfg.timezone, default="30")
+
+
+@router.get("/report.csv", name="admin_nudges_report_csv")
+async def report_csv(request: Request, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """The Report tab's table, for the same dates."""
+    cfg = await config.load(session)
+    rng = _report_range(request, cfg)
+    rows = await report.build(session, rng.start, rng.end)
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow([f"Nudges report: {rng.label}"])
+    writer.writerow(report.COLUMNS)
+    for found in rows:
+        writer.writerow(found.cells())
+    name = f"nudges-report-{rng.first or 'all'}-to-{rng.last or 'now'}.csv"
+    # The BOM lets Excel read the names and the "·" as they are.
+    return Response(content="﻿" + out.getvalue(), media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="{name}"'})
 
 
 async def _leads(session: AsyncSession, cfg, *, stage, bucket, page) -> dict:
