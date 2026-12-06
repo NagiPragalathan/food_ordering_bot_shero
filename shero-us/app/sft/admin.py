@@ -20,7 +20,6 @@ The Overview, Leads, Customers and Nudges take a date range
 
 from __future__ import annotations
 
-import csv
 import io
 import uuid
 from datetime import date, timedelta, timezone
@@ -33,6 +32,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import csv_safe
 from app.admin import listing, uploads
 from app.admin.deps import redirect, render, require_admin
 from app.core import tenants
@@ -1225,7 +1225,7 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
                                   .limit(20000))).scalars().all()
     names = await _offer_names(session, {r.offer_id for r in rows})
     out = io.StringIO()
-    writer = csv.writer(out)
+    writer = csv_safe.writer(out)
     writer.writerow(["Name", "WhatsApp", "Email", "Stage", "Goal", "Source", "Source detail",
                      "Came in", "Last move", "Paid at", "Amount", "Currency", "Offer",
                      "Payment", "Course access", "With team", "Needs team", "Zoho id"])

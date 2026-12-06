@@ -25,7 +25,6 @@ onto each order at payment - `partner_payouts`, `orders.payout_split`,
 
 from __future__ import annotations
 
-import csv
 import io
 import uuid
 from collections.abc import Iterable
@@ -36,6 +35,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 
+from app.core import csv_safe
 from app.db.models import AppSetting, Order, OrderStage, Outlet, PaymentStatus
 
 KEY = "PARTNER_SPLIT"
@@ -253,7 +253,7 @@ def orders_csv(items: list[Split], kitchen_names: dict) -> str:
     """The orders as a spreadsheet, one row each, with a total row."""
     out = io.StringIO()
     out.write("﻿")                       # Excel reads the $ and names as UTF-8
-    writer = csv.writer(out)
+    writer = csv_safe.writer(out)
     writer.writerow(CSV_COLUMNS)
     for s in items:
         o = s.order

@@ -5,7 +5,6 @@ services/nudges/runner.py.
 
 from __future__ import annotations
 
-import csv
 import io
 from datetime import datetime, timezone
 from functools import partial
@@ -17,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import csv_safe
 from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
 from app.core.exceptions import ConfigurationError, IntegrationError
@@ -128,7 +128,7 @@ async def report_csv(request: Request, session: AsyncSession = Depends(get_sessi
     rng = _report_range(request, cfg)
     rows = await report.build(session, rng.start, rng.end)
     out = io.StringIO()
-    writer = csv.writer(out)
+    writer = csv_safe.writer(out)
     writer.writerow([f"Nudges report: {rng.label}"])
     writer.writerow(report.COLUMNS)
     for found in rows:

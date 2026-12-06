@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import csv
 import io
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -30,6 +29,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import csv_safe
 from app.admin import listing, uploads
 from app.admin.deps import redirect, render, require_admin, whatsapp_channel
 from app.core import locale
@@ -734,7 +734,7 @@ async def export(view: str = "all",
         .order_by(PartyOrder.created_at.desc())
         .limit(5000))).scalars().all()
     out = io.StringIO()
-    writer = csv.writer(out)
+    writer = csv_safe.writer(out)
     writer.writerow(CSV_COLUMNS)
     for o in rows:
         writer.writerow([

@@ -212,6 +212,13 @@ async def test_two_presses_on_an_order_run_one_after_the_other(
     assert 'data-book-once' in open("app/templates/admin/party.html", encoding="utf-8").read()
 
 
+async def test_a_formula_typed_as_a_name_is_text_in_the_csv(session, cfg, rec, client):
+    order = await to_link(session, cfg, name='=HYPERLINK("http://evil.example","Pay")')
+    sheet = client.get(f"{PAGE}/export.csv").text
+    assert order.number in sheet and "'=HYPERLINK(" in sheet
+    assert not re.search(r'(^|,)"?=HYPERLINK', sheet, re.M)
+
+
 async def test_the_csv_follows_the_view_and_the_search(session, cfg, rec, client):
     order = await to_link(session, cfg)
     page = client.get(f"{PAGE}?view={order.stage}&q=priya").text
