@@ -103,6 +103,35 @@ def _shape(body: dict) -> dict:
             else type(value).__name__ for key, value in list(body.items())[:30]}
 
 
+async def _interaction(session: AsyncSession, body: dict) -> dict | None:
+    """For Gallabox's "interaction" event (a reply tied to a message we sent):
+    is it a customer's tap on a nudge button, which the bot should answer, or
+    something else (a person replying in the Gallabox inbox)? Logged as its
+    kind, whether the text is one of the nudge buttons, and whether the
+    message it answers is a nudge: never the text or the number."""
+    if "interaction" not in body:
+        return None
+    from sqlalchemy import func, select
+
+    from app.db.models import NudgeSend
+    from app.services.nudges import replies
+
+    kind = str(body.get("interaction") or "")
+    said = body.get("reply")
+    text = str(said.get("text") or "") if isinstance(said, dict) else ""
+    ids = [str(body.get(key)) for key in ("localMessageId", "id") if body.get(key)]
+    try:
+        # In a savepoint: a failed read must not spoil the request's transaction.
+        async with session.begin_nested():
+            nudges = await session.scalar(select(func.count()).select_from(NudgeSend).where(
+                NudgeSend.provider_message_id.in_(ids))) if ids else 0
+    except Exception:  # noqa: BLE001 - a diagnostic must never break the webhook
+        nudges = None
+    return {"kind": kind if kind.replace("_", "").replace("-", "").isalnum() and len(kind) < 40
+            else "other", "nudge_button": replies.word(text) is not None,
+            "text_length": len(text), "answers_a_nudge": nudges}
+
+
 def _status_words(body: dict) -> list[str]:
     """Which known receipt words (delivered, read...) the body holds, and
     where; any other value is not logged."""
@@ -175,7 +204,8 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
                     # Shape only, never values: these may be the delivery
                     # receipts the Nudges report is missing, in a form
                     # delivery.read does not know yet.
-                    shape=_shape(body), status_words=_status_words(body))
+                    shape=_shape(body), status_words=_status_words(body),
+                    interaction=await _interaction(session, body))
 
     handled = await handle_event(session, event, fresh_start=decision.fresh_start,
                                  reply=decision.reply)
