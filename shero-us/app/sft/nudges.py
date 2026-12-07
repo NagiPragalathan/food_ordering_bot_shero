@@ -66,10 +66,14 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
         if not cfg.answers(lead.whatsapp_number):
             continue
         try:
-            if await one(session, lead, cfg, at):
-                done += 1
+            async with session.begin_nested():
+                if await one(session, lead, cfg, at):
+                    done += 1
         except Exception as exc:  # noqa: BLE001 - one lead never stops the rest
             log.error("sft_nudge_failed", lead_id=str(lead.id), error=str(exc))
+        # Saved per lead: the database has one writer (SQLite), and a batch of
+        # sends in one transaction locks every other request out.
+        await session.commit()
     if done:
         log.info("sft_nudges_run", acted=done)
     return done

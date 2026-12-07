@@ -67,6 +67,9 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
                         done += 1
             except Exception as exc:  # noqa: BLE001 - one order never stops the rest
                 log.error("party_nudge_failed", number=order.number, error=str(exc))
+            # Saved per order: the database has one writer (SQLite), and a
+            # batch of sends in one transaction locks every other request out.
+            await session.commit()
     if done:
         log.info("party_nudges_run", acted=done)
     return done

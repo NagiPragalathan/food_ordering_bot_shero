@@ -37,7 +37,10 @@ def _engine_options(url: str, *, serverless: bool = False) -> dict:
     URL also works through a connection pooler (Neon's "-pooler" host).
     """
     if url.startswith("sqlite"):
-        return {}
+        # One writer at a time: a request that meets a background job's write
+        # waits for it (up to 30 seconds) instead of failing after 5 with
+        # "database is locked".
+        return {"connect_args": {"timeout": 30}}
     if serverless:
         return {"poolclass": NullPool,
                 "connect_args": {"statement_cache_size": 0}}

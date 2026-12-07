@@ -350,10 +350,16 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
 
     for customer in customers:
         try:
-            await job.customer(customer, leads.get(customer.id), conversations.get(customer.id))
+            # Its own savepoint: one customer's failure undoes only their rows.
+            async with session.begin_nested():
+                await job.customer(customer, leads.get(customer.id),
+                                   conversations.get(customer.id))
         except Exception as exc:  # noqa: BLE001 - one customer never stops the rest
             log.error("nudge_customer_failed", customer_id=str(customer.id), error=str(exc))
-    await session.flush()
+        # Saved now, not after the whole batch: the database has one writer
+        # (SQLite), and a hundred sends in one transaction kept every other
+        # request waiting until "database is locked".
+        await session.commit()
     if any(job.counts.values()):
         log.info("nudges_run", **job.counts)
     return job.counts
