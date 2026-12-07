@@ -61,6 +61,8 @@ VALUES_US: dict[str, tuple[str, ...]] = {
     "smo_us_slot_held": ("name",),
     "smo_us_payment_reminder": ("name", "link"),
     "smo_us_payment_retry": ("name", "link"),
+    "smo_us_party_intro": ("name",),
+    "smo_us_party_reminder": ("name",),
 }
 # What the page shows for each value in a message's preview.
 SAMPLES = {"name": "Asha", "dish": "Chettinad Chicken Curry", "slot": "Today 7:00 PM - 8:00 PM",

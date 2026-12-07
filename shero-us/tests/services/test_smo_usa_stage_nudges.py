@@ -33,20 +33,44 @@ BODIES = {
                                "your payment here: {{2}}. Thank you!",
     "smo_us_payment_retry": "Hi {{1}}, let's complete your order. Here's a new payment link: "
                             "{{2}}. Thank you!",
+    "smo_us_party_intro": "Hi {{1}}, Shero Home Food now takes party orders. Hosting a pooja, "
+                          "birthday, housewarming or get-together at home? Our Indian home cooks "
+                          "can prepare South Indian meals and snack platters for 10 to 30 guests, "
+                          "made fresh for your event. Share your date and guest count and we will "
+                          "plan the menu with you.",
+    "smo_us_party_reminder": "Hi {{1}}, a quick reminder: Shero Home Food takes party orders for "
+                             "10 to 30 guests. Book a few days ahead so our cooks can plan your "
+                             "menu.",
 }
 CATEGORY = {"smo_us_payment_reminder": "UTILITY", "smo_us_payment_retry": "UTILITY"}
+BUTTONS = {
+    "smo_us_party_intro": ("Plan my party order", "Not now"),
+    "smo_us_party_reminder": ("Book a party order",),
+}
 
 
 def _rows() -> list[dict]:
-    return [_row(name, body, CATEGORY.get(name, "MARKETING")) for name, body in BODIES.items()]
+    rows = []
+    for name, body in BODIES.items():
+        row = _row(name, body, CATEGORY.get(name, "MARKETING"))
+        if name in BUTTONS:
+            row["components"].append({
+                "type": "BUTTONS",
+                "buttons": [{"type": "QUICK_REPLY", "text": label} for label in BUTTONS[name]],
+            })
+        rows.append(row)
+    return rows
 
 
 # --- the list --------------------------------------------------------------------------
 @pytest.mark.parametrize("name", sorted(BODIES))
 def test_each_body_passes_meta_s_rules(name):
     params = ("customer_name",) + (("link",) if "{{2}}" in BODIES[name] else ())
-    template_admin.check_body(TemplateSpec(name=name, category="MARKETING", trigger="nudge",
-                                           params=params, sample_body=BODIES[name]))
+    btns = BUTTONS.get(name, ())
+    template_admin.check_body(TemplateSpec(
+        name=name, category="MARKETING", trigger="nudge",
+        params=params, sample_body=BODIES[name],
+        button_kind="quick_reply" if btns else "none", quick_replies=btns))
 
 
 async def test_all_five_can_be_added_on_smo_usa(gallabox_rows):
@@ -91,6 +115,8 @@ def _order(customer, **fields) -> Order:
     (LeadStage.CART_CREATED.value, "smo_us_cart_reminder"),
     (LeadStage.OUTLET_SELECTED.value, "smo_us_pick_slot"),
     (LeadStage.SLOT_SELECTED.value, "smo_us_slot_held"),
+    (LeadStage.NEW_ENQUIRY.value, "smo_us_party_intro"),
+    (LeadStage.DETAILS_CAPTURED.value, "smo_us_party_reminder"),
 ])
 async def test_the_stage_messages_send_the_first_name(session, customer, phone, stage,
                                                       name):  # noqa: F811
