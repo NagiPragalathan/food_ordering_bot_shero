@@ -11,14 +11,15 @@ behind real per-user auth.
 
 from __future__ import annotations
 
-import hmac
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import guards
+from app.core.security import same_secret
 from app.core.config import settings
 from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
@@ -34,12 +35,17 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/ops", tags=["ops"])
 
 
-def require_ops_key(x_ops_key: str | None = Header(default=None)) -> None:
-    """Shared-key auth, compared in constant time."""
+def require_ops_key(request: Request, x_ops_key: str | None = Header(default=None)) -> None:
+    """Shared-key auth, compared in constant time; 20 wrong keys from one
+    address in 15 minutes and it waits (429)."""
     if not settings.ops_api_key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "OPS_API_KEY is not configured")
-    if not x_ops_key or not hmac.compare_digest(x_ops_key, settings.ops_api_key):
+    who = "ops|" + guards.client_of(request)
+    if guards.API_KEYS.blocked(who):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many wrong keys; wait")
+    if not x_ops_key or not same_secret(x_ops_key, settings.ops_api_key):
+        guards.API_KEYS.failed(who)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid ops key")
 
 

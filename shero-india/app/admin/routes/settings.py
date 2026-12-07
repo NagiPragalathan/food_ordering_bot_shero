@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Form, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import same_secret
 from app.admin.deps import redirect, render, require_admin
 from app.core import tenants
 from app.core.config import is_unset, settings
@@ -327,7 +328,7 @@ async def zoho_callback(
         return redirect(url, flash=("error", f"Zoho returned '{error}'."))
 
     expected = request.cookies.get("zoho_oauth_state")
-    if not expected or not secrets.compare_digest(state, expected):
+    if not expected or not same_secret(state, expected):
         log.warning("zoho_callback_bad_state", by=current_user.email)
         return redirect(url, flash=(
             "error", "That Zoho response did not match this browser session. "

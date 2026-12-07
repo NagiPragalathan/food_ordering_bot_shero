@@ -278,7 +278,7 @@ async def test_the_webhook_leaves_a_message_without_a_trigger_for_the_team(sessi
 
 async def test_the_webhook_starts_the_bot_on_a_trigger(session, keywords, monkeypatch):
     result, handled = await _webhook(session, monkeypatch, "Hi!")
-    assert result["status"] == "ok" and handled == [{"fresh_start": True, "reply": "both"}]
+    assert result["status"] == "ok" and handled == [{"fresh_start": True, "reply": "both", "claimed": False}]
 
 
 async def _chat(session, monkeypatch):

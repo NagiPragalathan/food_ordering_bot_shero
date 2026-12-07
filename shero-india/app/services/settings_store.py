@@ -231,7 +231,9 @@ async def load_overrides(session: AsyncSession) -> dict[str, str]:
 
 # Rows of app_settings that are a module's own settings, read by that module
 # (app/party/config.py), not overrides of an environment variable.
-MODULE_SETTINGS = frozenset({"PARTY_CONFIG"})
+MODULE_SETTINGS = frozenset({"SFT_CONFIG", "NUDGE_RULES", "NUDGE_ZOHO_SETUP",
+                             "LOYALTY_PROGRAM", "PARTNER_SPLIT", "POS_CONFIG",
+                             "PARTY_CONFIG"})
 
 
 async def apply_overrides(session: AsyncSession) -> int:
@@ -259,10 +261,10 @@ async def apply_overrides(session: AsyncSession) -> int:
         if key in MODULE_SETTINGS:
             continue
         if key not in EDITABLE_KEYS:
-            log.warning("setting_not_editable_ignored", key=key)
+            _warn_once("setting_not_editable_ignored", key)
             continue
         if not hasattr(settings, field):
-            log.warning("setting_unknown_key", key=key)
+            _warn_once("setting_unknown_key", key)
             continue
         try:
             coerced = _coerce(field, value)
@@ -273,9 +275,24 @@ async def apply_overrides(session: AsyncSession) -> int:
         applied_keys.add(key)
         applied += 1
 
-    if applied:
+    # Once when it changes, not every minute.
+    signature = (tenants.current().key, frozenset(applied_keys))
+    if applied and signature not in _logged_applied:
+        _logged_applied.add(signature)
         log.info("settings_overrides_applied", count=applied)
     return applied
+
+
+_warned: set[tuple[str, str]] = set()
+_logged_applied: set = set()
+
+
+def _warn_once(event: str, key: str) -> None:
+    """The refresh runs every minute: one warning per key per process."""
+    if (event, key) in _warned:
+        return
+    _warned.add((event, key))
+    log.warning(event, key=key)
 
 
 # Per business: each has its own saved settings, in its own database.

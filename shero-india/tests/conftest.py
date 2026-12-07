@@ -299,3 +299,14 @@ async def customer(session: AsyncSession) -> Customer:
     session.add(record)
     await session.flush()
     return record
+
+
+@pytest.fixture(autouse=True)
+def _fresh_try_limits():
+    """The wrong-password and wrong-key counters (app/core/guards.py) live in
+    the process: each test starts with none."""
+    from app.core import guards
+
+    guards.LOGINS._seen.clear()
+    guards.API_KEYS._seen.clear()
+    yield

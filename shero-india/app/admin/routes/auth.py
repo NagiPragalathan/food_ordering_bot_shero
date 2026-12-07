@@ -10,6 +10,7 @@ from starlette.responses import Response
 
 from app.admin.auth import SESSION_COOKIE, authenticate, issue_session
 from app.admin.deps import redirect, render
+from app.core import guards
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.session import get_primary_session
@@ -52,8 +53,17 @@ async def login(
     # One login for both businesses, kept in Shero US's database.
     session: AsyncSession = Depends(get_primary_session),
 ):
+    tries = f"{guards.client_of(request)}|{(email or '').strip().lower()[:200]}"
+    wait = guards.LOGINS.blocked(tries)
+    if wait:
+        return render(
+            request, "admin/login.html",
+            {"error": f"Too many wrong tries. Wait {max(1, wait // 60)} minute(s), then try again.",
+             "email": email, "current_user": None, "next": safe_next(next)},
+            status_code=429)
     user = await authenticate(session, email, password)
     if user is None:
+        guards.LOGINS.failed(tries)
         # One message for both wrong-email and wrong-password, so the form
         # never reveals which accounts exist.
         return render(
@@ -64,6 +74,7 @@ async def login(
             status_code=401,
         )
 
+    guards.LOGINS.cleared(tries)
     # Back to the page that asked for the login (e.g. /admin/sft), or the dashboard.
     response = redirect(safe_next(next) or str(request.url_for("admin_dashboard")))
     _set_session_cookie(response, issue_session(user))

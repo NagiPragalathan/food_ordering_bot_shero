@@ -27,16 +27,17 @@ each dish's cuisine and category, and the courier.
 
 from __future__ import annotations
 
-import hmac
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core import guards
+from app.core.security import same_secret
 from app.core import tenants
 from app.core.config import settings
 from app.db.models import Category, Cuisine, Customer, MenuItem, Order, Outlet
@@ -57,14 +58,19 @@ def for_own_crm() -> bool:
 PAYMENT_STATUSES = ("not_started", "link_sent", "paid", "failed", "expired", "refunded")
 
 
-def require_api_key(response: Response, x_api_key: str | None = Header(default=None)) -> None:
+def require_api_key(request: Request, response: Response,
+                    x_api_key: str | None = Header(default=None)) -> None:
     """This business's integration key, compared in constant time."""
     response.headers["Cache-Control"] = "no-store"
     key = (settings.integration_api_key or "").strip()
     if not key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "The integration API is off: generate a key on the admin Settings page.")
-    if not x_api_key or not hmac.compare_digest(x_api_key.strip(), key):
+    who = "api|" + guards.client_of(request)
+    if guards.API_KEYS.blocked(who):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong keys; wait.")
+    if not x_api_key or not same_secret(x_api_key.strip(), key):
+        guards.API_KEYS.failed(who)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing or wrong X-Api-Key.")
 
 

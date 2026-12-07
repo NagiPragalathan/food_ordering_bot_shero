@@ -28,6 +28,8 @@ class Report:
     existing: int = 0
     # (line number in the file, why it was left out)
     skipped: list[tuple[int, str]] = field(default_factory=list)
+    # (line number, what to check): added, but a value could not be used
+    notes: list[tuple[int, str]] = field(default_factory=list)
 
     def message(self, noun: str = "lead") -> str:
         parts = [f"{self.added} {noun}{'' if self.added == 1 else 's'} added"]
@@ -37,6 +39,10 @@ class Report:
             lines = ", ".join(f"line {n}: {why}" for n, why in self.skipped[:5])
             more = f" and {len(self.skipped) - 5} more" if len(self.skipped) > 5 else ""
             parts.append(f"{len(self.skipped)} skipped ({lines}{more})")
+        if self.notes:
+            lines = ", ".join(f"line {n}: {why}" for n, why in self.notes[:5])
+            more = f" and {len(self.notes) - 5} more" if len(self.notes) > 5 else ""
+            parts.append(f"{len(self.notes)} to check ({lines}{more})")
         return "; ".join(parts) + "."
 
 

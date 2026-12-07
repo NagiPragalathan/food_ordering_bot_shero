@@ -24,7 +24,7 @@ from app.api.routes import (cron, health, integration, media_thumbs, ops, order_
                             order_web, receipts, pay, webhooks_gallabox, webhooks_razorpay,
                             webhooks_shadowfax, webhooks_stripe)
 from app.core.http_cache import ImmutableStaticFiles
-from app.core import tenants
+from app.core import guards, tenants
 from app.core.config import settings
 from app.core.exceptions import IntegrationError, SheroError
 from app.core.logging import configure_logging, get_logger
@@ -127,6 +127,8 @@ async def _fresh_settings(request, call_next):
 
 # Outermost: everything under /dst is DST India (app/core/tenants.py), with
 # its own settings and database, before any other middleware or route runs.
+# A cross-site admin form is refused before any route (app/core/guards.py).
+app.add_middleware(guards.CrossSiteGuard)
 app.add_middleware(tenants.TenantPathMiddleware)
 
 app.include_router(health.router)

@@ -76,7 +76,8 @@ STEP_HANDLERS = {
 
 
 async def handle_event(session: AsyncSession, event: InboundEvent, *,
-                       fresh_start: bool = False, reply: str = "") -> bool:
+                       fresh_start: bool = False, reply: str = "",
+                       claimed: bool = False) -> bool:
     """Process one inbound message. Returns False if it was ignored.
 
     `fresh_start`: the message is a trigger keyword (services/reply_triggers)
@@ -86,13 +87,15 @@ async def handle_event(session: AsyncSession, event: InboundEvent, *,
     `reply`: which welcome messages that trigger asked for (reply_triggers.
     REPLIES). Kept on the chat, so it still applies after a new customer
     gives their name and email.
+
+    `claimed`: the webhook already recorded the message id (claim_message).
     """
     if not event.is_actionable:
         log.info("inbound_ignored", reason="not actionable",
                  kind=str(event.kind), raw_keys=list(event.raw)[:8])
         return False
 
-    if not await _claim_message(session, event):
+    if not claimed and not await claim_message(session, event):
         return False
 
     customer, _created = await get_or_create_customer(
@@ -354,7 +357,7 @@ def _current_step(ctx: FlowContext) -> ConversationStep:
         return ConversationStep.START
 
 
-async def _claim_message(session: AsyncSession, event: InboundEvent) -> bool:
+async def claim_message(session: AsyncSession, event: InboundEvent) -> bool:
     """Record the provider message id, or report a replay.
 
     Gallabox retries on any non-2xx, so without this a transient failure
@@ -370,11 +373,13 @@ async def _claim_message(session: AsyncSession, event: InboundEvent) -> bool:
         whatsapp_number=event.whatsapp_number,
         payload=event.raw,
     )
-    session.add(record)
     try:
-        await session.flush()
+        # A savepoint: a replay is dropped without undoing anything else
+        # this request already did.
+        async with session.begin_nested():
+            session.add(record)
+            await session.flush()
     except IntegrityError:
-        await session.rollback()
         log.info("inbound_duplicate_ignored", message_id=event.message_id)
         return False
     return True

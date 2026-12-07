@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
+from app.core.security import same_secret
 from app.core import locale
 from app.core.config import is_unset, settings
 from app.core.exceptions import IntegrationError, PaymentError
@@ -289,7 +290,7 @@ def verify_webhook(payload: bytes, signature: str | None) -> dict:
         raise PaymentError("RAZORPAY_WEBHOOK_SECRET is not configured")
     if not signature:
         raise PaymentError("missing X-Razorpay-Signature header")
-    if not hmac.compare_digest(_hmac(secret, payload), signature.strip()):
+    if not same_secret(_hmac(secret, payload), signature.strip()):
         raise PaymentError("invalid Razorpay signature")
     try:
         event = json.loads(payload)
@@ -315,4 +316,4 @@ def verify_callback(params) -> bool:
     if not all(params.get(name) for name in CALLBACK_FIELDS):
         return False
     message = "|".join(str(params.get(name)) for name in CALLBACK_FIELDS).encode()
-    return hmac.compare_digest(_hmac(secret, message), signature)
+    return same_secret(_hmac(secret, message), signature)
