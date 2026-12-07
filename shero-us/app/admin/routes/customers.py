@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import listing, uploads
@@ -70,6 +71,36 @@ async def customers_index(
         "country_code": customer_import.default_country_code(),
         "first_message_on": (await customer_import.first_message_on(session))[0],
     })
+
+
+@router.get("/export.csv", name="admin_customers_export")
+async def customers_export(
+    request: Request,
+    q: str | None = None,
+    stage: str | None = None,
+    activity: str | None = None,
+    zoho: str | None = None,
+    sort: str | None = None,
+    session: AsyncSession = Depends(get_session),
+    current_user: AdminUser = Depends(require_admin),
+):
+    """Everyone the page lists (its search, filters and order), as a CSV."""
+    from app.services import customer_export
+    from app.services.nudges import config as nudge_config
+
+    filters = {
+        "stage": listing.choice(stage, {str(s) for s in LeadStage}, "") or None,
+        "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
+        "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
+    }
+    cfg = await nudge_config.load(session)
+    text, count = await customer_export.csv_text(
+        session, timezone=cfg.timezone, query=q,
+        sort=listing.choice(sort, customer_admin.SORTS, "recent"), **filters)
+    stamp = datetime.now(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d")
+    log.info("customers_exported", count=count)
+    return Response(content=text, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="customers-{stamp}.csv"'})
 
 
 @router.post("/import", name="admin_customers_import")

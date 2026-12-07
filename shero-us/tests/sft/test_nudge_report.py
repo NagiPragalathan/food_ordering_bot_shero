@@ -72,7 +72,7 @@ async def test_the_report_page_and_its_csv(admin, session, rec):  # noqa: F811
     assert "Priya" not in page and PRIYA not in page                 # counts only
     got = admin.get("/admin/sft/export?what=nudges&range=all")
     assert got.status_code == 200 and "sft-nudges-report-" in got.headers["content-disposition"]
-    rows = list(csv.reader(io.StringIO(got.text)))
+    rows = list(csv.reader(io.StringIO(got.text.lstrip(chr(0xFEFF)))))
     assert rows[0] == ["Stage", *nudge_report.COLUMNS]
     assert [c.STAGES[stage], "2", "1", "0", "2", "1", "50%", "1", "50%"] in rows
     assert ["Message", *nudge_report.COLUMNS] in rows

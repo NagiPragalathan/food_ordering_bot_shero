@@ -7,6 +7,11 @@
 {% endblock %}
 
 {% block actions %}
+{# Everyone this search and these filters list, as a spreadsheet (services/customer_export.py). #}
+<a href="{{ url_for('admin_customers_export') }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" data-customers-export
+   class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v12m0 0-4-4m4 4 4-4M4 20h16"/></svg>
+  Download CSV</a>
 {# Customers from a CSV (services/customer_import.py). #}
 <details class="relative" data-customer-import>
   <summary class="inline-flex cursor-pointer list-none items-center gap-2 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">

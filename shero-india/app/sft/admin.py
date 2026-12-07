@@ -21,6 +21,7 @@ The Overview, Leads, Customers and Nudges take a date range
 from __future__ import annotations
 
 import io
+from functools import partial
 import uuid
 from datetime import date, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -1172,25 +1173,52 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
     names = await _offer_names(session, {r.offer_id for r in rows})
     out = io.StringIO()
     writer = csv_safe.writer(out)
-    writer.writerow(["Name", "WhatsApp", "Email", "Stage", "Goal", "Source", "Source detail",
-                     "Came in", "Last move", "Paid at", "Amount", "Currency", "Offer",
-                     "Payment", "Course access", "With team", "Needs team", "Zoho id"])
+    when = partial(_dated, cfg)
+    if what in ("payments", "customers"):
+        # The students: who, what they paid, whether they are in the course,
+        # then where they came from.
+        writer.writerow(["Name", "WhatsApp number", "Email", "Paid on", "Amount", "Currency",
+                         "Offer", "Payment", "Course access", "Goal", "Came from",
+                         "Source detail", "First message", "Last move", "Needs the team",
+                         "Zoho id"])
+        for r in rows:
+            writer.writerow([
+                r.name or r.profile_name or "", f"+{r.whatsapp_number}", r.email or "",
+                when(r.paid_at), str(r.amount_paid or ""), (r.currency or "").upper(),
+                names.get(r.offer_id, r.offer_code or ""), views.payment_state(r)[0],
+                views.course_state(r)[0], c.GOALS.get(r.goal or "", ""), r.source,
+                r.source_detail or "", when(r.created_at), when(r.last_activity_at),
+                "Yes" if r.needs_attention else "", r.zoho_id or ""])
+        return _csv(out, f"sft-{what}-{stamp}.csv")
+    writer.writerow(["Name", "WhatsApp number", "Email", "Stage", "Goal", "Came from",
+                     "Source detail", "First message", "Last move", "Paid on", "Amount",
+                     "Currency", "Offer", "Payment", "Course access", "With the team",
+                     "Needs the team", "Zoho id"])
     for r in rows:
         writer.writerow([
             r.name or r.profile_name or "", f"+{r.whatsapp_number}", r.email or "",
             c.STAGES.get(r.stage, r.stage), c.GOALS.get(r.goal or "", ""), r.source,
-            r.source_detail or "", _local(cfg, r.created_at), _local(cfg, r.last_activity_at),
-            _local(cfg, r.paid_at), str(r.amount_paid or ""), r.currency or "",
+            r.source_detail or "", when(r.created_at), when(r.last_activity_at),
+            when(r.paid_at), str(r.amount_paid or ""), (r.currency or "").upper(),
             names.get(r.offer_id, r.offer_code or ""),
             views.payment_state(r)[0] if r.paid_at else "",
-            views.course_state(r)[0] if r.paid_at else "", "yes" if r.with_team else "",
-            "yes" if r.needs_attention else "", r.zoho_id or ""])
+            views.course_state(r)[0] if r.paid_at else "", "Yes" if r.with_team else "",
+            "Yes" if r.needs_attention else "", r.zoho_id or ""])
     return _csv(out, f"sft-{what}-{stamp}.csv")
 
 
+def _dated(cfg, when) -> str:
+    """For a spreadsheet: the year too, and in an order it sorts by."""
+    when = leads.aware(when)
+    if when is None:
+        return ""
+    return when.astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d %H:%M")
+
+
 def _csv(out: io.StringIO, filename: str) -> StreamingResponse:
+    # The BOM lets Excel read names in any script as they are.
     return StreamingResponse(
-        iter([out.getvalue()]), media_type="text/csv",
+        iter(["\ufeff" + out.getvalue()]), media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 

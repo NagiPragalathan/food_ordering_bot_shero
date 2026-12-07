@@ -149,9 +149,16 @@ async def test_the_csv_has_the_leads_and_the_payments(admin, session, cfg, rec):
     csv = admin.get("/admin/sft/export?what=payments&range=all")
     assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
     assert "attachment" in csv.headers["content-disposition"]
-    lines = csv.text.strip().splitlines()
-    assert lines[0].startswith("Name,WhatsApp") and "Priya" in lines[1] and "99" in lines[1]
-    assert "+15551230001" in admin.get("/admin/sft/export?what=leads").text
+    assert csv.text.startswith(chr(0xFEFF))                 # Excel reads names as they are
+    lines = csv.text.lstrip(chr(0xFEFF)).strip().splitlines()
+    # The students' own layout: who, then what they paid, then the course.
+    assert lines[0].startswith("Name,WhatsApp number,Email,Paid on,Amount,Currency,Offer")
+    assert "Priya" in lines[1] and "99" in lines[1] and ",USD," in lines[1]
+    assert lines[1].count(str(leads.now().year)) >= 1           # dates carry the year
+    customers = admin.get("/admin/sft/export?what=customers&range=all").text
+    assert customers.lstrip(chr(0xFEFF)).startswith("Name,WhatsApp number,Email,Paid on")
+    leads_csv = admin.get("/admin/sft/export?what=leads").text
+    assert "+15551230001" in leads_csv and ",Stage," in leads_csv.splitlines()[0]
 
 
 async def test_bot_replies_looks_like_the_dashboards_and_saves_rows(admin, session):
