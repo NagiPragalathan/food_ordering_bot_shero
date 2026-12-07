@@ -142,6 +142,10 @@ class Settings(BaseSettings):
     # Each business its own (DST_INTEGRATION_API_KEY for DST India), made on its
     # admin Settings page. Empty: /api/v1 answers 503 and gives nothing out.
     integration_api_key: str = ""
+    # The read-only MCP connector at /mcp (app/connector.py): "name:token"
+    # pairs, comma separated, one per person (tokens 24+ characters). Shero
+    # US's .env only; empty: /mcp is off.
+    mcp_tokens: str = ""
 
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.

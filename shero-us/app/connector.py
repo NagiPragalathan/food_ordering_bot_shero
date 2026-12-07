@@ -1,0 +1,325 @@
+"""Read-only MCP connector at /mcp: lets Claude (or any MCP client) look up
+SMO US and SMO India - kitchens, menu, orders, and for SMO India its
+customers, nudges, offers and payouts.
+
+Each tool is a GET on the business's own integration API (/api/v1 and
+/dst/api/v1), called inside this process with that business's key. So the
+answers are exactly what the API gives its partners, and no key leaves the
+server. Nothing here writes: there is no tool that changes an order, a
+customer or a setting.
+
+Who may call: a bearer token from MCP_TOKENS ("name:token" pairs, comma
+separated, one per person, so one can be withdrawn alone). Empty: /mcp is
+off (503). Wrong tokens count towards the same 20-per-15-minutes limit as
+wrong API keys (app/core/guards.py). Calls are logged with the caller's
+name and the tool, never the arguments (they can hold a phone number).
+"""
+
+# No `from __future__ import annotations` here: the MCP SDK reads each tool's
+# annotations as real types to build its input schema.
+import json
+import logging
+from typing import Annotated, Any, Literal
+from urllib.parse import quote
+
+import anyio
+import httpx
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from app.core import guards, tenants
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.core.security import same_secret
+
+log = get_logger(__name__)
+
+
+class _QuietRouter(logging.Filter):
+    """The SDK (1.12) logs "Error in message router" with a ClosedResourceError
+    traceback after every stateless request: the request's stream closes
+    once answered, which is how stateless mode ends. Harmless, fixed in later
+    SDKs (which need a newer FastAPI); dropped here so a real traceback stays
+    rare enough to notice. Any other error still logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not (record.getMessage() == "Error in message router" and record.exc_info
+                    and isinstance(record.exc_info[1], anyio.ClosedResourceError))
+
+
+logging.getLogger("mcp.server.streamable_http").addFilter(_QuietRouter())
+# Per-request info lines ("Processing request of type ...") add nothing.
+logging.getLogger("mcp").setLevel(logging.WARNING)
+
+PATH = "/mcp"
+Business = Literal["smo_us", "smo_india"]
+BUSINESSES = {"smo_us": tenants.US, "smo_india": tenants.DST}
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                            openWorldHint=False)
+
+INSTRUCTIONS = """Shero Home Food's ordering data, read-only.
+Two businesses: smo_us (Shero My Order, USA, prices in USD) and smo_india
+(SMO India / DST, prices in INR). Customers, nudges, offers and payouts exist
+for smo_india only. Dates are YYYY-MM-DD (a whole UTC day) or ISO date-times;
+all times returned are UTC. Lists are paged: pass a page's next_cursor as
+cursor to get the next page."""
+
+# The app the tools call: app.main.app, looked up on first use (it imports
+# this module). Tests point it at their own app.
+target_app: Any = None
+
+BusinessArg = Annotated[Business, Field(description="smo_us (USA) or smo_india (SMO India)")]
+Limit = Annotated[int, Field(ge=1, le=500, description="Rows per page (1-500)")]
+Cursor = Annotated[str | None, Field(description="next_cursor from the page before")]
+Day = Annotated[str | None, Field(description="YYYY-MM-DD or an ISO date-time")]
+
+
+async def _get(business: str, path: str, **params: Any) -> dict:
+    tenant = BUSINESSES[business]
+    with tenants.use(tenant):
+        key = (settings.integration_api_key or "").strip()
+    if not key:
+        return {"error": f"{tenant.name} has no integration key yet: generate one on its "
+                         "admin Settings page."}
+    app = target_app
+    if app is None:
+        from app.main import app
+    query = {k: v for k, v in params.items() if v is not None and v != ""}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="http://connector.internal", timeout=60) as client:
+        answer = await client.get(f"{tenant.url_prefix}/api/v1{path}", params=query,
+                                  headers={"X-Api-Key": key})
+    try:
+        body = answer.json()
+    except ValueError:
+        body = {"detail": answer.text[:300]}
+    if answer.status_code != 200:
+        detail = body.get("detail") if isinstance(body, dict) else body
+        return {"error": detail or f"HTTP {answer.status_code}", "status": answer.status_code}
+    return body
+
+
+def _ref(value: str) -> str:
+    return quote(value.strip(), safe="")
+
+
+def _tools() -> FastMCP:
+    mcp = FastMCP("Shero", instructions=INSTRUCTIONS, stateless_http=True, json_response=True,
+                  streamable_http_path=PATH, log_level="WARNING")
+    tool = mcp.tool
+
+    # --- both businesses ----------------------------------------------------------------
+    @tool(annotations=READ_ONLY)
+    async def list_kitchens(business: BusinessArg) -> dict:
+        """The kitchens (outlets): name, address, whether taking orders."""
+        return await _get(business, "/kitchens")
+
+    @tool(annotations=READ_ONLY)
+    async def list_cuisines(business: BusinessArg, active_only: bool = False) -> dict:
+        """The cuisines on the menu and their categories."""
+        return await _get(business, "/cuisines", active_only=active_only)
+
+    @tool(annotations=READ_ONLY)
+    async def get_menu(business: BusinessArg,
+                       search: Annotated[str | None, Field(description="Words in the dish name")] = None,
+                       cuisine: str | None = None, category: str | None = None,
+                       available: bool | None = None, updated_since: Day = None,
+                       limit: Limit = 100, cursor: Cursor = None) -> dict:
+        """Dishes with price and availability (SMO India also shows PPP and margin)."""
+        return await _get(business, "/menu", q=search, cuisine=cuisine, category=category,
+                          available=available, updated_since=updated_since, limit=limit,
+                          cursor=cursor)
+
+    @tool(annotations=READ_ONLY)
+    async def list_orders(business: BusinessArg,
+                          payment_status: Annotated[
+                              Literal["paid", "not_started", "link_sent", "failed", "expired",
+                                      "refunded", "all"],
+                              Field(description="paid (default), or all")] = "paid",
+                          stage: str | None = None, kitchen: str | None = None,
+                          phone: Annotated[str | None, Field(description="Customer's phone")] = None,
+                          date_from: Day = None, date_to: Day = None, updated_since: Day = None,
+                          limit: Limit = 100, cursor: Cursor = None) -> dict:
+        """Orders, newest first: items, totals, delivery, payment and stage."""
+        return await _get(business, "/orders", payment_status=payment_status, stage=stage,
+                          kitchen=kitchen, phone=phone, updated_since=updated_since,
+                          limit=limit, cursor=cursor, **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def get_order(business: BusinessArg,
+                        order_number: Annotated[str, Field(description="e.g. DST-261204-AB12C")]) -> dict:
+        """One order in full."""
+        return await _get(business, f"/orders/{_ref(order_number)}")
+
+    # --- SMO India only -----------------------------------------------------------------
+    india = "smo_india"
+    Ref = Annotated[str, Field(description="Customer id or phone number")]
+
+    @tool(annotations=READ_ONLY)
+    async def list_customers(stage: str | None = None, has_ordered: bool | None = None,
+                             has_paid: bool | None = None,
+                             search: Annotated[str | None, Field(description="Name or phone")] = None,
+                             last_active_from: Day = None, last_active_to: Day = None,
+                             sort: str | None = None, limit: Limit = 100,
+                             cursor: Cursor = None) -> dict:
+        """SMO India customers: stage, orders, spend, last active."""
+        return await _get(india, "/customers", stage=stage, has_ordered=has_ordered,
+                          has_paid=has_paid, q=search, last_active_from=last_active_from,
+                          last_active_to=last_active_to, sort=sort, limit=limit, cursor=cursor)
+
+    @tool(annotations=READ_ONLY)
+    async def get_customer(ref: Ref) -> dict:
+        """One SMO India customer: details, addresses, cart, orders."""
+        return await _get(india, f"/customers/{_ref(ref)}")
+
+    @tool(annotations=READ_ONLY)
+    async def customer_stage_history(ref: Ref, date_from: Day = None, date_to: Day = None) -> dict:
+        """When an SMO India customer reached each lead stage."""
+        return await _get(india, f"/customers/{_ref(ref)}/stage-history",
+                          **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def customer_messages(ref: Ref, date_from: Day = None, date_to: Day = None,
+                                limit: Limit = 100, cursor: Cursor = None) -> dict:
+        """An SMO India customer's WhatsApp chat with the bot."""
+        return await _get(india, f"/customers/{_ref(ref)}/messages", limit=limit, cursor=cursor,
+                          **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def customer_retarget_state(ref: Ref) -> dict:
+        """Which nudges an SMO India customer has had and is due next."""
+        return await _get(india, f"/customers/{_ref(ref)}/retarget-state")
+
+    @tool(annotations=READ_ONLY)
+    async def nudge_rules() -> dict:
+        """SMO India's follow-up (nudge) rules: stage, delay, template."""
+        return await _get(india, "/nudges/rules")
+
+    @tool(annotations=READ_ONLY)
+    async def nudge_templates() -> dict:
+        """The WhatsApp templates SMO India's nudges use."""
+        return await _get(india, "/nudges/templates")
+
+    @tool(annotations=READ_ONLY)
+    async def nudge_sends(customer: Annotated[str | None, Field(description="Customer id or phone")] = None,
+                          stage: str | None = None, template: str | None = None,
+                          status: str | None = None, date_from: Day = None, date_to: Day = None,
+                          updated_since: Day = None, limit: Limit = 100,
+                          cursor: Cursor = None) -> dict:
+        """Nudges SMO India sent: to whom, which template, when, and the result."""
+        return await _get(india, "/nudges/sends", customer=customer, stage=stage,
+                          template=template, status=status, updated_since=updated_since,
+                          limit=limit, cursor=cursor, **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def list_offers(status: Annotated[str, Field(description="all, active, scheduled or ended")] = "all",
+                          updated_since: Day = None) -> dict:
+        """SMO India's offers and coupon codes."""
+        return await _get(india, "/offers", status=status, updated_since=updated_since)
+
+    @tool(annotations=READ_ONLY)
+    async def get_offer(ref: Annotated[str, Field(description="Offer id or code")]) -> dict:
+        """One SMO India offer, with its use so far."""
+        return await _get(india, f"/offers/{_ref(ref)}")
+
+    @tool(annotations=READ_ONLY)
+    async def offer_redemptions(ref: Annotated[str, Field(description="Offer id or code")],
+                                date_from: Day = None, date_to: Day = None,
+                                limit: Limit = 100, cursor: Cursor = None) -> dict:
+        """The orders that used an SMO India offer."""
+        return await _get(india, f"/offers/{_ref(ref)}/redemptions", limit=limit, cursor=cursor,
+                          **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def payout_split() -> dict:
+        """How SMO India splits each order's money between kitchen and Shero."""
+        return await _get(india, "/payouts/split")
+
+    @tool(annotations=READ_ONLY)
+    async def payout_summary(period: Annotated[str | None, Field(description="e.g. this_week, last_month")] = None,
+                             date_from: Day = None, date_to: Day = None,
+                             kitchen: str | None = None) -> dict:
+        """SMO India payouts per kitchen for a period."""
+        return await _get(india, "/payouts/summary", period=period, kitchen=kitchen,
+                          **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def payout_orders(period: str | None = None, date_from: Day = None, date_to: Day = None,
+                            kitchen: str | None = None, limit: Limit = 100,
+                            cursor: Cursor = None) -> dict:
+        """The orders behind SMO India's payouts, each with its split."""
+        return await _get(india, "/payouts/orders", period=period, kitchen=kitchen, limit=limit,
+                          cursor=cursor, **{"from": date_from, "to": date_to})
+
+    return mcp
+
+
+def callers() -> dict[str, str]:
+    """name -> token, from MCP_TOKENS ("name:token,name2:token2")."""
+    with tenants.use(tenants.US):
+        raw = settings.mcp_tokens or ""
+    found = {}
+    for part in raw.split(","):
+        name, _, token = part.strip().partition(":")
+        if name.strip() and len(token.strip()) >= 24:
+            found[name.strip()] = token.strip()
+    return found
+
+
+def _bearer(scope) -> str:
+    for key, value in scope.get("headers") or []:
+        if key.lower() == b"authorization":
+            text = value.decode("latin-1").strip()
+            if text[:7].lower() == "bearer ":
+                return text[7:].strip()
+    return ""
+
+
+async def _refuse(send, status: int, message: str) -> None:
+    body = json.dumps({"error": message}).encode()
+    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+    if status == 401:
+        headers.append((b"www-authenticate", b'Bearer realm="shero-mcp"'))
+    await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
+class Server:
+    """The MCP server and its ASGI app. The SDK's session manager runs once
+    per instance: main.py runs it for the app's life (running())."""
+
+    def __init__(self) -> None:
+        self.mcp = _tools()
+        self.asgi = self.mcp.streamable_http_app()
+
+    def running(self):
+        return self.mcp.session_manager.run()
+
+
+class Connector:
+    """ASGI middleware: /mcp (with a valid token) goes to the MCP server,
+    everything else to the app."""
+
+    def __init__(self, app, server: Server) -> None:
+        self.app = app
+        self.server = server
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path") not in (PATH, PATH + "/"):
+            return await self.app(scope, receive, send)
+        people = callers()
+        if not people:
+            return await _refuse(send, 503, "The connector is off: MCP_TOKENS is not set.")
+        client = scope.get("client") or ("unknown", 0)
+        who = "mcp|" + (client[0] or "unknown")
+        if guards.API_KEYS.blocked(who):
+            return await _refuse(send, 429, "Too many wrong tokens; wait.")
+        given = _bearer(scope)
+        name = next((n for n, t in people.items() if same_secret(given, t)), None)
+        if name is None:
+            guards.API_KEYS.failed(who)
+            return await _refuse(send, 401, "Missing or wrong bearer token.")
+        if scope.get("method") == "POST":
+            log.info("mcp_call", caller=name)
+        await self.server.asgi(dict(scope, path=PATH, raw_path=PATH.encode()), receive, send)

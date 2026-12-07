@@ -6,6 +6,11 @@ jinja2==3.1.5
 python-multipart==0.0.20
 itsdangerous==2.2.0
 
+# The read-only MCP connector at /mcp (app/connector.py). sse-starlette is
+# pinned: its newer releases need a Starlette newer than FastAPI 0.115 allows.
+mcp==1.12.4
+sse-starlette==3.0.3
+
 # --- Config / validation -----------------------------------------------------
 pydantic==2.10.5
 pydantic-settings==2.7.1
