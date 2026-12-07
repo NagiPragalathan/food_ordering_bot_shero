@@ -46,7 +46,7 @@ from app.integrations.gallabox.sender import use_sender
 from app.services import settings_store
 from app.schemas.inbound import InboundEvent, InboundKind
 from app.sft import ad_clicks, analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
-from app.sft import payments, platform, receipt
+from app.sft import nudge_report, payments, platform, receipt
 from app.sft import periods, sending, views
 from app.sft import router as sft_router
 from app.sft.config import MODES, NUDGES, SftConfigError
@@ -83,7 +83,7 @@ def _basis(request: Request, tab: str) -> str:
     return periods.basis(request.query_params.get("by"),
                          default=DEFAULT_BY.get(tab, periods.CONVERTED))
 NUDGE_SECTIONS = {"rules": "Rules", "flows": "Leads by flow", "sent": "Messages sent",
-                  "templates": "WhatsApp templates"}
+                  "report": "Report", "templates": "WhatsApp templates"}
 VIEWS = {"": "All", "attention": "Needs the team", "team": "With the team",
          **{k: v for k, v in c.STAGES.items()}, "test": "Test chat leads"}
 ACCESS_VIEWS = {"": "All customers", "opened": "Opened the course", "waiting": "Not confirmed yet",
@@ -410,6 +410,9 @@ async def _nudges(request, session, cfg, rng, page, url) -> dict:
             by_kind[name] = by_kind.get(name, 0) + 1
         out.update(sends=sends, page=paged, sent_by=by_kind,
                    url_with=lambda **kw: url("nudges", section="sent", **kw))
+    if section == "report":
+        out.update(report=await nudge_report.build(session, rng.where(SftEvent.at)),
+                   report_columns=nudge_report.COLUMNS, report_csv=rng.query())
     return out
 
 
@@ -1209,9 +1212,12 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
                  current_user: AdminUser = Depends(require_admin)):
     """The leads, payments or students in the chosen dates, as a CSV file."""
     cfg = await config.load(session)
-    what = what if what in ("leads", "payments", "customers") else "leads"
+    what = what if what in ("leads", "payments", "customers", "nudges") else "leads"
     rng = _range(request, cfg, "payments" if what == "payments" else what)
     qp = request.query_params
+    stamp = leads.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d")
+    if what == "nudges":
+        return _report_csv(await nudge_report.build(session, rng.where(SftEvent.at)), stamp)
     if what == "leads":
         where = _lead_filters(rng, qp.get("view", ""), qp.get("q", ""), qp.get("source", ""),
                               _basis(request, "leads"), qp.get("reached", ""),
@@ -1239,7 +1245,23 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
             views.payment_state(r)[0] if r.paid_at else "",
             views.course_state(r)[0] if r.paid_at else "", "yes" if r.with_team else "",
             "yes" if r.needs_attention else "", r.zoho_id or ""])
-    stamp = leads.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d")
+    return _csv(out, f"sft-{what}-{stamp}.csv")
+
+
+def _csv(out: io.StringIO, filename: str) -> StreamingResponse:
     return StreamingResponse(
         iter([out.getvalue()]), media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="sft-{what}-{stamp}.csv"'})
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def _report_csv(report: nudge_report.Report, stamp: str) -> StreamingResponse:
+    """The Nudges report as on the screen: by stage, the total, then by message."""
+    out = io.StringIO()
+    writer = csv_safe.writer(out)
+    writer.writerow(["Stage", *nudge_report.COLUMNS])
+    writer.writerows(row.cells() for row in report.stages)
+    writer.writerow(report.total.cells())
+    writer.writerow([])
+    writer.writerow(["Message", *nudge_report.COLUMNS])
+    writer.writerows(row.cells() for row in report.messages)
+    return _csv(out, f"sft-nudges-report-{stamp}.csv")

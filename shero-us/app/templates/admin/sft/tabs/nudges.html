@@ -210,6 +210,60 @@
   {% else %}{{ ui.empty('No messages sent yet.') }}{% endif %}
 </section>
 
+{% elif section == 'report' %}
+{# --- Report: per stage and per message, in these dates ------------------------- #}
+{% macro report_table(rows, first, total=none) %}
+<div class="no-scrollbar overflow-x-auto">
+<table class="min-w-full text-sm">
+  <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+    <tr><th class="px-4 py-2.5">{{ first }}</th><th class="px-4 py-2.5 text-right">Sent</th><th class="px-4 py-2.5 text-right">Not sent</th><th class="px-4 py-2.5 text-right">Skipped</th><th class="px-4 py-2.5 text-right">Leads</th><th class="px-4 py-2.5 text-right">Replied after</th><th class="px-4 py-2.5 text-right">Paid after</th></tr>
+  </thead>
+  <tbody class="divide-y divide-stone-100 tabular-nums">
+  {% for row in rows %}
+    <tr data-report-row="{{ row.name }}">
+      <td class="px-4 py-2.5 font-medium text-stone-800">{{ row.name }}</td>
+      <td class="px-4 py-2.5 text-right">{{ row.sent }}</td>
+      <td class="px-4 py-2.5 text-right {{ 'text-red-700' if row.failed else 'text-stone-400' }}">{{ row.failed }}</td>
+      <td class="px-4 py-2.5 text-right text-stone-500">{{ row.skipped }}</td>
+      <td class="px-4 py-2.5 text-right">{{ row.leads }}</td>
+      <td class="whitespace-nowrap px-4 py-2.5 text-right">{{ row.replied | length }}{% if row.replied_percent is not none %} <span class="text-xs text-stone-500">({{ row.replied_percent }}%)</span>{% endif %}</td>
+      <td class="whitespace-nowrap px-4 py-2.5 text-right">{{ row.paid | length }}{% if row.paid_percent is not none %} <span class="text-xs text-stone-500">({{ row.paid_percent }}%)</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  {% if total %}
+    <tr class="bg-stone-50 font-semibold" data-report-total>
+      <td class="px-4 py-2.5">{{ total.name }}</td>
+      <td class="px-4 py-2.5 text-right">{{ total.sent }}</td>
+      <td class="px-4 py-2.5 text-right">{{ total.failed }}</td>
+      <td class="px-4 py-2.5 text-right">{{ total.skipped }}</td>
+      <td class="px-4 py-2.5 text-right">{{ total.leads }}</td>
+      <td class="whitespace-nowrap px-4 py-2.5 text-right">{{ total.replied | length }}{% if total.replied_percent is not none %} <span class="text-xs font-normal text-stone-500">({{ total.replied_percent }}%)</span>{% endif %}</td>
+      <td class="whitespace-nowrap px-4 py-2.5 text-right">{{ total.paid | length }}{% if total.paid_percent is not none %} <span class="text-xs font-normal text-stone-500">({{ total.paid_percent }}%)</span>{% endif %}</td>
+    </tr>
+  {% endif %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-sft-nudge-report>
+  <header class="flex items-start justify-between gap-3 border-b border-stone-100 px-5 py-4">
+    <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold text-stone-900">By stage</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Automated follow-ups, reminders and check-ins sent in these dates, by the lead's stage when each went. Replied / Paid after: leads who wrote back or paid any time after their first message in that row. Test chat leads are left out.</p></div>
+    <a href="{{ url_for('admin_sft_export') }}?{{ dict(report_csv, what='nudges') | urlencode }}" data-sft-report-csv
+       class="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">Download CSV</a>
+  </header>
+  {% if report.total.sent or report.total.failed or report.total.skipped %}
+  {{ report_table(report.stages, 'Stage', report.total) }}
+  {% else %}{{ ui.empty('No nudges in these dates.') }}{% endif %}
+</section>
+{% if report.messages %}
+<section class="mt-5 rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-4"><h2 class="text-sm font-semibold text-stone-900">By message</h2>
+    <p class="mt-0.5 text-xs text-stone-500">The same messages, by the WhatsApp template that carried them.</p></header>
+  {{ report_table(report.messages, 'Message') }}
+</section>
+{% endif %}
+
 {% else %}
 {# --- WhatsApp templates ----------------------------------------------------------- #}
 <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
