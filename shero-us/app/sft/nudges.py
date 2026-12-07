@@ -65,12 +65,17 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
     for lead in open_leads:
         if not cfg.answers(lead.whatsapp_number):
             continue
+        # Read now: a failed step is rolled back, which leaves the lead
+        # unreadable here (reading lead.id then raised its own error, hid the
+        # real one and stopped the pass: production, 7 Dec 2026).
+        lead_id = str(lead.id)
         try:
             async with session.begin_nested():
                 if await one(session, lead, cfg, at):
                     done += 1
         except Exception as exc:  # noqa: BLE001 - one lead never stops the rest
-            log.error("sft_nudge_failed", lead_id=str(lead.id), error=str(exc))
+            log.error("sft_nudge_failed", lead_id=lead_id, error=str(exc),
+                      kind=type(exc).__name__)
         # Saved per lead: the database has one writer (SQLite), and a batch of
         # sends in one transaction locks every other request out.
         await session.commit()

@@ -224,3 +224,29 @@ async def test_off_sends_nothing(session, rec, clock):
     await config.save(session, {"mode": "off"}, "t")
     rec.clear()
     assert await _run(session, 200) == 0 and rec.sent == []
+
+
+async def test_one_lead_s_failure_is_logged_and_the_rest_still_go(session, cfg, rec, clock,
+                                                                 monkeypatch):
+    """Production, 7 Dec 2026: a lead's step failed, its rollback left the
+    lead unreadable, and logging lead.id raised an error of its own that hid
+    the real one and stopped the whole pass."""
+    await say(session, cfg, "SFT", number="15551230021")
+    await say(session, cfg, "SFT", number="15551230022")
+    first_id = str((await leads.get(session, "15551230021")).id)
+    real, seen, logged = nudges.one, [], []
+
+    async def one(session_, lead, cfg_, at):
+        seen.append(lead.whatsapp_number)
+        if lead.whatsapp_number == "15551230021":
+            lead.followups_sent += 1
+            await session_.flush()
+            raise RuntimeError("the send broke")
+        return await real(session_, lead, cfg_, at)
+
+    monkeypatch.setattr(nudges, "one", one)
+    monkeypatch.setattr(nudges.log, "error", lambda event, **kw: logged.append((event, kw)))
+    await nudges.run(session, NOON + timedelta(hours=25))
+    assert sorted(seen) == ["15551230021", "15551230022"]            # the pass went on
+    assert logged == [("sft_nudge_failed", {"lead_id": first_id, "error": "the send broke",
+                                            "kind": "RuntimeError"})]

@@ -349,13 +349,17 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
         Conversation.customer_id.in_([c.id for c in customers])))).scalars()} if customers else {}
 
     for customer in customers:
+        # Read now: after a failed step's rollback the customer is unreadable
+        # here, and reading its id in the handler raised an error of its own.
+        customer_id = customer.id
         try:
             # Its own savepoint: one customer's failure undoes only their rows.
             async with session.begin_nested():
-                await job.customer(customer, leads.get(customer.id),
-                                   conversations.get(customer.id))
+                await job.customer(customer, leads.get(customer_id),
+                                   conversations.get(customer_id))
         except Exception as exc:  # noqa: BLE001 - one customer never stops the rest
-            log.error("nudge_customer_failed", customer_id=str(customer.id), error=str(exc))
+            log.error("nudge_customer_failed", customer_id=str(customer_id), error=str(exc),
+                      kind=type(exc).__name__)
         # Saved now, not after the whole batch: the database has one writer
         # (SQLite), and a hundred sends in one transaction kept every other
         # request waiting until "database is locked".
