@@ -20,7 +20,7 @@ def _client(monkeypatch, failure):
 
     async def no_wait(_):
         return None
-    monkeypatch.setattr(base.ApiClient, "_send", send)
+    monkeypatch.setattr(base.ApiClient, "_request_once", send)
     monkeypatch.setattr(base.asyncio, "sleep", no_wait)
     return base.ApiClient("https://example.test"), calls
 

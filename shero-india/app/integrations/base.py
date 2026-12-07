@@ -78,7 +78,7 @@ class ApiClient:
         safe = method.upper() in SAFE_METHODS if idempotent is None else idempotent
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                return await self._send(method, url, **kw)
+                return await self._request_once(method, url, **kw)
             except IntegrationError as exc:
                 if attempt == ATTEMPTS or not may_retry(exc, safe=safe):
                     raise
@@ -87,7 +87,7 @@ class ApiClient:
                 await asyncio.sleep(min(4.0, 0.5 * 2 ** (attempt - 1)))
         raise AssertionError("unreachable")  # pragma: no cover
 
-    async def _send(
+    async def _request_once(
         self,
         method: str,
         url: str,
