@@ -71,10 +71,12 @@ def test_only_a_listed_token_gets_in(mcp, monkeypatch):
     assert rpc(mcp, "tools/list", headers={}).status_code == 401
     wrong = rpc(mcp, "tools/list", headers={"Authorization": "Bearer " + "b2" * 16})
     assert wrong.status_code == 401 and "bearer" in wrong.headers["www-authenticate"].lower()
+    # The 401 says where to sign in (the Claude app follows it).
+    assert "/.well-known/oauth-protected-resource" in wrong.headers["www-authenticate"]
     assert rpc(mcp, "tools/list").status_code == 200
-    # Too short a token in MCP_TOKENS is ignored; none left: the connector is off.
+    # Too short a token in MCP_TOKENS is ignored: only OAuth sign-in is left.
     monkeypatch.setattr(settings_for(tenants.US), "mcp_tokens", "ana:short")
-    assert rpc(mcp, "tools/list").status_code == 503
+    assert rpc(mcp, "tools/list").status_code == 401
     # Everything else passes straight through.
     assert mcp.get("/health").json() == {"ok": True}
 

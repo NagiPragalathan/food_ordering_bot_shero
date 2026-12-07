@@ -1,0 +1,52 @@
+{% extends "admin/base.html" %}
+{# The MCP connector's sign-in (app/connector_oauth.py): an admin allows an app
+   such as Claude to read SMO US and SMO India through /mcp. #}
+{% block title %}Connect an app{% endblock %}
+{% block heading %}Connect an app{% endblock %}
+{% block subheading %}
+  <p class="text-xs text-stone-500">Read-only access to SMO US and SMO India, as you.</p>
+{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-lg">
+  <div class="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-stone-200">
+    {% if problem %}
+      <h2 class="text-base font-semibold text-stone-900">This connection can't go ahead</h2>
+      <p class="mt-2 text-sm text-stone-600">{{ problem }}</p>
+    {% else %}
+      <h2 class="text-base font-semibold text-stone-900">Allow <span class="text-brand-700">{{ client_name }}</span> to read Shero's data?</h2>
+      <p class="mt-1 text-xs text-stone-500">Signed in as {{ current_user.email }}. It returns to <b class="text-stone-700">{{ returns_to }}</b>.</p>
+
+      <div class="mt-5 grid gap-3 text-sm sm:grid-cols-2">
+        <div class="rounded-xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
+          <p class="text-xs font-semibold uppercase tracking-wide text-emerald-800">It can see</p>
+          <ul class="mt-2 grid gap-1 text-emerald-900">
+            <li>Kitchens, menu and orders (SMO US, SMO India)</li>
+            <li>SMO India customers and their chats</li>
+            <li>Nudges, offers and payouts (SMO India)</li>
+          </ul>
+        </div>
+        <div class="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200">
+          <p class="text-xs font-semibold uppercase tracking-wide text-stone-600">It can't</p>
+          <ul class="mt-2 grid gap-1 text-stone-700">
+            <li>Change, cancel or refund anything</li>
+            <li>Message customers</li>
+            <li>See settings or keys</li>
+          </ul>
+        </div>
+      </div>
+
+      <form method="post" action="{{ url_for('admin_connector_allow') }}" class="mt-6 flex flex-wrap items-center justify-end gap-2">
+        {% for name, value in fields.items() %}
+          <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {% endfor %}
+        <button name="decision" value="deny"
+                class="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50">Cancel</button>
+        <button name="decision" value="allow"
+                class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Allow</button>
+      </form>
+      <p class="mt-4 text-xs text-stone-500">Access lasts while your admin login is active; switching your login off ends it.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

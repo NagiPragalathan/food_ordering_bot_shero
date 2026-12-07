@@ -24,7 +24,7 @@ def safe_next(value: str | None) -> str | None:
     """The admin page to return to after signing in: a path on this site
     under /admin (or /dst/admin), never another site or the login itself."""
     value = (value or "").strip()
-    if (not value.startswith("/") or value.startswith("//") or len(value) > 500
+    if (not value.startswith("/") or value.startswith("//") or len(value) > 4000
             or any(ch in value for ch in "\\\r\n")):
         return None
     path = value.split("?", 1)[0].rstrip("/")

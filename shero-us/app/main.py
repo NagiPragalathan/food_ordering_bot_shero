@@ -24,7 +24,7 @@ from app.api.routes import (cron, health, integration, integration_crm, media_th
                             order_addresses, order_web, receipts, pay, webhooks_gallabox,
                             webhooks_razorpay, webhooks_shadowfax, webhooks_stripe)
 from app.core.http_cache import ImmutableStaticFiles
-from app import connector
+from app import connector, connector_oauth
 from app.core import guards, tenants
 from app.core.config import settings
 from app.core.exceptions import IntegrationError, SheroError
@@ -171,6 +171,9 @@ app.include_router(integration_crm.router)
 # The Shero POS's calls for SMO India (/dst/pos/api/v1/...): app/pos/.
 app.include_router(pos_web.router)
 app.include_router(admin_router)
+# The MCP connector's sign-in: OAuth for the Claude app (app/connector_oauth.py).
+app.include_router(connector_oauth.router)
+app.include_router(connector_oauth.admin_router, prefix="/admin")
 
 
 @app.exception_handler(NotAuthenticated)

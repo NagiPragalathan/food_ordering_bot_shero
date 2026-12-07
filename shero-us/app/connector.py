@@ -8,9 +8,10 @@ answers are exactly what the API gives its partners, and no key leaves the
 server. Nothing here writes: there is no tool that changes an order, a
 customer or a setting.
 
-Who may call: a bearer token from MCP_TOKENS ("name:token" pairs, comma
-separated, one per person, so one can be withdrawn alone). Empty: /mcp is
-off (503). Wrong tokens count towards the same 20-per-15-minutes limit as
+Who may call: a Shero admin signed in through OAuth (the Claude app's "Add
+custom connector", app/connector_oauth.py), or a bearer token from
+MCP_TOKENS ("name:token" pairs, comma separated, one per person, so one can
+be withdrawn alone). Wrong tokens count towards the same 20-per-15-minutes limit as
 wrong API keys (app/core/guards.py). Calls are logged with the caller's
 name and the tool, never the arguments (they can hold a phone number).
 """
@@ -28,6 +29,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from app import connector_oauth
 from app.core import guards, tenants
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -280,7 +282,10 @@ async def _refuse(send, status: int, message: str) -> None:
     body = json.dumps({"error": message}).encode()
     headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
     if status == 401:
-        headers.append((b"www-authenticate", b'Bearer realm="shero-mcp"'))
+        # Where a client finds out how to sign in (MCP spec: RFC 9728).
+        meta = connector_oauth.base_url() + "/.well-known/oauth-protected-resource"
+        headers.append((b"www-authenticate",
+                        f'Bearer realm="shero-mcp", resource_metadata="{meta}"'.encode()))
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
@@ -309,14 +314,15 @@ class Connector:
         if scope["type"] != "http" or scope.get("path") not in (PATH, PATH + "/"):
             return await self.app(scope, receive, send)
         people = callers()
-        if not people:
-            return await _refuse(send, 503, "The connector is off: MCP_TOKENS is not set.")
         client = scope.get("client") or ("unknown", 0)
         who = "mcp|" + (client[0] or "unknown")
         if guards.API_KEYS.blocked(who):
             return await _refuse(send, 429, "Too many wrong tokens; wait.")
         given = _bearer(scope)
         name = next((n for n, t in people.items() if same_secret(given, t)), None)
+        if name is None and given:
+            user = await connector_oauth.user_of_token(given)
+            name = (user.name or user.email) if user is not None else None
         if name is None:
             guards.API_KEYS.failed(who)
             return await _refuse(send, 401, "Missing or wrong bearer token.")
