@@ -151,3 +151,14 @@ def test_only_the_sdk_s_harmless_stream_close_is_kept_out_of_the_log():
     assert not quiet.filter(record("Error in message router", anyio.ClosedResourceError()))
     assert quiet.filter(record("Error in message router", RuntimeError("real")))
     assert quiet.filter(record("Something else", anyio.ClosedResourceError()))
+
+
+def test_a_refused_request_is_logged_with_the_sdk_s_reason(mcp, monkeypatch):
+    seen = []
+    monkeypatch.setattr(connector.log, "warning", lambda event, **kw: seen.append((event, kw)))
+    answer = mcp.post("/mcp", headers={**ACCEPT, **GOOD, "mcp-protocol-version": "1999-01-01"},
+                      json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert answer.status_code == 400
+    event, said = seen[-1]
+    assert event == "mcp_request_refused" and said["protocol"] == "1999-01-01"
+    assert "Unsupported protocol version" in said["reason"]

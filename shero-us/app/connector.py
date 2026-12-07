@@ -328,4 +328,19 @@ class Connector:
             return await _refuse(send, 401, "Missing or wrong bearer token.")
         if scope.get("method") == "POST":
             log.info("mcp_call", caller=name)
-        await self.server.asgi(dict(scope, path=PATH, raw_path=PATH.encode()), receive, send)
+        version = next((v.decode("latin-1") for k, v in scope.get("headers") or []
+                        if k.lower() == b"mcp-protocol-version"), "")
+        refused = {}
+
+        async def watch(message):
+            # Why the SDK refused a request (400): its own error text, never
+            # what the request carried.
+            if message["type"] == "http.response.start" and message["status"] >= 400:
+                refused["status"] = message["status"]
+            elif message["type"] == "http.response.body" and refused and "said" not in refused:
+                refused["said"] = (message.get("body") or b"")[:300].decode("utf-8", "replace")
+                log.warning("mcp_request_refused", caller=name, status=refused["status"],
+                            protocol=version[:20], reason=refused["said"])
+            await send(message)
+
+        await self.server.asgi(dict(scope, path=PATH, raw_path=PATH.encode()), receive, watch)
