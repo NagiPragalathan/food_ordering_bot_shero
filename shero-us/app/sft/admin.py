@@ -881,7 +881,7 @@ async def import_leads(request: Request, session: AsyncSession = Depends(get_ses
     report = await imports.import_leads(
         session, cfg, rows, country_code=str(form.get("country_code") or ""),
         filename=(getattr(upload, "filename", "") or "")[:80],
-        by=current_user.name or current_user.email)
+        by=current_user.name or current_user.email, zone=str(form.get("zone") or ""))
     note = ""
     if report.added and not cfg.is_on:
         note = " SFT is off, so nothing is sent until it is switched on."

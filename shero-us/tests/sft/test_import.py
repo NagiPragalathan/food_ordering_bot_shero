@@ -3,7 +3,7 @@ added once, then the first follow-up template and the nudges, as any lead."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -93,3 +93,36 @@ def test_numbers_are_read_with_their_country_code():
     assert uploads.whatsapp("7325550102", "1") == "17325550102"
     assert uploads.whatsapp("12345", "1") is None
     assert uploads.whatsapp("+7325550102", "1") is None     # a + with no country code
+
+
+async def test_a_lead_counts_on_the_day_it_came_in_not_the_upload_day(admin, session, cfg, rec,
+                                                                      clock):
+    # Gallabox's export, its times in India time: 21 Nov 12:36 AM in India is
+    # still 20 Nov in New York, the day the reports count it.
+    text = ("WhatsApp,Name,Date\n"
+            "17325550101,Priya,2026-11-21 12:36 AM\n"
+            "17325550102,Arun,2026-11-20\n"
+            "17325550103,Asha,someday\n"
+            "17325550104,Komal,2026-12-30 10:00 AM\n"
+            "17325550105,Ravi,\n")
+    page = admin.get(_upload(admin, text, zone="Asia/Kolkata").headers["location"]).text
+    priya = await leads.get(session, "17325550101")
+    assert leads.aware(priya.created_at) == datetime(2026, 11, 20, 19, 6, tzinfo=timezone.utc)
+    assert priya.stage_times[c.NEW] == "2026-11-20T19:06:00+00:00"
+    arun = await leads.get(session, "17325550102")
+    assert leads.aware(arun.created_at).date() == date(2026, 11, 20)    # a date alone: that day
+    # Unreadable or future: the upload day, and listed to check.
+    for number in ("17325550103", "17325550104", "17325550105"):
+        assert leads.aware((await leads.get(session, number)).created_at) >= NOON
+    assert "2 to check" in page and "not read" in page and "in the future" in page
+
+
+def test_lead_times_in_new_york_and_with_their_own_zone():
+    from app.sft.imports import lead_time
+    ny = "America/New_York"
+    assert lead_time("2026-11-20 08:00 PM", ny) == datetime(2026, 11, 21, 1, 0, tzinfo=timezone.utc)
+    assert lead_time("20/11/2026 20:00", ny) == datetime(2026, 11, 21, 1, 0, tzinfo=timezone.utc)
+    assert lead_time("2026-11-20T10:00:00+05:30", ny) == datetime(2026, 11, 20, 4, 30,
+                                                                  tzinfo=timezone.utc)
+    assert lead_time("2026-11-20 08:00 pm", ny) is not None
+    assert lead_time("yesterday", ny) is None and lead_time("", ny) is None

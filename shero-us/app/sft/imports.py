@@ -6,6 +6,12 @@ Email, Goal, Source, Source detail - and only WhatsApp is needed. A number
 already in SFT is left exactly as it is (it is never overwritten or messaged
 again); a row without a usable number is reported by its line.
 
+A "Lead date" column (also Date, Created, Created time, Event Time) is when
+the lead really came in: the reports count the lead on that day, not on the
+day of the upload. Times without a zone are read in the zone the upload form
+names (New York or India); a date that cannot be read, or is in the future,
+is left out and listed in the report.
+
 Each new lead starts at New with its first follow-up due straight away (and
 without the "new lead never answered" team task, since it never wrote): the
 nudge job (app/sft/nudges.py, every 5 minutes, 200 leads a pass) sends it the
@@ -17,7 +23,8 @@ template, a lead who opts out.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -40,14 +47,57 @@ COLUMNS: dict[str, tuple[str, ...]] = {
     "goal": ("Goal",),
     "source": ("Source",),
     "source_detail": ("Source detail", "Campaign", "Notes"),
+    "lead_date": ("Lead date", "Came in", "Date", "Created", "Created time", "Created at", "Event Time"),
 }
+# The zones the upload form offers for times written without one.
+ZONES = {"America/New_York": "New York time", "Asia/Kolkata": "India time"}
+FORMATS = ("%Y-%m-%d %I:%M %p", "%Y-%m-%d %I:%M:%S %p", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S",
+           "%d/%m/%Y %I:%M %p", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y %H:%M",
+           "%m/%d/%Y %I:%M %p")
+DATES = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y")
+
+
+def lead_time(text: str, zone: str) -> datetime | None:
+    """When a lead came in, from the file (UTC), or None if unreadable.
+    A date alone is noon that day, so no zone moves it to another day."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    tz = ZoneInfo(zone)
+    try:
+        # A bare 2026-11-20 is a date alone (noon below), not midnight.
+        moment = None if len(text) <= 10 else datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        moment = None
+    if moment is None:
+        for fmt in FORMATS:
+            try:
+                moment = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        if moment is None:
+            for fmt in DATES:
+                try:
+                    moment = datetime.combine(datetime.strptime(text, fmt).date(), time(12))
+                    break
+                except ValueError:
+                    continue
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=tz)
+    return moment.astimezone(timezone.utc)
+
+
 # The goal as the Download CSV writes it, or its key.
 GOALS = {**{label.lower(): k for k, label in c.GOALS.items()}, **{k: k for k in c.GOALS}}
 
 
 async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[int, dict]], *,
                        country_code: str, filename: str, by: str,
-                       source: str | None = None, ad_id: str | None = None) -> uploads.Report:
+                       source: str | None = None, ad_id: str | None = None,
+                       zone: str | None = None) -> uploads.Report:
     """`source` and `ad_id` are for leads that are not from a file: the people
     who clicked an ad the team has just said is SFT's (app/sft/ad_clicks.py)."""
     report = uploads.Report()
@@ -67,6 +117,7 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
     # Due now: the follow-up waits from the lead's last activity.
     due = leads.now() - timedelta(hours=(cfg.followup_hours or [0])[0])
     detail = f"{filename or 'CSV'}, by {by}"[:200]
+    zone = zone if zone in ZONES else cfg.timezone
     for number, (line, row) in numbers.items():
         if number in existing:
             report.existing += 1
@@ -93,6 +144,17 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
         # Not a team task for "a new lead who never answered": an uploaded lead
         # has not written yet. The team still gets it after the last follow-up.
         lead.attention_raised = [*(lead.attention_raised or []), c.NEW]
+        came = (row.get("lead_date") or "").strip()
+        if came:
+            moment = lead_time(came, zone)
+            if moment is None:
+                report.notes.append((line, f"lead date {came[:30]!r} not read: dated today"))
+            elif moment > leads.now():
+                report.notes.append((line, f"lead date {came[:30]!r} is in the future: dated today"))
+            else:
+                # The reports count the lead on the day it really came in.
+                lead.created_at = moment
+                lead.stage_times = {**(lead.stage_times or {}), c.NEW: moment.isoformat()}
         await leads.event(session, lead, "note",
                           (f"Clicked {filename}, which {by} marked as an SFT ad"
                            if source else f"Uploaded from {detail} (line {line})")
