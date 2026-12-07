@@ -308,7 +308,9 @@ async def test_a_refund_goes_back_through_razorpay(session, customer, outlet, ds
     assert order.payment_status == PaymentStatus.REFUNDED
     assert order.stripe_refund_id == "rfnd_1"
     assert order.refund_amount == Decimal("562.90")
-    assert ("POST", "/payments/pay_9/refund", {}) in recorded
+    # In full (no amount), with this refund's key in its notes.
+    assert ("POST", "/payments/pay_9/refund",
+            {"notes": {"refund_key": f"refund:{order.id}:0"}}) in recorded
     stored = (await session.execute(select(Order).where(Order.order_number == NUMBER))).scalar_one()
     assert stored.stage == OrderStage.REFUNDED
 

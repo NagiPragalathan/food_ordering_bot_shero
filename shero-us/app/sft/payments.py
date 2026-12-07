@@ -64,6 +64,10 @@ async def checkout_url(session: AsyncSession, lead: SftLead, cfg: SftConfig) -> 
     same_price = lead.checkout_amount is None or Decimal(lead.checkout_amount) == price.amount
     if lead.checkout_url and expires and expires - now() > timedelta(minutes=10) and same_price:
         return lead.checkout_url
+    if lead.checkout_session_id and lead.checkout_url and expires and expires > now():
+        # The old price's checkout is closed first: still open, it could be
+        # paid as well as the new one.
+        await checkout.expire_session(lead.checkout_session_id)
     checkout._apply_api_key()
     base = settings.public_base_url.rstrip("/")
     expires_at = now() + timedelta(hours=SESSION_HOURS)
@@ -285,11 +289,13 @@ async def handle_stripe(session: AsyncSession, event_type: str, obj: dict) -> di
         case "checkout.session.completed" | "checkout.session.async_payment_succeeded":
             if obj.get("payment_status") in ("paid", "no_payment_required"):
                 details = obj.get("customer_details") or {}
-                await mark_paid(session, lead, cfg,
-                                amount=_from_minor(obj.get("amount_total")),
-                                currency=obj.get("currency"),
-                                payment_intent=_as_id(obj.get("payment_intent")),
-                                email=details.get("email"))
+                intent = _as_id(obj.get("payment_intent"))
+                paid = await mark_paid(session, lead, cfg,
+                                       amount=_from_minor(obj.get("amount_total")),
+                                       currency=obj.get("currency"), payment_intent=intent,
+                                       email=details.get("email"))
+                if not paid:
+                    await _second_payment(session, lead, obj, intent)
         case "checkout.session.expired":
             await event(session, lead, "payment", "Checkout expired unpaid")
             if lead.checkout_session_id == obj.get("id"):
@@ -317,6 +323,21 @@ async def confirm_from_stripe(session: AsyncSession, lead: SftLead, cfg: SftConf
                         payment_intent=state.get("payment_intent"))
         return True
     return False
+
+
+async def _second_payment(session: AsyncSession, lead: SftLead, obj: dict,
+                          intent: str | None) -> None:
+    """A paid checkout for a lead who had already paid with another payment
+    (two checkouts open, both paid): the team refunds one. The same payment
+    again (Stripe's retry) is nothing."""
+    if not intent or not lead.paid_at or intent == lead.payment_intent_id:
+        return
+    amount = _money(_from_minor(obj.get("amount_total")), obj.get("currency"))
+    log.warning("sft_paid_twice", lead_id=str(lead.id))
+    await event(session, lead, "payment", f"Paid a second time: {amount}. Refund one.",
+                crm=True, data={"payment_intent": intent, "second": True})
+    await leads.raise_attention(session, lead, "paid_twice",
+                                detail=f"Second payment {intent} for {amount}")
 
 
 def is_sft(obj: dict) -> bool:

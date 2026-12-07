@@ -161,6 +161,10 @@ async def mock_payment_success(
     if customer is None:
         log.error("mock_payment_no_customer", order_number=order.order_number)
         return _page("Not found", "We could not find that order.", "", status=404)
+    if settings.is_production and not payment_gateway.test_payment_for(customer.whatsapp_number):
+        # On the live site only the bot's test numbers pay on this page.
+        log.warning("mock_payment_refused", order_number=order.order_number)
+        return _page("Not found", "That payment link is not valid.", "", status=404)
 
     await payments.handle_payment_success(session, order, customer)
     log.info("mock_payment_succeeded", order_number=order.order_number)

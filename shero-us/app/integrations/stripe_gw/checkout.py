@@ -311,14 +311,18 @@ async def session_state(session_id: str) -> dict | None:
 
 
 async def create_refund(payment_intent_id: str,
-                        amount: Decimal | None = None) -> dict:
-    """Full or partial refund (spec: Cancelled / Refunded order stage)."""
+                        amount: Decimal | None = None, *,
+                        idempotency_key: str | None = None) -> dict:
+    """Full or partial refund (spec: Cancelled / Refunded order stage).
+    `idempotency_key`: the same refund asked for twice (a retry, a double
+    tap) is made once by Stripe."""
     _apply_api_key()
     params: dict = {"payment_intent": payment_intent_id}
     if amount is not None:
         params["amount"] = to_minor_units(amount)
     try:
-        refund = await stripe.Refund.create_async(**params)
+        refund = await stripe.Refund.create_async(
+            **params, **({"idempotency_key": idempotency_key} if idempotency_key else {}))
     except stripe.StripeError as exc:
         log.error("stripe_refund_failed", payment_intent=payment_intent_id, error=str(exc))
         raise PaymentError(f"Stripe refund failed: {exc}") from exc

@@ -77,7 +77,9 @@ NOT_TEST_PAYMENT = or_(Order.stripe_session_id.is_(None),
 
 
 def auto_booking_paused() -> str:
-    return PAUSED_FOR_TEST_PAYMENTS if settings.stripe_secret_key.startswith("sk_test") else ""
+    # A restricted test key (rk_test) is a test key too: no real courier.
+    key = settings.stripe_secret_key.strip()
+    return PAUSED_FOR_TEST_PAYMENTS if key.startswith(("sk_test", "rk_test")) else ""
 
 
 def uses_uber() -> bool:

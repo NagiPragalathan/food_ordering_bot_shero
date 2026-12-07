@@ -45,7 +45,9 @@ from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
 from app.integrations.gallabox.client import gallabox
 from app.services import (crm_sync, dispatch, kitchen_admin, kitchen_alerts, menu_admin,
-                          ops_webhooks, order_updates, shadowfax_booking, shiprocket_booking)
+                          loyalty, ops_webhooks, order_updates, shadowfax_booking,
+                          shiprocket_booking, slots)
+from app.integrations import payment_gateway
 from app.services import kitchen as kitchen_service
 from app.services import orders as order_service
 from app.services import payments
@@ -342,25 +344,34 @@ async def cancel_order(
     order_service.set_stage(order, OrderStage.CANCELLED)
     await session.flush()
 
-    # The courier is not needed any more: Uber's (Shero US) or Shiprocket's.
+    # 1. The courier is not needed any more: Uber's (Shero US), Shiprocket's
+    # or Shadowfax's. One that could not be cancelled is said in the answer:
+    # a rider may still turn up.
+    courier_ok = True
     if order.uber_delivery_id and (order.uber_delivery_status or "") not in dispatch.DONE:
         cancelled = await dispatch.cancel(order)
+        courier_ok = courier_ok and cancelled
         log.info("cancel_uber_released", order_number=order_number, ok=cancelled)
     if shiprocket_booking.can_cancel(order):
         released = await shiprocket_booking.cancel_booking(session, order)
+        courier_ok = courier_ok and released.ok
         log.info("cancel_shiprocket_released", order_number=order_number, ok=released.ok,
                  message=released.message)
     if shadowfax_booking.can_cancel(order):
         released = await shadowfax_booking.cancel_booking(session, order)
+        courier_ok = courier_ok and released.ok
         log.info("cancel_shadowfax_released", order_number=order_number, ok=released.ok,
                  message=released.message)
+    if not courier_ok:
+        log.error("cancel_courier_not_released", order_number=order_number)
 
-    await gallabox.send_template(
-        customer.whatsapp_number, tpl.ORDER_CANCELLED, order.order_number
-    )
-
+    # 2. The money. Not paid: close the link so it cannot be paid now, and
+    # give back the points and the slot it held.
     refunded = False
+    link_closed = None
     if order.payment_status == PaymentStatus.PAID:
+        # The cancel (and the courier's) stands even if the refund fails.
+        await session.commit()
         try:
             refunded = await payments.refund_order(
                 session, order, customer, body.amount if body else None,
@@ -370,12 +381,44 @@ async def cancel_order(
                       error=str(exc))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY,
                                 f"order cancelled but refund failed: {exc}") from exc
+    elif order.payment_status != PaymentStatus.REFUNDED:
+        link_closed = await _close_unpaid(session, order)
 
-    await crm_sync.push_order_stage(order, OrderStage(order.stage))
-    return {"order_number": order.order_number, "stage": order.stage,
-            "refunded": refunded, "changed": True,
-            "refund_amount": f"{order.refund_amount:.2f}" if order.refund_amount else None,
-            "cancel_reason": order.cancel_reason}
+    # 3. Then tell the customer and Zoho; neither undoes the cancel.
+    try:
+        await gallabox.send_template(
+            customer.whatsapp_number, tpl.ORDER_CANCELLED, order.order_number)
+    except Exception as exc:  # noqa: BLE001
+        log.error("cancel_message_failed", order_number=order_number, error=str(exc))
+    try:
+        await crm_sync.push_order_stage(order, OrderStage(order.stage))
+    except Exception as exc:  # noqa: BLE001
+        log.error("cancel_crm_failed", order_number=order_number, error=str(exc))
+    answer = {"order_number": order.order_number, "stage": order.stage,
+              "refunded": refunded, "changed": True,
+              "refund_amount": f"{order.refund_amount:.2f}" if order.refund_amount else None,
+              "cancel_reason": order.cancel_reason,
+              "courier": "released" if courier_ok else "cancel_failed"}
+    if link_closed is not None:
+        answer["payment_link"] = "closed" if link_closed else "close_failed"
+    return answer
+
+
+async def _close_unpaid(session: AsyncSession, order) -> bool:
+    """A cancelled order nobody paid for: its payment link closed, its loyalty
+    points and slot hold given back. False when the link could not be closed."""
+    closed = True
+    if order.stripe_session_id:
+        try:
+            await payment_gateway.current().expire_session(order.stripe_session_id)
+        except Exception as exc:  # noqa: BLE001 - the cancel stands; said in the answer
+            closed = False
+            log.error("cancel_link_not_closed", order_number=order.order_number, error=str(exc))
+    order.payment_status = PaymentStatus.EXPIRED
+    await loyalty.release(session, order, reason="Order cancelled")
+    await slots.release_holds_for_order(session, order.id, reason="cancelled")
+    await session.flush()
+    return closed
 
 
 @router.post("/orders/{order_number}/refund", dependencies=[Depends(require_ops_key)])
@@ -452,6 +495,15 @@ async def update_dish(sku: str, body: DishUpdate,
 async def _transition(session: AsyncSession, order_number: str,
                       stage: OrderStage) -> dict:
     order, _ = await _load(session, order_number)
+    if order.stage != str(stage):
+        # Out for delivery / Delivered only for a paid order still on its way:
+        # never an unpaid, cancelled or refunded one (the customer would be
+        # told their food is coming, and asked for feedback).
+        if order.payment_status != PaymentStatus.PAID:
+            raise HTTPException(status.HTTP_409_CONFLICT, "The order is not paid.")
+        if order.stage not in (*WITH_KITCHEN, str(OrderStage.OUT_FOR_DELIVERY)):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"The order is {order.stage}: it cannot be {stage} now.")
 
     # Idempotent: a tablet double-tap must not send two notifications.
     changed = await order_updates.advance(session, order, stage)

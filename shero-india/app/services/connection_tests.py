@@ -129,7 +129,8 @@ async def test_stripe() -> TestResult:
     except stripe.StripeError as exc:
         return TestResult("Stripe", False, f"Stripe returned an error: {exc}")
 
-    mode = "TEST mode" if settings.stripe_secret_key.startswith("sk_test") else "LIVE mode"
+    test_key = settings.stripe_secret_key.strip().startswith(("sk_test", "rk_test"))
+    mode = "TEST mode" if test_key else "LIVE mode"
     name = account.get("business_profile", {}).get("name") or account.get("id")
     charges_on = account.get("charges_enabled")
     detail = "charges enabled" if charges_on else "charges NOT yet enabled"

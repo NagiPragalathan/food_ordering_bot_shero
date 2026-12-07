@@ -98,8 +98,8 @@ class UberDirectClient(ApiClient):
                 body[key] = _iso(value)
 
         payload = await self.post(
-            f"/v1/customers/{settings.uber_customer_id}/delivery_quotes", json=body
-        )
+            f"/v1/customers/{settings.uber_customer_id}/delivery_quotes", json=body,
+            idempotent=True)  # a quote books nothing: safe to ask again
         return _parse_quote(payload or {})
 
 

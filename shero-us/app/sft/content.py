@@ -327,6 +327,10 @@ DROPS: dict[str, Drop] = {
                            "Congratulations on enrolling! Your course account is being set up and "
                            "your login follows here shortly.",
                            "Fix the course account (lead page), then send the login", "high"),
+    "paid_twice": Drop("paid_twice", "Payment Success", "Paid a second time",
+                       "We noticed a second payment for your SFT enrollment. You are enrolled "
+                       "once; the extra payment is being refunded.",
+                       "Refund the second payment in Stripe", "high"),
 }
 
 # --- Follow-up templates (outside WhatsApp's 24-hour window) ------------------------------

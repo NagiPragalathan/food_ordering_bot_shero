@@ -12,12 +12,6 @@ import time
 from typing import Any
 
 import httpx
-from tenacity import (
-    retry,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 from app.core.exceptions import IntegrationError
 from app.core.logging import get_logger
@@ -25,12 +19,21 @@ from app.core.logging import get_logger
 log = get_logger(__name__)
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=5.0, read=20.0, write=10.0, pool=5.0)
+ATTEMPTS = 3
+# Asking again changes nothing: safe to repeat after any transient failure.
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+# Failures that prove the service never got the request.
+NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
-def _is_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, IntegrationError):
+def may_retry(exc: IntegrationError, *, safe: bool) -> bool:
+    """A call that creates something (a payment link, a refund, a delivery, a
+    WhatsApp message) is repeated only when the service certainly did not act
+    on it: it was never sent, or it was turned away (429). After a timeout or
+    a 5xx it may well have been done, and a second call would do it twice."""
+    if safe:
         return exc.is_retryable
-    return isinstance(exc, (httpx.TimeoutException, httpx.NetworkError))
+    return exc.status_code == 429 or isinstance(exc.__cause__, NEVER_SENT)
 
 
 class ApiClient:
@@ -67,13 +70,24 @@ class ApiClient:
         """Per-request auth headers. Subclasses override (may refresh tokens)."""
         return {}
 
-    @retry(
-        retry=retry_if_exception(_is_retryable),
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
-        reraise=True,
-    )
-    async def request(
+    async def request(self, method: str, url: str, *, idempotent: bool | None = None,
+                      **kw) -> Any:
+        """One call, repeated (up to ATTEMPTS) after a transient failure when
+        that is safe: see may_retry. `idempotent=True` marks a POST that
+        creates nothing (a quote)."""
+        safe = method.upper() in SAFE_METHODS if idempotent is None else idempotent
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                return await self._send(method, url, **kw)
+            except IntegrationError as exc:
+                if attempt == ATTEMPTS or not may_retry(exc, safe=safe):
+                    raise
+                log.info("upstream_retry", service=self.service, method=method, url=url,
+                         attempt=attempt, status=exc.status_code)
+                await asyncio.sleep(min(4.0, 0.5 * 2 ** (attempt - 1)))
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _send(
         self,
         method: str,
         url: str,

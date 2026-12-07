@@ -254,11 +254,16 @@ async def expire_session(link_id: str) -> None:
         log.info("razorpay_link_cancel_skipped", link_id=link_id, error=str(exc))
 
 
-async def create_refund(payment_id: str, amount: Decimal | None = None) -> dict:
-    """Refund a payment in full, or `amount` (rupees). {id, amount, status}."""
+async def create_refund(payment_id: str, amount: Decimal | None = None, *,
+                        idempotency_key: str | None = None) -> dict:
+    """Refund a payment in full, or `amount` (rupees). {id, amount, status}.
+    Razorpay takes no idempotency key here; the call is never repeated
+    (integrations/base.py), and `idempotency_key` goes in the refund's notes."""
     if not payment_id:
         raise PaymentError("no Razorpay payment to refund")
-    body = {"amount": to_paise(amount)} if amount is not None else {}
+    body: dict = {"amount": to_paise(amount)} if amount is not None else {}
+    if idempotency_key:
+        body["notes"] = {"refund_key": idempotency_key[:250]}
     try:
         refund = await _api("POST", f"/payments/{payment_id}/refund", json_body=body)
     except IntegrationError as exc:

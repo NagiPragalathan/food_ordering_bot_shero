@@ -197,10 +197,15 @@ async def test_reassign_refused_when_ready_unknown_or_same(api, session, custome
 # --- refunds and cancelling ---------------------------------------------------------------
 @pytest.fixture
 def gateway(monkeypatch):
-    calls = []
+    class Calls(list):
+        keys: list
 
-    async def create_refund(intent, amount=None):
+    calls = Calls()
+    keys = []
+
+    async def create_refund(intent, amount=None, *, idempotency_key=None):
         calls.append((intent, amount))
+        keys.append(idempotency_key)
         # Stripe answers with what it refunded: all of it (40.00 here) when no amount is sent.
         return {"id": f"re_{len(calls)}", "amount": amount if amount is not None else Decimal("40.00"),
                 "status": "succeeded"}
@@ -209,6 +214,7 @@ def gateway(monkeypatch):
         pass
     Gateway.create_refund = staticmethod(create_refund)
     monkeypatch.setattr(payments.payment_gateway, "current", lambda: Gateway)
+    calls.keys = keys
     return calls
 
 
@@ -236,6 +242,8 @@ async def test_a_delivered_order_is_refunded_in_parts_and_stays_delivered(
     assert rest["refunded"] == "30.00" and rest["payment_status"] == "refunded"
     assert order.stage == "Delivered" and order.refund_reason == "Goodwill"
     assert [r["amount"] for r in order.refunds] == ["10.00", "30.00"]
+    # Each refund its own key, so Stripe makes each once and both of them.
+    assert len(set(gateway.keys)) == 2 and all(str(order.id) in k for k in gateway.keys)
     assert api.post(f"/ops/orders/{order.order_number}/refund",
                     json={"reason": "again"}).status_code == 409
 

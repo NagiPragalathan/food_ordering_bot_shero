@@ -79,6 +79,7 @@ async def stripe_webhook(
                 await payments.handle_payment_success(
                     session, order, customer,
                     payment_intent_id=_as_id(obj.get("payment_intent")),
+                    amount=_major(obj.get("amount_total")), currency=obj.get("currency"),
                 )
             else:
                 log.info("stripe_session_completed_unpaid",
@@ -155,6 +156,15 @@ async def _record_dashboard_refund(session: AsyncSession, order: Order,
     await session.flush()
     log.info("refund_recorded_from_stripe", order_number=order.order_number,
              amount=str(order.refund_amount))
+
+
+def _major(minor):
+    """Stripe's amount in cents as dollars, or None when it sent none."""
+    from decimal import Decimal, InvalidOperation
+    try:
+        return Decimal(str(minor)) / 100 if minor is not None else None
+    except InvalidOperation:
+        return None
 
 
 def _as_id(value) -> str | None:

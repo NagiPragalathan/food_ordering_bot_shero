@@ -170,3 +170,23 @@ async def test_any_other_stripe_refusal_still_fails_the_link(monkeypatch):
 
     with pytest.raises(checkout.PaymentError):
         await _create()
+
+
+def test_on_the_live_site_only_a_test_number_pays_on_the_demo_page(monkeypatch):
+    from app.api.routes import pay
+    monkeypatch.setattr(settings, "stripe_secret_key", "")
+    monkeypatch.setattr(settings, "app_env", "production")
+    allowed = []
+    monkeypatch.setattr(pay.payment_gateway, "test_payment_for", lambda number: number in allowed)
+
+    class Person:
+        whatsapp_number = "17325550123"
+    calls = []
+    client = _pay_client(None, monkeypatch, _Order(), calls)
+
+    async def person(self, _model, _id):
+        return Person()
+    monkeypatch.setattr(type(client.app.dependency_overrides[pay.get_session]()), "get", person)
+    assert client.post("/pay/mock/SHO-260928-ABCDE/paid").status_code == 404 and calls == []
+    allowed.append("17325550123")
+    assert client.post("/pay/mock/SHO-260928-ABCDE/paid").status_code == 200 and len(calls) == 1

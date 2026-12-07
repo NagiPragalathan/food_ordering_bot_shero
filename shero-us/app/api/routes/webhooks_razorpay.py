@@ -20,6 +20,8 @@ the same check as the expiry job, which asks Razorpay itself.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,8 +79,11 @@ async def razorpay_webhook(
         return {"status": "ignored", "reason": "customer not found"}
 
     if kind in PAID_EVENTS:
+        amount = payment.get("amount")
         paid = await payments.handle_payment_success(
-            session, order, customer, payment_intent_id=payment.get("id") or None)
+            session, order, customer, payment_intent_id=payment.get("id") or None,
+            amount=Decimal(str(amount)) / 100 if isinstance(amount, int) else None,
+            currency=payment.get("currency"))
         return {"status": "ok", "type": kind, "paid": paid}
 
     # Expired or cancelled at Razorpay. The link is closed for good, but ask

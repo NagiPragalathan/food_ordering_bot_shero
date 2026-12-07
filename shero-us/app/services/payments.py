@@ -19,6 +19,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import locale
@@ -143,6 +144,11 @@ async def create_payment_link(session: AsyncSession, order: Order,
 
 async def _gateway_link(order: Order, customer: Customer) -> dict:
     """The real payment link: a Stripe session, or a Razorpay link."""
+    if settings.is_production and payment_gateway.mock_mode():
+        # No key on the live site: the demo checkout would hand out free food.
+        log.error("payment_key_missing", order_number=order.order_number,
+                  gateway=payment_gateway.name())
+        raise PaymentError(f"{payment_gateway.name()} is not connected: no payment link")
     return await payment_gateway.current().create_checkout_session(
         order_id=str(order.id),
         order_number=order.order_number,
@@ -254,21 +260,64 @@ async def send_reminder(session: AsyncSession, order: Order,
 
 
 # --- webhook outcomes --------------------------------------------------------
+async def _claim_payment(session: AsyncSession, order: Order) -> bool:
+    """Mark the order paid in one statement that only one caller can win: a
+    webhook, its retry, the expiry job and the success page can all arrive at
+    once, and only the winner confirms the order and tells everyone."""
+    settled = (PaymentStatus.PAID, PaymentStatus.REFUNDED)
+    if order.payment_status in settled:
+        return False
+    claimed = await session.execute(
+        update(Order).where(Order.id == order.id, Order.payment_status.not_in(settled))
+        .values(payment_status=PaymentStatus.PAID).returning(Order.id)
+        .execution_options(synchronize_session=False))
+    if claimed.first() is None:
+        return False
+    order.payment_status = PaymentStatus.PAID
+    return True
+
+
+# Rounding across line items can leave a cent or two between what the payment
+# service charged and the order's total; more than this is another amount.
+SHORT_BY = Decimal("0.10")
+
+
+def payment_problem(order: Order, amount: Decimal | None, currency: str | None) -> str:
+    """What does not match between a payment and its order, or "": a
+    different currency, or less than the order's total (an older link paid
+    after the order changed, say)."""
+    paid_in = str(currency or "").upper()
+    if paid_in and order.currency and paid_in != order.currency.upper():
+        return f"paid in {paid_in}, the order is in {order.currency.upper()}"
+    if amount is not None and Decimal(str(amount)) < Decimal(order.total or 0) - SHORT_BY:
+        return f"paid {Decimal(str(amount)):.2f}, the order is {Decimal(order.total or 0):.2f}"
+    return ""
+
+
 async def handle_payment_success(session: AsyncSession, order: Order,
                                  customer: Customer,
-                                 payment_intent_id: str | None = None) -> bool:
+                                 payment_intent_id: str | None = None, *,
+                                 amount: Decimal | None = None,
+                                 currency: str | None = None) -> bool:
     """Payment confirmed: book the slot, convert the lead, tell everyone.
 
     Idempotent - a duplicate `checkout.session.completed` returns False without
-    double-booking the slot or filing a second Zoho order.
+    double-booking the slot or filing a second Zoho order, even when two of
+    them arrive at the same moment. `amount` and `currency` (what the payment
+    service charged) are checked against the order: a mismatch is logged as
+    an error for the team to check. The order is still confirmed - the money
+    was taken, and a held order would leave the customer waiting unseen.
     """
-    if order.payment_status == PaymentStatus.PAID:
+    if not await _claim_payment(session, order):
         log.info("payment_success_duplicate", order_number=order.order_number)
         return False
+    problem = payment_problem(order, amount, currency)
+    if problem:
+        log.error("payment_amount_mismatch", order_number=order.order_number,
+                  problem=problem)
 
     if payment_intent_id:
         order.stripe_payment_intent_id = payment_intent_id
-    order.payment_status = PaymentStatus.PAID
     await loyalty.paid(session, order)
     order.paid_at = datetime.now(timezone.utc)
 
@@ -447,7 +496,10 @@ async def _refund_at_gateway(order: Order, amount: Decimal | None) -> dict:
                 "amount": amount if amount is not None else left, "status": "test"}
     if not order.stripe_payment_intent_id:
         raise PaymentError(f"order {order.order_number} has no payment to refund")
-    return await payment_gateway.current().create_refund(order.stripe_payment_intent_id, amount)
+    # One key per refund of this order: a repeated request makes it once.
+    key = f"refund:{order.id}:{len(order.refunds or [])}"
+    return await payment_gateway.current().create_refund(
+        order.stripe_payment_intent_id, amount, idempotency_key=key)
 
 
 def _record_refund(order: Order, refund: dict, reason: str | None) -> Decimal:
@@ -471,25 +523,47 @@ async def refund_order(session: AsyncSession, order: Order, customer: Customer,
     """Refund and notify (order stage Cancelled / Refunded)."""
     if order.payment_status == PaymentStatus.REFUNDED:
         return False
-
-    refund = await _refund_at_gateway(order, amount)
+    # Claimed first, in one statement: two cancels at once refund once.
+    was = order.payment_status
+    claimed = await session.execute(
+        update(Order).where(Order.id == order.id,
+                            Order.payment_status != PaymentStatus.REFUNDED)
+        .values(payment_status=PaymentStatus.REFUNDED).returning(Order.id)
+        .execution_options(synchronize_session=False))
+    if claimed.first() is None:
+        return False
+    try:
+        refund = await _refund_at_gateway(order, amount)
+    except Exception:
+        # No money moved: the order is as it was.
+        await session.execute(update(Order).where(Order.id == order.id)
+                              .values(payment_status=was)
+                              .execution_options(synchronize_session=False))
+        raise
 
     order.payment_status = PaymentStatus.REFUNDED
     _record_refund(order, refund, reason)
     await loyalty.refund(session, order)
     orders.set_stage(order, OrderStage.REFUNDED)
     await slots.release_holds_for_order(session, order.id, reason="refunded")
-    await session.flush()
-
-    await current_sender().send_template(
-        customer.whatsapp_number,
-        tpl.REFUND_PROCESSED,
-        f"{order.refund_amount:.2f}",
-        order.order_number,
-    )
-    await crm_sync.push_order_stage(order, OrderStage.REFUNDED)
+    # The money has moved: keep the record whatever happens next.
+    await session.commit()
     log.info("order_refunded", order_number=order.order_number,
              amount=str(order.refund_amount))
+
+    try:
+        await current_sender().send_template(
+            customer.whatsapp_number,
+            tpl.REFUND_PROCESSED,
+            f"{order.refund_amount:.2f}",
+            order.order_number,
+        )
+    except Exception as exc:  # noqa: BLE001 - the refund stands; the message is extra
+        log.error("refund_message_failed", order_number=order.order_number, error=str(exc))
+    try:
+        await crm_sync.push_order_stage(order, OrderStage.REFUNDED)
+    except Exception as exc:  # noqa: BLE001
+        log.error("refund_crm_failed", order_number=order.order_number, error=str(exc))
     return True
 
 
