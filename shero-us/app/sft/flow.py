@@ -77,6 +77,10 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: SftConfig,
     choice = matching.intent(ev)
     text = (ev.text or "").strip()
 
+    if not created and router_stray(ev, lead):
+        return await which_one(session, lead, cfg, ev)
+    if choice == c.B_CONTINUE:
+        return await start(session, lead, cfg, again=True)
     if matching.stop(text):
         return await _stop(session, lead, cfg)
     if not created and lead.stage == c.NEW:
@@ -100,6 +104,24 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: SftConfig,
     if choice:
         return await _choose(session, lead, cfg, choice, ev)
     return await _typed(session, lead, cfg, ev)
+
+
+def router_stray(ev: InboundEvent, lead: SftLead) -> bool:
+    from app.sft import router
+
+    return router.stray_menu_tap(ev, lead)
+
+
+async def which_one(session, lead, cfg, ev: InboundEvent) -> str:
+    """They tapped a food button on Gallabox's own welcome menu while SFT
+    is talking to them: ask. "Shero Food Training" carries on here; the
+    other button is the one they tapped, with this bot's own id (its label),
+    so tapping it goes to the ordering bot as it always does."""
+    food = (ev.reply_title or "").strip()[:20]
+    await sending.buttons(session, lead, cfg, c.WHICH_ONE,
+                          (c.Button(c.B_CONTINUE, c.CONTINUE_LABEL), c.Button(food, food)),
+                          what="which_one")
+    return "asked: course or food"
 
 
 async def _apply_code(session, lead, cfg, text: str) -> bool:

@@ -136,3 +136,46 @@ async def test_with_sft_off_nobody_sees_the_sft_option(session, rec, menu_with_s
     await config.save(session, {"mode": "off"}, "t")
     assert await wm.send(session, NUMBER)
     assert rec.last()[0] == "buttons" and COURSE not in [t for _, t in rec.last()[2]]
+
+
+GALLABOX_ID = "bce57b95-6b18-45d1-96c4-c8a4ed663494"       # a Gallabox flow's button id
+
+
+async def test_a_food_tap_on_gallabox_s_own_menu_is_asked_about(session, cfg, rec, menu_with_sft):
+    """Production: Gallabox's welcome flow sent SFT's ad leads a food menu
+    seconds after SFT's welcome; five tapped Single Meal Order and the
+    ordering bot started an order. Its buttons carry Gallabox's ids, this
+    bot's carry their label."""
+    await router.route(session, event("SFT"))
+    rec.clear()
+    tap = event(button=GALLABOX_ID, title="Single Meal Order")
+    taken = await router.route(session, tap)
+    assert taken["status"] == "ok" and "course or food" in taken["reason"]
+    assert rec.buttons() == ["Shero Food Training", "Single Meal Order"]
+    lead = await leads.get(session, NUMBER)
+    assert lead.name is None and lead.step == c.ASK_NAME          # not taken as a name
+
+    # "Single Meal Order" on SFT's question is this bot's own button: the ordering bot's.
+    assert await router.route(session, event(button="Single Meal Order",
+                                             title="Single Meal Order")) is None
+    # "Shero Food Training": the journey carries on where it was.
+    rec.clear()
+    back = await router.route(session, event(button=c.B_CONTINUE, title="Shero Food Training"))
+    assert back["status"] == "ok" and rec.sent
+
+
+@pytest.mark.parametrize("who", ["stranger", "quiet", "lost", "stopped"])
+async def test_a_gallabox_menu_tap_that_is_not_sfts_to_ask_about(session, cfg, rec,
+                                                                menu_with_sft, who):
+    tap = event(button=GALLABOX_ID, title="Single Meal Order")
+    if who != "stranger":
+        await router.route(session, event("SFT"))
+        lead = await leads.get(session, NUMBER)
+        if who == "quiet":
+            lead.last_outbound_at = leads.now() - timedelta(hours=router.FRESH_HOURS + 1)
+        elif who == "lost":
+            lead.stage = c.LOST
+        else:
+            lead.opted_out = True
+    rec.clear()
+    assert await router.route(session, tap) is None and rec.sent == []

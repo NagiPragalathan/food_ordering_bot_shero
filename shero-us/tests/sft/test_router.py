@@ -90,8 +90,50 @@ async def test_the_keyword_in_a_buttons_label_counts(session, cfg, rec):
 async def test_a_lead_gone_quiet_is_the_ordering_bots_again(session, cfg, rec):
     await router.route(session, event("SFT"))
     lead = await leads.get(session, NUMBER)
-    lead.last_outbound_at = leads.now() - timedelta(hours=router.TYPING_HOURS + 1)
+    lead.last_outbound_at = leads.now() - timedelta(days=router.TYPED_DAYS, hours=1)
     assert await router.route(session, event("Priya")) is None
+
+
+async def test_a_typed_reply_days_after_a_follow_up_is_still_sfts(session, cfg, rec, monkeypatch):
+    # Production: a lead typed two replies five hours after the follow-up
+    # template, and the ordering bot answered them.
+    from app.core.config import settings
+    from app.services import reply_triggers as rt
+
+    monkeypatch.setattr(settings, "bot_reply_trigger", rt.KEYWORDS)     # as on live
+    monkeypatch.setattr(settings, "bot_trigger_keywords",
+                        rt.dump([rt.Trigger("Order Food", rt.CONTAINS, rt.WHATSAPP)]))
+    await router.route(session, event("SFT"))
+    await router.route(session, event("Priya"))
+    lead = await leads.get(session, NUMBER)
+    lead.step = c.IDLE
+    lead.last_outbound_at = leads.now() - timedelta(days=3)
+    # The ordering bot's own words stay its own.
+    assert await router.route(session, event("order food")) is None
+    assert await router.route(session, event("I want to order food")) is None
+    assert (await router.route(session, event("is it online")))["status"] == "ok"
+
+
+@pytest.mark.parametrize("change", ["lost", "stopped", "paid", "food_customer"])
+async def test_typed_words_sft_leaves_alone(session, cfg, rec, change):
+    from app.db.models import Customer
+
+    await router.route(session, event("SFT"))
+    await router.route(session, event("Priya"))
+    lead = await leads.get(session, NUMBER)
+    lead.step = c.IDLE
+    lead.last_outbound_at = leads.now() - timedelta(days=3)
+    if change == "lost":
+        lead.stage = c.LOST
+    elif change == "stopped":
+        lead.opted_out = True
+    elif change == "paid":
+        lead.stage = c.ENROLLED
+    else:
+        # The ordering bot has talked with them since SFT last wrote.
+        session.add(Customer(whatsapp_number=NUMBER, last_seen_at=leads.now()))
+        await session.flush()
+    assert await router.route(session, event("two idlis please")) is None
 
 
 async def test_test_mode_takes_only_the_test_numbers(session, rec):

@@ -75,6 +75,10 @@ B_ENROL = "sft:enrol"
 B_LATER = "sft:later"              # Not right now (after the brochure)
 B_MAYBE = "sft:maybe"              # Maybe later (on a follow-up)
 B_NO = "sft:no"
+B_CONTINUE = "sft:continue"        # "Shero Food Training", when asked which they meant
+WHICH_ONE = ("You're chatting with us about *Shero Food Training*, our online course. 🙂\n\n"
+             "Would you like to continue with the course, or order food instead?")
+CONTINUE_LABEL = "Shero Food Training"
 B_ACCESS_OK = "sft:access:ok"
 B_ACCESS_HELP = "sft:access:help"
 B_FAQ = "sft:faq"                      # the list again

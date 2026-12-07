@@ -37,6 +37,13 @@ ACTIVE_STEPS = (c.ASK_NAME, c.QUESTION, c.GOAL, c.DETAILS, c.FAQ, c.DECIDE, c.PA
 # A lead handed to the team stays the team's on a shared number this long:
 # their messages are not given to the ordering bot meanwhile.
 WITH_TEAM_DAYS = 7
+# A lead SFT wrote to this recently is still SFT's when they type (a reply
+# to a follow-up template, a question), unless the words are the ordering
+# bot's own. Never a lead who said no or STOP: their words are not SFT's.
+TYPED_DAYS = 7
+# ...and this recently, a tap on the food menu that Gallabox's own welcome
+# flow sent them (not this bot's menu) is asked about, not taken as an order.
+FRESH_HOURS = 24
 
 
 def on_sft_channel(event: InboundEvent, cfg: SftConfig) -> bool:
@@ -65,7 +72,8 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
 
     lead = await leads.get(session, event.whatsapp_number)
     if not own_number and not _wants_sft(event, lead, cfg) and \
-            not await _has_code(session, event, cfg):
+            not await _has_code(session, event, cfg) and \
+            not await _typed_reply(session, event, lead):
         return None
     try:
         outcome = await flow.handle(session, event, cfg, lead)
@@ -109,11 +117,53 @@ def _wants_sft(event: InboundEvent, lead: SftLead | None, cfg: SftConfig) -> boo
     if matching.is_sft_label(event):
         # A follow-up template's quick reply ("Enrol now", "Maybe later"...).
         return quiet < timedelta(days=45)
+    if stray_menu_tap(event, lead):
+        return True
     if lead.step in ACTIVE_STEPS and quiet < timedelta(hours=TYPING_HOURS):
         # Part-way through the journey: what they type is for SFT (a name, a
         # question), unless it is one of the ordering bot's own keywords.
         return not _for_the_ordering_bot(event)
     return False
+
+
+async def _typed_reply(session: AsyncSession, event: InboundEvent, lead: SftLead | None) -> bool:
+    """Words typed by a lead SFT wrote to in the last TYPED_DAYS (a reply to
+    a follow-up template, days after their last step): still SFT's
+    conversation. Not the ordering bot's own words, not a lead who said no,
+    STOP or has paid, and not someone the ordering bot has talked with since
+    SFT last wrote (a food customer mid-order)."""
+    if lead is None or event.kind != InboundKind.TEXT or lead.with_team or lead.opted_out \
+            or lead.stage in (c.LOST, c.ENROLLED):
+        return False
+    recent = leads.aware(lead.last_outbound_at)
+    if recent is None or leads.now() - recent >= timedelta(days=TYPED_DAYS):
+        return False
+    if _for_the_ordering_bot(event):
+        return False
+    from sqlalchemy import select
+
+    from app.db.models import Customer
+
+    seen = leads.aware(await session.scalar(
+        select(Customer.last_seen_at).where(Customer.whatsapp_number == lead.whatsapp_number)))
+    return seen is None or seen <= recent
+
+
+def stray_menu_tap(event: InboundEvent, lead: SftLead | None) -> bool:
+    """A tap on an ordering button of a menu this bot did not send, by a
+    lead SFT is talking to right now. Gallabox's own welcome flow sends every
+    new chat a food menu, SFT's ad leads included, seconds after SFT's
+    welcome; its buttons carry Gallabox's ids, ours carry their label. SFT
+    asks which they meant (flow.which_one) instead of an order starting."""
+    if lead is None or lead.with_team or lead.opted_out or lead.stage in (c.LOST, c.ENROLLED):
+        return False
+    if event.kind != InboundKind.REPLY or not matching.ordering_menu_button(event):
+        return False
+    reply_id, title = (event.reply_id or "").strip(), (event.reply_title or "").strip()
+    if not reply_id or not title or reply_id == title:
+        return False                    # this bot's own menu (or SFT's "order food" button)
+    recent = leads.aware(lead.last_outbound_at)
+    return recent is not None and leads.now() - recent < timedelta(hours=FRESH_HOURS)
 
 
 async def _has_code(session: AsyncSession, event: InboundEvent, cfg: SftConfig) -> bool:
