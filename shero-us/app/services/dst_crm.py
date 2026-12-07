@@ -349,8 +349,9 @@ async def record_dispatch(customer: Customer | None, order: Order, *, booked: bo
     if not in_use() or customer is None:
         return None
     info = dict(order.courier or {})
+    partner = "Shadowfax" if info.get("provider") == "shadowfax" else "Shiprocket"
     if booked:
-        bits = [f"Shiprocket rider booked for {order.order_number}"]
+        bits = [f"{partner} rider booked for {order.order_number}"]
         if info.get("courier_name"):
             bits.append(str(info["courier_name"]))
         if info.get("awb"):
@@ -359,13 +360,18 @@ async def record_dispatch(customer: Customer | None, order: Order, *, booked: bo
             bits.append(f"rider fee ₹{float(info['fee']):.0f}")
         note = " · ".join(bits) + (f"\nTrack: {info['tracking_url']}" if info.get("tracking_url") else "")
         stage = {"ours": "Rider booked", "pipeline": DELIVERY, "note": note}
-        key = f"order.dispatch:{order.order_number}:{info.get('order_id') or info.get('shipment_id')}"
+        # The booking's own id: Shadowfax has only an AWB, Shiprocket an order id.
+        booking = (info.get("awb") or info.get("order_id") or info.get("shipment_id")
+                   or info.get("sfx_ref") or info.get("booked_at"))
+        key = f"order.dispatch:{order.order_number}:{booking}"
     else:
         last = (info.get("cancelled") or [{}])[-1]
         stage = {"ours": "Rider cancelled", "pipeline": None,
-                 "note": f"Shiprocket rider booking cancelled for {order.order_number}"
+                 "note": f"{last.get('provider') == 'shadowfax' and 'Shadowfax' or 'Shiprocket'}"
+                         f" rider booking cancelled for {order.order_number}"
                          + (f" (AWB {last['awb']})" if last.get("awb") else "")}
-        key = f"order.dispatch.cancel:{order.order_number}:{last.get('order_id')}"
+        key = (f"order.dispatch.cancel:{order.order_number}:"
+               f"{last.get('awb') or last.get('order_id') or last.get('ref') or last.get('at')}")
     await _enqueue(async_object_session(order) or async_object_session(customer), customer,
                    "lead.stage", {"stage": stage}, dedupe=key)
     return stage["pipeline"]

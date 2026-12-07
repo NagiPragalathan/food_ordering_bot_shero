@@ -33,7 +33,7 @@ from app.integrations.shadowfax import client as shadowfax
 from app.integrations.shadowfax.client import ShadowfaxError
 from app.services import dst_crm
 from app.services.shiprocket_booking import (
-    READY_STAGES, STATES, Result, booked, can_mark_ready, details,
+    READY_STAGES, STATES, Result, answer_lost, booked, can_mark_ready, details, indian_mobile,
 )
 
 log = get_logger(__name__)
@@ -112,7 +112,10 @@ def order_payload(order: Order, outlet: Outlet, customer: Customer | None, *,
     """The order as Shadowfax's Create Order (forward, v3) takes it."""
     name = ((customer.name if customer else None)
             or (customer.whatsapp_profile_name if customer else None) or "Customer").strip()
-    phone = _digits(order.contact_number or (customer.whatsapp_number if customer else ""))[-10:]
+    try:
+        phone = indian_mobile(order.contact_number or (customer.whatsapp_number if customer else ""))
+    except ValueError as exc:
+        raise ShadowfaxError(f"{exc}: put an Indian contact number on the order") from exc
     kitchen_phone = _digits(outlet.kitchen_whatsapp or outlet.phone)[-10:]
     kitchen = {
         "name": (outlet.name or "Shero kitchen")[:60],
@@ -208,6 +211,20 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
         else:
             reason = f"an unexpected error on our side ({exc.__class__.__name__}); tell the tech team"
             log.exception("shadowfax_booking_crashed", order_number=number)
+        if answer_lost(exc):
+            # Shadowfax may have booked it before the answer was lost: that
+            # reference is cancelled (if it exists) and never used again.
+            try:
+                await shadowfax.cancel_order(ref, "Booking answer lost; booked again")
+            except ShadowfaxError:
+                pass
+            history = list(details(order).get("cancelled") or [])
+            history.append({"provider": PROVIDER, "ref": ref, "at": now.isoformat(),
+                            "by": "us", "answer_lost": True})
+            _save(order, cancelled=history)
+            reason += (f". Shadowfax may have booked {ref} anyway: it was cancelled, and "
+                       "Mark ready books under a new reference")
+            log.warning("shadowfax_answer_lost", order_number=number, ref=ref)
         _save(order, provider=PROVIDER, error=reason[:300], failed_at=now.isoformat())
         await session.flush()
         return Result(False, f"Shadowfax could not book {number}: {reason}")
@@ -269,22 +286,44 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
         found = shadowfax.tracking(await shadowfax.track(info["awb"]))
     except ShadowfaxError as exc:
         return Result(False, f"Could not reach Shadowfax for {order.order_number}: {exc.message}")
-    _apply(order, status_id=found["status_id"], status=found["status"],
-           location=found["location"], remarks=found["remarks"],
-           rider=found["rider"], rider_contact=found["rider_contact"])
+    current = _apply(order, status_id=found["status_id"], status=found["status"],
+                     location=found["location"], remarks=found["remarks"],
+                     rider=found["rider"], rider_contact=found["rider_contact"])
     extra = {k: v for k, v in {"events": found["events"], "tracking_url": found["tracking_url"],
                                "rider_name": found["rider"],
                                "rider_phone": found["rider_contact"]}.items() if v}
-    _settle(order, found["status_id"])
+    if current:
+        _settle(order, found["status_id"])
     _save(order, checked_at=datetime.now(timezone.utc).isoformat(), **extra)
     await session.flush()
     return Result(True, f"{order.order_number}: {details(order).get('status') or 'no update yet'}"
                         + (f" · {found['location']}" if found["location"] else ""))
 
 
+# How far along each status is: a push that arrives late (Shadowfax does not
+# promise their order) never moves a booking back, and a final one stays.
+RANK = {"new": 0, "seller_initiated": 0, "assigned_for_seller_pickup": 1, "picked": 2,
+        "recd_at_fwd_hub": 3, "assigned_for_delivery": 4, "ofd": 5, "cid": 5, "nc": 5,
+        "na": 5, "on_hold": 5, "reopen_ndr": 5, "rts": 7, "rto": 7}
+
+
+def _moves_back(current: str | None, new: str) -> bool:
+    current = (current or "").strip().lower()
+    if not current or not new or current == new:
+        return False
+    if current in FINAL:
+        return True
+    return new not in FINAL and RANK.get(new, 0) < RANK.get(current, 0)
+
+
 def _apply(order: Order, *, status_id: str = "", status: str = "", location: str = "",
-           remarks: str = "", rider: str = "", rider_contact: str = "") -> None:
+           remarks: str = "", rider: str = "", rider_contact: str = "") -> bool:
+    """Keep what Shadowfax says; False (nothing kept) for a late status."""
     status_id = (status_id or "").strip().lower()
+    if _moves_back(details(order).get("status_id"), status_id):
+        log.info("shadowfax_status_kept", order_number=order.order_number,
+                 kept=details(order).get("status_id"), late=status_id)
+        return False
     changes = {
         "status_id": status_id or None,
         "status": STATUS_WORDS.get(status_id) or status or None,
@@ -293,6 +332,7 @@ def _apply(order: Order, *, status_id: str = "", status: str = "", location: str
         "rider": " · ".join(p for p in (rider, rider_contact) if p) or None,
     }
     _save(order, **{k: v for k, v in changes.items() if v})
+    return True
 
 
 def _settle(order: Order, status_id: str) -> None:
@@ -331,12 +371,13 @@ async def apply_push(session: AsyncSession, payload: dict) -> str:
     order = await order_service.get_by_number(session, order_number_of(ref)) if ref else None
     if order is None or not owns(order) or (awb and details(order).get("awb") != awb):
         return "no matching booking"
-    _apply(order, status_id=field("status_id"), status=field("status"),
-           location=field("current_location", "location"), remarks=field("remarks"),
-           rider=field("rider_name"), rider_contact=field("rider_contact"))
+    current = _apply(order, status_id=field("status_id"), status=field("status"),
+                     location=field("current_location", "location"), remarks=field("remarks"),
+                     rider=field("rider_name"), rider_contact=field("rider_contact"))
     _save(order, **{k: v for k, v in {"rider_name": field("rider_name"),
                                       "rider_phone": field("rider_contact")}.items() if v})
-    _settle(order, field("status_id"))
+    if current:
+        _settle(order, field("status_id"))
     _save(order, pushed_at=datetime.now(timezone.utc).isoformat())
     await session.flush()
     log.info("shadowfax_push_applied", order_number=order.order_number,

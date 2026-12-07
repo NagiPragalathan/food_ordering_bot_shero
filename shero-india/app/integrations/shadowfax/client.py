@@ -75,6 +75,10 @@ def _refusal(body) -> str:
 async def request(method: str, path: str, *, json: dict | None = None):
     if not configured():
         raise ShadowfaxError("Shadowfax is not connected: set DST_SHADOWFAX_TOKEN on the server.")
+    if settings.is_production and staging():
+        # The live site booking on Shadowfax's test system: no rider would come.
+        raise ShadowfaxError("Shadowfax points at its staging (test) system on the live site: "
+                             "set DST_SHADOWFAX_BASE_URL to https://dale.shadowfax.in/api.")
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             response = await client.request(

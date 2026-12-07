@@ -50,6 +50,21 @@ STATUS_WORDS = {
     "rts_d": "Returned to the kitchen", "rto": "Returning", "rto_d": "Returned", "lost": "Lost",
     "cancelled": "Cancelled",
 }
+# How far along each status is: a push that arrives late never moves a
+# booking back, and a final one stays (Shadowfax does not promise the order).
+RANK = {"new": 0, "seller_initiated": 0, "assigned_for_seller_pickup": 1, "picked": 2,
+        "recd_at_fwd_hub": 3, "assigned_for_delivery": 4, "ofd": 5, "cid": 5, "nc": 5,
+        "na": 5, "on_hold": 5, "reopen_ndr": 5, "rts": 7, "rto": 7}
+ENDED = {"delivered", "rts_d", "rto_d", "lost", "cancelled", "cancelled_by_client"}
+
+
+def moves_back(current, new: str) -> bool:
+    current = (current or "").strip().lower()
+    if not current or not new or current == new:
+        return False
+    if current in ENDED:
+        return True
+    return new not in ENDED and RANK.get(new, 0) < RANK.get(current, 0)
 
 
 def enabled() -> bool:
@@ -231,25 +246,33 @@ async def check(session: AsyncSession, order: PartyOrder) -> str:
         found = shadowfax.tracking(await shadowfax.track(info["awb"]))
     except ShadowfaxError as exc:
         raise ValueError(f"Could not reach Shadowfax: {exc.message}") from exc
-    _apply(order, status_id=found["status_id"], status=found["status"], location=found["location"],
-           rider=found["rider"], contact=found["rider_contact"])
+    current = _apply(order, status_id=found["status_id"], status=found["status"],
+                     location=found["location"], rider=found["rider"],
+                     contact=found["rider_contact"])
     _save(order, checked_at=datetime.now(timezone.utc).isoformat(),
           **{k: v for k, v in {"events": found["events"], "tracking_url": found["tracking_url"],
                                "rider_name": found["rider"],
                                "rider_phone": found["rider_contact"]}.items() if v})
-    await _follow(session, order, found["status_id"])
+    if current:
+        await _follow(session, order, found["status_id"])
     await session.flush()
     return f"Shadowfax: {details(order).get('status') or 'no update yet'}" + (
         f" · {found['location']}" if found["location"] else "")
 
 
-def _apply(order: PartyOrder, *, status_id="", status="", location="", rider="", contact="") -> None:
+def _apply(order: PartyOrder, *, status_id="", status="", location="", rider="",
+           contact="") -> bool:
+    """Keep what Shadowfax says; False (nothing kept) for a late status."""
     status_id = (status_id or "").strip().lower()
+    if moves_back(details(order).get("status_id"), status_id):
+        log.info("party_shadowfax_status_kept", number=order.number, late=status_id)
+        return False
     changes = {"status_id": status_id or None,
                "status": STATUS_WORDS.get(status_id) or status or None,
                "location": location or None,
                "rider": " · ".join(p for p in (rider, contact) if p) or None}
     _save(order, **{k: v for k, v in changes.items() if v})
+    return True
 
 
 async def apply_push(session: AsyncSession, push: dict) -> str:
@@ -266,13 +289,14 @@ async def apply_push(session: AsyncSession, push: dict) -> str:
     if (order is None or not owns(order) or not details(order).get("awb")
             or (awb and details(order)["awb"] != awb)):
         return "no matching booking"
-    _apply(order, status_id=field("status_id"), status=field("status"),
-           location=field("current_location", "location"), rider=field("rider_name"),
-           contact=field("rider_contact"))
+    current = _apply(order, status_id=field("status_id"), status=field("status"),
+                     location=field("current_location", "location"), rider=field("rider_name"),
+                     contact=field("rider_contact"))
     _save(order, **{k: v for k, v in {"rider_name": field("rider_name"),
                                       "rider_phone": field("rider_contact")}.items() if v})
     _save(order, pushed_at=datetime.now(timezone.utc).isoformat())
-    await _follow(session, order, field("status_id"))
+    if current:
+        await _follow(session, order, field("status_id"))
     await session.flush()
     return "updated"
 

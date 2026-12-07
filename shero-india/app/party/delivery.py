@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -344,23 +344,53 @@ async def check(session: AsyncSession, order: PartyOrder, cfg: PartyConfig) -> R
                         + (f" · rider {found['rider']}" if found["rider"] else ""))
 
 
+SHADOWFAX_CHECK = timedelta(minutes=10)
+
+
+def waiting_for_rider(rows) -> list:
+    """The orders with a rider booked and not delivered yet, in order."""
+    return [o for o in rows if booked(o) and o.fulfilment != "delivered"]
+
+
+def _quiet_for(order: PartyOrder, now: datetime) -> timedelta:
+    """How long since Shadowfax last told us anything about this booking."""
+    info = details(order)
+    times = []
+    for key in ("pushed_at", "checked_at", "booked_at"):
+        try:
+            when = datetime.fromisoformat(str(info.get(key) or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        times.append(when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+    return now - max(times) if times else SHADOWFAX_CHECK
+
+
 async def run(session: AsyncSession) -> int:
     """Every booked, undelivered party order's rider, checked once."""
     if not enabled():
         return 0
+    from app.party import shadowfax as party_shadowfax
+
     cfg = await config.load(session, fresh=True)
     rows = (await session.execute(
         select(PartyOrder).where(PartyOrder.paid_at.is_not(None),
                                  PartyOrder.delivered_at.is_(None))
-        .order_by(PartyOrder.paid_at).limit(BATCH))).scalars().all()
+        .order_by(PartyOrder.paid_at))).scalars().all()
+    # Only orders with a rider on the way: paid orders waiting for a booking
+    # (or marked delivered by hand) must never fill the batch and starve them.
+    due = waiting_for_rider(rows)[:BATCH]
+    now = datetime.now(timezone.utc)
     checked = 0
-    for order in rows:
-        # Shadowfax bookings follow their own pushes (app/party/shadowfax.py).
-        if not booked(order) or details(order).get("provider") == "shadowfax":
-            continue
+    for order in due:
         try:
             async with session.begin_nested():
-                if (await check(session, order, cfg)).ok:
+                if details(order).get("provider") == "shadowfax":
+                    # Pushes keep it current; a check is the safety net for a
+                    # push that never came.
+                    if _quiet_for(order, now) >= SHADOWFAX_CHECK:
+                        await party_shadowfax.check(session, order)
+                        checked += 1
+                elif (await check(session, order, cfg)).ok:
                     checked += 1
         except Exception as exc:  # noqa: BLE001 - one order never stops the rest
             log.error("party_delivery_check_failed", number=order.number, error=str(exc))

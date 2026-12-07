@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -101,6 +102,19 @@ def shiprocket_ref(order: Order) -> str:
     return order.order_number if not tries else f"{order.order_number}-{tries + 1}"
 
 
+def answer_lost(exc: BaseException) -> bool:
+    """The call may have been done on their side: it timed out after being
+    sent, or they failed (5xx). A refusal (4xx) or a call that never left
+    (cannot connect) did nothing."""
+    from app.integrations.base import NEVER_SENT
+
+    status = getattr(exc, "status_code", None)
+    if status is not None:
+        return status >= 500
+    cause = exc.__cause__
+    return isinstance(cause, httpx.HTTPError) and not isinstance(cause, NEVER_SENT)
+
+
 def _save(order: Order, **changes) -> None:
     # A new dict, so the JSON column is seen to change.
     data = details(order)
@@ -110,6 +124,26 @@ def _save(order: Order, **changes) -> None:
 
 def _digits(value: str | None) -> str:
     return re.sub(r"\D", "", value or "")
+
+
+def indian_mobile(value: str | None) -> str:
+    """The 10-digit Indian mobile a courier needs, from "+91 98765 43210",
+    "919876543210" or "09876543210". A number from another country raises
+    ValueError: its last 10 digits would ring a stranger."""
+    digits = _digits(value)
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) != 10:
+        raise ValueError(f"{value or 'no number'} is not an Indian mobile number")
+    return digits
+
+
+def pincode(value) -> str:
+    """A 6-digit PIN code, from "600 041" or "600041 "; else as it was."""
+    digits = _digits(str(value or ""))
+    return digits if len(digits) == 6 else str(value or "").strip()
 
 
 def _money(value) -> float:
@@ -201,7 +235,10 @@ def order_payload(order: Order, outlet: Outlet, customer: Customer | None, *,
     name = ((customer.name if customer else None)
             or (customer.whatsapp_profile_name if customer else None) or "Customer").strip()
     first, _, last = name.partition(" ")
-    phone = _digits(order.contact_number or (customer.whatsapp_number if customer else ""))[-10:]
+    try:
+        phone = indian_mobile(order.contact_number or (customer.whatsapp_number if customer else ""))
+    except ValueError as exc:
+        raise ShiprocketError(f"{exc}: put an Indian contact number on the order") from exc
     items = []
     for line in order.items or []:
         quantity = int(line.get("quantity") or 0)
@@ -227,7 +264,7 @@ def order_payload(order: Order, outlet: Outlet, customer: Customer | None, *,
         "billing_address_2": ", ".join(p for p in (order.apartment_unit, order.delivery_instructions) if p)[:200],
         # A hyperlocal drop is in the kitchen's own city.
         "billing_city": (outlet.city or "")[:30],
-        "billing_pincode": order.postal_code,
+        "billing_pincode": pincode(order.postal_code),
         "billing_state": STATES.get(state.upper(), state),
         "billing_country": "India",
         "billing_email": (customer.email if customer and customer.email else settings.shiprocket_email.strip()),
@@ -275,8 +312,25 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
         await ensure_pickup(session, outlet)
         info = details(order)
         if not info.get("shipment_id"):
-            created = await shiprocket.create_order(
-                order_payload(order, outlet, customer, now=now, ref=shiprocket_ref(order)))
+            ref = shiprocket_ref(order)
+            try:
+                created = await shiprocket.create_order(
+                    order_payload(order, outlet, customer, now=now, ref=ref))
+            except ShiprocketError as exc:
+                if answer_lost(exc):
+                    # Shiprocket may have made the order: that reference is
+                    # never used again (Shiprocket refuses a repeat), and the
+                    # team is told where to look.
+                    history = list(details(order).get("cancelled") or [])
+                    history.append({"ref": ref, "at": now.isoformat(), "by": "us",
+                                    "answer_lost": True})
+                    _save(order, cancelled=history)
+                    log.warning("shiprocket_answer_lost", order_number=number, ref=ref)
+                    raise ShiprocketError(
+                        f"{exc.message}. Shiprocket may have made order {ref} anyway: cancel it "
+                        "on Shiprocket's dashboard if it is there; Mark ready books under a "
+                        "new reference") from exc
+                raise
             if not created.get("shipment_id"):
                 raise ShiprocketError("no shipment came back: "
                                       + str(created.get("message") or created)[:200])
