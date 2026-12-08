@@ -355,6 +355,22 @@ async def _refuse(send, status: int, message: str) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+def _what(body: bytes) -> dict:
+    """The request's method and, for a tool call, the tool's name: for the log."""
+    try:
+        asked = json.loads(body[:20000])
+        method = str(asked.get("method") or "")[:40]
+        params = asked.get("params") if isinstance(asked.get("params"), dict) else {}
+        tool = str(params.get("name") or "")[:60] if method == "tools/call" else ""
+        business = ""
+        if tool and isinstance(params.get("arguments"), dict):
+            business = str(params["arguments"].get("business") or "")[:12]
+    except Exception:  # noqa: BLE001 - a body we cannot read is still served
+        return {"method": "?"}
+    return {"method": method, **({"tool": tool} if tool else {}),
+            **({"business": business} if business else {})}
+
+
 class Server:
     """The MCP server and its ASGI app. The SDK's session manager runs once
     per instance: main.py runs it for the app's life (running())."""
@@ -391,8 +407,16 @@ class Connector:
         if name is None:
             guards.API_KEYS.failed(who)
             return await _refuse(send, 401, "Missing or wrong bearer token.")
-        if scope.get("method") == "POST":
-            log.info("mcp_call", caller=name)
+        told = {"done": False}
+
+        async def listen():
+            # Which tool was asked for (its name only, never what was asked
+            # of it): so "it is not working" can be traced to a call.
+            message = await receive()
+            if not told["done"] and message.get("type") == "http.request":
+                told["done"] = True
+                log.info("mcp_call", caller=name, **_what(message.get("body") or b""))
+            return message
         version = next((v.decode("latin-1") for k, v in scope.get("headers") or []
                         if k.lower() == b"mcp-protocol-version"), "")
         refused = {}
@@ -408,4 +432,4 @@ class Connector:
                             protocol=version[:20], reason=refused["said"])
             await send(message)
 
-        await self.server.asgi(dict(scope, path=PATH, raw_path=PATH.encode()), receive, watch)
+        await self.server.asgi(dict(scope, path=PATH, raw_path=PATH.encode()), listen, watch)

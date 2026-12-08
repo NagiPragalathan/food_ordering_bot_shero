@@ -202,3 +202,18 @@ def test_every_business_tool_names_its_business(mcp):
         if name.startswith("sft_"):
             continue
         assert "business" in tool["inputSchema"]["properties"], name
+
+
+def test_each_call_is_logged_by_tool_name_never_by_what_was_asked(mcp, monkeypatch):
+    seen = []
+    monkeypatch.setattr(connector.log, "info", lambda event, **kw: seen.append((event, kw)))
+    call(mcp, "list_orders", business="smo_us", phone="17325550142")
+    call(mcp, "nudge_rules")
+    rpc(mcp, "tools/list")
+    calls = [kw for event, kw in seen if event == "mcp_call"]
+    assert calls == [
+        {"caller": "ana", "method": "tools/call", "tool": "list_orders", "business": "smo_us"},
+        {"caller": "ana", "method": "tools/call", "tool": "nudge_rules"},
+        {"caller": "ana", "method": "tools/list"}]
+    assert "17325550142" not in str(seen)
+    assert connector._what(b"not json") == {"method": "?"} and connector._what(b"[1]") == {"method": "?"}
