@@ -184,6 +184,8 @@
         </a>
         {% endif %}
         {% block actions %}{% endblock %}
+        {# The team's notifications for this business (admin/_bell.html). #}
+        {% if current_user is defined and current_user %}{% with area = bell_area if bell_area is defined else '' %}{% include "admin/_bell.html" %}{% endwith %}{% endif %}
       </div>
     </header>
 

@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.admin import router as admin_router
 from app.admin.deps import NotAuthenticated
+from app.admin.routes import notifications as admin_notifications
 
 from app.api.routes import (cron, health, integration, integration_crm, media_thumbs, ops,
                             order_addresses, order_web, receipts, pay, webhooks_gallabox,
@@ -33,7 +34,7 @@ from app.db.session import dispose_all, primary_session_scope, session_scope
 from app.integrations.gallabox.client import gallabox
 from app.integrations.meta.catalog import meta_catalog
 from app.integrations.uber.direct import uber_direct
-from app.services import media
+from app.services import media, push
 from app.integrations.zoho.client import zoho_client
 from app.admin.auth import bootstrap_first_user
 from app.services.settings_store import apply_overrides, refresh_if_stale
@@ -171,6 +172,10 @@ app.include_router(integration_crm.router)
 # The Shero POS's calls for SMO India (/dst/pos/api/v1/...): app/pos/.
 app.include_router(pos_web.router)
 app.include_router(admin_router)
+# Browser push for the team's notifications: its service worker, and the hook
+# that sends a push for each new notification (app/services/push.py).
+app.include_router(admin_notifications.public_router)
+push.install()
 # The MCP connector's sign-in: OAuth for the Claude app (app/connector_oauth.py).
 app.include_router(connector_oauth.router)
 app.include_router(connector_oauth.admin_router, prefix="/admin")

@@ -1,0 +1,89 @@
+{# The notifications list (admin/routes/notifications.py), shown inside the
+   dashboard's layout (admin/notifications.html) and Shero Food Training's
+   (admin/sft/notifications.html). #}
+{% set kind_tone = {'money': 'bg-rose-50 text-rose-800 ring-rose-200', 'delivery': 'bg-amber-50 text-amber-900 ring-amber-200',
+                    'people': 'bg-sky-50 text-sky-800 ring-sky-200', 'system': 'bg-stone-100 text-stone-700 ring-stone-300'} %}
+{% macro page_url(k, s) %}{{ url_for('admin_notifications') }}?area={{ area }}{% if k %}&kind={{ k }}{% endif %}{% if s == 'all' %}&show=all{% endif %}{% endmacro %}
+
+<div class="mx-auto max-w-4xl" data-notifications>
+  {% if areas | length > 1 %}
+  <div class="mb-4 flex flex-wrap gap-2 text-xs font-semibold">
+    {% for key, name in areas.items() %}
+    <a href="{{ url_for('admin_notifications') }}?area={{ key }}"
+       class="rounded-full px-3 py-1.5 ring-1 {% if key == area %}bg-stone-900 text-white ring-stone-900{% else %}bg-white text-stone-700 ring-stone-300 hover:bg-stone-50{% endif %}">{{ name }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% include "admin/_notifications_push.html" %}
+
+  <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap gap-2 text-xs font-semibold">
+      <a href="{{ page_url('', show) }}"
+         class="rounded-full px-3 py-1.5 ring-1 {% if not kind %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-700 ring-stone-300 hover:bg-stone-50{% endif %}">All
+        <span class="ml-1 opacity-80">{{ unread_total }}</span></a>
+      {% for key, name in kinds.items() %}
+      <a href="{{ page_url(key, show) }}"
+         class="rounded-full px-3 py-1.5 ring-1 {% if kind == key %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-700 ring-stone-300 hover:bg-stone-50{% endif %}">{{ name }}
+        <span class="ml-1 opacity-80">{{ by_kind.get(key, 0) }}</span></a>
+      {% endfor %}
+    </div>
+    <div class="flex items-center gap-2 text-xs font-semibold">
+      <a href="{{ page_url(kind, 'unread' if show == 'all' else 'all') }}"
+         class="rounded-lg bg-white px-3 py-1.5 text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50">{{ 'Show unread only' if show == 'all' else 'Show read too' }}</a>
+      {% if unread_total %}
+      <form method="post" action="{{ url_for('admin_notifications_read') }}">
+        <input type="hidden" name="area" value="{{ area }}">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="show" value="{{ show }}">
+        <button class="rounded-lg bg-stone-900 px-3 py-1.5 text-white hover:bg-stone-700">Mark {{ 'these' if kind else 'all' }} as read</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not rows %}
+  <div class="rounded-2xl bg-white p-10 text-center shadow-sm ring-1 ring-stone-200">
+    <p class="text-sm font-semibold text-stone-800">{{ 'Nothing here yet.' if show == 'all' else 'All caught up.' }}</p>
+    <p class="mt-1 text-xs text-stone-500">Payment problems, delivery problems, bot errors and leads or orders that need a person appear here as they happen.</p>
+  </div>
+  {% else %}
+  <ul class="grid gap-2">
+    {% for n in rows %}
+    <li class="flex flex-wrap items-start gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 {% if n.read_at %}opacity-60 ring-stone-200{% elif n.level == 'urgent' %}ring-rose-200{% else %}ring-stone-200{% endif %}"
+        data-notification="{{ n.event }}">
+      <span class="mt-1 h-2.5 w-2.5 shrink-0 rounded-full {% if n.read_at %}bg-stone-300{% elif n.level == 'urgent' %}bg-rose-500{% else %}bg-sky-500{% endif %}"></span>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 {{ kind_tone.get(n.kind, kind_tone['system']) }}">{{ kinds.get(n.kind, n.kind) }}</span>
+          <p class="text-sm font-semibold text-stone-900">{{ n.title }}</p>
+          {% if n.count > 1 %}<span class="rounded-full bg-stone-900 px-2 py-0.5 text-[10px] font-bold text-white" title="Happened {{ n.count }} times">×{{ n.count }}</span>{% endif %}
+        </div>
+        {% if n.detail %}<p class="mt-1 break-words text-xs text-stone-600">{{ n.detail }}</p>{% endif %}
+        <p class="mt-1 text-[11px] text-stone-400">
+          <time datetime="{{ n.last_at.strftime('%Y-%m-%dT%H:%M:%SZ') }}" data-local-time>{{ n.last_at.strftime('%d %b %Y, %H:%M') }} UTC</time>
+          {% if n.read_at %} · read{% if n.read_by %} by {{ n.read_by }}{% endif %}{% endif %}
+        </p>
+      </div>
+      {% if not n.read_at %}
+      <form method="post" action="{{ url_for('admin_notifications_read') }}" class="flex shrink-0 items-center gap-2 text-xs font-semibold">
+        <input type="hidden" name="area" value="{{ area }}">
+        <input type="hidden" name="kind" value="{{ kind }}">
+        <input type="hidden" name="show" value="{{ show }}">
+        <input type="hidden" name="one" value="{{ n.id }}">
+        {% if n.link %}
+        <button name="go" value="{{ n.link }}" class="rounded-lg bg-brand-600 px-3 py-1.5 text-white hover:bg-brand-700">Open</button>
+        {% endif %}
+        <button class="rounded-lg bg-white px-3 py-1.5 text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50">Mark read</button>
+      </form>
+      {% elif n.link %}
+      <a href="{{ root }}{{ n.link }}" class="shrink-0 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50">Open</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if rows | length >= page_size %}
+  <p class="mt-3 text-center text-xs text-stone-500">Showing the latest {{ page_size }}. Mark some as read to see older ones.</p>
+  {% endif %}
+  {% endif %}
+</div>

@@ -49,6 +49,12 @@ def start_scheduler() -> AsyncIOScheduler:
             job_id = id if tenant.is_default else f"{tenant.key}_{id}"
             scheduler.add_job(jobs.in_business(tenant, job), trigger, id=job_id, **options)
 
+    # The team's notifications (services/notify.py): what the log queued, saved
+    # to each business's own database. One job: the queue is shared.
+    from app.services import notify
+    scheduler.add_job(notify.flush, IntervalTrigger(seconds=20), id="notifications",
+                      max_instances=1, coalesce=True, misfire_grace_time=60)
+
     # Payment chasing runs on a tight loop: a minute of drift on a 15-minute
     # reminder or a 30-minute expiry is acceptable, ten minutes is not.
     add(

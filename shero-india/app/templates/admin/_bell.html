@@ -1,0 +1,37 @@
+{# The team's notifications bell (admin/routes/notifications.py), in every
+   page's header. `area`: whose bell ('' is the business's own: Orders, or
+   Party Orders in the party app; 'sft' on Shero Food Training's pages). The
+   number is fetched when the page opens and once a minute after. #}
+{% set bell = area if area is defined else '' %}
+<a href="{{ url_for('admin_notifications') }}{% if bell %}?area={{ bell }}{% endif %}" data-bell
+   data-bell-count="{{ url_for('admin_notifications_count') }}{% if bell %}?area={{ bell }}{% endif %}"
+   title="Notifications" aria-label="Notifications"
+   class="relative inline-flex h-9 w-9 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 transition hover:bg-stone-50">
+  <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0"/></svg>
+  <span data-bell-badge hidden
+        class="absolute -right-1 -top-1 min-w-[1.1rem] rounded-full bg-stone-700 px-1 text-center text-[10px] font-bold leading-[1.1rem] text-white"></span>
+</a>
+<script>
+(function () {
+  var bell = document.currentScript.previousElementSibling;
+  var badge = bell.querySelector('[data-bell-badge]');
+  function show(data) {
+    var unread = data && data.unread ? data.unread : 0;
+    badge.hidden = unread === 0;
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+    badge.style.backgroundColor = data && data.urgent ? '#dc2626' : '';
+    bell.title = unread ? unread + ' unread notification' + (unread === 1 ? '' : 's') : 'Notifications';
+    bell.setAttribute('aria-label', bell.title);
+  }
+  function ask() {
+    if (document.hidden) { return; }
+    fetch(bell.getAttribute('data-bell-count'), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+      .then(function (answer) { return answer.ok ? answer.json() : null; })
+      .then(function (data) { if (data) { show(data); } })
+      .catch(function () {});
+  }
+  ask();
+  setInterval(ask, 60000);
+  document.addEventListener('visibilitychange', ask);
+})();
+</script>

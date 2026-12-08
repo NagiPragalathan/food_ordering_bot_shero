@@ -152,4 +152,5 @@ async def test_each_business_has_its_own_scheduled_jobs():
     sft = {"sft_nudges", "sft_crm"}
     # Following Uber's courier: Shero US only (DST India has no Uber).
     uber = {"courier_tracking"}
-    assert ids == us | others | own | sft | uber
+    # The team's notifications (services/notify.py): one job for every business.
+    assert ids == us | others | own | sft | uber | {"notifications"}

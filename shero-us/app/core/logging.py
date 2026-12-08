@@ -13,6 +13,7 @@ from typing import Any
 
 import structlog
 
+from app.core import alerts
 from app.core.config import settings
 
 _SENSITIVE_KEYS = {
@@ -44,6 +45,8 @@ def configure_logging() -> None:
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         redact_secrets,
+        # The team's notifications (core/alerts.py): the lines that are one.
+        alerts.capture,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
     ]

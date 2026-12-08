@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.admin import router as admin_router
 from app.admin.deps import NotAuthenticated
+from app.admin.routes import notifications as admin_notifications
 
 from app.api.routes import (cron, health, integration, media_thumbs, ops, order_addresses,
                             order_web, receipts, pay, webhooks_gallabox, webhooks_razorpay,
@@ -32,7 +33,7 @@ from app.db.session import dispose_all, primary_session_scope, session_scope
 from app.integrations.gallabox.client import gallabox
 from app.integrations.meta.catalog import meta_catalog
 from app.integrations.uber.direct import uber_direct
-from app.services import media
+from app.services import media, push
 from app.integrations.zoho.client import zoho_client
 from app.admin.auth import bootstrap_first_user
 from app.services.settings_store import apply_overrides, refresh_if_stale
@@ -163,6 +164,10 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(ops.router)
 app.include_router(integration.router)
 app.include_router(admin_router)
+# Browser push for the team's notifications: its service worker, and the hook
+# that sends a push for each new notification (app/services/push.py).
+app.include_router(admin_notifications.public_router)
+push.install()
 
 
 @app.exception_handler(NotAuthenticated)

@@ -147,6 +147,13 @@ class Settings(BaseSettings):
     # US's .env only; empty: /mcp is off.
     mcp_tokens: str = ""
 
+    # --- Browser push for the team's notifications (app/services/push.py) ---
+    # The VAPID key pair (base64url, as push.generate_keys() prints them) and
+    # who to contact (mailto:...). This server's .env only; empty: push is off.
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
+
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.
     # Pasted on SFT's Settings page; empty: no course accounts are made.

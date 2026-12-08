@@ -107,7 +107,9 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
     # Shero Food Training (app/sft/admin.py) is a tab of its own: Shero US's
     # course bot, at /admin/sft. From it, a business tab opens its dashboard.
-    on_sft = inner == "/admin/sft"
+    # ...as are SFT's own notifications (/admin/notifications?area=sft).
+    on_sft = inner == "/admin/sft" or (inner == "/admin/notifications"
+                                       and request.query_params.get("area") == "sft")
     if on_sft:
         inner = "/admin/"
     tabs = []
