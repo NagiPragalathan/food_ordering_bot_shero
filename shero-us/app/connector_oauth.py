@@ -154,7 +154,7 @@ async def preflight(rest: str) -> Response:
 async def protected_resource() -> JSONResponse:
     return _json({"resource": resource_url(), "authorization_servers": [base_url()],
                   "scopes_supported": [SCOPE], "bearer_methods_supported": ["header"],
-                  "resource_name": "Shero (SMO US and SMO India, read-only)"})
+                  "resource_name": "Shero (SMO US, SMO India and SFT, read-only)"})
 
 
 @router.get("/.well-known/oauth-authorization-server", include_in_schema=False)

@@ -39,6 +39,7 @@ from app.integrations.zoho.client import zoho_client
 from app.admin.auth import bootstrap_first_user
 from app.services.settings_store import apply_overrides, refresh_if_stale
 from app.pos import web as pos_web
+from app.sft import api as sft_api
 from app.sft import web as sft_web
 from app.workers.scheduler import shutdown_scheduler, start_scheduler
 
@@ -169,6 +170,8 @@ app.include_router(ops.router)
 app.include_router(integration.router)
 # SMO India's own CRM: customers, retargeting, offers, payouts (/dst/api/v1/...).
 app.include_router(integration_crm.router)
+# Shero Food Training, read-only (/api/v1/sft/...): app/sft/api.py.
+app.include_router(sft_api.router)
 # The Shero POS's calls for SMO India (/dst/pos/api/v1/...): app/pos/.
 app.include_router(pos_web.router)
 app.include_router(admin_router)

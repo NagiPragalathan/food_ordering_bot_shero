@@ -1,6 +1,7 @@
 """Read-only MCP connector at /mcp: lets Claude (or any MCP client) look up
 SMO US and SMO India - kitchens, menu, orders, and for SMO India its
-customers, nudges, offers and payouts.
+customers, nudges, offers and payouts - and Shero Food Training (SFT): its
+overview, leads and follow-up report.
 
 Each tool is a GET on the business's own integration API (/api/v1 and
 /dst/api/v1), called inside this process with that business's key. So the
@@ -63,7 +64,8 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 INSTRUCTIONS = """Shero Home Food's ordering data, read-only.
 Two businesses: smo_us (Shero My Order, USA, prices in USD) and smo_india
 (SMO India / DST, prices in INR). Customers, nudges, offers and payouts exist
-for smo_india only. Dates are YYYY-MM-DD (a whole UTC day) or ISO date-times;
+for smo_india only. Shero Food Training (SFT) is the online course sold on
+WhatsApp in the USA: its tools start with sft_ and take no business. Dates are YYYY-MM-DD (a whole UTC day) or ISO date-times;
 all times returned are UTC. Lists are paged: pass a page's next_cursor as
 cursor to get the next page."""
 
@@ -253,6 +255,59 @@ def _tools() -> FastMCP:
         """The orders behind SMO India's payouts, each with its split."""
         return await _get(india, "/payouts/orders", period=period, kitchen=kitchen, limit=limit,
                           cursor=cursor, **{"from": date_from, "to": date_to})
+
+    # --- Shero Food Training (the course bot, on SMO US's server) -------------------------
+    us = "smo_us"
+    Range = Annotated[str | None, Field(
+        description="today, yesterday, 7, 30, 90, month, last_month, all, or custom with "
+                    "date_from/date_to")]
+    DateOnly = Annotated[str | None, Field(description="YYYY-MM-DD (with range=custom)")]
+
+    @tool(annotations=READ_ONLY)
+    async def sft_overview(date_range: Range = None, date_from: DateOnly = None,
+                           date_to: DateOnly = None,
+                           count_by: Annotated[
+                               Literal["converted", "lead"],
+                               Field(description="converted: each step on the day it happened; "
+                                                 "lead: the leads who came in during the range")
+                           ] = "converted") -> dict:
+        """Shero Food Training's numbers: leads, enrollments, revenue, funnel,
+        conversion rates, sources and the daily chart (default: last 30 days)."""
+        return await _get(us, "/sft/overview", range=date_range, by=count_by,
+                          **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def sft_leads(stage: Annotated[
+                            Literal["new", "contacted", "interested", "brochure_sent", "questions",
+                                    "payment_pending", "enrolled", "nurture", "lost"] | None,
+                            Field(description="Where the lead is now")] = None,
+                        view: Annotated[Literal["attention", "team"] | None, Field(
+                            description="attention: needs the team; team: with the team")] = None,
+                        source: Annotated[str | None, Field(
+                            description="e.g. Meta Ad, WhatsApp, Upload: Facebook ad")] = None,
+                        search: Annotated[str | None, Field(description="Name, phone or email")] = None,
+                        paid: bool | None = None, date_range: Range = None,
+                        date_from: DateOnly = None, date_to: DateOnly = None,
+                        limit: Limit = 100, cursor: Cursor = None) -> dict:
+        """Shero Food Training leads, newest first: stage, goal, source, when
+        they came in, payment link and payment (default: all time)."""
+        return await _get(us, "/sft/leads", stage=stage, view=view, source=source, q=search,
+                          paid=paid, range=date_range, limit=limit, cursor=cursor,
+                          **{"from": date_from, "to": date_to})
+
+    @tool(annotations=READ_ONLY)
+    async def sft_lead(ref: Annotated[str, Field(description="Lead id or WhatsApp number")]) -> dict:
+        """One Shero Food Training lead with its timeline: stage moves, what
+        the bot sent, what the lead wrote, follow-ups and team tasks."""
+        return await _get(us, f"/sft/leads/{_ref(ref)}")
+
+    @tool(annotations=READ_ONLY)
+    async def sft_nudge_report(date_range: Range = None, date_from: DateOnly = None,
+                               date_to: DateOnly = None) -> dict:
+        """Shero Food Training follow-ups: per stage and per message, how many
+        were sent or failed, and how many leads replied or paid afterwards."""
+        return await _get(us, "/sft/nudges/report", range=date_range,
+                          **{"from": date_from, "to": date_to})
 
     return mcp
 
