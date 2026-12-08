@@ -210,3 +210,99 @@ def test_converted_is_counted_from_paid_orders_so_it_does_not_move(admin, only_a
 def test_a_ranged_dashboard_says_new_customers_in_these_dates(admin, history):
     assert "1 new customer(s) in these dates." in admin.get("/admin/?range=7").text
     assert "customer(s) have messaged the bot." in admin.get("/admin/").text
+
+
+async def test_a_test_payment_is_no_order_revenue_or_conversion(admin, session, outlet):
+    """Production, December 2026: the Dashboard counted 6 conversions; one
+    was a test payment (the test payment page charges nobody)."""
+    for n, (session_id, intent) in enumerate((("cs_live_1", "pi_1"), ("mock_cs_test", None),
+                                              (None, None))):   # no Stripe session: Razorpay
+        person = Customer(whatsapp_number=f"1732555060{n}", name=f"Payer {n}", created_at=OLD,
+                          stage_timestamps={"New Enquiry": OLD.isoformat(),
+                                            "Converted": NOW.isoformat()})
+        session.add(person)
+        await session.flush()
+        session.add(Order(order_number=f"PAY-{n}", customer_id=person.id, outlet_id=outlet.id,
+                          items=[], item_count=1, dish_total=Decimal("10"), total=Decimal("10"),
+                          payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                          stripe_session_id=session_id, stripe_payment_intent_id=intent,
+                          paid_at=NOW, created_at=NOW))
+    await session.flush()
+    page = admin.get("/admin/?range=7").text
+    assert stat(page, "Paid orders") == "2"            # the live one and the Razorpay one
+    assert stat(page, "Revenue") == "$20.00"
+    assert stat(page, "Converted") == "2"
+    assert funnel(page)["Converted"] == 2
+
+
+async def _person(session, outlet, n, *, created, status, session_id="cs_live", intent="pi",
+                  stamps=("New Enquiry", "Converted")):
+    person = Customer(whatsapp_number=f"1732555070{n}", name=f"Rule {n}", created_at=created,
+                      stage_timestamps={k: created.isoformat() for k in stamps})
+    session.add(person)
+    await session.flush()
+    if status:
+        session.add(Order(order_number=f"RULE-{n}", customer_id=person.id, outlet_id=outlet.id,
+                          items=[], item_count=1, dish_total=Decimal("10"), total=Decimal("10"),
+                          payment_status=status, stage=OrderStage.DELIVERED,
+                          stripe_session_id=f"{session_id}_{n}", stripe_payment_intent_id=intent,
+                          paid_at=created, created_at=created))
+    await session.flush()
+    return person
+
+
+async def test_converted_means_a_real_paid_order_on_every_page(admin, session, outlet):
+    """One rule everywhere. Production: the stage stamp counted a refunded
+    customer and missed one marked paid by hand, so the Dashboard, its
+    funnel and the Customers page could each say a different number."""
+    await _person(session, outlet, 1, created=NOW, status=PaymentStatus.PAID)
+    await _person(session, outlet, 2, created=NOW, status=PaymentStatus.REFUNDED)      # stamp, no paid order
+    await _person(session, outlet, 3, created=NOW, status=PaymentStatus.PAID,
+                  stamps=("New Enquiry",))                                           # paid, no stamp
+    await _person(session, outlet, 4, created=NOW, status=PaymentStatus.PAID,
+                  session_id="mock_cs", intent=None)                                 # a test payment
+    await _person(session, outlet, 5, created=NOW, status=None, stamps=("New Enquiry",))
+    for query in ("?range=7&by=lead", "?range=7&by=converted", ""):
+        page = admin.get(f"/admin/{query}").text
+        assert funnel(page)["Converted"] == 2, query
+        # A card of its own by conversion date; a line under the customers card otherwise.
+        shown = stat(page, "Converted") if ">Converted</div>" in page             else re.search(r"(\d+) converted", page).group(1)
+        assert shown == "2", query
+    customers = admin.get("/admin/customers").text
+    assert stat(customers, "Paying") == "2"
+    paid_list = admin.get("/admin/customers?activity=paid").text
+    assert "Rule 1" in paid_list and "Rule 3" in paid_list
+    assert "Rule 2" not in paid_list and "Rule 4" not in paid_list
+
+
+async def test_by_conversion_date_the_funnel_shows_counts_not_a_rate(admin, session, outlet):
+    """This month's payers mostly came in earlier: 6 payers beside 123 new
+    customers read as "5% converted" when none of the 123 had paid."""
+    await _person(session, outlet, 6, created=OLD, status=None, stamps=("New Enquiry",))
+    old = await _person(session, outlet, 7, created=OLD, status=None, stamps=("New Enquiry",))
+    session.add(Order(order_number="RULE-7", customer_id=old.id, outlet_id=outlet.id, items=[],
+                      item_count=1, dish_total=Decimal("10"), total=Decimal("10"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      stripe_session_id="cs_7", stripe_payment_intent_id="pi_7",
+                      paid_at=NOW, created_at=NOW))
+    for n in (8, 9):
+        await _person(session, outlet, n, created=NOW, status=None, stamps=("New Enquiry",))
+    await session.flush()
+    page = admin.get("/admin/?range=7&by=converted").text
+    block = page.split(">Drop-off funnel<", 1)[1].split("</section>", 1)[0]
+    assert funnel(page)["New Enquiry"] == 2 and funnel(page)["Converted"] == 1
+    assert "%</span>" not in block                                   # no "50%"
+    note = " ".join(block.split("data-funnel-note>", 1)[1].split("</p>", 1)[0].split())
+    assert "Of the <b>2</b> new customer(s) in these dates, <b>0</b> have paid so far." in note
+    # By lead it is one group of people, so the percentages are a real rate.
+    lead = admin.get("/admin/?range=7&by=lead").text
+    lead_block = lead.split(">Drop-off funnel<", 1)[1].split("</section>", 1)[0]
+    assert "%</span>" in lead_block and "data-funnel-note" not in lead_block
+    assert funnel(lead)["Converted"] == 0
+
+
+async def test_new_this_week_is_the_dashboard_s_last_7_days(admin, session, outlet):
+    await _person(session, outlet, 0, created=NOW, status=None, stamps=("New Enquiry",))
+    await _person(session, outlet, 1, created=OLD, status=None, stamps=("New Enquiry",))
+    dash = admin.get("/admin/?range=7&by=lead").text
+    assert stat(admin.get("/admin/customers").text, "New this week") == stat(dash, "New customers") == "1"

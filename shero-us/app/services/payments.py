@@ -494,6 +494,17 @@ def is_test_payment(order: Order) -> bool:
             and not order.stripe_payment_intent_id)
 
 
+def real_payment():
+    """The SQL form of "not is_test_payment": for the reports, which count
+    money that was really paid."""
+    from sqlalchemy import and_, func, not_
+    # coalesce: an order with no Stripe session (Razorpay, SMO India) is a real
+    # payment; without it SQL's NULL would leave such orders out of every figure.
+    session_id = func.coalesce(Order.stripe_session_id, "")
+    return not_(and_(session_id.like(r"mock\_%", escape="\\"),
+                     Order.stripe_payment_intent_id.is_(None)))
+
+
 async def _refund_at_gateway(order: Order, amount: Decimal | None) -> dict:
     """{id, amount, status} from Stripe or Razorpay; for a test payment, the
     same shape with nothing sent anywhere."""

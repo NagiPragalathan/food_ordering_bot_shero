@@ -43,7 +43,7 @@ from app.db.models import (
 )
 from app.integrations.zoho import crm
 from app.integrations.zoho import fields as f
-from app.services import addresses, crm_sync, slots, zoho_connect
+from app.services import addresses, crm_sync, payments, slots, zoho_connect
 from app.services import customers as customer_service
 
 log = get_logger(__name__)
@@ -112,7 +112,7 @@ def _paid_orders():
     """How many paid orders this customer has (a correlated count)."""
     return (select(func.count()).select_from(Order)
             .where(Order.customer_id == Customer.id,
-                   Order.payment_status == str(PaymentStatus.PAID))
+                   Order.payment_status == str(PaymentStatus.PAID), payments.real_payment())
             .correlate(Customer).scalar_subquery())
 
 
@@ -139,7 +139,7 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
         stmt = stmt.where(has_order.exists())
     elif activity == "paid":
         stmt = stmt.where(has_order.where(
-            Order.payment_status == str(PaymentStatus.PAID)).exists())
+            Order.payment_status == str(PaymentStatus.PAID), payments.real_payment()).exists())
     elif activity == "repeat":
         stmt = stmt.where(_paid_orders() >= 2)
     elif activity == "none":
@@ -173,8 +173,10 @@ async def customer_stats(session: AsyncSession, *, since) -> dict[str, int]:
     """The numbers above the list: everyone, paying, new since `since`, not in Zoho."""
     food = customer_service.food_customer()
     count = lambda *where: select(func.count()).select_from(Customer).where(food, *where)  # noqa: E731
+    # A real paid order, as the Dashboard's "Converted" (a test payment is not one).
     paying = select(Order.id).where(Order.customer_id == Customer.id,
-                                    Order.payment_status == str(PaymentStatus.PAID)).exists()
+                                    Order.payment_status == str(PaymentStatus.PAID),
+                                    payments.real_payment()).exists()
     unlinked = (Customer.zoho_contact_id.is_(None), Customer.zoho_lead_id.is_(None))
     results = {}
     for key, stmt in {"total": count(), "paying": count(paying),

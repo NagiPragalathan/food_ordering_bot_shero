@@ -18,7 +18,9 @@ from app.admin.deps import redirect, render, require_admin
 from app.core.logging import get_logger
 from app.db.models import AdminUser, LeadStage
 from app.db.session import get_session
+from app.core.config import settings
 from app.services import crm_sync, customer_admin, customer_import
+from app.sft import periods
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/customers", tags=["admin"])
@@ -57,8 +59,9 @@ async def customers_index(
         "sort": order,
         "page": pager,
         "filtering": bool(q or any(filters.values())),
+        # "New this week": the same 7 local days as the Dashboard's "Last 7 days".
         "stats": await customer_admin.customer_stats(
-            session, since=datetime.now(timezone.utc) - timedelta(days=7)),
+            session, since=periods.resolve("7", tz=settings.default_timezone).start),
         "stages": [str(s) for s in LeadStage],
         "activity_options": customer_admin.ACTIVITY,
         "zoho_options": customer_admin.ZOHO_FILTERS,

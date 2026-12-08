@@ -23,6 +23,7 @@ from app.db.models import (
     PaymentStatus,
 )
 from app.db.session import get_session
+from app.services import payments
 from app.services.customers import food_customer
 from app.sft import periods
 
@@ -65,7 +66,10 @@ async def dashboard(
     # A paid order counts on the day it was paid; new customers on the day they
     # first messaged.
     paid_on = func.coalesce(Order.paid_at, Order.created_at)
-    paid = [Order.payment_status == PaymentStatus.PAID, *rng.where(paid_on)]
+    # Real payments only: one made on the test payment page (Settings: Test
+    # payments) charged nobody, so it is no order, revenue or conversion.
+    paid = [Order.payment_status == PaymentStatus.PAID, payments.real_payment(),
+            *rng.where(paid_on)]
     # The ordering bot's customers only: Shero Food Training's leads who reached
     # it on the shared WhatsApp number are SFT's (services/customers.food_customer).
     joined = [food_customer(), *rng.where(Customer.created_at)]
@@ -78,7 +82,8 @@ async def dashboard(
     last_30 = periods.resolve("30", tz=settings.default_timezone)
     revenue_30d = await session.scalar(
         select(func.coalesce(func.sum(Order.total), 0)).where(
-            Order.payment_status == PaymentStatus.PAID, *last_30.where(paid_on)
+            Order.payment_status == PaymentStatus.PAID, payments.real_payment(),
+            *last_30.where(paid_on)
         )
     )
     customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
@@ -93,8 +98,17 @@ async def dashboard(
     # Counted by conversion: the customers with a paid order in the range,
     # whenever they came in. Taken from the orders, so the figure never moves:
     # a stage stamp is rewritten when a customer orders again, a paid order is not.
+    # "Converted" is one thing on every page: a customer with a real paid
+    # order. (Not the stage stamp: a refunded customer keeps the stamp, and a
+    # customer marked paid by hand may have none.)
+    real_paid = [Order.payment_status == PaymentStatus.PAID, payments.real_payment()]
+    # ...of the customers who came in during the range, how many have paid (whenever).
+    has_paid = select(Order.id).where(Order.customer_id == Customer.id, *real_paid).exists()
+    cohort_paid = int(await session.scalar(
+        select(func.count(Customer.id)).where(*joined, has_paid)) or 0)
     paying = int(await session.scalar(
-        select(func.count(func.distinct(Order.customer_id))).where(*paid)) or 0) if by_event else None
+        select(func.count(func.distinct(Order.customer_id))).where(*paid)) or 0) \
+        if by_event else cohort_paid
     funnel = await _funnel_counts(session, joined, rng if by_event else None, converted=paying)
     # The card and the funnel's last step are one number. (Not is_converted:
     # a Zoho sync sets that too.)
@@ -120,6 +134,7 @@ async def dashboard(
             "revenue_30d": Decimal(revenue_30d or 0),
             "customers": int(customers or 0),
             "converted": int(converted or 0),
+            "cohort_paid": cohort_paid,
             "items_live": int(items_live or 0),
             "cuisines": int(cuisine_count or 0),
             "categories": int(category_count or 0),
@@ -206,6 +221,10 @@ async def _funnel_counts(session: AsyncSession, joined: list | None = None,
         # first (earlier leads converting now, or nobody new that day): then
         # there is no honest percentage to show, and the bar stops at full width.
         share = row["count"] / top * 100 if top else None
-        row["percent"] = round(share) if share is not None and share <= 100 else None
+        # By conversion date the steps are not one group of people (this
+        # month's payers mostly came in earlier), so a "% of the first step"
+        # would read as a conversion rate that it is not: counts only.
+        row["percent"] = round(share) if share is not None and share <= 100 \
+            and happened is None else None
         row["bar"] = min(round(share), 100) if share is not None else (100 if row["count"] else 0)
     return funnel

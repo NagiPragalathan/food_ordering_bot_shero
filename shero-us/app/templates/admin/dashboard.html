@@ -193,6 +193,12 @@
           </div>
           {% endfor %}
         </div>
+        {% if by_event %}
+        <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-funnel-note>
+          Each step is counted on the day it happened, by any customer, so the steps are not one group of people.
+          Of the <b>{{ stats.customers }}</b> new customer(s) in these dates, <b>{{ stats.cohort_paid }}</b> have paid so far.
+          For how far that group got, switch to <b>Lead came in</b>.</p>
+        {% endif %}
       {% else %}
         {{ ui.empty('No customers yet. The funnel fills as people message the bot.') }}
       {% endif %}
