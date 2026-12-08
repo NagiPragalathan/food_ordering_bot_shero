@@ -13,8 +13,6 @@
     <div class="flex flex-wrap items-center gap-2 text-xs font-semibold">
       <label class="hidden items-center gap-1.5 font-medium text-stone-600" data-push-urgent-row>
         <input type="checkbox" data-push-urgent class="h-3.5 w-3.5 rounded border-stone-300"> Urgent only</label>
-      <button type="button" data-push-test hidden
-              class="rounded-lg bg-white px-3 py-1.5 text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50">Send a test</button>
       <button type="button" data-push-toggle hidden
               class="rounded-lg bg-brand-600 px-3 py-1.5 text-white hover:bg-brand-700 disabled:opacity-60">Turn on</button>
     </div>
@@ -25,7 +23,6 @@
   var box = document.querySelector('[data-push]');
   var status = box.querySelector('[data-push-status]');
   var toggle = box.querySelector('[data-push-toggle]');
-  var test = box.querySelector('[data-push-test]');
   var urgentRow = box.querySelector('[data-push-urgent-row]');
   var urgent = box.querySelector('[data-push-urgent]');
   var area = box.getAttribute('data-push-area');
@@ -60,7 +57,6 @@
     toggle.className = on
       ? 'rounded-lg bg-white px-3 py-1.5 text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50 disabled:opacity-60'
       : 'rounded-lg bg-brand-600 px-3 py-1.5 text-white hover:bg-brand-700 disabled:opacity-60';
-    test.hidden = !on;
     urgentRow.classList.toggle('hidden', !on);
     urgentRow.classList.toggle('flex', on);
     urgent.checked = Boolean(state && state.urgent_only);
@@ -147,16 +143,6 @@
     current().then(function (sub) {
       return sub ? post('subscribe', { area: area, subscription: sub.toJSON(), urgent_only: urgent.checked }) : null;
     }).catch(function (error) { say(error.message); });
-  });
-
-  test.addEventListener('click', function () {
-    test.disabled = true;
-    current().then(function (sub) {
-      if (!sub) { throw new Error('Turn alerts on first.'); }
-      return post('test', { area: area, endpoint: sub.endpoint });
-    }).then(function () { say('Test sent: it should pop up in a few seconds.'); })
-      .catch(function (error) { say(error.message); })
-      .then(function () { test.disabled = false; });
   });
 })();
 </script>

@@ -251,10 +251,10 @@ async def test_the_switch_on_the_page(admin, session, wire, keys):  # noqa: F811
     assert admin.post("/admin/notifications/push/state",
                       json={"area": "sft", "endpoint": me.endpoint}).json()["on"] is False
 
-    test = admin.post("/admin/notifications/push/test", json={"area": "smo", "endpoint": me.endpoint})
-    assert test.status_code == 200 and me.open(sent[-1][2])["title"] == "Orders: browser alerts are on"
+    # No "Send a test" any more: the switch and "Urgent only" are all there is.
+    assert "Send a test" not in page and "data-push-test" not in page
     assert admin.post("/admin/notifications/push/test",
-                      json={"area": "sft", "endpoint": me.endpoint}).status_code == 404
+                      json={"area": "smo", "endpoint": me.endpoint}).status_code in (404, 405)
 
     bad = admin.post("/admin/notifications/push/subscribe",
                      json={"area": "smo", "subscription": Browser("https://evil.example/x").subscription()})

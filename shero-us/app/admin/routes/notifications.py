@@ -126,30 +126,3 @@ async def push_unsubscribe(area: str = Body(""), endpoint: str = Body(""),
     await push.unsubscribe(session, notify.area(area), endpoint)
     return {"on": False}
 
-
-@router.post("/push/test", name="admin_push_test")
-async def push_test(request: Request, area: str = Body(""), endpoint: str = Body(""),
-                    session: AsyncSession = Depends(get_session),
-                    current_user: AdminUser = Depends(require_admin)) -> dict:
-    """One test push to this browser, so the admin sees it works."""
-    _push_on()
-    area = notify.area(area)
-    from sqlalchemy import select
-
-    from app.db.models.push import PushSubscription
-
-    row = await session.scalar(select(PushSubscription).where(
-        PushSubscription.endpoint == endpoint[:1000], PushSubscription.area == area))
-    if row is None:
-        raise HTTPException(404, "This browser is not switched on for these notifications.")
-    root = request.scope.get("root_path", "")
-    outcome = await push.send(row.endpoint, row.p256dh, row.auth, {
-        "title": f"{alerts.AREAS[area]}: browser alerts are on",
-        "body": "This is a test. New notifications will appear like this.",
-        "url": f"{root}/admin/notifications?area={area}", "tag": "test"})
-    if outcome is False:
-        await push.unsubscribe(session, area, endpoint)
-        raise HTTPException(410, "The browser no longer accepts alerts from here. Switch them on again.")
-    if outcome is None:
-        raise HTTPException(502, "The browser's push service did not accept it. Try again in a minute.")
-    return {"sent": True}
