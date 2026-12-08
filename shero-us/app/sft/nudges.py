@@ -30,7 +30,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -68,9 +68,21 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
         # Read now: a failed step is rolled back, which leaves the lead
         # unreadable here (reading lead.id then raised its own error, hid the
         # real one and stopped the pass: production, 7 Dec 2026).
-        lead_id = str(lead.id)
+        key, lead_id = lead.id, str(lead.id)
         try:
             async with session.begin_nested():
+                # Write first: SQLite refuses a write at once ("database is
+                # locked", no waiting) from a transaction that has only read
+                # so far, if another writer started meanwhile. The step
+                # reads, sends on WhatsApp, then records it: refused there,
+                # the send was never recorded and went again on the next
+                # pass (production, 7 Dec 2026). Holding the write lock from
+                # the start, other writers wait the moment the send takes.
+                await session.execute(update(SftLead).where(SftLead.id == key)
+                                      # (updated_at kept: nothing changed)
+                                      .values(followups_sent=SftLead.followups_sent,
+                                              updated_at=SftLead.updated_at)
+                                      .execution_options(synchronize_session=False))
                 if await one(session, lead, cfg, at):
                     done += 1
         except Exception as exc:  # noqa: BLE001 - one lead never stops the rest

@@ -250,3 +250,31 @@ async def test_one_lead_s_failure_is_logged_and_the_rest_still_go(session, cfg, 
     assert sorted(seen) == ["15551230021", "15551230022"]            # the pass went on
     assert logged == [("sft_nudge_failed", {"lead_id": first_id, "error": "the send broke",
                                             "kind": "RuntimeError"})]
+
+
+async def test_each_lead_s_step_takes_the_write_lock_before_it_reads(session, cfg, rec, clock):
+    """Production, 7 Dec 2026: SQLite refused the write that records a send
+    ("database is locked", at once) because the step had only read until
+    then; the send went again five minutes later. The step's first statement
+    is now a write - one that changes nothing, updated_at included."""
+    from sqlalchemy import event
+
+    await say(session, cfg, "SFT", number="15551230031")
+    lead = await leads.get(session, "15551230031")
+    await session.commit()
+    before = lead.updated_at
+    seen = []
+    engine = session.bind.sync_engine if hasattr(session.bind, "sync_engine") else session.bind
+
+    def note(conn, cursor, statement, *_):
+        seen.append(statement.split()[0].upper())
+
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        await nudges.run(session, NOON + timedelta(minutes=1))       # nothing due yet
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+    after_savepoint = seen[seen.index("SAVEPOINT") + 1]
+    assert after_savepoint == "UPDATE", seen
+    await session.refresh(lead)
+    assert lead.updated_at == before and lead.followups_sent == 0

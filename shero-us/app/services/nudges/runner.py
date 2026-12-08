@@ -27,7 +27,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import false, or_, select
+from sqlalchemy import false, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConfigurationError, IntegrationError
@@ -355,6 +355,16 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
         try:
             # Its own savepoint: one customer's failure undoes only their rows.
             async with session.begin_nested():
+                # Write first (as app/sft/nudges.py): a step that reads, sends
+                # on WhatsApp, then records it is refused at once by SQLite if
+                # another writer started meanwhile, and the unrecorded send
+                # would go again on the next pass.
+                await session.execute(update(Customer).where(Customer.id == customer_id)
+                                      # (updated_at kept: nothing changed, and the
+                                      # CRM reads customers by it)
+                                      .values(lead_stage=Customer.lead_stage,
+                                              updated_at=Customer.updated_at)
+                                      .execution_options(synchronize_session=False))
                 await job.customer(customer, leads.get(customer_id),
                                    conversations.get(customer_id))
         except Exception as exc:  # noqa: BLE001 - one customer never stops the rest
