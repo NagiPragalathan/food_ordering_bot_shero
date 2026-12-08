@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import select
 
 from app.db.models import SftEvent, SftLead
@@ -257,3 +258,55 @@ async def test_the_british_spelling_works_too(session, cfg, rec):
     await _to_brochure(session, cfg, rec)
     await say(session, cfg, "Enrol now")
     assert rec.last()[0] == "link" and "Pay $99 to enroll" == rec.last()[2][1]
+
+
+# --- Questions: the lead stays there until what they type says they are ready to pay ---------
+async def _at_questions(session, cfg, rec) -> SftLead:
+    lead = await _to_brochure(session, cfg, rec)
+    await say(session, cfg, button=c.B_ASK, title="Ask a question")
+    assert lead.stage == c.QUESTIONS and lead.step == c.QUESTION
+    rec.clear()
+    return lead
+
+
+async def test_at_questions_a_ready_to_pay_message_gets_the_payment_link(session, cfg, rec):
+    lead = await _at_questions(session, cfg, rec)
+    await say(session, cfg, "I want to enroll, please send me the payment link")
+    assert rec.last()[0] == "link" and "handover" not in rec.kinds()
+    assert lead.stage == c.PAYMENT_PENDING and lead.link_sent_at is not None
+    assert not lead.with_team
+    # The funnel has both steps: they were at Questions, then moved to Payment Pending.
+    assert c.QUESTIONS in lead.stage_times and c.PAYMENT_PENDING in lead.stage_times
+
+
+async def test_at_questions_a_real_question_still_goes_to_the_team(session, cfg, rec):
+    lead = await _at_questions(session, cfg, rec)
+    await say(session, cfg, "What is the refund policy if I pay?")
+    assert lead.with_team and lead.stage == c.QUESTIONS and rec.last()[0] != "link"
+
+
+@pytest.mark.parametrize("said", ["How do I pay?", "send the link", "I'm ready to join",
+                                  "how can i register"])
+async def test_ready_to_pay_wording_after_the_brochure_sends_the_link(session, cfg, rec, said):
+    lead = await _to_brochure(session, cfg, rec)
+    await say(session, cfg, said)
+    assert rec.last()[0] == "link" and lead.stage == c.PAYMENT_PENDING and not lead.with_team
+
+
+@pytest.mark.parametrize("said", ["Can I pay in installments?", "I don't want to pay now",
+                                  "Is there a discount if I join today?", "I'll pay next month",
+                                  "how do I pay with a card from India and can I get the "
+                                  "certificate in my company name for my shop"])
+async def test_doubts_about_paying_are_not_read_as_ready(session, cfg, rec, said):
+    lead = await _at_questions(session, cfg, rec)
+    await say(session, cfg, said)
+    assert rec.last()[0] != "link" and lead.stage == c.QUESTIONS and lead.with_team
+
+
+async def test_a_paid_lead_saying_how_do_i_pay_is_not_charged_again(session, cfg, rec):
+    lead = await _to_brochure(session, cfg, rec)
+    lead.paid_at, lead.stage = leads.now(), c.ENROLLED
+    rec.clear()
+    await say(session, cfg, "how do I pay?")
+    assert not any(kind == "link" and "/sft/enrol/" in extra[0] for kind, _, extra in rec.sent)
+    assert lead.stage == c.ENROLLED

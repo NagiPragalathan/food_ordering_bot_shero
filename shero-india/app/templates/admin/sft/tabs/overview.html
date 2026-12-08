@@ -64,7 +64,7 @@
     {% endcall %}
 
     {% set by_event = by == 'converted' and rng.key != 'all' %}
-    {% call ui.card('Funnel', ('Each stage counted on the day it was reached' if by_event else 'How many of these leads reached each stage') ~ ' · click a stage to see them') %}
+    {% call ui.card('Funnel', ('Each stage counted on the day it was reached' if by_event else 'How many of these leads reached each stage') ~ ' (or went past it, e.g. paid without asking a question) · click a stage to see them') %}
       {% set top = (r.funnel[0][1] if r.funnel else 0) or 1 %}
       <div class="space-y-2" data-sft-funnel>
         {% for name, reached in r.funnel %}

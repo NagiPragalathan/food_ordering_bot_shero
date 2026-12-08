@@ -141,6 +141,48 @@ def test_a_funnel_stage_opens_the_leads_it_counted(admin, two_leads):  # noqa: F
     assert "Late Payer" in csv and "Fresh Lead" not in csv
 
 
+# --- a step a lead went past without stopping at counts as reached ------------------------
+@pytest.fixture
+async def skipped_questions(session):
+    """Two leads who came in today: one asked a question and is still at
+    Questions; one went from the brochure straight to paying (no question)."""
+    times = {c.NEW: NOW.isoformat(), c.CONTACTED: NOW.isoformat(),
+             c.INTERESTED: NOW.isoformat(), c.BROCHURE_SENT: NOW.isoformat()}
+    session.add(SftLead(whatsapp_number="15550004001", name="Asker", source="Meta Ad",
+                        goal="business", stage=c.QUESTIONS, created_at=NOW, pay_token="ask00001",
+                        stage_times={**times, c.QUESTIONS: NOW.isoformat()}))
+    session.add(SftLead(whatsapp_number="15550004002", name="Straight Payer", source="Meta Ad",
+                        goal="business", stage=c.ENROLLED, created_at=NOW, pay_token="pay00001",
+                        link_sent_at=NOW, paid_at=NOW, amount_paid=Decimal("499"),
+                        stage_times={**times, c.PAYMENT_PENDING: NOW.isoformat(),
+                                     c.ENROLLED: NOW.isoformat()}))
+    await session.flush()
+
+
+@pytest.mark.parametrize("by", ["converted", "lead"])
+def test_the_funnel_never_goes_up(admin, skipped_questions, by):  # noqa: F811
+    page = admin.get(f"/admin/sft?tab=overview&range=7&by={by}").text
+    steps = [funnel(page)[c.STAGES[s]] for s in c.FUNNEL]
+    # The payer went past Questions on the way to paying: both leads reached it.
+    assert steps == [2, 2, 2, 2, 2, 1, 1]
+    assert all(a >= b for a, b in zip(steps, steps[1:]))
+    # The Questions bar opens the same 2 leads it counts.
+    listed = admin.get(f"/admin/sft?tab=leads&range=7&by={by}&reached=questions").text
+    assert "Asker" in listed and "Straight Payer" in listed
+    listed = admin.get(f"/admin/sft?tab=leads&range=7&by={by}&reached=payment_pending").text
+    assert "Straight Payer" in listed and "Asker" not in listed
+
+
+def test_a_skipped_step_counts_on_the_day_they_went_past_it(admin, two_leads):  # noqa: F811
+    # Late Payer came in 60 days ago and paid today without asking anything:
+    # this week they went past Questions (counted), not New (that was 60 days ago).
+    page = admin.get("/admin/sft?tab=overview&range=7").text
+    steps = funnel(page)
+    assert steps[c.STAGES[c.QUESTIONS]] == 1 and steps[c.STAGES[c.NEW]] == 1
+    listed = admin.get("/admin/sft?tab=leads&range=7&by=converted&reached=questions").text
+    assert "Late Payer" in listed and "Fresh Lead" not in listed
+
+
 # --- rates never pass 100%, and test payments are in no figure -----------------------------
 @pytest.fixture
 async def old_links_paid_now(session):

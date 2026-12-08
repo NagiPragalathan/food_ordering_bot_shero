@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import delete, func, literal, or_, select
+from sqlalchemy import case, delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import csv_safe
@@ -203,10 +203,14 @@ def _lead_filters(rng, view: str, q: str, source: str, by: str = periods.LEAD,
     those who came in during it and got there - matching the funnel's count."""
     where = [SftLead.source == TEST_SOURCE] if view == "test" else [SftLead.source != TEST_SOURCE]
     if reached in c.STAGES:
-        at = _stage_time(dialect, reached)
+        # As the funnel counts it (analytics.reached_at): the stage's own time,
+        # else the first later step's - a lead who went past it without
+        # stopping got there too. A test payment's Enrolled counts for nothing.
+        steps = [_stage_time(dialect, s) if s != c.ENROLLED else
+                 case((SftLead.test_payment.is_(True), None), else_=_stage_time(dialect, s))
+                 for s in analytics.passed_through(reached)]
+        at = func.coalesce(*steps) if len(steps) > 1 else steps[0]
         where.append(at.is_not(None))
-        if reached == c.ENROLLED:
-            where.append(SftLead.test_payment.is_(False))     # as the funnel counts it
         if by == periods.CONVERTED:
             where += ([at >= _iso(rng.start)] if rng.start is not None else []) + \
                      ([at < _iso(rng.end)] if rng.end is not None else [])

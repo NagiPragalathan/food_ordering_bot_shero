@@ -25,6 +25,26 @@ from app.sft.periods import CONVERTED, LEAD, Range, when
 TEST_SOURCE = "Test chat"
 
 
+def passed_through(stage: str) -> tuple[str, ...]:
+    """The stages whose stamp means a lead got to `stage`: itself and every
+    later funnel step. A lead can go past a step without stopping at it (from
+    the brochure straight to paying, no question asked), so the funnel counts
+    them at Questions too and never goes up from one step to the next."""
+    return c.FUNNEL[c.FUNNEL.index(stage):] if stage in c.FUNNEL else (stage,)
+
+
+def reached_at(lead: SftLead, stage: str) -> str | None:
+    """When the lead got to `stage` (ISO text), or None: its own stamp, else
+    the first later step's - the moment they went past it. A test payment's
+    Enrolled stamp counts for nothing. The Leads list's `reached=` filter
+    (sft/admin.py) is the same rule in SQL."""
+    times = lead.stage_times or {}
+    for step in passed_through(stage):
+        if times.get(step) and not (step == c.ENROLLED and lead.test_payment):
+            return times[step]
+    return None
+
+
 @dataclass
 class Rate:
     label: str
@@ -85,12 +105,11 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
         return out
 
     def got(stage: str) -> int:
-        return sum(1 for r in rows if stage in (r.stage_times or {})
-                   and not (stage == c.ENROLLED and r.test_payment))
+        return sum(1 for r in rows if reached_at(r, stage))
 
     contacted = sum(1 for r in rows if set(r.stage_times or {}) - {c.NEW})
     interested = sum(1 for r in rows if r.goal)
-    brochure = got(c.BROCHURE_SENT)
+    brochure = sum(1 for r in rows if c.BROCHURE_SENT in (r.stage_times or {}))   # sent it
     after_brochure = sum(1 for r in rows if c.BROCHURE_SENT in (r.stage_times or {}) and (
         set(r.stage_times or {}) & {c.PAYMENT_PENDING, c.ENROLLED, c.NURTURE, c.LOST}
         or r.with_team or r.question))
@@ -173,9 +192,7 @@ async def _count_by_event(session: AsyncSession, rng: Range, out: Report, real: 
     )).scalars().all()
 
     def happened(lead: SftLead, stage: str) -> bool:
-        if stage == c.ENROLLED and lead.test_payment:
-            return False
-        return rng.has(when((lead.stage_times or {}).get(stage)))
+        return rng.has(when(reached_at(lead, stage)))
 
     out.funnel = [(c.STAGES[s], sum(1 for r in pool if happened(r, s))) for s in c.FUNNEL]
     sent = [r for r in pool if rng.has(r.link_sent_at)]

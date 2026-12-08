@@ -133,5 +133,35 @@ def no(text: str | None) -> bool:
                                      "not interested"}
 
 
+# Typed words that mean "I'm ready, let me pay" (matched as whole words, after
+# us_spelling): the lead gets the payment link and moves to Payment Pending.
+READY_TO_PAY = (
+    "payment link", "pay link", "send the link", "send me the link", "send link",
+    "share the link", "share link", "link to pay", "how do i pay", "how can i pay", "how to pay",
+    "where do i pay", "where can i pay", "want to pay", "ready to pay", "i will pay",
+    "i ll pay", "let me pay", "want to enroll", "want to join", "want to register",
+    "like to enroll", "like to join", "like to register", "ready to enroll", "ready to join",
+    "ready to register", "how do i enroll", "how can i enroll", "how to enroll",
+    "how do i join", "how can i join", "how to join", "how do i register",
+    "how can i register", "how to register", "sign me up", "enroll me", "register me",
+    "count me in",
+)
+# ...unless the message also has a doubt or a condition: that is a question for the team.
+NOT_READY = {"not", "no", "never", "dont", "cant", "wont", "t", "later", "installment",
+             "installments", "emi", "discount", "refund", "coupon", "cheaper", "tomorrow",
+             "next", "after", "before", "if", "but", "or"}
+READY_MAX_WORDS = 15                     # a longer message is a question with details
+
+
+def wants_to_pay(text: str | None) -> bool:
+    """Free text that says they are ready to pay now ("send me the payment
+    link", "how do I join?"), with no doubt or condition attached."""
+    said = us_spelling(normalise(text or ""))
+    words = said.split()
+    if not words or len(words) > READY_MAX_WORDS or NOT_READY & set(words):
+        return False
+    return any(f" {p} " in f" {said} " for p in READY_TO_PAY)
+
+
 def stop(text: str | None) -> bool:
     return normalise(text or "") in {"stop", "unsubscribe", "stop messages", "opt out"}

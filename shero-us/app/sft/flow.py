@@ -515,6 +515,10 @@ async def _typed(session, lead, cfg, ev: InboundEvent) -> str:
         lead.crm_dirty = True
         await event(session, lead, "name", f"Name: {lead.name}", crm=True)
         return await _welcome(session, lead, cfg)
+    if step != c.LOST_REASON and matching.wants_to_pay(text):
+        # Ready to pay (read from what they typed), wherever they were, at
+        # Questions too: the payment link, and on to Payment Pending.
+        return await _enrol(session, lead, cfg)
     if step == c.QUESTION:
         question = text or f"[{ev.kind}]"
         return await to_team(session, lead, cfg, question)
