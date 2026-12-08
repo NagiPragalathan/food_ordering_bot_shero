@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
@@ -61,12 +61,29 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
         for order in rows:
             if not cfg.answers(order.whatsapp_number):
                 continue
+            # Read now: a failed step is rolled back, which leaves the order
+            # unreadable in the handler below (reading it there raised an
+            # error of its own and stopped the pass: SFT, 7 Dec 2026).
+            key, number = order.id, order.number
             try:
                 async with session.begin_nested():
+                    # Write first: SQLite refuses a write at once ("database
+                    # is locked", no waiting) from a transaction that has only
+                    # read so far, if another writer started meanwhile. The
+                    # step reads, sends on WhatsApp, then records it: refused
+                    # there, the send is never recorded and goes again on the
+                    # next pass. Holding the write lock from the start, other
+                    # writers wait the moment the send takes. (Nothing
+                    # changes, updated_at included.)
+                    await session.execute(
+                        update(PartyOrder).where(PartyOrder.id == key)
+                        .values(number=PartyOrder.number, updated_at=PartyOrder.updated_at)
+                        .execution_options(synchronize_session=False))
                     if await one(session, order, cfg, at):
                         done += 1
             except Exception as exc:  # noqa: BLE001 - one order never stops the rest
-                log.error("party_nudge_failed", number=order.number, error=str(exc))
+                log.error("party_nudge_failed", number=number, error=str(exc),
+                          kind=type(exc).__name__)
             # Saved per order: the database has one writer (SQLite), and a
             # batch of sends in one transaction locks every other request out.
             await session.commit()

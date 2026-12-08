@@ -207,3 +207,62 @@ async def test_nothing_runs_while_party_orders_is_off(session, cfg, rec):
     await config.save(session, {**cfg.model_dump(), "mode": "off"}, "t")
     rec.clear()
     assert await nudges.run(session, at=NOON) == 0 and rec.sent == []
+
+
+async def test_one_order_s_failure_is_logged_and_the_rest_still_go(session, cfg, rec, monkeypatch):
+    """As Shero Food Training's (production, 7 Dec 2026): a failed step is
+    rolled back, which left the row unreadable; logging it then raised an
+    error of its own, hid the real one and stopped the pass."""
+    cfg = await config.save(session, {**cfg.model_dump(), "mode": "live"}, "t")
+    numbers = []
+    for i in range(2):
+        order = await orders.create(session, f"9198765{i:05d}")
+        order.stage = c.LINK_SENT
+        await _quiet_since(order, NOON - timedelta(hours=2, minutes=i))
+        numbers.append(order.number)
+    await session.flush()
+    await session.commit()
+    real, seen, logged = nudges.one, [], []
+
+    async def one(session_, order, cfg_, at):
+        seen.append(order.number)
+        if len(seen) == 1:
+            order.followups_note = "x" if hasattr(order, "followups_note") else None
+            order.last_activity_at = at
+            await session_.flush()
+            raise RuntimeError("the send broke")
+        return await real(session_, order, cfg_, at)
+
+    monkeypatch.setattr(nudges, "one", one)
+    monkeypatch.setattr(nudges.log, "error", lambda event, **kw: logged.append((event, kw)))
+    assert await nudges.run(session, at=NOON) == 1
+    assert sorted(seen) == sorted(numbers)                       # the pass went on
+    assert logged == [("party_nudge_failed", {"number": seen[0], "error": "the send broke",
+                                              "kind": "RuntimeError"})]
+
+
+async def test_each_order_s_step_takes_the_write_lock_before_it_reads(session, cfg, rec):
+    """SQLite refuses the write that records a send, at once, when the step
+    had only read until then and another writer started meanwhile: the send
+    would go again on the next pass. So the step's first statement is a
+    write, one that changes nothing."""
+    from sqlalchemy import event as sa_event
+
+    cfg = await config.save(session, {**cfg.model_dump(), "mode": "live"}, "t")
+    order = await orders.create(session, "919876500009")
+    await session.commit()
+    before = order.updated_at
+    seen = []
+    engine = session.bind.sync_engine if hasattr(session.bind, "sync_engine") else session.bind
+
+    def note(conn, cursor, statement, *_):
+        seen.append(statement.split()[0].upper())
+
+    sa_event.listen(engine, "before_cursor_execute", note)
+    try:
+        await nudges.run(session, at=NOON)                       # nothing due yet
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", note)
+    assert seen[seen.index("SAVEPOINT") + 1] == "UPDATE", seen
+    await session.refresh(order)
+    assert order.updated_at == before
