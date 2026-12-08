@@ -29,6 +29,19 @@ router = APIRouter(prefix="/customers", tags=["admin"])
 PER_PAGE = 25
 
 
+def date_range(request: Request) -> tuple[periods.Range, str]:
+    """The page's dates (?range=, or ?range=custom&from=&to=), in this
+    business's timezone (all time by default), and what they mean (?date=)."""
+    q = request.query_params
+    rng = periods.resolve(q.get("range"), q.get("from"), q.get("to"),
+                          tz=settings.default_timezone, default="all")
+    return rng, listing.choice(q.get("date"), customer_admin.DATE_BASES, "came")
+
+
+def _dates(rng: periods.Range, date_by: str) -> dict:
+    return {"start": rng.start, "end": rng.end, "date": date_by}
+
+
 @router.get("", name="admin_customers")
 async def customers_index(
     request: Request,
@@ -46,11 +59,13 @@ async def customers_index(
         "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
     }
+    rng, date_by = date_range(request)
     order = listing.choice(sort, customer_admin.SORTS, "recent")
-    total = await customer_admin.count_customers(session, q, **filters)
+    total = await customer_admin.count_customers(session, q, **filters, **_dates(rng, date_by))
     pager = listing.Page.of(page, PER_PAGE, total, per=request)
     rows = await customer_admin.list_customers(
-        session, q, pager.size, verify=True, offset=pager.offset, sort=order, **filters)
+        session, q, pager.size, verify=True, offset=pager.offset, sort=order, **filters,
+        **_dates(rng, date_by))
     return render(request, "admin/customers.html", {
         "current_user": current_user,
         "rows": rows,
@@ -58,10 +73,14 @@ async def customers_index(
         "filters": filters,
         "sort": order,
         "page": pager,
-        "filtering": bool(q or any(filters.values())),
+        "filtering": bool(q or any(filters.values()) or rng.key != "all"),
         # "New this week": the same 7 local days as the Dashboard's "Last 7 days".
+        # With dates, every card counts inside them, as the Dashboard does.
         "stats": await customer_admin.customer_stats(
-            session, since=periods.resolve("7", tz=settings.default_timezone).start),
+            session, since=periods.resolve("7", tz=settings.default_timezone).start,
+            start=rng.start, end=rng.end),
+        "rng": rng, "date_by": date_by, "date_bases": customer_admin.DATE_BASES,
+        "presets": periods.PRESETS,
         "stages": [str(s) for s in LeadStage],
         "activity_options": customer_admin.ACTIVITY,
         "zoho_options": customer_admin.ZOHO_FILTERS,
@@ -96,10 +115,12 @@ async def customers_export(
         "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
     }
+    rng, date_by = date_range(request)
     cfg = await nudge_config.load(session)
     text, count = await customer_export.csv_text(
         session, timezone=cfg.timezone, query=q,
-        sort=listing.choice(sort, customer_admin.SORTS, "recent"), **filters)
+        sort=listing.choice(sort, customer_admin.SORTS, "recent"), **filters,
+        **_dates(rng, date_by))
     stamp = datetime.now(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d")
     log.info("customers_exported", count=count)
     return Response(content=text, media_type="text/csv; charset=utf-8", headers={

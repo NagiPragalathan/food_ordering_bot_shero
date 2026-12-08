@@ -104,6 +104,10 @@ def zoho_connected() -> bool:
 ACTIVITY = {"ordered": "Has ordered", "paid": "Has paid", "repeat": "Repeat orders",
             "none": "No orders yet"}
 ZOHO_FILTERS = {"linked": "In Zoho", "unlinked": "Not in Zoho"}
+# What the page's dates mean (?date=): when they first messaged (the Dashboard's
+# "New customers"), when they paid (its "Converted"), or when they were last active.
+DATE_BASES = {"came": "First messaged", "paid": "Paid in these dates",
+              "active": "Active in these dates"}
 SORTS = {"recent": "Last active", "newest": "Newest first", "oldest": "Oldest first",
          "name": "Name A-Z", "orders": "Most orders"}
 
@@ -122,10 +126,34 @@ def _shown_name():
                          func.nullif(func.trim(Customer.whatsapp_profile_name), ""))
 
 
+def paid_in(start=None, end=None):
+    """A real paid order of this customer, paid inside [start, end) (either
+    open). The same order, day and test-payment rule as the Dashboard."""
+    paid_on = func.coalesce(Order.paid_at, Order.created_at)
+    return select(Order.id).where(
+        Order.customer_id == Customer.id, Order.payment_status == str(PaymentStatus.PAID),
+        payments.real_payment(),
+        *([paid_on >= start] if start is not None else []),
+        *([paid_on < end] if end is not None else [])).exists()
+
+
+def _dated(stmt, start=None, end=None, date: str | None = None):
+    """The customers the date range keeps, by what the dates mean."""
+    if start is None and end is None:
+        return stmt
+    if date == "paid":
+        return stmt.where(paid_in(start, end))
+    column = Customer.last_seen_at if date == "active" else Customer.created_at
+    return stmt.where(*([column >= start] if start is not None else []),
+                      *([column < end] if end is not None else []))
+
+
 def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
-              activity: str | None = None, zoho: str | None = None):
+              activity: str | None = None, zoho: str | None = None,
+              start=None, end=None, date: str | None = None):
     """The page's search and filters as WHERE clauses (shared by list and count)."""
     stmt = stmt.where(customer_service.food_customer())     # not SFT's leads (shared number)
+    stmt = _dated(stmt, start, end, date)
     if query and query.strip():
         term = f"%{query.strip().lstrip('+')}%"
         stmt = stmt.where(or_(Customer.whatsapp_number.ilike(term),
@@ -169,20 +197,34 @@ async def count_customers(session: AsyncSession, query: str | None = None, **fil
     return int((await session.execute(stmt)).scalar_one())
 
 
-async def customer_stats(session: AsyncSession, *, since) -> dict[str, int]:
-    """The numbers above the list: everyone, paying, new since `since`, not in Zoho."""
+async def customer_stats(session: AsyncSession, *, since, start=None, end=None) -> dict[str, int]:
+    """The numbers above the list. With no dates: everyone, paying, repeat,
+    new since `since`, not in Zoho. With dates (`start`/`end`), each counts
+    inside them, as the Dashboard does for the same dates: customers who
+    first messaged, customers who paid (its "Converted"), customers with 2
+    or more paid orders in them, and the new ones not in Zoho."""
     food = customer_service.food_customer()
     count = lambda *where: select(func.count()).select_from(Customer).where(food, *where)  # noqa: E731
-    # A real paid order, as the Dashboard's "Converted" (a test payment is not one).
-    paying = select(Order.id).where(Order.customer_id == Customer.id,
-                                    Order.payment_status == str(PaymentStatus.PAID),
-                                    payments.real_payment()).exists()
     unlinked = (Customer.zoho_contact_id.is_(None), Customer.zoho_lead_id.is_(None))
+    if start is None and end is None:
+        cards = {"total": count(), "paying": count(paid_in()),
+                 "repeat": count(_paid_orders() >= 2),
+                 "new": count(Customer.created_at >= since), "unlinked": count(*unlinked)}
+    else:
+        came = [*([Customer.created_at >= start] if start is not None else []),
+                *([Customer.created_at < end] if end is not None else [])]
+        paid_on = func.coalesce(Order.paid_at, Order.created_at)
+        in_range = (select(func.count()).select_from(Order)
+                    .where(Order.customer_id == Customer.id,
+                           Order.payment_status == str(PaymentStatus.PAID), payments.real_payment(),
+                           *([paid_on >= start] if start is not None else []),
+                           *([paid_on < end] if end is not None else []))
+                    .correlate(Customer).scalar_subquery())
+        cards = {"total": count(*came), "paying": count(paid_in(start, end)),
+                 "repeat": count(in_range >= 2), "new": count(*came),
+                 "unlinked": count(*came, *unlinked)}
     results = {}
-    for key, stmt in {"total": count(), "paying": count(paying),
-                      "repeat": count(_paid_orders() >= 2),
-                      "new": count(Customer.created_at >= since),
-                      "unlinked": count(*unlinked)}.items():
+    for key, stmt in cards.items():
         results[key] = int((await session.execute(stmt)).scalar_one())
     # Shero Food Training's leads who reached this bot on the shared number:
     # left out above, and said so on the page.
@@ -195,6 +237,7 @@ async def list_customers(session: AsyncSession, query: str | None = None,
                          limit: int = PAGE_SIZE, *, verify: bool = False,
                          offset: int = 0, sort: str = "recent", stage: str | None = None,
                          activity: str | None = None, zoho: str | None = None,
+                         start=None, end=None, date: str | None = None,
                          ) -> list[CustomerRow]:
     """One page of customers, with the counts the page shows.
 
@@ -202,7 +245,8 @@ async def list_customers(session: AsyncSession, query: str | None = None,
     per module to confirm the links (see verify_links); it runs before the
     counts, so an order whose Zoho record is gone counts as "to push".
     """
-    stmt = _filtered(select(Customer), query, stage=stage, activity=activity, zoho=zoho)
+    stmt = _filtered(select(Customer), query, stage=stage, activity=activity, zoho=zoho,
+                     start=start, end=end, date=date)
     customers = list((await session.execute(
         stmt.order_by(*_ordering(sort)).offset(offset).limit(limit)
     )).scalars())

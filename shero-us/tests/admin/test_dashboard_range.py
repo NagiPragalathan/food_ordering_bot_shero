@@ -306,3 +306,44 @@ async def test_new_this_week_is_the_dashboard_s_last_7_days(admin, session, outl
     await _person(session, outlet, 1, created=OLD, status=None, stamps=("New Enquiry",))
     dash = admin.get("/admin/?range=7&by=lead").text
     assert stat(admin.get("/admin/customers").text, "New this week") == stat(dash, "New customers") == "1"
+
+
+async def test_the_customers_page_dates_match_the_dashboard(admin, session, outlet):
+    """The client compared December on both pages: 6 on the Dashboard, 11 on
+    Customers, which had no dates at all. Now the same dates give the same
+    numbers, and the list shows who they are."""
+    await _person(session, outlet, 1, created=OLD, status=PaymentStatus.PAID)          # came before
+    paid_now = await _person(session, outlet, 2, created=OLD, status=None)
+    session.add(Order(order_number="RULE-2", customer_id=paid_now.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("10"), total=Decimal("10"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      stripe_session_id="cs_2", stripe_payment_intent_id="pi_2",
+                      paid_at=NOW, created_at=NOW))                                      # paid in range
+    await _person(session, outlet, 3, created=NOW, status=None, stamps=("New Enquiry",))  # came in range
+    await _person(session, outlet, 4, created=NOW, status=PaymentStatus.PAID,
+                  session_id="mock_cs", intent=None)                                   # test payment
+    await session.flush()
+    dash = admin.get("/admin/?range=7&by=converted").text
+    paid = admin.get("/admin/customers?range=7&date=paid").text
+    assert stat(paid, "Paying") == stat(dash, "Converted") == "1"
+    assert "Rule 2" in paid and "Rule 1" not in paid and "Rule 4" not in paid
+    came = admin.get("/admin/customers?range=7&date=came").text
+    lead = admin.get("/admin/?range=7&by=lead").text
+    assert stat(came, "New customers") == stat(lead, "New customers") == "2"
+    assert "Rule 3" in came and "Rule 4" in came and "Rule 2" not in came
+    # The control keeps the search and filters; the filters keep the dates.
+    page = admin.get("/admin/customers?range=7&date=paid&stage=Converted&q=Rule").text
+    assert 'name="stage" value="Converted"' in page and 'name="q" value="Rule"' in page
+    assert 'name="range" value="7"' in page and 'name="date" value="paid"' in page
+    # No dates: the page as before.
+    plain = admin.get("/admin/customers").text
+    assert stat(plain, "Customers") is not None and stat(plain, "New this week") is not None
+
+
+async def test_the_customers_csv_follows_the_dates(admin, session, outlet):
+    await _person(session, outlet, 1, created=OLD, status=PaymentStatus.PAID)
+    await _person(session, outlet, 3, created=NOW, status=None, stamps=("New Enquiry",))
+    csv_all = admin.get("/admin/customers/export.csv").text
+    csv_new = admin.get("/admin/customers/export.csv?range=7&date=came").text
+    assert "Rule 1" in csv_all and "Rule 3" in csv_all
+    assert "Rule 3" in csv_new and "Rule 1" not in csv_new
