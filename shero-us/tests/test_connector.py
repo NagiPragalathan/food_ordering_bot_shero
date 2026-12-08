@@ -217,3 +217,37 @@ def test_each_call_is_logged_by_tool_name_never_by_what_was_asked(mcp, monkeypat
         {"caller": "ana", "method": "tools/list"}]
     assert "17325550142" not in str(seen)
     assert connector._what(b"not json") == {"method": "?"} and connector._what(b"[1]") == {"method": "?"}
+
+
+async def test_the_bot_s_own_errors_are_read_through_the_connector_only(mcp, session, monkeypatch):
+    import contextlib
+
+    from app.core import alerts
+    from app.services import notify
+
+    @contextlib.asynccontextmanager
+    async def scope():
+        yield session
+
+    monkeypatch.setattr(notify, "session_scope", scope)
+    alerts.QUEUE.clear()
+    alerts.QUEUE.append(alerts.entry("handover_failed", "error", {"error": "returned 404"}))
+    alerts.QUEUE.append(alerts.entry("handover_failed", "error", {"error": "returned 404"}))
+    await notify.flush()
+    got = call(mcp, "system_errors", business="smo_us")
+    assert [(e["event"], e["times"], e["detail"]) for e in got["data"]] == [
+        ("handover_failed", 2, "Error: returned 404")]
+    # No API key alone opens it: not Shero USA's, not SMO India's.
+    api = TestClient(connector.target_app)
+    assert api.get("/api/v1/system-errors", headers={"X-Api-Key": "shk_us_key"}).status_code == 404
+    assert api.get("/dst/api/v1/system-errors",
+                   headers={"X-Api-Key": "shk_dst_key_for_its_crm"}).status_code in (401, 404)
+
+
+def test_claude_is_told_to_answer_in_the_chat_not_build_a_dashboard(mcp):
+    """The team asked for figures and Claude went off and built a dashboard."""
+    hello = rpc(mcp, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "test", "version": "1"}}).json()["result"]
+    told = " ".join(hello["instructions"].split())
+    assert "reply in the chat itself" in told
+    assert "Do not build a dashboard, artifact, page, file or chart unless the user explicitly asks" in told

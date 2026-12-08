@@ -68,9 +68,16 @@ Two businesses: smo_us (Shero My Order, USA, prices in USD) and smo_india
 (SMO India / DST, prices in INR). Every tool that takes a business works for
 both; those for customers, nudges, offers and payouts use smo_india unless
 told smo_us. Shero Food Training (SFT) is the online course sold on
-WhatsApp in the USA: its tools start with sft_ and take no business. Dates are YYYY-MM-DD (a whole UTC day) or ISO date-times;
-all times returned are UTC. Lists are paged: pass a page's next_cursor as
-cursor to get the next page."""
+WhatsApp in the USA: its tools start with sft_ and take no business. Dates are
+YYYY-MM-DD (a whole UTC day) or ISO date-times; all times returned are UTC.
+Lists are paged: pass a page's next_cursor as cursor to get the next page.
+
+How to answer: reply in the chat itself, with the figures asked for (a short
+table when there are several). Do not build a dashboard, artifact, page,
+file or chart unless the user explicitly asks for one; if one might help,
+offer it in a line and wait. Ask before fetching many pages (for example
+every customer one by one): start with totals and a first page.
+system_errors is for developers: use it only when asked about errors."""
 
 # The app the tools call: app.main.app, looked up on first use (it imports
 # this module). Tests point it at their own app.
@@ -265,6 +272,16 @@ def _tools() -> FastMCP:
         """The orders behind the business's payouts, each with its split."""
         return await _get(business, "/payouts/orders", period=period, kitchen=kitchen, limit=limit,
                           cursor=cursor, **{"from": date_from, "to": date_to})
+
+    # --- for the developers: the bot's own errors (never shown on the dashboard) ----------
+    @tool(annotations=READ_ONLY)
+    async def system_errors(business: BusinessArg, include_read: bool = False,
+                            limit: Limit = 100) -> dict:
+        """Technical errors of the bot itself for a business (a failed job, a
+        service that refused a call), newest first, each with how many times
+        it happened. For developers: these are kept off the admin dashboard.
+        SMO US's list includes Shero Food Training's."""
+        return await _get(business, "/system-errors", include_read=include_read, limit=limit)
 
     # --- Shero Food Training (the course bot, on SMO US's server) -------------------------
     us = "smo_us"

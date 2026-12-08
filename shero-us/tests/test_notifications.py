@@ -127,18 +127,18 @@ def test_a_zero_is_shown_and_an_empty_value_is_not():
 # --- saving ----------------------------------------------------------------------------
 async def test_a_repeat_adds_to_the_count_until_it_is_read(saved):
     for _ in range(3):
-        alerts.QUEUE.append(alerts.entry("sft_nudge_job_failed", "error", {"error": "locked"}))
+        alerts.QUEUE.append(alerts.entry("sft_paid_twice", "warning", {"lead_id": "L1"}))
     alerts.QUEUE.append(alerts.entry("payment_success", "info", {"order_number": "US-1"}))
     assert await notify.flush() == 4
     rows, by_kind = await notify.listing(saved, "sft")
-    assert [(r.event, r.count, r.level) for r in rows] == [("sft_nudge_job_failed", 3, "urgent")]
-    assert by_kind == {"system": 1}
+    assert [(r.event, r.count, r.level) for r in rows] == [("sft_paid_twice", 3, "urgent")]
+    assert by_kind == {"money": 1}
     assert await notify.unread(saved, "sft") == {"unread": 1, "urgent": 1}
     assert await notify.unread(saved, "smo") == {"unread": 1, "urgent": 0}
 
     # Read, then it happens again: a new line, not the read one's count.
     assert await notify.mark_read(saved, "sft", "Ops") == 1
-    alerts.QUEUE.append(alerts.entry("sft_nudge_job_failed", "error", {"error": "locked"}))
+    alerts.QUEUE.append(alerts.entry("sft_paid_twice", "warning", {"lead_id": "L1"}))
     await notify.flush()
     rows, _ = await notify.listing(saved, "sft", show="all")
     assert sorted((r.count, r.read_by) for r in rows) == [(1, None), (3, "Ops")]
@@ -148,14 +148,12 @@ async def test_where_a_notification_leads(saved):
     alerts.QUEUE.extend([
         alerts.entry("payment_amount_mismatch", "error", {"order_number": "US-261204-AB 1"}),
         alerts.entry("sft_attention_raised", "info", {"lead_id": "5b79f5d1-8273"}),
-        alerts.entry("some_job_failed", "error", {"error": "x"}),
     ])
     await notify.flush()
     links = {r.event: r.link for r in (await notify.listing(saved, "smo"))[0]}
     links.update({r.event: r.link for r in (await notify.listing(saved, "sft"))[0]})
     assert links == {"payment_amount_mismatch": "/admin/orders?q=US-261204-AB%201",
-                     "sft_attention_raised": "/admin/sft/leads/5b79f5d1-8273",
-                     "some_job_failed": None}
+                     "sft_attention_raised": "/admin/sft/leads/5b79f5d1-8273"}
 
 
 async def test_a_failed_save_loses_the_entries_not_the_job(monkeypatch):
@@ -191,8 +189,8 @@ async def test_a_burst_of_one_error_is_one_write(saved):
     finally:
         notify.save = notify_save
     assert writes == [300]
-    rows, _ = await notify.listing(saved, "smo")
-    assert [(r.count, r.level) for r in rows] == [(300, "urgent")]
+    rows = await notify.system_errors(saved)
+    assert [(r["times"], r["urgent"]) for r in rows] == [(300, True)]
 
 
 # --- each business has its own -----------------------------------------------------------
@@ -248,3 +246,43 @@ def test_every_page_has_the_bell(admin):  # noqa: F811
     assert "notifications/count?area=sft" in admin.get("/admin/sft?tab=leads").text
     assert 'data-bell-count="http://testserver/dst/admin/notifications/count"' in \
         admin.get("/dst/admin/orders").text
+
+
+# --- the bot's own errors: for the developers, never the business ------------------------
+HANDOVER = ('[gallabox] POST /conversations/assign returned 404: <!DOCTYPE html> <html lang="en"> '
+            '<head> <meta charset="utf-8"> <title>Error</title> </head> <body> <pre>Cannot POST '
+            '/devapi/conversations/assign</pre> </body> </html>')
+
+
+def test_an_error_page_is_never_shown_as_it_came():
+    """Production, 8 Dec 2026: a notification showed Gallabox's whole HTML
+    error page."""
+    got = alerts.entry("handover_failed", "error", {"error": HANDOVER})
+    assert got["detail"] == "Error: [gallabox] POST /conversations/assign returned 404 (an error page)"
+    assert "<" not in got["detail"] and "DOCTYPE" not in got["detail"]
+
+
+async def test_a_technical_error_is_kept_but_never_on_the_dashboard(admin, saved):  # noqa: F811
+    alerts.QUEUE.extend([
+        alerts.entry("handover_failed", "error", {"error": HANDOVER}),
+        alerts.entry("sft_nudge_job_failed", "error", {"error": "database is locked"}),
+        alerts.entry("shadowfax_booking_failed", "error", {"order_number": "US-1", "error": "no rider"}),
+    ])
+    await notify.flush()
+    # The bell and the page: what the team can act on, and nothing else.
+    assert admin.get("/admin/notifications/count").json() == {"unread": 1, "urgent": 1}
+    assert admin.get("/admin/notifications/count?area=sft").json() == {"unread": 0, "urgent": 0}
+    for path in ("/admin/notifications", "/admin/notifications?show=all",
+                 "/admin/notifications?kind=system", "/admin/notifications?area=sft&show=all"):
+        page = admin.get(path).text
+        assert "handover" not in page.lower() and "follow-up job failed" not in page
+        assert "Bot &amp; system" not in page and "Bot & system" not in page
+    assert "Shadowfax booking failed" in admin.get("/admin/notifications").text
+    # "Mark all as read" does not touch them: they are still there for the developers.
+    admin.post("/admin/notifications/read", data={"area": "smo"})
+    admin.post("/admin/notifications/read", data={"area": "sft"})
+    errors = await notify.system_errors(saved)
+    assert sorted((e["event"], e["area"], e["read"]) for e in errors) == [
+        ("handover_failed", "Orders", False),
+        ("sft_nudge_job_failed", "Shero Food Training", False)]
+    assert all("<" not in e["detail"] for e in errors)

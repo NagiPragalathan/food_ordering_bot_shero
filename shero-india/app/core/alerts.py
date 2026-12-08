@@ -30,6 +30,11 @@ from app.core import tenants
 
 MONEY, DELIVERY, PEOPLE, SYSTEM = "money", "delivery", "people", "system"
 KINDS = {MONEY: "Money", DELIVERY: "Delivery", PEOPLE: "Needs a person", SYSTEM: "Bot & system"}
+# What the dashboard's bell, its page and a browser push show: what the team
+# can act on. The bot's own errors (SYSTEM) are technical: they are kept, and
+# read by the developers through the MCP connector (system_errors), never
+# shown to the business.
+SHOWN_KINDS = {k: v for k, v in KINDS.items() if k != SYSTEM}
 SMO, SFT, PARTY = "smo", "sft", "party"
 AREAS = {SMO: "Orders", SFT: "Shero Food Training", PARTY: "Party Orders"}
 # The Party Orders app (shero-india) has app/party; there, everything that is
@@ -106,6 +111,7 @@ QUEUE: deque[dict[str, Any]] = deque(maxlen=2000)
 # masked, before it is shown or saved.
 _BODY = re.compile(r"^(?P<head>[^{]{0,160}?):?\s*(?P<body>\{.*)$", re.S)
 _MESSAGE = re.compile(r'"(?:message|error|description|detail|reason)"\s*:\s*"((?:[^"\\]|\\.){0,200})"')
+_HTML = re.compile(r"<!DOCTYPE|<html[\s>]|<body[\s>]|<pre>", re.I)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _DIGITS = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 
@@ -117,6 +123,10 @@ def scrub(value: object, limit: int = 220) -> str:
         text = str(value)
     except Exception:  # noqa: BLE001
         return ""
+    # An error page (HTML) says nothing a person can read: only what came before it.
+    page = _HTML.search(text)
+    if page:
+        text = text[:page.start()].rstrip(" :") + " (an error page)"
     found = _BODY.match(text)
     if found:
         said = "; ".join(dict.fromkeys(_MESSAGE.findall(found.group("body"))))

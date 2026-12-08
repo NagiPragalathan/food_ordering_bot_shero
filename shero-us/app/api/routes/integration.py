@@ -70,6 +70,12 @@ CONNECTOR_PASS = secrets.token_hex(24)
 
 def from_connector(request: Request) -> bool:
     return same_secret(request.headers.get(CONNECTOR_HEADER), CONNECTOR_PASS)
+
+
+def require_connector(request: Request) -> None:
+    """This server's own MCP connector only: no API key alone opens it."""
+    if not from_connector(request):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
 PAYMENT_STATUSES = ("not_started", "link_sent", "paid", "failed", "expired", "refunded")
 
 
@@ -427,3 +433,16 @@ async def order(order_number: str, session: AsyncSession = Depends(get_session))
 def base_url() -> str:
     """This business's API address (its PUBLIC_BASE_URL already carries /dst)."""
     return settings.public_base_url.rstrip("/") + "/api/v1"
+
+
+@router.get("/system-errors", dependencies=[Depends(require_api_key), Depends(require_connector)])
+async def system_errors(include_read: bool = False,
+                        limit: int = Query(100, ge=1, le=MAX_LIMIT),
+                        session: AsyncSession = Depends(get_session)) -> dict:
+    """The bot's own errors for this business (failed jobs, a service that
+    refused a call): kept out of the dashboard, read by the developers
+    through the MCP connector. Ids and error text only: no customer data."""
+    from app.services import notify
+
+    rows = await notify.system_errors(session, include_read=include_read, limit=limit)
+    return {"data": rows, "total": len(rows)}

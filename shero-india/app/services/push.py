@@ -190,7 +190,10 @@ async def after_save(tenant, fresh: list[dict]) -> int:
         return 0
     by_area: dict[str, list[dict]] = {}
     for entry in fresh:
-        by_area.setdefault(entry["area"], []).append(entry)
+        if entry["kind"] in alerts.SHOWN_KINDS:        # the bot's own errors are never pushed
+            by_area.setdefault(entry["area"], []).append(entry)
+    if not by_area:
+        return 0
     sent, gone = 0, []
     with tenants.use(tenant):
         async with session_scope() as session:

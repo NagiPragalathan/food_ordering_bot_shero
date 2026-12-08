@@ -312,3 +312,13 @@ async def test_switching_on_twice_is_one_subscription_with_the_new_choice(sessio
     rows = (await session.execute(select(PushSubscription.added_by, PushSubscription.urgent_only))).all()
     assert [tuple(r) for r in rows] == [("Lead", True)]
     assert await push.state(session, "smo", me.endpoint) == {"on": True, "urgent_only": True}
+
+
+async def test_a_technical_error_is_never_pushed(session, wire):
+    """The bot's own errors are for the developers (the connector), not a
+    pop-up on the team's phones."""
+    sent, _ = wire
+    await push.subscribe(session, "smo", "Ops", Browser().subscription())
+    alerts.QUEUE.append(alerts.entry("handover_failed", "error", {"error": "gallabox said no"}))
+    alerts.QUEUE.append(alerts.entry("some_job_failed", "error", {"error": "x"}))
+    assert await notify.flush() == 2 and sent == []

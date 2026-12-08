@@ -156,7 +156,8 @@ async def unread(session: AsyncSession, of: str) -> dict:
     """The bell: how many unread, and whether any is urgent."""
     rows = (await session.execute(
         select(Notification.level, func.count()).where(
-            Notification.area == of, Notification.read_at.is_(None))
+            Notification.area == of, Notification.read_at.is_(None),
+            Notification.kind.in_(list(alerts.SHOWN_KINDS)))
         .group_by(Notification.level))).all()
     counts = {level: number for level, number in rows}
     return {"unread": sum(counts.values()), "urgent": counts.get("urgent", 0)}
@@ -164,8 +165,9 @@ async def unread(session: AsyncSession, of: str) -> dict:
 
 async def listing(session: AsyncSession, of: str, *, kind: str = "", show: str = "unread"):
     """The page's rows (newest first), and the unread number of each kind."""
-    query = select(Notification).where(Notification.area == of)
-    if kind in alerts.KINDS:
+    query = select(Notification).where(Notification.area == of,
+                                       Notification.kind.in_(list(alerts.SHOWN_KINDS)))
+    if kind in alerts.SHOWN_KINDS:
         query = query.where(Notification.kind == kind)
     if show != "all":
         query = query.where(Notification.read_at.is_(None))
@@ -173,7 +175,8 @@ async def listing(session: AsyncSession, of: str, *, kind: str = "", show: str =
             ).scalars().all()
     by_kind = dict((await session.execute(
         select(Notification.kind, func.count()).where(
-            Notification.area == of, Notification.read_at.is_(None))
+            Notification.area == of, Notification.read_at.is_(None),
+            Notification.kind.in_(list(alerts.SHOWN_KINDS)))
         .group_by(Notification.kind))).all())
     return rows, by_kind
 
@@ -190,7 +193,26 @@ async def mark_read(session: AsyncSession, of: str, by: str, *, one: str = "",
             query = query.where(Notification.id == uuid.UUID(one))
         except ValueError:
             return 0
-    elif kind in alerts.KINDS:
+    elif kind in alerts.SHOWN_KINDS:
         query = query.where(Notification.kind == kind)
+    else:
+        # "Mark all as read" is all the page shows: the technical ones are not its.
+        query = query.where(Notification.kind.in_(list(alerts.SHOWN_KINDS)))
     done = await session.execute(query.values(read_at=datetime.now(timezone.utc), read_by=by[:120]))
     return done.rowcount or 0
+
+
+async def system_errors(session: AsyncSession, *, include_read: bool = False,
+                        limit: int = 100) -> list[dict]:
+    """The bot's own errors (every area), newest first: for the developers,
+    through the MCP connector. Never shown on the dashboard."""
+    query = select(Notification).where(Notification.kind == alerts.SYSTEM)
+    if not include_read:
+        query = query.where(Notification.read_at.is_(None))
+    rows = (await session.execute(query.order_by(Notification.last_at.desc()).limit(limit))
+            ).scalars().all()
+    return [{"area": alerts.AREAS.get(r.area, r.area), "event": r.event, "title": r.title,
+             "detail": r.detail, "times": r.count, "urgent": r.level == "urgent",
+             "first_at": r.created_at.isoformat() if r.created_at else None,
+             "last_at": r.last_at.isoformat() if r.last_at else None,
+             "read": r.read_at is not None} for r in rows]

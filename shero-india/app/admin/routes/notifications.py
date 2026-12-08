@@ -45,7 +45,7 @@ async def page(request: Request, area: str = "", kind: str = "", show: str = "un
                session: AsyncSession = Depends(get_session),
                current_user: AdminUser = Depends(require_admin)):
     area = notify.area(area)
-    kind = kind if kind in alerts.KINDS else ""
+    kind = kind if kind in alerts.SHOWN_KINDS else ""
     show = "all" if show == "all" else "unread"
     rows, by_kind = await notify.listing(session, area, kind=kind, show=show)
     root = request.scope.get("root_path", "")
@@ -59,7 +59,7 @@ async def page(request: Request, area: str = "", kind: str = "", show: str = "un
     return render(request, template, {
         **extra,
         "current_user": current_user, "area": area, "areas": notify.areas(),
-        "area_name": alerts.AREAS[area], "kind": kind, "show": show, "kinds": alerts.KINDS,
+        "area_name": alerts.AREAS[area], "kind": kind, "show": show, "kinds": alerts.SHOWN_KINDS,
         "rows": rows, "by_kind": by_kind, "unread_total": sum(by_kind.values()),
         "root": root, "page_size": notify.PAGE,
         "bell_area": area, "push_ready": push.ready(), "push_key": push.public_key(),
