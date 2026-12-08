@@ -50,6 +50,14 @@ SETTING_GROUPS: dict[str, list[tuple[str, str, bool]]] = {
         ("ZOHO_ORDER_ITEMS_MODULE", "Order Items Module API Name", False),
         ("ZOHO_ORG_ID", "Org ID (recorded by Connect Zoho)", False),
     ],
+    # Meta Conversions API (services/capi.py): which ad clicks became leads,
+    # orders and purchases. Each business its own ad account.
+    "Meta Conversions API": [
+        ("META_CAPI_WABA_ID", "WhatsApp Business Account ID (the account the ads message)", False),
+        ("META_CAPI_TOKEN", "Access token (a system user token that may send events)", True),
+        ("META_CAPI_DATASET_ID", "Dataset ID (leave empty: found from the account)", False),
+        ("META_CAPI_TEST_CODE", "Test event code (only while testing; empty when live)", False),
+    ],
     "Business rules": [
         ("TAX_PERCENT", "Tax percent applied to the dish subtotal", False),
         ("PAYMENT_LINK_TTL_MINUTES", "Payment link expiry (minutes, min 30)", False),

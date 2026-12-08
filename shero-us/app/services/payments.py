@@ -41,7 +41,7 @@ from app.integrations import payment_gateway
 # Kept by this name: it is Shero US's checkout, and payment_gateway.current()
 # returns this same module object for a Stripe business.
 from app.integrations.stripe_gw import checkout  # noqa: F401
-from app.services import (crm_sync, dispatch, kitchen_alerts, order_alerts, orders,
+from app.services import (capi, crm_sync, dispatch, kitchen_alerts, order_alerts, orders,
                           loyalty, promotions, slots)
 from app.services.customers import advance, get_or_create_conversation
 
@@ -139,6 +139,9 @@ async def create_payment_link(session: AsyncSession, order: Order,
 
     await crm_sync.advance_stage(customer, LeadStage.PAYMENT_LINK_SENT)
     log.info("payment_link_sent", order_number=order.order_number)
+    await capi.record(session, capi.CHECKOUT, f"checkout:{order.order_number}",
+                      capi.click_of(customer), value=order.total, currency=order.currency,
+                      order_id=order.order_number)
     return result["url"]
 
 
@@ -382,6 +385,10 @@ async def handle_payment_success(session: AsyncSession, order: Order,
 
     log.info("payment_success", order_number=order.order_number,
              total=str(order.total))
+    if not is_test_payment(order):                    # a test payment is nobody's purchase
+        await capi.record(session, capi.PURCHASE, f"purchase:{order.order_number}",
+                          capi.click_of(customer), value=order.total, currency=order.currency,
+                          order_id=order.order_number)
     return True
 
 

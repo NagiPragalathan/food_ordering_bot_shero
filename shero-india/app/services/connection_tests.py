@@ -228,7 +228,15 @@ def _missing(fields: dict[str, str]) -> str:
     return ", ".join(names)
 
 
+async def test_capi() -> TestResult:
+    from app.services import capi
+
+    ok, message = await capi.check()
+    return TestResult("Meta Conversions API", ok, message[:260])
+
+
 TESTS = {
+    "capi": test_capi,
     "zoho": test_zoho,
     "gallabox": test_gallabox,
     "stripe": test_stripe,

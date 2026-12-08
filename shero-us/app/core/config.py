@@ -154,6 +154,17 @@ class Settings(BaseSettings):
     vapid_private_key: str = ""
     vapid_subject: str = ""
 
+    # --- Meta Conversions API for Click-to-WhatsApp ads (app/services/capi.py) ---
+    # Each business its own ad account (DST_ for SMO India), set on its admin
+    # Settings page: the WhatsApp Business Account the ads message, and a token
+    # that may send events for it. Empty: nothing is recorded or sent. The
+    # dataset id is looked up from the account when left empty. A test code
+    # (Events Manager > Test events) sends events to that tab only.
+    meta_capi_waba_id: str = ""
+    meta_capi_token: str = ""
+    meta_capi_dataset_id: str = ""
+    meta_capi_test_code: str = ""
+
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.
     # Pasted on SFT's Settings page; empty: no course accounts are made.

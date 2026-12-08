@@ -40,6 +40,8 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     profile_name: Mapped[str | None] = mapped_column(String(120))
     email: Mapped[str | None] = mapped_column(String(255))
     source: Mapped[str] = mapped_column(String(60), default="WhatsApp", nullable=False)
+    # Meta's click id from the ad that brought them (services/capi.py).
+    ctwa_clid: Mapped[str | None] = mapped_column(String(500))
 
     # Where it is in the journey (app/party/content.py STAGES: the PO_ tags)
     # and what the bot is waiting for on WhatsApp (STEPS).

@@ -39,6 +39,7 @@ from app.schemas.inbound import InboundEvent, InboundKind
 from app.services.conversation.validators import clean_name
 from app.services.reply_triggers import normalise
 from app.sft import content as c
+from app.services import capi
 from app.sft import leads, matching, offers, sending
 from app.sft.config import SftConfig
 from app.sft.leads import event, move, now, touch
@@ -46,6 +47,13 @@ from app.sft.leads import event, move, now, touch
 log = get_logger(__name__)
 
 FUNNEL_ORDER = {stage: i for i, stage in enumerate(c.FUNNEL)}
+
+
+def analytics_test_source() -> str:
+    """Test chat leads are in no number, Meta's included."""
+    from app.sft import analytics
+
+    return analytics.TEST_SOURCE
 
 
 # --- the entry point ---------------------------------------------------------------
@@ -66,6 +74,14 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: SftConfig,
         if ev.channel_id:
             lead.channel_id = ev.channel_id
     lead.last_inbound_at = now()
+    # Meta Conversions API (services/capi.py): the ad's click id, kept with
+    # the lead; a new lead from an ad is a lead for Meta too.
+    clid = capi.clid_of(ev.referral)
+    if clid and lead.ctwa_clid != clid:
+        lead.ctwa_clid = clid
+    if created and lead.ctwa_clid and lead.source != analytics_test_source():
+        await capi.record(session, capi.LEAD, f"sft-lead:{lead.id}", lead.ctwa_clid,
+                          content="Shero Food Training")
     await event(session, lead, "inbound", _said(ev),
                 data={"reply_id": ev.reply_id or None, "kind": str(ev.kind)})
 
@@ -318,6 +334,10 @@ async def _enrol(session, lead, cfg) -> str:
     lead.link_sent_at = now()
     lead.payment_reminded_at = None
     price = await offers.price(session, lead, cfg)
+    if lead.ctwa_clid and lead.source != analytics_test_source():
+        await capi.record(session, capi.CHECKOUT, f"sft-checkout:{lead.id}", lead.ctwa_clid,
+                          value=price.amount, currency=cfg.currency,
+                          content="Shero Food Training")
     await sending.link(session, lead, cfg,
                        c.say(cfg, "enrol", first=leads.first(lead),
                              fee=offers.fee_text(cfg, price)),

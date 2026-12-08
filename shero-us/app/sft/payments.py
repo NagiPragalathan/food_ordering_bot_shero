@@ -163,6 +163,12 @@ async def _mark_paid(session: AsyncSession, lead: SftLead, cfg: SftConfig, *,
     lead.currency = (currency or cfg.currency).upper()[:3]
     lead.payment_intent_id = payment_intent
     lead.test_payment = test
+    from app.sft import analytics
+    if not test and lead.ctwa_clid and lead.source != analytics.TEST_SOURCE:
+        from app.services import capi
+        await capi.record(session, capi.PURCHASE, f"sft-purchase:{lead.id}", lead.ctwa_clid,
+                          value=lead.amount_paid, currency=lead.currency,
+                          order_id=reference(lead), content="Shero Food Training")
     if email and not lead.email:
         lead.email = email[:255]
     leads.touch(lead)

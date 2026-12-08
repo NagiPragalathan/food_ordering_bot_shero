@@ -152,7 +152,9 @@ async def test_each_business_has_its_own_scheduled_jobs():
     # Shero Food Training (app/sft/) is Shero US's alone: no dst_ copies.
     sft = {"sft_nudges", "sft_crm"}
     # The team's notifications (services/notify.py): one job for every business.
-    assert ids == us | others | own | sft | {"notifications"}
+    # Conversion events to Meta (services/capi.py): one job per business.
+    capi = {"capi"} | {f"{t.key}_capi" for t in tenants.enabled() if not t.is_default}
+    assert ids == us | others | own | sft | {"notifications"} | capi
 
 
 async def test_scheduler_jobs_runs_only_the_jobs_it_names(monkeypatch):
@@ -173,4 +175,6 @@ async def test_scheduler_jobs_runs_only_the_jobs_it_names(monkeypatch):
     others = {f"{t.key}_{name}" for t in tenants.enabled() if not t.is_default for name in names}
     # ...and the team's notifications (services/notify.py), which is this
     # server's own bell, not one of everyday ordering's jobs.
-    assert ids == names | others | {"notifications"}
+    # Conversion events to Meta (services/capi.py): one job per business.
+    capi = {"capi"} | {f"{t.key}_capi" for t in tenants.enabled() if not t.is_default}
+    assert ids == names | others | {"notifications"} | capi

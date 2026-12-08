@@ -134,6 +134,9 @@ async def create_draft_order(
     log.info("order_created", order_number=order.order_number,
              total=str(order.total), outlet=outlet.code,
              coupon=order.promo_code, discount=str(order.discount))
+    from app.services import capi
+    await capi.record(session, capi.ORDER, f"order:{order.order_number}", capi.click_of(customer),
+                      value=order.total, currency=order.currency, order_id=order.order_number)
     return order
 
 

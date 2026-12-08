@@ -198,6 +198,13 @@ async def send_crm_events() -> int:
     return counts["sent"]
 
 
+async def send_capi_events() -> int:
+    """Conversion events to Meta for the business being served (services/capi.py)."""
+    from app.services import capi
+
+    return await capi.flush()
+
+
 async def send_sft_nudges() -> int:
     """Shero Food Training's follow-ups and team tasks (app/sft/nudges.py).
     Shero US only; nothing while SFT is off."""

@@ -59,6 +59,15 @@ def start_scheduler() -> AsyncIOScheduler:
     scheduler.add_job(notify.flush, IntervalTrigger(seconds=20), id="notifications",
                       max_instances=1, coalesce=True, misfire_grace_time=60)
 
+    # Conversion events to Meta (services/capi.py): each business its own ad
+    # account. Registered for every business on every server, whatever
+    # SCHEDULER_JOBS names: it only sends what this server itself recorded.
+    for tenant in tenants.enabled():
+        scheduler.add_job(jobs.in_business(tenant, jobs.send_capi_events),
+                          IntervalTrigger(minutes=1),
+                          id="capi" if tenant.is_default else f"{tenant.key}_capi",
+                          max_instances=1, coalesce=True, misfire_grace_time=120)
+
     # Payment chasing runs on a tight loop: a minute of drift on a 15-minute
     # reminder or a 30-minute expiry is acceptable, ten minutes is not.
     add(

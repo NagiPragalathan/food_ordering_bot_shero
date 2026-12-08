@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
 from app.db.models import PartyOrder
+from app.services import capi
 from app.party import content as c
 from app.party import orders, payments, rules, sending
 from app.party.config import PartyConfig
@@ -75,6 +76,14 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
         order.profile_name = " ".join(ev.contact_name.split())[:120]
     order.last_inbound_at = now()
     touch(order)
+    # Meta Conversions API (services/capi.py): the ad's click id, kept with the
+    # order; a new party lead from an ad is a lead for Meta too.
+    clid = capi.clid_of(ev.referral)
+    if clid and order.ctwa_clid != clid:
+        order.ctwa_clid = clid
+    if fresh and order.ctwa_clid:
+        await capi.record(session, capi.LEAD, f"party-lead:{order.number}", order.ctwa_clid,
+                          content="Party order")
     await event(session, order, "said", _said(ev), data={"reply_id": tap or None})
 
     if said in c.STOP_WORDS:

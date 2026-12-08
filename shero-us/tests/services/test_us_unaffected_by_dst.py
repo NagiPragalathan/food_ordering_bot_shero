@@ -153,4 +153,6 @@ async def test_each_business_has_its_own_scheduled_jobs():
     # Following Uber's courier: Shero US only (DST India has no Uber).
     uber = {"courier_tracking"}
     # The team's notifications (services/notify.py): one job for every business.
-    assert ids == us | others | own | sft | uber | {"notifications"}
+    # Conversion events to Meta (services/capi.py): one job per business.
+    capi = {"capi"} | {f"{t.key}_capi" for t in tenants.enabled() if not t.is_default}
+    assert ids == us | others | own | sft | uber | {"notifications"} | capi

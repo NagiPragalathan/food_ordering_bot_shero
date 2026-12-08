@@ -18,6 +18,7 @@ from app.core.exceptions import BotFlowError, IntegrationError
 from app.core.logging import get_logger
 from app.db.models import ConversationStep, InboundMessage, PaymentStatus
 from app.schemas.inbound import InboundEvent, InboundKind
+from app.services import capi
 from app.services.conversation import prompts as p
 from app.services.conversation.context import FlowContext
 from app.services.conversation.handlers import (
@@ -111,6 +112,11 @@ async def handle_event(session: AsyncSession, event: InboundEvent, *,
     # question. The name is always the one the customer types at step 3.
     # The profile name is kept in a field of its own, and in Zoho.
     await _note_profile_name(customer, event.contact_name, is_new=_created)
+    # Meta Conversions API (services/capi.py): a message from an ad carries
+    # the click id. Kept with the customer; their first is a lead.
+    clid = capi.note_click(customer, event.referral)
+    if clid and _created:
+        await capi.record(session, capi.LEAD, f"lead:{customer.id}", clid)
     ops_webhooks.customer_event(session, customer, ops_webhooks.MESSAGE_RECEIVED, {
         "message_id": event.message_id or None, "type": str(event.kind),
         "body": event.text or event.reply_title or None, "button_id": event.reply_id or None,

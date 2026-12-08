@@ -49,6 +49,8 @@ class SftLead(Base, UUIDPrimaryKey, Timestamps):
     source: Mapped[str] = mapped_column(String(60), default="WhatsApp", nullable=False)
     source_detail: Mapped[str | None] = mapped_column(String(200))
     ad_id: Mapped[str | None] = mapped_column(String(64))
+    # Meta's click id from the ad that brought them (services/capi.py).
+    ctwa_clid: Mapped[str | None] = mapped_column(String(500))
     campaign_id: Mapped[str | None] = mapped_column(String(64))
     first_message: Mapped[str | None] = mapped_column(String(300))
     # The Gallabox channel (WhatsApp number) they wrote to; replies go there.

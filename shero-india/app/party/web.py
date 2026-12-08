@@ -696,6 +696,10 @@ async def confirm(token: str, request: Request,
                                       "been charged. Please try again shortly."}
     log.info("party_order_submitted", number=order.number, kind=outcome,
              total=str(order.total))
+    from app.services import capi
+    await capi.record(session, capi.ORDER, f"party-order:{order.number}", order.ctwa_clid or "",
+                      value=order.total, currency=order.currency, order_id=order.number,
+                      content="Party order")
     return {"ok": True, "kind": outcome, "state": state(order, cfg)}
 
 

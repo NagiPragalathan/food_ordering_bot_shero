@@ -133,6 +133,10 @@ async def checkout_url(session: AsyncSession, order: PartyOrder, cfg: PartyConfi
     # A quote they went to pay: the journey's next stage.
     await orders.move(session, order, c.PAYMENT_PENDING, forward_only=True)
     log.info("party_link_created", number=order.number, link_id=link_id)
+    from app.services import capi
+    await capi.record(session, capi.CHECKOUT, f"party-checkout:{order.number}",
+                      order.ctwa_clid or "", value=order.total, currency=order.currency,
+                      order_id=order.number, content="Party order")
     return url
 
 
@@ -214,6 +218,11 @@ async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, 
         report["told"] = bool(told)
     await sending.alert_team(session, order, cfg, "PAID - confirm the kitchen")
     log.info("party_order_paid", number=order.number, test=test)
+    if not test:                                      # a test payment is nobody's purchase
+        from app.services import capi
+        await capi.record(session, capi.PURCHASE, f"party-purchase:{order.number}",
+                          order.ctwa_clid or "", value=order.amount_paid or order.total,
+                          currency=order.currency, order_id=order.number, content="Party order")
     return True
 
 
