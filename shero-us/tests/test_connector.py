@@ -162,3 +162,43 @@ def test_a_refused_request_is_logged_with_the_sdk_s_reason(mcp, monkeypatch):
     event, said = seen[-1]
     assert event == "mcp_request_refused" and said["protocol"] == "1999-01-01"
     assert "Unsupported protocol version" in said["reason"]
+
+
+# --- SMO US's customers, nudges, offers and payouts: the connector's, not its API key's ----
+def test_the_us_key_alone_still_gets_orders_and_menu_only(mcp):
+    """Shero USA holds SMO US's key: it was given orders and the menu."""
+    api = TestClient(connector.target_app)
+    key = {"X-Api-Key": "shk_us_key"}
+    assert api.get("/api/v1/menu", headers=key).status_code == 200
+    for path in ("/api/v1/customers", "/api/v1/nudges/rules", "/api/v1/offers",
+                 "/api/v1/payouts/split"):
+        assert api.get(path, headers=key).status_code == 404, path
+        # Saying "I am the connector" without this process's own pass changes nothing.
+        for guess in ("", "1", "true", "0" * 48):
+            assert api.get(path, headers={**key, "X-Shero-Connector": guess}).status_code == 404
+    # ...and the pass is no way round the key.
+    from app.api.routes import integration
+    assert api.get("/api/v1/customers", headers={
+        "X-Api-Key": "wrong", "X-Shero-Connector": integration.CONNECTOR_PASS}).status_code == 401
+
+
+async def test_the_connector_reads_them_for_smo_us_too(mcp, session, customer):
+    us = call(mcp, "list_customers", business="smo_us")
+    assert "data" in us and "error" not in us
+    assert call(mcp, "list_customers")["total"] == us["total"]            # one test database
+    for tool in ("nudge_rules", "nudge_templates", "list_offers", "payout_split", "payout_summary",
+                 "nudge_sends", "payout_orders"):
+        got = call(mcp, tool, business="smo_us")
+        assert "error" not in got, (tool, got)
+    one = call(mcp, "get_customer", ref=str(customer.id), business="smo_us")
+    assert "error" not in one and one["data"]["id"] == str(customer.id)
+    for tool in ("customer_stage_history", "customer_messages", "customer_retarget_state"):
+        assert "error" not in call(mcp, tool, ref=str(customer.id), business="smo_us"), tool
+
+
+def test_every_business_tool_names_its_business(mcp):
+    tools = {t["name"]: t for t in rpc(mcp, "tools/list").json()["result"]["tools"]}
+    for name, tool in tools.items():
+        if name.startswith("sft_"):
+            continue
+        assert "business" in tool["inputSchema"]["properties"], name

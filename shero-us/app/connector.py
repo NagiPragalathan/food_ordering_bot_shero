@@ -1,12 +1,13 @@
 """Read-only MCP connector at /mcp: lets Claude (or any MCP client) look up
-SMO US and SMO India - kitchens, menu, orders, and for SMO India its
-customers, nudges, offers and payouts - and Shero Food Training (SFT): its
+SMO US and SMO India - kitchens, menu, orders, customers, nudges,
+offers and payouts - and Shero Food Training (SFT): its
 overview, leads and follow-up report.
 
 Each tool is a GET on the business's own integration API (/api/v1 and
-/dst/api/v1), called inside this process with that business's key. So the
-answers are exactly what the API gives its partners, and no key leaves the
-server. Nothing here writes: there is no tool that changes an order, a
+/dst/api/v1), called inside this process with that business's key, so no
+key leaves the server. The answers are what the API gives its partners; for
+SMO US also its customers, nudges, offers and payouts, which its API key
+alone does not get (integration.from_connector). Nothing here writes: there is no tool that changes an order, a
 customer or a setting.
 
 Who may call: a Shero admin signed in through OAuth (the Claude app's "Add
@@ -31,6 +32,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from app import connector_oauth
+from app.api.routes import integration
 from app.core import guards, tenants
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -63,8 +65,9 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 
 INSTRUCTIONS = """Shero Home Food's ordering data, read-only.
 Two businesses: smo_us (Shero My Order, USA, prices in USD) and smo_india
-(SMO India / DST, prices in INR). Customers, nudges, offers and payouts exist
-for smo_india only. Shero Food Training (SFT) is the online course sold on
+(SMO India / DST, prices in INR). Every tool that takes a business works for
+both; those for customers, nudges, offers and payouts use smo_india unless
+told smo_us. Shero Food Training (SFT) is the online course sold on
 WhatsApp in the USA: its tools start with sft_ and take no business. Dates are YYYY-MM-DD (a whole UTC day) or ISO date-times;
 all times returned are UTC. Lists are paged: pass a page's next_cursor as
 cursor to get the next page."""
@@ -93,7 +96,8 @@ async def _get(business: str, path: str, **params: Any) -> dict:
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                  base_url="http://connector.internal", timeout=60) as client:
         answer = await client.get(f"{tenant.url_prefix}/api/v1{path}", params=query,
-                                  headers={"X-Api-Key": key})
+                                  headers={"X-Api-Key": key,
+                                           integration.CONNECTOR_HEADER: integration.CONNECTOR_PASS})
     try:
         body = answer.json()
     except ValueError:
@@ -156,104 +160,110 @@ def _tools() -> FastMCP:
         """One order in full."""
         return await _get(business, f"/orders/{_ref(order_number)}")
 
-    # --- SMO India only -----------------------------------------------------------------
-    india = "smo_india"
+    # --- customers, nudges, offers, payouts: each business's own -------------------------
+    # (SMO India when no business is named, as before these took one.)
+    Biz = Annotated[Business, Field(description="smo_india (default) or smo_us")]
     Ref = Annotated[str, Field(description="Customer id or phone number")]
 
     @tool(annotations=READ_ONLY)
-    async def list_customers(stage: str | None = None, has_ordered: bool | None = None,
+    async def list_customers(business: Biz = "smo_india", stage: str | None = None, has_ordered: bool | None = None,
                              has_paid: bool | None = None,
                              search: Annotated[str | None, Field(description="Name or phone")] = None,
                              last_active_from: Day = None, last_active_to: Day = None,
                              sort: str | None = None, limit: Limit = 100,
                              cursor: Cursor = None) -> dict:
-        """SMO India customers: stage, orders, spend, last active."""
-        return await _get(india, "/customers", stage=stage, has_ordered=has_ordered,
+        """Customers: stage, orders, spend, last active."""
+        return await _get(business, "/customers", stage=stage, has_ordered=has_ordered,
                           has_paid=has_paid, q=search, last_active_from=last_active_from,
                           last_active_to=last_active_to, sort=sort, limit=limit, cursor=cursor)
 
     @tool(annotations=READ_ONLY)
-    async def get_customer(ref: Ref) -> dict:
-        """One SMO India customer: details, addresses, cart, orders."""
-        return await _get(india, f"/customers/{_ref(ref)}")
+    async def get_customer(ref: Ref, business: Biz = "smo_india") -> dict:
+        """One customer: details, addresses, cart, orders."""
+        return await _get(business, f"/customers/{_ref(ref)}")
 
     @tool(annotations=READ_ONLY)
-    async def customer_stage_history(ref: Ref, date_from: Day = None, date_to: Day = None) -> dict:
-        """When an SMO India customer reached each lead stage."""
-        return await _get(india, f"/customers/{_ref(ref)}/stage-history",
+    async def customer_stage_history(ref: Ref, business: Biz = "smo_india", date_from: Day = None, date_to: Day = None) -> dict:
+        """When a customer reached each lead stage."""
+        return await _get(business, f"/customers/{_ref(ref)}/stage-history",
                           **{"from": date_from, "to": date_to})
 
     @tool(annotations=READ_ONLY)
-    async def customer_messages(ref: Ref, date_from: Day = None, date_to: Day = None,
+    async def customer_messages(ref: Ref, business: Biz = "smo_india", date_from: Day = None, date_to: Day = None,
                                 limit: Limit = 100, cursor: Cursor = None) -> dict:
-        """An SMO India customer's WhatsApp chat with the bot."""
-        return await _get(india, f"/customers/{_ref(ref)}/messages", limit=limit, cursor=cursor,
+        """A customer's WhatsApp chat with the bot."""
+        return await _get(business, f"/customers/{_ref(ref)}/messages", limit=limit, cursor=cursor,
                           **{"from": date_from, "to": date_to})
 
     @tool(annotations=READ_ONLY)
-    async def customer_retarget_state(ref: Ref) -> dict:
-        """Which nudges an SMO India customer has had and is due next."""
-        return await _get(india, f"/customers/{_ref(ref)}/retarget-state")
+    async def customer_retarget_state(ref: Ref, business: Biz = "smo_india") -> dict:
+        """Which nudges a customer has had and is due next."""
+        return await _get(business, f"/customers/{_ref(ref)}/retarget-state")
 
     @tool(annotations=READ_ONLY)
-    async def nudge_rules() -> dict:
-        """SMO India's follow-up (nudge) rules: stage, delay, template."""
-        return await _get(india, "/nudges/rules")
+    async def nudge_rules(business: Biz = "smo_india") -> dict:
+        """The business's follow-up (nudge) rules: stage, delay, template."""
+        return await _get(business, "/nudges/rules")
 
     @tool(annotations=READ_ONLY)
-    async def nudge_templates() -> dict:
-        """The WhatsApp templates SMO India's nudges use."""
-        return await _get(india, "/nudges/templates")
+    async def nudge_templates(business: Biz = "smo_india") -> dict:
+        """The WhatsApp templates the business's nudges use."""
+        return await _get(business, "/nudges/templates")
 
     @tool(annotations=READ_ONLY)
-    async def nudge_sends(customer: Annotated[str | None, Field(description="Customer id or phone")] = None,
+    async def nudge_sends(business: Biz = "smo_india",
+                          customer: Annotated[str | None, Field(description="Customer id or phone")] = None,
                           stage: str | None = None, template: str | None = None,
                           status: str | None = None, date_from: Day = None, date_to: Day = None,
                           updated_since: Day = None, limit: Limit = 100,
                           cursor: Cursor = None) -> dict:
-        """Nudges SMO India sent: to whom, which template, when, and the result."""
-        return await _get(india, "/nudges/sends", customer=customer, stage=stage,
+        """Nudges the business sent: to whom, which template, when, and the result."""
+        return await _get(business, "/nudges/sends", customer=customer, stage=stage,
                           template=template, status=status, updated_since=updated_since,
                           limit=limit, cursor=cursor, **{"from": date_from, "to": date_to})
 
     @tool(annotations=READ_ONLY)
-    async def list_offers(status: Annotated[str, Field(description="all, active, scheduled or ended")] = "all",
+    async def list_offers(business: Biz = "smo_india",
+                          status: Annotated[str, Field(description="all, active, scheduled or ended")] = "all",
                           updated_since: Day = None) -> dict:
-        """SMO India's offers and coupon codes."""
-        return await _get(india, "/offers", status=status, updated_since=updated_since)
+        """The business's offers and coupon codes."""
+        return await _get(business, "/offers", status=status, updated_since=updated_since)
 
     @tool(annotations=READ_ONLY)
-    async def get_offer(ref: Annotated[str, Field(description="Offer id or code")]) -> dict:
-        """One SMO India offer, with its use so far."""
-        return await _get(india, f"/offers/{_ref(ref)}")
+    async def get_offer(ref: Annotated[str, Field(description="Offer id or code")],
+                        business: Biz = "smo_india") -> dict:
+        """One offer, with its use so far."""
+        return await _get(business, f"/offers/{_ref(ref)}")
 
     @tool(annotations=READ_ONLY)
     async def offer_redemptions(ref: Annotated[str, Field(description="Offer id or code")],
+                                business: Biz = "smo_india",
                                 date_from: Day = None, date_to: Day = None,
                                 limit: Limit = 100, cursor: Cursor = None) -> dict:
-        """The orders that used an SMO India offer."""
-        return await _get(india, f"/offers/{_ref(ref)}/redemptions", limit=limit, cursor=cursor,
+        """The orders that used an offer."""
+        return await _get(business, f"/offers/{_ref(ref)}/redemptions", limit=limit, cursor=cursor,
                           **{"from": date_from, "to": date_to})
 
     @tool(annotations=READ_ONLY)
-    async def payout_split() -> dict:
-        """How SMO India splits each order's money between kitchen and Shero."""
-        return await _get(india, "/payouts/split")
+    async def payout_split(business: Biz = "smo_india") -> dict:
+        """How the business splits each order's money between kitchen and Shero."""
+        return await _get(business, "/payouts/split")
 
     @tool(annotations=READ_ONLY)
-    async def payout_summary(period: Annotated[str | None, Field(description="e.g. this_week, last_month")] = None,
+    async def payout_summary(business: Biz = "smo_india",
+                             period: Annotated[str | None, Field(description="e.g. this_week, last_month")] = None,
                              date_from: Day = None, date_to: Day = None,
                              kitchen: str | None = None) -> dict:
-        """SMO India payouts per kitchen for a period."""
-        return await _get(india, "/payouts/summary", period=period, kitchen=kitchen,
+        """Payouts per kitchen for a period."""
+        return await _get(business, "/payouts/summary", period=period, kitchen=kitchen,
                           **{"from": date_from, "to": date_to})
 
     @tool(annotations=READ_ONLY)
-    async def payout_orders(period: str | None = None, date_from: Day = None, date_to: Day = None,
+    async def payout_orders(business: Biz = "smo_india", period: str | None = None, date_from: Day = None, date_to: Day = None,
                             kitchen: str | None = None, limit: Limit = 100,
                             cursor: Cursor = None) -> dict:
-        """The orders behind SMO India's payouts, each with its split."""
-        return await _get(india, "/payouts/orders", period=period, kitchen=kitchen, limit=limit,
+        """The orders behind the business's payouts, each with its split."""
+        return await _get(business, "/payouts/orders", period=period, kitchen=kitchen, limit=limit,
                           cursor=cursor, **{"from": date_from, "to": date_to})
 
     # --- Shero Food Training (the course bot, on SMO US's server) -------------------------

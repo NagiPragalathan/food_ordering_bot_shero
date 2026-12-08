@@ -27,6 +27,7 @@ each dish's cuisine and category, and the courier.
 
 from __future__ import annotations
 
+import secrets
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from urllib.parse import urlsplit
@@ -55,6 +56,20 @@ CRM_BUSINESSES = frozenset({tenants.DST.key})
 
 def for_own_crm() -> bool:
     return tenants.current().key in CRM_BUSINESSES
+
+
+# The MCP connector (app/connector.py) calls this API inside this process for
+# an admin who signed in. It says so with this header and a value made new
+# each time the server starts, which never leaves the process: so the
+# connector may read what a business's API key alone may not (SMO US's
+# customers, nudges, offers and payouts; integration_crm.py), and nobody
+# outside can.
+CONNECTOR_HEADER = "x-shero-connector"
+CONNECTOR_PASS = secrets.token_hex(24)
+
+
+def from_connector(request: Request) -> bool:
+    return same_secret(request.headers.get(CONNECTOR_HEADER), CONNECTOR_PASS)
 PAYMENT_STATUSES = ("not_started", "link_sent", "paid", "failed", "expired", "refunded")
 
 

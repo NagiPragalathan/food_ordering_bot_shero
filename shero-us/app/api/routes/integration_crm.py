@@ -33,11 +33,11 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.routes.integration import (CRM_BUSINESSES, MAX_LIMIT, moment, page,
+from app.api.routes.integration import (CRM_BUSINESSES, MAX_LIMIT, from_connector, moment, page,
                                         require_api_key, start_at, when)
 from app.core import tenants
 from app.core.config import settings
@@ -52,10 +52,11 @@ from app.services import payouts, promotions
 from app.services.nudges import config as nudge_config
 from app.services.nudges import messages as nudge_messages
 
-def require_crm_business() -> None:
+def require_crm_business(request: Request) -> None:
     """SMO India's key only (CRM_BUSINESSES): SMO US's is with Shero USA,
-    who asked for orders and the menu."""
-    if tenants.current().key not in CRM_BUSINESSES:
+    who asked for orders and the menu. This server's own MCP connector, for a
+    signed-in admin, reads them for every business (integration.from_connector)."""
+    if tenants.current().key not in CRM_BUSINESSES and not from_connector(request):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not available for this business.")
 
 
