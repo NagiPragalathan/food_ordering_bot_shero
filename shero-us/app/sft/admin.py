@@ -44,7 +44,7 @@ from app.db.models import AdminUser, SftEvent, SftLead, SftOffer
 from app.db.session import get_session
 from app.integrations.gallabox.client import use_channel
 from app.integrations.gallabox.sender import use_sender
-from app.services import settings_store
+from app.services import ad_spend, settings_store
 from app.schemas.inbound import InboundEvent, InboundKind
 from app.sft import ad_clicks, analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
 from app.sft import nudge_report, payments, platform, receipt
@@ -163,7 +163,27 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
              "replies": _replies, "chat": _chat, "settings": _settings}.get(tab)
     if build is not None:
         context.update(await build(request, session, cfg, rng, page, url))
+    if tab == "overview":
+        context.update(await _ad_cards(current_user, rng, context["report"]))
     return render(request, "admin/sft/page.html", context)
+
+
+async def _ad_cards(current_user: AdminUser, rng: periods.Range, report) -> dict:
+    """Ad spend on SFT's own campaigns, and what a lead and an enrolment cost:
+    admins only (spend stays internal; Meta is not even asked for an
+    executive). SFT's campaigns sit in SMO US's ad account, so only its own
+    words (META_ADS_SFT_CAMPAIGN_MATCH) pick them: without them, no spend."""
+    if not current_user.is_admin or not ad_spend.configured():
+        return {"ads": None, "costs": None, "ads_unset": False}
+    rules = (settings.meta_ads_sft_campaign_match or "").strip()
+    if not rules:
+        return {"ads": None, "costs": None, "ads_unset": True}
+    ads = await ad_spend.spend(rng.first, rng.last, rules=rules)
+    costs = None
+    if ads is not None and ads.error is None:
+        costs = {"per_lead": ads.total / report.leads if report.leads else None,
+                 "per_enrolment": ads.total / report.paid if report.paid else None}
+    return {"ads": ads, "costs": costs, "ads_unset": False}
 
 
 # --- Overview ----------------------------------------------------------------------
@@ -522,7 +542,9 @@ async def _settings(request, session, cfg, rng, page, url) -> dict:
     return {"stripe_live": not is_unset(settings.stripe_secret_key),
             "brochure": brochure.describe(cfg), "brochure_max_mb": brochure.MAX_BYTES // 2**20,
             "zoho_statuses": crm.statuses(), "platform_on": platform.ready(),
-            "can_store_secret": not is_unset(settings.settings_encryption_key)}
+            "can_store_secret": not is_unset(settings.settings_encryption_key),
+            "ads_on": ad_spend.configured(),
+            "ads_campaign_match": settings.meta_ads_sft_campaign_match or ""}
 
 
 async def _timeline(session, lead, kinds: tuple[str, ...] | None = None, limit: int = 300):
@@ -801,6 +823,11 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
         if f"has_{flag}" in form or flag in form:
             data[flag] = form.get(flag) == "on"
     done = "SFT settings saved."
+    if "ads_campaign_match" in form:
+        # SFT's campaigns in SMO US's ad account (the Overview's spend cards).
+        await settings_store.save_many(
+            session, {"META_ADS_SFT_CAMPAIGN_MATCH": str(form.get("ads_campaign_match") or "")},
+            updated_by=current_user.email, allow_blank={"META_ADS_SFT_CAMPAIGN_MATCH"})
     secret = str(form.get("platform_secret") or "").strip()
     if secret:
         back = _url(request, "settings")

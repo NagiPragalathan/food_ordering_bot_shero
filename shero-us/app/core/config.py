@@ -172,6 +172,10 @@ class Settings(BaseSettings):
     meta_ads_account_id: str = ""
     meta_ads_token: str = ""
     meta_ads_campaign_match: str = ""
+    # Shero Food Training's own campaigns in SMO US's ad account (set on SFT's
+    # Settings page). Empty: SFT shows no spend, as every campaign in the
+    # account would otherwise count as SFT's.
+    meta_ads_sft_campaign_match: str = ""
 
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.

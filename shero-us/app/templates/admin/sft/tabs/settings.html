@@ -78,6 +78,15 @@
       <p class="mt-2 text-[11px] text-stone-500">In Test mode the test numbers always get the test checkout. See every payment in <a class="font-semibold text-brand-700" href="{{ url('customers') }}">Customers</a>.</p>
     {% endcall %}
 
+    {# SFT's campaigns in SMO US's ad account: the Overview's ad spend and cost
+       cards (admins only) count only these. #}
+    {% call ui.card('Meta ad spend', 'SMO US\'s ad account: ' ~ ('connected' if ads_on else 'not set up')) %}
+      <div data-sft-ads>
+        {{ sft.field("SFT's campaigns: words in their names", 'ads_campaign_match', ads_campaign_match, 'Comma-separated, any case (e.g. SFT, Training). Only campaigns named with one of these count as SFT\'s; SMO US\'s own words are on its Settings page. Empty: the Overview shows no spend.', 'text', 'SFT, Training') }}
+        {% if not ads_on %}<p class="mt-2 text-[11px] text-stone-500">The ad account and its token are set on <a class="font-semibold text-brand-700" href="{{ url_for('admin_settings') }}">SMO US's Settings</a> (Meta ad spend).</p>{% endif %}
+      </div>
+    {% endcall %}
+
     {% call ui.card('The team') %}
       {{ sft.area('Team WhatsApp numbers', 'team_numbers', cfg.team_numbers | join(', '), 'Told when a lead asks a person (template sft_team_alert). Optional.', 2) }}
       <p class="mt-2 text-[11px] text-stone-500">When the team takes over at each stage is on the <a class="font-semibold text-brand-700" href="{{ url('nudges') }}">Nudges</a> page.</p>

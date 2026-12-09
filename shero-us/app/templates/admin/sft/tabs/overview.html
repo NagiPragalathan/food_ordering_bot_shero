@@ -8,6 +8,33 @@
   {{ ui.stat('With the team', team_count, 'bot silent for them', 'accent', icon='M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z') }}
 </div>
 
+{# Ad spend on SFT's own campaigns, and what a lead and an enrolment cost: admins
+   only (ads is None for an executive, and where Meta ad spend is not set up). #}
+{% if ads is not none or ads_unset %}
+<div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-4" data-marketing-cards>
+  {% if ads_unset %}
+  <div class="col-span-2 rounded-2xl border border-stone-200 bg-stone-50 p-4 text-xs text-stone-600 shadow-card lg:col-span-3" data-ad-spend-unset>
+    <div class="font-semibold text-stone-800">Ad spend: name SFT's campaigns first</div>
+    <div class="mt-1">SFT's ads run in SMO US's ad account, so only the words in SFT's campaign names tell them apart.</div>
+    <a href="{{ url('settings') }}" class="mt-1 inline-block font-semibold underline">Settings: Meta ad spend</a>
+  </div>
+  {% elif ads.error %}
+  <div class="col-span-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card lg:col-span-3" data-ad-spend-error>
+    <div class="font-semibold">Ad spend could not be read from Meta</div>
+    <div class="mt-1 break-words">{{ ads.error }}</div>
+    <a href="{{ url_for('admin_settings') }}" class="mt-1 inline-block font-semibold underline">Check Settings: Meta ad spend</a>
+  </div>
+  {% else %}
+  {% set settle = 'still settling: Meta revises the last 2 days' if ads.settling else rng.label | lower %}
+  <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ money(ads.other) }}{% endif %}" data-ad-spend>
+    {{ ui.stat('Ad spend', money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
+  </div>
+  {{ ui.stat('Cost per lead', money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d lead(s) who came in' | format(r.leads), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+  {{ ui.stat('Cost per enrolment', money(costs.per_enrolment) if costs.per_enrolment is not none else '—', 'spend ÷ %d enrolment(s)' | format(r.paid), icon='M20 6L9 17l-5-5') }}
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="mt-6">
 {% call ui.card('Leads and enrollments by day', 'Leads by the day they came in, enrollments by the day they paid'
                 ~ (' · the last %d days of these dates' | format(r.daily | length) if chart_cut else '')) %}

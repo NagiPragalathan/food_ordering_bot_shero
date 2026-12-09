@@ -115,6 +115,9 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("INTEGRATION_API_KEY", "Read-only integration API key", True),
     # Pasted on SFT's Settings page (Shero Training course platform card).
     ("SFT_PLATFORM_WEBHOOK_SECRET", "Shero Training course platform webhook secret", True),
+    # SFT's Settings page (Meta ad spend card): SFT's campaigns in SMO US's ad account.
+    ("META_ADS_SFT_CAMPAIGN_MATCH",
+     "SFT's campaigns: words in their names, comma-separated", False),
     # The Settings page's Shero POS card (SMO India; app/pos/).
     ("POS_SYNC", "Shero POS runs the menu, stores and orders (on / off)", False),
     ("POS_BASE_URL", "Shero POS address ({pos})", False),

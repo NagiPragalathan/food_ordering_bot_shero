@@ -73,14 +73,16 @@ def settling(last: date | None, today: date) -> bool:
     return last is None or last >= today - timedelta(days=SETTLING_DAYS - 1)
 
 
-async def spend(first: date | None, last: date | None) -> Spend | None:
+async def spend(first: date | None, last: date | None, rules: str | None = None) -> Spend | None:
     """This business's spend for the local dates first..last (both included;
-    None: all time). None when not set up."""
+    None: all time). None when not set up. `rules` picks the campaigns in
+    place of META_ADS_CAMPAIGN_MATCH (SFT's own words, in SMO US's account)."""
     if not configured():
         return None
     account = _account()
     today = datetime.now(ZoneInfo(settings.default_timezone)).date()
-    key = (tenants.current().key, account, settings.meta_ads_campaign_match, first, last)
+    rules = rules if rules is not None else settings.meta_ads_campaign_match
+    key = (tenants.current().key, account, rules, first, last)
     hit = _cache.get(key)
     if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
         return hit[1]
@@ -106,7 +108,7 @@ async def spend(first: date | None, last: date | None) -> Spend | None:
         amount = Decimal(str(row.get("spend") or "0"))
         result.currency = result.currency or row.get("account_currency", "")
         name = row.get("campaign_name") or ""
-        if matches(name):
+        if matches(name, rules):
             result.campaigns.append((name, amount))
             result.total += amount
         else:
