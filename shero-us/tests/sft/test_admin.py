@@ -42,13 +42,11 @@ def test_shero_food_training_is_a_tab_of_the_dashboard(admin):
     from tests.admin.test_dst_admin import tabs
 
     sft = ("/admin/sft", "Shero Food Training")
-    party = ("/admin/party", "Party Orders US")
-    assert tabs(admin.get("/admin/orders").text)[-2:] == [(*sft, False), (*party, False)]
-    assert tabs(admin.get("/dst/admin/orders").text)[-2:] == [(*sft, False), (*party, False)]
+    assert tabs(admin.get("/admin/orders").text)[-1] == (*sft, False)
+    assert tabs(admin.get("/dst/admin/orders").text)[-1] == (*sft, False)
     # On SFT's pages the same tabs, SFT open; the businesses open their dashboards.
     assert tabs(admin.get("/admin/sft?tab=leads").text) == [
-        ("/admin/", "SMO US", False), ("/dst/admin/", "SMO India", False), (*sft, True),
-        (*party, False)]
+        ("/admin/", "SMO US", False), ("/dst/admin/", "SMO India", False), (*sft, True)]
 
 
 async def test_bot_replies_switches_test_payments(admin, session):

@@ -41,23 +41,29 @@ def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
     assert us.status_code == 200
     assert tabs(us.text) == [("/admin/orders", "SMO US", True),
                              ("/dst/admin/orders", "SMO India", False),
-                             ("/admin/sft", "Shero Food Training", False),
-                             ("/admin/party", "Party Orders US", False)]
+                             ("/admin/sft", "Shero Food Training", False)]
 
     dst = admin.get("/dst/admin/orders")
     assert dst.status_code == 200
     assert tabs(dst.text) == [("/admin/orders", "SMO US", False),
                               ("/dst/admin/orders", "SMO India", True),
-                              ("/admin/sft", "Shero Food Training", False),
-                              ("/admin/party", "Party Orders US", False)]
+                              ("/admin/sft", "Shero Food Training", False)]
 
-    # Party Orders US: its own tab and its own sidebar, not SMO US's.
+
+def test_party_orders_us_is_a_dashboard_of_its_own_with_no_links_either_way(admin):
+    """At /admin/party only: no tab, no sidebar item and no notification
+    switch leads to it from SMO US's dashboard, and nothing on it leads back."""
     party = admin.get("/admin/party")
-    assert party.status_code == 200
-    assert tabs(party.text)[-1] == ("/admin/party", "Party Orders US", True)
-    assert not any(active for _, _, active in tabs(party.text)[:-1])
-    assert "data-party-sidebar" in party.text and "Shared with SMO US" in party.text
-    assert "Party orders" not in admin.get("/admin/orders").text.split("data-business-tabs")[0]
+    assert party.status_code == 200 and "data-party-sidebar" in party.text
+    assert "data-business-tabs" not in party.text
+    for page in ("/admin/menu", "/admin/kitchens", "/admin/promotions", "/admin/orders",
+                 "/admin/sft"):
+        assert f'href="http://testserver{page}"' not in party.text, page
+    for page in ("/admin/", "/admin/orders", "/admin/notifications", "/dst/admin/",
+                 "/admin/sft?tab=leads"):
+        assert "/admin/party" not in admin.get(page).text, page
+    alerts = admin.get("/admin/notifications?area=party").text
+    assert "data-party-sidebar" in alerts and "?area=sft" not in alerts
 
 
 def test_every_link_on_a_dst_page_stays_in_dst(admin):

@@ -1,8 +1,7 @@
 <!doctype html>
-{# Party Orders US's own layout (app/party/admin.py): a dashboard tab of its own,
-   like Shero Food Training, not a page inside SMO US's sidebar. Same login and
-   stylesheet as the dashboard. Pages set `tab` to the section they belong to.
-   The menu, kitchens and offers are SMO US's own: linked, not copied. #}
+{# Party Orders US's own dashboard (app/party/admin.py), at /admin/party: its
+   own sidebar, and no link to or from SMO US's dashboard (no business tabs).
+   Same login and stylesheet. Pages set `tab` to the section they belong to. #}
 <html lang="en" class="h-full">
 <head>
   <meta charset="utf-8">
@@ -35,11 +34,6 @@
     ('messages', 'Messages', 'M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12z', home ~ '?tab=messages'),
     ('notifications', 'Notifications', 'M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0', url_for('admin_notifications') ~ '?area=party'),
     ('settings', 'Settings', 'M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 00-2-1l-1-.1a2 2 0 01-1.7-2.9l.5-.9a2 2 0 000-2l-.5-.9A2 2 0 015.8 6.3l1-.1a2 2 0 002-1zM12 14a2 2 0 100-4 2 2 0 000 4z', home ~ '?tab=settings'),
-  ]),
-  ('Shared with SMO US', [
-    ('menu', 'Menu', 'M4 6h16M4 12h16M4 18h10', url_for('admin_menu')),
-    ('kitchens', 'Kitchens', 'M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6', url_for('admin_kitchens')),
-    ('offers', 'Offers', 'M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L3 13V3h10l7.6 7.6a2 2 0 010 2.8zM7.5 7.5h.01', url_for('admin_promotions')),
   ]),
 ] %}
 {% set mode = cfg.mode if cfg is defined else 'off' %}
@@ -118,19 +112,6 @@
       <a href="{{ sign_out }}" class="rounded-lg px-2.5 py-1.5 text-xs text-white/80 hover:bg-white/10">Sign out</a>
     </div>
 
-    {# The dashboard's tabs (admin/deps.py tenant_tabs), here on Party Orders US. #}
-    {% if tenant_tabs is defined and tenant_tabs | length > 1 %}
-    <div class="border-b border-stone-200 bg-white px-5 lg:px-8" data-business-tabs>
-      <nav class="no-scrollbar -mb-px flex gap-1 overflow-x-auto" aria-label="Business">
-        {% for t in tenant_tabs %}
-        <a href="{{ t.url }}"
-           class="whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition
-                  {% if t.active %}border-brand-600 text-brand-700{% else %}border-transparent text-stone-500 hover:border-stone-300 hover:text-stone-800{% endif %}"
-           {% if t.active %}aria-current="page"{% endif %}>{{ t.name }}</a>
-        {% endfor %}
-      </nav>
-    </div>
-    {% endif %}
 
     <header class="sticky top-0 z-10 flex min-h-[4.5rem] flex-wrap items-center justify-between gap-3 border-b
                    border-stone-200/80 bg-stone-100 px-5 py-3 lg:px-8">
