@@ -22,6 +22,7 @@ from app.integrations.gallabox import channel
 from app.schemas.inbound import parse_inbound
 from app.services import allowlist, reply_triggers, welcome_menu
 from app.services.conversation.engine import claim_message, handle_event
+from app.party import router as party_router
 from app.services.nudges import delivery
 from app.sft import ad_clicks
 from app.sft import router as sft
@@ -150,6 +151,13 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     if delivery.is_status_event(event_name, body):
         updated = await delivery.record(session, body)
         return {"status": "ok" if updated else "ignored", "reason": "delivery status"}
+
+    # Party Orders (app/party/) first: a chat that asks for it, or is part-way
+    # through it. Off, or not Party Orders': it changes nothing here. SMO US
+    # only on this server (config.load reads Off for SMO India).
+    taken = await party_router.route(session, event)
+    if taken is not None:
+        return taken
 
     # Test mode: answer only the listed numbers. Checked before anything else
     # happens, so another customer gets no record, no reply and no Zoho lead -

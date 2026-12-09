@@ -40,7 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import locale
 from app.core.logging import get_logger
 from app.db.models import (Conversation, Customer, DiscountType, Order, OrderStage,
-                           Outlet, PaymentStatus, Placement, Promotion)
+                           Outlet, PartyOrder, PaymentStatus, Placement, Promotion)
 from app.services import kitchen as kitchen_service
 from app.services import slots
 
@@ -122,8 +122,63 @@ def _counted(now: datetime):
     return or_(Order.payment_status == PaymentStatus.PAID, _held(now))
 
 
+# --- party orders (app/party/) use the same codes --------------------------------
+def _party_held(now: datetime):
+    """A party order with Pay Now open: it holds one use of its code."""
+    return and_(PartyOrder.paid_at.is_(None), PartyOrder.closed_at.is_(None),
+                PartyOrder.payment_status == "link_sent",
+                PartyOrder.payment_link_expires_at > now)
+
+
+def _number_of(customer) -> str:
+    return "".join(ch for ch in str(getattr(customer, "whatsapp_number", "") or "")
+                   if ch.isdigit())
+
+
+async def _party_uses_by_others(session: AsyncSession, promotion: Promotion,
+                                customer) -> int:
+    """Party orders that count against the overall limit for this customer:
+    every paid one, and other numbers' orders waiting on payment."""
+    now = datetime.now(timezone.utc)
+    return int(await session.scalar(
+        select(func.count(PartyOrder.id)).where(
+            PartyOrder.promotion_id == promotion.id,
+            or_(PartyOrder.paid_at.is_not(None),
+                and_(_party_held(now), PartyOrder.whatsapp_number != _number_of(customer))),
+        )
+    ) or 0)
+
+
+async def _party_paid_by(session: AsyncSession, customer,
+                         promotion: Promotion | None = None) -> int:
+    """This customer's paid party orders (with `promotion`: those that used it)."""
+    number = _number_of(customer)
+    if not number:
+        return 0
+    where = [PartyOrder.whatsapp_number == number, PartyOrder.paid_at.is_not(None)]
+    if promotion is not None:
+        where.append(PartyOrder.promotion_id == promotion.id)
+    return int(await session.scalar(select(func.count(PartyOrder.id)).where(*where)) or 0)
+
+
+async def _party_usage(session: AsyncSession, promotion_ids: list[uuid.UUID],
+                       now: datetime) -> dict:
+    paid = PartyOrder.paid_at.is_not(None)
+
+    def total_where(condition, value=1):
+        return func.coalesce(func.sum(case((condition, value), else_=0)), 0)
+
+    rows = await session.execute(
+        select(PartyOrder.promotion_id, total_where(paid), total_where(_party_held(now)),
+               total_where(paid, PartyOrder.discount), total_where(paid, PartyOrder.total))
+        .where(PartyOrder.promotion_id.in_(promotion_ids), or_(paid, _party_held(now)))
+        .group_by(PartyOrder.promotion_id))
+    return {pid: (int(p or 0), int(h or 0), money(d or 0), money(r or 0))
+            for pid, p, h, d, r in rows}
+
+
 async def usage(session: AsyncSession, promotion_ids: list[uuid.UUID]) -> dict[uuid.UUID, Usage]:
-    """Uses per promotion, in one query.
+    """Uses per promotion, in one query (and one more for party orders).
 
     SUM(CASE ...) rather than an aggregate FILTER clause, which MySQL (the
     AWS server's database) does not have.
@@ -150,6 +205,12 @@ async def usage(session: AsyncSession, promotion_ids: list[uuid.UUID]) -> dict[u
     found = {pid: Usage(paid=int(p or 0), held=int(h or 0),
                         discount_given=money(d or 0), revenue=money(r or 0))
              for pid, p, h, d, r in rows}
+    for pid, (p, h, d, r) in (await _party_usage(session, promotion_ids, now)).items():
+        one = found.setdefault(pid, Usage())
+        one.paid += p
+        one.held += h
+        one.discount_given = money(one.discount_given + d)
+        one.revenue = money(one.revenue + r)
     return {pid: found.get(pid, Usage()) for pid in promotion_ids}
 
 
@@ -168,7 +229,7 @@ async def _uses_by_others(session: AsyncSession, promotion: Promotion,
             or_(Order.payment_status == PaymentStatus.PAID,
                 and_(_held(now), Order.customer_id != customer.id)),
         )
-    ) or 0)
+    ) or 0) + await _party_uses_by_others(session, promotion, customer)
 
 
 async def _paid_uses_by(session: AsyncSession, promotion: Promotion,
@@ -179,7 +240,7 @@ async def _paid_uses_by(session: AsyncSession, promotion: Promotion,
             Order.customer_id == customer.id,
             Order.payment_status == PaymentStatus.PAID,
         )
-    ) or 0)
+    ) or 0) + await _party_paid_by(session, customer, promotion)
 
 
 async def has_paid_order(session: AsyncSession, customer: Customer) -> bool:
@@ -188,7 +249,7 @@ async def has_paid_order(session: AsyncSession, customer: Customer) -> bool:
             Order.customer_id == customer.id,
             Order.payment_status == PaymentStatus.PAID,
         )
-    ))
+    )) or bool(await _party_paid_by(session, customer))
 
 
 # --- status and rules --------------------------------------------------------

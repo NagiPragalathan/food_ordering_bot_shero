@@ -1,0 +1,256 @@
+"""A party order's state: creating one, its timeline, its stage and tags, and
+the executive's tasks."""
+
+from __future__ import annotations
+
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.db.models import Customer, PartyEvent, PartyOrder
+from app.party import content as c
+
+log = get_logger(__name__)
+
+DETAIL_MAX = 800
+# How an executive's task raised for silence starts (nudges.py): it closes by
+# itself when the customer moves on.
+NO_RESPONSE = "No response"
+# No 0/O or 1/I: the id is read out on the phone.
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def aware(when: datetime | None) -> datetime | None:
+    """SQLite hands datetimes back without a timezone; they are UTC."""
+    if when is None:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def digits(number: str | None) -> str:
+    return "".join(ch for ch in (number or "") if ch.isdigit())
+
+
+def new_number(at: datetime | None = None) -> str:
+    code = "".join(secrets.choice(ALPHABET) for _ in range(5))
+    return f"PO-{(at or now()):%y%m%d}-{code}"
+
+
+async def current(session: AsyncSession, number: str) -> PartyOrder | None:
+    """The party order this number is working on: their newest open one,
+    one still being planned before one already paid for."""
+    number = digits(number)
+    if not number:
+        return None
+    return (await session.execute(
+        select(PartyOrder).where(PartyOrder.whatsapp_number == number,
+                                 PartyOrder.closed_at.is_(None))
+        .order_by(PartyOrder.paid_at.is_not(None), PartyOrder.created_at.desc())
+        .limit(1))).scalars().first()
+
+
+async def by_token(session: AsyncSession, token: str, *, lock: bool = False) -> PartyOrder | None:
+    """The order a link is for. `lock` holds its row until the change is
+    committed, where the database has row locks (SQLite has one writer)."""
+    if not token or len(token) > 40:
+        return None
+    query = select(PartyOrder).where(PartyOrder.token == token)
+    if lock:
+        query = query.with_for_update()
+    return (await session.execute(query)).scalar_one_or_none()
+
+
+async def by_number(session: AsyncSession, number: str, *,
+                    lock: bool = False) -> PartyOrder | None:
+    """`lock` holds the row until the change is committed (as by_token): two
+    presses of "Book a rider" then run one after the other, and the second
+    finds the rider already booked."""
+    query = select(PartyOrder).where(PartyOrder.number == (number or "").strip().upper())
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return (await session.execute(query)).scalar_one_or_none()
+
+
+async def create(session: AsyncSession, number: str, *, profile_name: str | None = None,
+                 source: str = "WhatsApp") -> PartyOrder:
+    """A new enquiry. A name and email we already have for this number (an
+    earlier party order, or the ordering bot's customer) are carried over."""
+    number = digits(number)
+    name, email = await _known(session, number)
+    order = PartyOrder(
+        number=new_number(), token=secrets.token_urlsafe(18)[:24], whatsapp_number=number,
+        customer_name=name, email=email,
+        profile_name=" ".join((profile_name or "").split())[:120] or None,
+        source=source[:60], stage=c.NEW, step=c.IDLE,
+        stage_times={c.NEW: now().isoformat()}, currency=settings.currency.upper(),
+        items=[], bulk_reasons=[], nudges_sent={}, last_activity_at=now(),
+    )
+    session.add(order)
+    await session.flush()
+    await event(session, order, "stage", f"New party lead from {source}", data={"to": c.NEW})
+    log.info("party_order_created", number=order.number, number_tail=number[-4:])
+    return order
+
+
+async def _known(session: AsyncSession, number: str) -> tuple[str | None, str | None]:
+    earlier = (await session.execute(
+        select(PartyOrder).where(PartyOrder.whatsapp_number == number,
+                                 PartyOrder.customer_name.is_not(None))
+        .order_by(PartyOrder.created_at.desc()).limit(1))).scalars().first()
+    if earlier is not None:
+        return earlier.customer_name, earlier.email
+    customer = (await session.execute(
+        select(Customer).where(Customer.whatsapp_number == number))).scalars().first()
+    if customer is not None and customer.name:
+        return customer.name, customer.email
+    return None, None
+
+
+_last_stamp: list[datetime] = []
+
+
+def _stamp() -> datetime:
+    """Now, and always later than the event before it: some clocks (Windows)
+    tick too coarsely to keep a reply after the message it answers."""
+    at = now()
+    if _last_stamp and at <= _last_stamp[0] and _last_stamp[0] - at < timedelta(seconds=5):
+        at = _last_stamp[0] + timedelta(microseconds=1)
+    _last_stamp[:] = [at]
+    return at
+
+
+async def event(session: AsyncSession, order: PartyOrder, kind: str, detail: str = "", *,
+                data: dict | None = None) -> PartyEvent:
+    row = PartyEvent(party_id=order.id, at=_stamp(), kind=kind, stage=order.stage,
+                     detail=(detail or "")[:DETAIL_MAX], data=data or {})
+    session.add(row)
+    return row
+
+
+async def timeline(session: AsyncSession, order: PartyOrder, limit: int = 200) -> list[PartyEvent]:
+    rows = (await session.execute(
+        select(PartyEvent).where(PartyEvent.party_id == order.id)
+        .order_by(PartyEvent.at.desc()).limit(limit))).scalars().all()
+    return list(rows)
+
+
+def touch(order: PartyOrder) -> None:
+    """They moved: the follow-up clock starts again from now."""
+    order.last_activity_at = now()
+
+
+def reached(order: PartyOrder, stage: str) -> bool:
+    return stage in (order.stage_times or {})
+
+
+async def move(session: AsyncSession, order: PartyOrder, stage: str, why: str = "", *,
+               forward_only: bool = False) -> bool:
+    """Put the order in `stage`; False when nothing changed. `forward_only`
+    (the party page): never back to an earlier stage of the funnel."""
+    if order.stage == stage:
+        return False
+    if forward_only and c.FUNNEL.index(stage) < c.FUNNEL.index(order.stage):
+        return False
+    before = order.stage
+    order.stage = stage
+    times = dict(order.stage_times or {})
+    times.setdefault(stage, now().isoformat())
+    order.stage_times = times
+    await event(session, order, "stage",
+                f"{c.STAGES.get(before, before)} → {c.STAGES.get(stage, stage)}"
+                + (f": {why}" if why else ""), data={"from": before, "to": stage})
+    if order.needs_executive and (order.executive_reason or "").startswith(NO_RESPONSE):
+        await resolve(session, order, "moved on by themselves", by="the customer")
+    return True
+
+
+async def need_executive(session: AsyncSession, order: PartyOrder, reason: str) -> bool:
+    """Give the order to the party team; False when it already is theirs."""
+    if order.needs_executive:
+        return False
+    order.needs_executive = True
+    order.executive_reason = reason[:300]
+    order.executive_since = now()
+    await event(session, order, "team", f"For an executive: {reason}", data={"task": True})
+    log.info("party_needs_executive", number=order.number, reason=reason[:120])
+    return True
+
+
+async def resolve(session: AsyncSession, order: PartyOrder, outcome: str, *, by: str) -> None:
+    if not order.needs_executive:
+        return
+    since = aware(order.executive_since)
+    minutes = int((now() - since).total_seconds() // 60) if since else None
+    order.needs_executive = False
+    order.executive_reason = None
+    order.executive_since = None
+    await event(session, order, "team", f"Task closed by {by}: {outcome}",
+                data={"minutes": minutes, "by": by})
+
+
+async def close(session: AsyncSession, order: PartyOrder, reason: str, *, by: str = "the bot") -> None:
+    if order.closed_at is not None:
+        return
+    order.closed_at = now()
+    order.closed_reason = reason[:120]
+    order.step = c.DONE
+    order.followup_at = None
+    order.needs_executive = False
+    order.with_team = False
+    await event(session, order, "closed", f"Closed by {by}: {reason}")
+
+
+def first(order: PartyOrder) -> str:
+    return c.first_name(order.customer_name or order.profile_name)
+
+
+def label(order: PartyOrder) -> str:
+    """How the team sees them: their name and the end of their number."""
+    return (f"{order.customer_name or order.profile_name or 'Unknown'} "
+            f"(***{order.whatsapp_number[-4:]})")
+
+
+def masked(order: PartyOrder) -> str:
+    """Their number as the bot shows it back: +91 ••••• 1234."""
+    number = order.whatsapp_number or ""
+    if len(number) < 6:
+        return "this number"
+    country = number[:-10] if len(number) > 10 else ""
+    return (f"+{country} " if country else "") + "••••• " + number[-4:]
+
+
+def tags(order: PartyOrder) -> list[str]:
+    """The CRM tags as they stand: journey stage, response, retargeting."""
+    return [t for t in (order.stage, order.response_tag, order.retarget_tag) if t]
+
+
+def event_line(order: PartyOrder) -> str:
+    """"Birthday · Sat 12 Dec 2026 · 60 guests · serving 1:00 PM"."""
+    parts = []
+    if order.event_type:
+        parts.append(order.event_type)
+    if order.event_date:
+        parts.append(order.event_date.strftime("%a %d %b %Y").replace(" 0", " "))
+    if order.guest_count:
+        parts.append(f"{order.guest_count} guests")
+    if order.serving_time:
+        parts.append(f"serving {clock(order.serving_time)}")
+    return " · ".join(parts)
+
+
+def clock(value: str | None) -> str:
+    """"13:30" as "1:30 PM"."""
+    try:
+        hour, minute = (int(p) for p in (value or "").split(":")[:2])
+    except ValueError:
+        return value or ""
+    suffix = "AM" if hour < 12 else "PM"
+    return f"{hour % 12 or 12}:{minute:02d} {suffix}"

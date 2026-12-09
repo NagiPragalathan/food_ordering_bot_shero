@@ -38,13 +38,14 @@ AFTER_SAVE: list = []
 
 
 def areas() -> dict[str, str]:
-    """The bells the business being served has: SMO US has Orders and Shero
-    Food Training; SMO India has Orders, or Party Orders in the party app."""
-    if alerts.HAS_PARTY:
-        return {alerts.PARTY: alerts.AREAS[alerts.PARTY]}
+    """The bells the business being served has: SMO US has Orders, Shero
+    Food Training and Party Orders; SMO India has Orders (its Party Orders
+    run on india.shero.in)."""
     found = {alerts.SMO: alerts.AREAS[alerts.SMO]}
     if tenants.current().is_default:
         found[alerts.SFT] = alerts.AREAS[alerts.SFT]
+        if alerts.HAS_PARTY:
+            found[alerts.PARTY] = alerts.AREAS[alerts.PARTY]
     return found
 
 

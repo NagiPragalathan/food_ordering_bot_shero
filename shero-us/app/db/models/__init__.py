@@ -26,6 +26,7 @@ from app.db.models.ops_webhook import OpsWebhook
 from app.db.models.order import Order
 from app.db.models.outlet import Outlet
 from app.db.models.page_comment import CommentReviewer, PageComment
+from app.db.models.party import PartyEvent, PartyOrder
 from app.db.models.payout import PartnerPayout
 from app.db.models.pos import PosCall, PosOutbox, PosStore, PosStoreItem
 from app.db.models.promotion import DiscountType, Placement, Promotion
@@ -64,6 +65,8 @@ __all__ = [
     "Outlet",
     "PageComment",
     "PartnerPayout",
+    "PartyEvent",
+    "PartyOrder",
     "PosCall",
     "PosOutbox",
     "PosStore",

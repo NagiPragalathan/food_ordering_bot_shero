@@ -219,10 +219,20 @@ async def test_a_burst_of_one_error_is_one_write(saved):
 
 # --- each business has its own -----------------------------------------------------------
 def test_whose_bells_a_business_has():
-    assert list(notify.areas()) == ["smo", "sft"]                 # SMO US: its orders, and SFT
+    # SMO US: its orders, SFT and Party Orders
+    assert list(notify.areas()) == ["smo", "sft", "party"]
     with tenants.use(tenants.DST):
-        assert list(notify.areas()) == ["smo"]                    # SMO India: no SFT
+        assert list(notify.areas()) == ["smo"]                    # SMO India: no SFT, no party
         assert notify.area("sft") == "smo"
+        assert notify.area("party") == "smo"
+
+
+def test_party_events_have_their_own_bell():
+    from app.core import alerts
+
+    assert alerts.area_of("party_needs_executive") == "party"
+    assert alerts.area_of("sft_paid") == "sft"
+    assert alerts.area_of("payment_amount_mismatch") == "smo"     # an everyday order's
 
 
 async def test_the_page_the_bell_and_marking_read(admin, saved):  # noqa: F811

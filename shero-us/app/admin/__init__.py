@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from app.party import admin as party_admin
 from app.pos import admin as pos_admin
 from app.sft import admin as sft_admin
 
@@ -33,5 +34,7 @@ router.include_router(notifications.router)
 router.include_router(sft_admin.router)
 # The Shero POS channel: /dst/admin/pos, SMO India only (app/pos/admin.py).
 router.include_router(pos_admin.router)
+# Party Orders: /admin/party, SMO US only on this server (app/party/admin.py).
+router.include_router(party_admin.router)
 
 __all__ = ["router"]

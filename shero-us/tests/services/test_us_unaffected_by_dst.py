@@ -150,9 +150,11 @@ async def test_each_business_has_its_own_scheduled_jobs():
     own = {"dst_crm_outbox", "dst_pos_outbox"} if tenants.DST in tenants.enabled() else set()
     # Shero Food Training (app/sft/) is Shero US's alone: no dst_ copies.
     sft = {"sft_nudges", "sft_crm"}
+    # Party Orders' follow-ups: Shero US only on this server (app/party/).
+    party = {"party_nudges"}
     # Following Uber's courier: Shero US only (DST India has no Uber).
     uber = {"courier_tracking"}
     # The team's notifications (services/notify.py): one job for every business.
     # Conversion events to Meta (services/capi.py): one job per business.
     capi = {"capi"} | {f"{t.key}_capi" for t in tenants.enabled() if not t.is_default}
-    assert ids == us | others | own | sft | uber | {"notifications"} | capi
+    assert ids == us | others | own | sft | party | uber | {"notifications"} | capi

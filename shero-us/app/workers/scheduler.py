@@ -145,6 +145,14 @@ def start_scheduler() -> AsyncIOScheduler:
         id="sft_crm", only={"us"}, max_instances=1, coalesce=True,
         misfire_grace_time=120,
     )
+    # Party Orders (app/party/): stage-wise follow-ups, "Later" check-ins,
+    # escalation to an executive, lapsed payment links. SMO US only (SMO
+    # India's party orders run on india.shero.in); nothing while it is off.
+    add(
+        jobs.send_party_nudges, IntervalTrigger(minutes=5),
+        id="party_nudges", only={"us"}, max_instances=1, coalesce=True,
+        misfire_grace_time=300,
+    )
     # Slots only need topping up occasionally; 03:00 UTC is outside service
     # hours for the US east-coast outlets in the spec.
     add(

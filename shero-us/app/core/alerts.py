@@ -37,8 +37,8 @@ KINDS = {MONEY: "Money", DELIVERY: "Delivery", PEOPLE: "Needs a person", SYSTEM:
 SHOWN_KINDS = {k: v for k, v in KINDS.items() if k != SYSTEM}
 SMO, SFT, PARTY = "smo", "sft", "party"
 AREAS = {SMO: "Orders", SFT: "Shero Food Training", PARTY: "Party Orders"}
-# The Party Orders app (shero-india) has app/party; there, everything that is
-# not SFT's is Party Orders'.
+# Party Orders (app/party): its own events (party_...) are Party Orders'.
+# On smo.shero.us it runs for SMO US only (app/party/config.available).
 HAS_PARTY = find_spec("app.party") is not None
 
 CATALOGUE: dict[str, tuple[str, str]] = {
@@ -143,7 +143,9 @@ def scrub(value: object, limit: int = 220) -> str:
 def area_of(event: str) -> str:
     if event.startswith("sft_"):
         return SFT
-    return PARTY if HAS_PARTY else SMO
+    if HAS_PARTY and event.startswith("party_"):
+        return PARTY
+    return SMO
 
 
 def entry(event: str, level: str, fields: dict) -> dict | None:

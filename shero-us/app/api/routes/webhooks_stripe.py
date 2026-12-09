@@ -59,6 +59,12 @@ async def stripe_webhook(
     if sft_payments.is_sft(obj):
         return await sft_payments.handle_stripe(session, event_type, obj)
 
+    # A party order's checkout (app/party/payments.py), not an ordering-bot order.
+    from app.party import payments as party_payments
+
+    if party_payments.is_party(obj):
+        return await party_payments.handle_stripe(session, event_type, obj)
+
     order = await _find_order(session, obj)
     if order is None:
         # Not ours, or a test event fired from the Stripe dashboard.

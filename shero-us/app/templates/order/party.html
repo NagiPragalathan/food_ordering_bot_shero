@@ -1,0 +1,1317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Party Orders · Shero Home Food</title>
+  <link rel="stylesheet" href="{{ static_url('css/order.css') }}">
+  {% if state %}
+  <!-- The map for the venue. Optional: the address can always be typed. -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" defer></script>
+  {% endif %}
+  {% include "_brand.html" %}
+  <style>
+    /* A chip rail that scrolls sideways without showing a scrollbar. */
+    .no-bar::-webkit-scrollbar { display: none; }
+    .no-bar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes rise { from { transform: translateY(8px); opacity: 0 } to { transform: none; opacity: 1 } }
+    .rise { animation: rise .22s ease-out both }
+    /* The map's pin lifts while the map is being moved. */
+    .pin { transition: transform .15s ease-out; }
+    .pin.up { transform: translate(-50%, -112%); }
+    @keyframes spin { to { transform: rotate(360deg) } }
+    .spin { animation: spin .7s linear infinite }
+    /* No number spinners: the − and + buttons are the control. */
+    input[type=number]::-webkit-outer-spin-button,
+    input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+    @media (prefers-reduced-motion: reduce) { .rise, .spin { animation: none } .pin { transition: none } }
+  </style>
+</head>
+<body class="min-h-screen bg-mist-100 text-ink-900 antialiased">
+
+{# --- Header: the brand, the order's number and where they are in the journey ------------- #}
+<header class="bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 text-white">
+  <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 pb-3 pt-4 sm:px-6">
+    <div class="flex min-w-0 items-center gap-3">
+      <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="44" height="44"
+           class="h-11 w-11 shrink-0 rounded-xl bg-white shadow-sm">
+      <div class="min-w-0 leading-tight">
+        <p class="truncate text-[15px] font-semibold">Shero Party Orders</p>
+        <p class="truncate text-[11px] text-white/75">Home-cooked food for your event</p>
+      </div>
+    </div>
+    {% if state %}
+    <span class="shrink-0 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold ring-1 ring-white/25" data-party-number>{{ state.number }}</span>
+    {% endif %}
+  </div>
+  {% if state %}
+  <nav id="stepper" class="mx-auto hidden max-w-2xl px-4 pb-4 sm:px-6" aria-label="Steps"></nav>
+  {% endif %}
+</header>
+
+{% if not state %}
+{# --- A link we do not know ------------------------------------------------------------ #}
+<main class="mx-auto max-w-md px-4 py-10">
+  <div class="rounded-3xl border border-mist-200 bg-white p-8 text-center shadow-card" data-party-missing>
+    <h1 class="text-lg font-semibold">This party link isn't valid</h1>
+    <p class="mt-2 text-sm text-stone-600">Send <strong>Party Order</strong> to us on WhatsApp and we'll send you a fresh link.</p>
+    {% if contact %}
+    <a href="{{ contact }}?text=Party%20Order" class="mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-[#25D366] text-sm font-semibold text-white">Open WhatsApp</a>
+    {% endif %}
+  </div>
+</main>
+{% else %}
+
+<main class="mx-auto max-w-5xl px-4 pb-40 pt-4 sm:px-6 sm:pt-6" id="app">
+
+  {# --- Planning: event, location, menu, review ------------------------------------------ #}
+  <section id="view-plan" class="hidden">
+
+    {# 1. Event #}
+    <div id="panel-event" class="rise mx-auto hidden max-w-2xl">
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-7">
+        <h1 class="text-xl font-semibold tracking-tight" id="event-hello">Tell us about your event</h1>
+        <p class="mt-1 text-sm text-stone-600">We'll plan the food around it.</p>
+
+        <p class="mt-6 flex items-center gap-2 text-[13px] font-semibold text-ink-800">
+          <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+          What's the occasion?</p>
+        <div class="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3" id="event-types"></div>
+
+        <div class="mt-6 grid gap-6 sm:grid-cols-2">
+          <div>
+            <label for="event-date" class="flex items-center gap-2 text-[13px] font-semibold text-ink-800">
+              <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+              Event date</label>
+            <input type="date" id="event-date" class="mt-2 h-12 w-full rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+            <p id="event-date-said" class="mt-1.5 min-h-[1rem] text-xs font-medium text-brand-700"></p>
+            <div class="mt-1 flex flex-wrap gap-2" id="date-chips"></div>
+          </div>
+          <div>
+            <p class="flex items-center gap-2 text-[13px] font-semibold text-ink-800" id="time-label">
+              <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+              Serving time</p>
+            {# 12-hour, whatever the phone's own clock setting: hour, minute, AM or PM. #}
+            <div class="mt-2 flex items-center gap-2" role="group" aria-labelledby="time-label">
+              <select id="time-hour" aria-label="Hour" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-2 text-center text-[15px] font-semibold tabular-nums outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></select>
+              <span class="text-lg font-semibold text-stone-400" aria-hidden="true">:</span>
+              <select id="time-minute" aria-label="Minute" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-2 text-center text-[15px] font-semibold tabular-nums outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></select>
+              <div class="flex h-12 shrink-0 overflow-hidden rounded-xl border border-mist-200" id="time-ampm" role="group" aria-label="AM or PM">
+                <button type="button" data-ampm="AM" class="w-12 text-sm font-semibold">AM</button>
+                <button type="button" data-ampm="PM" class="w-12 border-l border-mist-200 text-sm font-semibold">PM</button>
+              </div>
+            </div>
+            <p id="event-time-said" class="mt-1.5 min-h-[1rem] text-xs font-medium text-brand-700"></p>
+            <div class="mt-1 flex flex-wrap gap-2" id="time-chips"></div>
+          </div>
+        </div>
+        <p id="event-urgent" class="mt-3 hidden items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"></p>
+
+        <label for="event-guests" class="mt-6 flex items-center gap-2 text-[13px] font-semibold text-ink-800">
+          <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20v-.8A5.2 5.2 0 018.2 14h1.6a5.2 5.2 0 015.2 5.2v.8"/><circle cx="17" cy="9.5" r="2.4"/><path d="M16.5 14.1a4.4 4.4 0 014.5 4.4V20"/></svg>
+          Number of guests</label>
+        <div class="mt-2 flex items-center gap-2">
+          <button type="button" id="guests-less" aria-label="Fewer guests" class="h-12 w-12 shrink-0 select-none rounded-xl border border-mist-200 bg-white text-xl font-semibold text-brand-700 transition active:bg-brand-50">−</button>
+          <input type="number" id="event-guests" inputmode="numeric" min="1" placeholder="e.g. 50" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-center text-lg font-semibold tabular-nums outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button type="button" id="guests-more" aria-label="More guests" class="h-12 w-12 shrink-0 select-none rounded-xl border border-mist-200 bg-white text-xl font-semibold text-brand-700 transition active:bg-brand-50">+</button>
+        </div>
+        <div class="mt-2 flex flex-wrap gap-2" id="guest-chips"></div>
+
+        <p class="mt-4 hidden rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700" data-error="event" role="alert"></p>
+      </div>
+    </div>
+
+    {# 2. Location: the map, then the address it found #}
+    <div id="panel-location" class="rise mx-auto hidden max-w-2xl">
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-7">
+        <h1 class="text-xl font-semibold tracking-tight">Where is the event?</h1>
+        <p class="mt-1 text-sm text-stone-600">Put the pin on the venue and we'll check that we deliver there.</p>
+
+        <form id="loc-search" class="mt-5 flex gap-2" role="search">
+          <input id="loc-q" type="search" autocomplete="off" enterkeyhint="search" aria-label="Search the venue" placeholder="Search the hall, street or area" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button id="loc-q-go" class="h-12 shrink-0 rounded-xl bg-ink-800 px-4 text-sm font-semibold text-white transition hover:bg-ink-900 disabled:opacity-60">Search</button>
+        </form>
+
+        {# isolate: the map's own layers stay under the page's bottom bar. #}
+        <div id="map-wrap" class="relative isolate mt-3 overflow-hidden rounded-2xl border border-mist-200">
+          <div id="map" class="h-64 w-full bg-mist-100 sm:h-80"></div>
+          {# A fixed pin over the centre: the customer moves the map, not the
+             pin, which is far easier with a thumb than dragging a marker. #}
+          <div id="map-pin" class="pin pointer-events-none absolute left-1/2 top-1/2 z-[500] -translate-x-1/2 -translate-y-full drop-shadow-md" aria-hidden="true">
+            <svg width="36" height="46" viewBox="0 0 36 46" fill="none"><path d="M18 45S3 28.6 3 17.5C3 9 9.7 2 18 2s15 7 15 15.5C33 28.6 18 45 18 45z" fill="#C7010A" stroke="#fff" stroke-width="2.5"/><circle cx="18" cy="17" r="5.5" fill="#fff"/></svg>
+          </div>
+          <button type="button" id="locate-me" class="absolute bottom-3 left-3 z-[500] inline-flex h-10 items-center gap-2 rounded-full bg-white px-4 text-[13px] font-semibold text-ink-800 shadow-md ring-1 ring-black/5 transition active:bg-mist-100">
+            <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+            <span id="locate-label">Use my location</span>
+          </button>
+        </div>
+        <p id="map-hint" class="mt-2 min-h-[1.25rem] text-xs leading-relaxed text-stone-500"></p>
+
+        <label for="loc-address" class="mt-4 block text-[13px] font-semibold text-ink-800">Delivery address</label>
+        <textarea id="loc-address" rows="2" autocomplete="street-address" placeholder="Street, area, city" class="mt-2 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
+
+        <div class="mt-4 grid gap-4 sm:grid-cols-[1fr_11rem]">
+          <div>
+            <label for="loc-landmark" class="block text-[13px] font-semibold text-ink-800">Hall / building, floor, landmark <span class="font-normal text-stone-500">(optional)</span></label>
+            <input type="text" id="loc-landmark" maxlength="120" autocomplete="off" placeholder="e.g. Sri Lakshmi Mahal, 1st floor" class="mt-2 h-12 w-full rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          </div>
+          <div>
+            <label for="loc-pin" class="block text-[13px] font-semibold text-ink-800" data-postal-label></label>
+            <input type="text" id="loc-pin" inputmode="numeric" autocomplete="postal-code" class="mt-2 h-12 w-full rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] font-semibold tracking-[0.2em] tabular-nums outline-none transition placeholder:font-normal placeholder:tracking-normal focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          </div>
+        </div>
+
+        <div id="loc-result" class="mt-4 hidden rounded-xl px-4 py-3 text-sm leading-relaxed"></div>
+        <p class="mt-4 hidden rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700" data-error="location" role="alert"></p>
+      </div>
+    </div>
+
+    {# 3. Menu #}
+    <div id="panel-menu" class="hidden">
+      <div class="sticky top-0 z-10 -mx-4 border-b border-mist-200/70 bg-mist-100/95 px-4 pb-2 pt-2 backdrop-blur sm:-mx-6 sm:px-6">
+        <p class="truncate pb-2 text-xs text-stone-600" id="menu-for"></p>
+        <div class="relative">
+          <svg class="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-stone-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input type="search" id="menu-search" enterkeyhint="search" aria-label="Search dishes" placeholder="Search dishes, e.g. biryani" class="h-12 w-full rounded-xl border border-mist-200 bg-white pl-10 pr-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        </div>
+        <div class="no-bar -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 sm:-mx-6 sm:px-6" id="menu-tabs"></div>
+        <div class="no-bar -mx-4 mt-2 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6" id="menu-cats"></div>
+      </div>
+      <div id="menu-list" class="mt-4"></div>
+      <p id="menu-empty" class="mt-4 hidden rounded-3xl border border-mist-200 bg-white p-8 text-center text-sm text-stone-600"></p>
+    </div>
+
+    {# 4. Review #}
+    <div id="panel-review" class="rise mx-auto hidden max-w-2xl space-y-4">
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
+        <div class="flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700" aria-hidden="true">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01"/></svg>
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Event</p>
+            <p class="mt-0.5 text-sm font-medium leading-snug" id="rv-event"></p>
+          </div>
+          <button type="button" class="-mr-2 -mt-1 shrink-0 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50" data-goto="event">Edit</button>
+        </div>
+        <div class="mt-4 flex items-start gap-3 border-t border-mist-200 pt-4">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700" aria-hidden="true">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="text-xs font-semibold uppercase tracking-wide text-stone-500">Delivery</p>
+            <p class="mt-0.5 break-words text-sm font-medium leading-snug" id="rv-location"></p>
+            <p class="mt-1 text-xs font-medium" id="rv-served"></p>
+          </div>
+          <button type="button" class="-mr-2 -mt-1 shrink-0 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50" data-goto="location">Edit</button>
+        </div>
+      </div>
+
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
+        <div class="flex items-center justify-between">
+          <p class="text-[15px] font-semibold">Your dishes</p>
+          <button type="button" class="-mr-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50" data-goto="menu">+ Add more</button>
+        </div>
+        <div id="rv-lines" class="mt-1 divide-y divide-mist-200"></div>
+        <div class="mt-1 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm">
+          <span class="text-stone-600">Food total</span>
+          <span class="text-base font-semibold tabular-nums" id="rv-subtotal"></span>
+        </div>
+      </div>
+
+      {# Offers and coupon codes: the business's own Offers page #}
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6" id="rv-coupon-card">
+        <p class="text-[15px] font-semibold">Offers and coupon</p>
+        <div id="rv-applied" class="mt-3 hidden items-center justify-between gap-3 rounded-xl bg-herb-500/10 px-4 py-3 text-sm"></div>
+        <div id="rv-offers" class="mt-3 space-y-2"></div>
+        <div class="mt-3 flex gap-2">
+          <input type="text" id="rv-code" autocapitalize="characters" autocomplete="off" maxlength="32" aria-label="Coupon code" placeholder="Have a coupon code?" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] uppercase tracking-wide outline-none placeholder:normal-case placeholder:tracking-normal transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button type="button" id="rv-apply" class="h-12 shrink-0 rounded-xl border border-brand-600 px-5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-60">Apply</button>
+        </div>
+        <p class="mt-2 hidden text-sm font-medium text-red-700" data-error="coupon" role="alert"></p>
+      </div>
+
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
+        <label for="rv-notes" class="block text-[15px] font-semibold">Special instructions <span class="text-sm font-normal text-stone-500">(optional)</span></label>
+        <textarea id="rv-notes" rows="3" maxlength="1000" placeholder="Spice level, packing, anything we should know" class="mt-2 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
+        <label class="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-mist-200 p-3.5 text-sm">
+          <input type="checkbox" id="rv-custom" class="mt-0.5 h-5 w-5 shrink-0 rounded border-mist-200 text-brand-600">
+          <span><span class="font-medium">I need a custom menu, substitutions or special arrangements</span><span class="mt-0.5 block text-xs text-stone-500">Our party team will call you and prepare a quote.</span></span>
+        </label>
+      </div>
+
+      <div id="rv-result" class="hidden rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6"></div>
+      <p class="hidden rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700" data-error="review" role="alert"></p>
+    </div>
+  </section>
+
+  {# --- After sending ------------------------------------------------------------------------ #}
+  <section id="view-done" class="rise mx-auto hidden max-w-2xl">
+    <div class="rounded-3xl border border-mist-200 bg-white p-6 text-center shadow-card sm:p-8">
+      <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-herb-500/10 text-herb-600" id="done-icon">
+        <svg class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+      </div>
+      <h1 class="mt-4 text-xl font-semibold tracking-tight" id="done-title"></h1>
+      <p class="mt-2 text-sm leading-relaxed text-stone-600" id="done-text"></p>
+      <p class="mt-3 text-sm font-medium" id="done-event"></p>
+      <div id="done-lines" class="mt-4 divide-y divide-mist-200 text-left text-sm"></div>
+      <div id="done-bill" class="mt-3 space-y-1.5 border-t border-dashed border-mist-200 pt-3 text-left text-sm"></div>
+      <a id="done-pay" href="#" class="mt-6 hidden h-12 w-full items-center justify-center rounded-xl bg-brand-600 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700">Pay now</a>
+      <a id="done-whatsapp" href="#" class="mt-3 hidden h-12 w-full items-center justify-center rounded-xl bg-[#25D366] text-[15px] font-semibold text-white">Open WhatsApp</a>
+      <button type="button" id="done-change" class="mt-4 hidden rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">Change my order</button>
+    </div>
+  </section>
+</main>
+
+{# The bar at the bottom of every step: the step's one main action, where a thumb reaches it. #}
+<div id="action-bar" class="fixed inset-x-0 bottom-0 z-20 hidden border-t border-mist-200 bg-white/95 backdrop-blur" style="padding-bottom: max(.75rem, env(safe-area-inset-bottom))">
+  <div class="mx-auto flex max-w-2xl items-center gap-3 px-4 pt-3 sm:px-6">
+    <button type="button" id="bar-back" aria-label="Back" class="hidden h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-mist-200 bg-white text-ink-800 transition active:bg-mist-100">
+      <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <div id="bar-info" class="hidden min-w-0 flex-1 leading-tight">
+      <p class="truncate text-sm font-semibold" id="bar-count"></p>
+      <p class="truncate text-xs text-stone-500" id="bar-total"></p>
+    </div>
+    <button type="button" id="bar-main" class="h-12 min-w-0 flex-1 rounded-xl bg-brand-600 px-5 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700 active:bg-brand-800 disabled:opacity-50">Continue</button>
+  </div>
+</div>
+
+<div id="toast" class="pointer-events-none fixed inset-x-0 top-4 z-40 mx-auto hidden w-fit max-w-[92%] rounded-xl bg-ink-900 px-4 py-2.5 text-center text-sm text-white shadow-card" role="status"></div>
+
+<script id="party-state" type="application/json">{{ state | tojson }}</script>
+<script id="party-maps" type="application/json">{{ maps | tojson }}</script>
+<script>
+(function () {
+  'use strict';
+  var BASE = {{ base | tojson }};
+  var S = JSON.parse(document.getElementById('party-state').textContent);
+  var MAPS = JSON.parse(document.getElementById('party-maps').textContent) || {};
+  var CFG = S.config, SYM = CFG.symbol;
+  var STEPS = [['event', 'Event'], ['location', 'Location'], ['menu', 'Menu'], ['review', 'Review']];
+  var step = 'event', menu = null, cuisine = '', category = '', query = '', analysed = null;
+  var qty = {};                       // dish id -> quantity, as the page shows it
+  var timers = {};
+  var SPINNER = '<svg class="spin h-4 w-4" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
+
+  // Line icons (24 x 24, drawn in the text colour). The page uses these, never emoji.
+  var ICON_PATHS = {
+    cake: '<path d="M4 21h16"/><path d="M5 21v-6.5A2.5 2.5 0 017.5 12h9a2.5 2.5 0 012.5 2.5V21"/><path d="M5 16.5c1.3 1 2.7 1 4 0s2.7-1 4 0 2.7 1 4 0 1.5-.6 2 0"/><path d="M12 12V9"/><path d="M12 6.6c1-.9 1.1-2 0-3.1-1.1 1.1-1 2.2 0 3.1z"/>',
+    rings: '<circle cx="9" cy="15" r="5"/><circle cx="15" cy="15" r="5"/><path d="M10.2 3h3.6l1.4 2.3L12 8.6 8.8 5.3z"/>',
+    home: '<path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 9.6V20h13V9.6"/><path d="M10 20v-5.5h4V20"/>',
+    briefcase: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5.5A1.5 1.5 0 0110.5 4h3A1.5 1.5 0 0115 5.5V7"/><path d="M3 12.5h18"/>',
+    lamp: '<path d="M3.5 14h17c0 3.3-3.8 6-8.5 6s-8.5-2.7-8.5-6z"/><path d="M12 11c-1.7-1.2-2-3-.1-6 1.9 3 1.7 4.8.1 6z"/>',
+    family: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20v-.8A5.2 5.2 0 018.2 14h1.6a5.2 5.2 0 015.2 5.2v.8"/><circle cx="17" cy="9.5" r="2.4"/><path d="M16.5 14.1a4.4 4.4 0 014.5 4.4V20"/>',
+    baby: '<circle cx="12" cy="12" r="8"/><path d="M9.5 15c1.4 1 3.6 1 5 0"/><path d="M9.5 11h.01M14.5 11h.01"/><path d="M12 4c0-1.1.8-1.9 2-1.9"/>',
+    heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0112 7a4.3 4.3 0 017.5 2.8C19.5 15.4 12 20 12 20z"/>',
+    sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+    bowl: '<path d="M3.5 11h17a8.5 8.5 0 01-17 0z"/><path d="M8 21h8"/><path d="M9.5 7.5c0-1.4 1-1.6 1-3M13.5 7.5c0-1.4 1-1.6 1-3"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    alert: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.8v4.6M12 16h.01"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>'
+  };
+  function icon(name, cls) {
+    return '<svg class="' + (cls || 'h-5 w-5') + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">' +
+      ICON_PATHS[name] + '</svg>';
+  }
+  function $(id) { return document.getElementById(id); }
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (ch) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+    });
+  }
+  function sel(id) { return window.CSS && CSS.escape ? CSS.escape(id) : id; }
+  function money(value) {
+    var n = Number(value || 0);
+    return SYM + n.toLocaleString('en-IN', {minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2});
+  }
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text;
+    show(el, true);
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { show(el, false); }, 4200);
+  }
+  function fail(where, text) {
+    var el = document.querySelector('[data-error="' + where + '"]');
+    el.textContent = text || '';
+    show(el, !!text);
+    if (text && el.scrollIntoView) { el.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+  }
+  function settle(data) {
+    if (data && (data.gone || data.locked)) { location.reload(); }
+    return data;
+  }
+  var OFFLINE = {ok: false, error: 'We could not reach the server. Please check your connection and try again.'};
+  function post(path, body) {
+    return fetch(BASE + path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json(); }).then(settle).catch(function () { return OFFLINE; });
+  }
+  function get(path) {
+    return fetch(BASE + path).then(function (r) { return r.json(); }).then(settle)
+      .catch(function () { return OFFLINE; });
+  }
+  function busy(button, on, label) {
+    button.disabled = on;
+    if (label) { button.textContent = label; }
+  }
+
+  // --- dates and times, as people say them -------------------------------------------------
+  function parseDate(iso) {
+    var p = String(iso || '').split('-');
+    return p.length === 3 ? new Date(+p[0], +p[1] - 1, +p[2]) : null;
+  }
+  function isoOf(d) {
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function sayDate(iso, long) {
+    var d = parseDate(iso);
+    if (!d || isNaN(d)) { return ''; }
+    return d.toLocaleDateString('en-IN', long
+      ? {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'}
+      : {weekday: 'short', day: 'numeric', month: 'short'});
+  }
+  function sayTime(value) {              // "18:15" as "6:15 PM"
+    var p = String(value || '').split(':');
+    if (p.length !== 2 || p[0] === '') { return ''; }
+    var h = +p[0], m = +p[1];
+    return (h % 12 || 12) + ':' + ('0' + m).slice(-2) + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+
+  // --- which screen ---------------------------------------------------------------------
+  function render() {
+    S.cart.forEach(function (line) { qty[line.id] = line.quantity; });
+    var planning = S.view === 'plan';
+    show($('view-plan'), planning);
+    show($('view-done'), !planning);
+    show($('stepper'), planning);
+    if (planning) { go(firstOpenStep()); } else { show($('action-bar'), false); drawDone(); }
+  }
+  function firstOpenStep() {
+    // A date that has passed since it was chosen sends them back to pick a new one.
+    if (!S.event.date || S.event.date < CFG.min_date || !S.event.type || !S.event.guests ||
+        !S.event.time) { return 'event'; }
+    if (!S.location.postal_code || !S.location.address) { return 'location'; }
+    return S.cart.length ? 'review' : 'menu';
+  }
+  function reached(name) {
+    var order = STEPS.map(function (s) { return s[0]; });
+    return order.indexOf(name) <= order.indexOf(firstOpenStep());
+  }
+  function afterLocation() { return S.cart.length ? 'review' : 'menu'; }
+  function go(name) {
+    step = name;
+    STEPS.forEach(function (s) { show($('panel-' + s[0]), s[0] === name); });
+    drawStepper();
+    if (name === 'event') { drawEvent(); }
+    if (name === 'location') { drawLocation(); }
+    if (name === 'menu') { drawMenu(); }
+    if (name === 'review') { drawReview(); }
+    drawActionBar();
+    window.scrollTo(0, 0);
+  }
+  function drawStepper() {
+    var at = STEPS.map(function (s) { return s[0]; }).indexOf(step);
+    $('stepper').innerHTML = '<ol class="flex items-start">' + STEPS.map(function (s, i) {
+      var on = i === at, open = reached(s[0]), done = open && i < at;
+      return '<li class="relative flex flex-1 flex-col items-center">' +
+        (i ? '<span class="absolute right-1/2 top-4 h-0.5 w-full -translate-y-1/2 ' +
+             (i <= at ? 'bg-white' : 'bg-white/25') + '" aria-hidden="true"></span>' : '') +
+        '<button type="button" data-step="' + s[0] + '" ' + (open ? '' : 'disabled') +
+        (on ? ' aria-current="step"' : '') +
+        ' class="relative z-[1] flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold transition ' +
+        (on ? 'bg-white text-brand-700 shadow-md ring-4 ring-white/25'
+            : done || open ? 'bg-white text-brand-700' : 'bg-brand-800 text-white/60 ring-1 ring-white/25') + '">' +
+        (done ? '<svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>' : (i + 1)) +
+        '<span class="sr-only"> ' + s[1] + '</span></button>' +
+        '<span class="mt-1.5 text-[11px] ' + (on ? 'font-semibold text-white' : open ? 'text-white/85' : 'text-white/55') +
+        '" aria-hidden="true">' + s[1] + '</span></li>';
+    }).join('') + '</ol>';
+  }
+  $('stepper').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-step]');
+    if (button && !button.disabled) { go(button.dataset.step); }
+  });
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest('[data-goto]');
+    if (link) { go(link.dataset.goto); }
+  });
+
+  // --- the bar at the bottom: each step's one main action ------------------------------------
+  var locOutside = false;             // the address is outside the delivery areas: "continue anyway"
+  function drawActionBar() {
+    var main = $('bar-main'), back = $('bar-back'), info = $('bar-info');
+    show($('action-bar'), true);
+    var withBack = step === 'location' || step === 'review';
+    back.classList.toggle('hidden', !withBack); back.classList.toggle('flex', withBack);
+    show(info, step === 'menu');
+    main.classList.toggle('flex-1', step !== 'menu');
+    main.classList.toggle('shrink-0', step === 'menu');
+    main.disabled = false;
+    if (step === 'event') { main.textContent = 'Continue'; }
+    if (step === 'location') { main.textContent = locOutside ? 'Continue to the menu' : 'Check delivery'; }
+    if (step === 'menu') { drawBar(); }
+    if (step === 'review') { drawResult(); }
+  }
+  $('bar-back').addEventListener('click', function () { go(step === 'review' ? 'menu' : 'event'); });
+  $('bar-main').addEventListener('click', function () {
+    if (step === 'event') { return saveEvent(this); }
+    if (step === 'location') { return locOutside ? go(afterLocation()) : saveLocation(this); }
+    if (step === 'menu') { return go('review'); }
+    if (step === 'review') { return analyse(this); }
+  });
+
+  // --- 1. the event -----------------------------------------------------------------------
+  var picked = '';
+  // Each occasion's line icon (drawn in the text colour), by what its name says.
+  var ICONS = [[/birth/i, 'cake'], [/wedd|marri|engage|recept/i, 'rings'], [/house|griha/i, 'home'],
+               [/corp|office|work|meet/i, 'briefcase'], [/fest|pooja|puja|diwali|pongal/i, 'lamp'],
+               [/famil|together|reunion/i, 'family'], [/baby|shower|naming/i, 'baby'], [/anniv/i, 'heart']];
+  function iconFor(name) {
+    for (var i = 0; i < ICONS.length; i++) { if (ICONS[i][0].test(name)) { return icon(ICONS[i][1], 'h-[18px] w-[18px]'); } }
+    return icon('sparkle', 'h-[18px] w-[18px]');
+  }
+  function chip(attr, label, on) {
+    return '<button type="button" ' + attr + ' class="shrink-0 select-none whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium transition ' +
+      (on ? 'bg-brand-600 text-white' : 'bg-mist-100 text-ink-800 ring-1 ring-mist-200 active:bg-brand-50') + '">' + label + '</button>';
+  }
+  function drawEvent() {
+    picked = picked || S.event.type;
+    if (S.first) { $('event-hello').textContent = 'Hi ' + S.first + '! Tell us about your event'; }
+    $('event-types').innerHTML = CFG.event_types.map(function (name) {
+      var on = name === picked;
+      return '<button type="button" data-type="' + esc(name) + '" aria-pressed="' + on + '" class="flex min-h-[3.25rem] items-center gap-2 rounded-2xl border px-2.5 py-2.5 text-left text-[13px] font-medium leading-tight transition sm:gap-2.5 sm:px-3 sm:text-sm ' +
+        (on ? 'border-brand-600 bg-brand-50 text-brand-800 ring-1 ring-brand-600' : 'border-mist-200 bg-white text-ink-800 hover:border-brand-500/50 active:bg-mist-100') + '">' +
+        '<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition ' + (on ? 'bg-brand-600 text-white' : 'bg-brand-50 text-brand-700') +
+        '" aria-hidden="true">' + iconFor(name) + '</span><span class="min-w-0">' + esc(name) + '</span></button>';
+    }).join('');
+    var date = $('event-date');
+    date.min = CFG.min_date; date.max = CFG.max_date;
+    // A date saved earlier that has since passed is not offered again: the
+    // customer is told, and picks a new one.
+    if (!date.value && !dateCleared) {
+      if (S.event.date && S.event.date < CFG.min_date) { passedDate = S.event.date; }
+      else { date.value = S.event.date; }
+      dateCleared = true;
+    }
+    if (!timeSet) { setTime(S.event.time); timeSet = true; }
+    if (!$('event-guests').value) { $('event-guests').value = S.event.guests; }
+    drawDate(); drawTime(); drawGuests();
+  }
+
+  // The date: the phone's own date picker, the day said back in words, and
+  // the next two weekends one tap away.
+  function weekendChips() {
+    var from = parseDate(CFG.standard_from) || new Date(), last = parseDate(CFG.max_date), out = [];
+    var d = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+    for (var i = 0; i < 21 && out.length < 4; i++) {
+      if ((d.getDay() === 6 || d.getDay() === 0) && (!last || d <= last)) { out.push(isoOf(d)); }
+      d.setDate(d.getDate() + 1);
+    }
+    return out;
+  }
+  var passedDate = '', dateCleared = false;
+  function drawDate() {
+    var value = $('event-date').value, el = $('event-urgent');
+    $('event-date-said').textContent = sayDate(value, true);
+    $('date-chips').innerHTML = weekendChips().map(function (iso) {
+      return chip('data-date="' + iso + '"', esc(sayDate(iso)), iso === value);
+    }).join('');
+    // One note at a time: a date that has passed, or one that is very soon.
+    var past = value && value < CFG.min_date;
+    var soon = value && !past && value < CFG.standard_from;
+    var text = '', warn = false;
+    if (past) {
+      text = 'That date has passed. Please choose a date from today.'; warn = true;
+    } else if (!value && passedDate) {
+      text = 'Your earlier date, ' + sayDate(passedDate, true) + ', has passed. Please choose a new date.';
+    } else if (soon) {
+      text = 'That is very soon. You can still continue: our party team will check that we can make it and confirm with you.';
+    }
+    el.innerHTML = text ? icon(warn ? 'alert' : 'info', 'mt-px h-4 w-4 shrink-0') + '<span>' + esc(text) + '</span>' : '';
+    el.className = 'mt-3 items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ' +
+      (text ? 'flex ' : 'hidden ') + (warn ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-900');
+    if (value) { fail('event', ''); }
+  }
+  $('event-date').addEventListener('change', drawDate);
+  $('date-chips').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-date]');
+    if (button) { $('event-date').value = button.dataset.date; drawDate(); }
+  });
+
+  // The serving time, always as a 12-hour clock: hour, minute, AM or PM.
+  // What is sent (and kept) is still "18:15".
+  var timeSet = false, ampm = 'PM';
+  var MEALS = [['Breakfast', '08:00'], ['Lunch', '12:30'], ['Tea', '16:30'], ['Dinner', '19:30']];
+  function setTime(value) {
+    var p = String(value || '').split(':'), hours = $('time-hour'), minutes = $('time-minute');
+    var has = p.length === 2 && p[0] !== '' && !isNaN(+p[0]) && !isNaN(+p[1]);
+    var h = has ? +p[0] : null, m = has ? +p[1] : 0, list = [];
+    for (var i = 0; i < 60; i += 5) { list.push(i); }
+    if (list.indexOf(m) < 0) { list.push(m); list.sort(function (a, b) { return a - b; }); }
+    hours.innerHTML = '<option value="">Hour</option>' + [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(function (n) {
+      return '<option value="' + n + '">' + n + '</option>';
+    }).join('');
+    minutes.innerHTML = list.map(function (n) {
+      return '<option value="' + n + '">' + ('0' + n).slice(-2) + '</option>';
+    }).join('');
+    hours.value = has ? String(h % 12 || 12) : '';
+    minutes.value = String(m);
+    ampm = has ? (h < 12 ? 'AM' : 'PM') : 'PM';
+  }
+  function readTime() {
+    var h = $('time-hour').value;
+    if (h === '') { return ''; }
+    var hour = (+h % 12) + (ampm === 'PM' ? 12 : 0);
+    return ('0' + hour).slice(-2) + ':' + ('0' + (+$('time-minute').value || 0)).slice(-2);
+  }
+  function drawTime() {
+    var value = readTime();
+    document.querySelectorAll('#time-ampm [data-ampm]').forEach(function (b) {
+      var on = b.dataset.ampm === ampm;
+      b.setAttribute('aria-pressed', on);
+      b.classList.toggle('bg-brand-600', on); b.classList.toggle('text-white', on);
+      b.classList.toggle('bg-white', !on); b.classList.toggle('text-ink-800', !on);
+    });
+    $('event-time-said').textContent = value ? 'Food served at ' + sayTime(value) : '';
+    $('time-chips').innerHTML = MEALS.map(function (meal) {
+      return chip('data-time="' + meal[1] + '"', meal[0] + ' · ' + sayTime(meal[1]), meal[1] === value);
+    }).join('');
+  }
+  $('time-hour').addEventListener('change', drawTime);
+  $('time-minute').addEventListener('change', drawTime);
+  $('time-ampm').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-ampm]');
+    if (button) { ampm = button.dataset.ampm; drawTime(); }
+  });
+  $('time-chips').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-time]');
+    if (button) { setTime(button.dataset.time); drawTime(); }
+  });
+
+  function drawGuests() {
+    var value = String($('event-guests').value || '');
+    $('guest-chips').innerHTML = [25, 50, 100, 150, 200].map(function (n) {
+      return chip('data-guests="' + n + '"', n + ' guests', String(n) === value);
+    }).join('');
+  }
+  function nudgeGuests(by) {
+    var now = parseInt($('event-guests').value, 10) || 0;
+    $('event-guests').value = Math.max(1, now + by);
+    drawGuests();
+  }
+  $('guests-less').addEventListener('click', function () { nudgeGuests(-5); });
+  $('guests-more').addEventListener('click', function () { nudgeGuests(5); });
+  $('event-guests').addEventListener('input', drawGuests);
+  $('event-types').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-type]');
+    if (button) { picked = button.dataset.type; drawEvent(); }
+  });
+  $('guest-chips').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-guests]');
+    if (button) { $('event-guests').value = button.dataset.guests; drawGuests(); }
+  });
+  function saveEvent(button) {
+    fail('event', '');
+    if (!picked) { return fail('event', 'Please choose the type of event.'); }
+    if (!$('event-date').value) { return fail('event', 'Please choose the event date.'); }
+    if (!readTime()) { return fail('event', 'Please choose the serving time.'); }
+    busy(button, true, 'Saving…');
+    post('/event', {type: picked, date: $('event-date').value, guests: $('event-guests').value,
+                    time: readTime()}).then(function (data) {
+      busy(button, false, 'Continue');
+      if (!data.ok) { return fail('event', data.error); }
+      S.event = data.event; analysed = null;
+      go(S.location.postal_code && S.location.address ? afterLocation() : 'location');
+    });
+  }
+
+  // --- 2. the location: a map with a pin, and the address it finds ---------------------------
+  // Two engines behind one small interface - setView(lat, lng, zoom) and
+  // fit() - so the rest does not care which one is drawn: Google when a
+  // browser key is set and this website is on its allowed list, else
+  // OpenStreetMap through Leaflet. With neither, the address is typed.
+  var pin = {lat: S.location.latitude, lng: S.location.longitude};
+  var map = null, mapAsked = false, googleReady = null, skipFill = false, lookup = 0, locating = false;
+  var HINT = 'Move the map until the pin is on the venue. We fill in the address for you.';
+
+  function drawLocation() {
+    document.querySelectorAll('[data-postal-label]').forEach(function (el) { el.textContent = CFG.postal_label; });
+    var code = $('loc-pin');
+    code.maxLength = CFG.postal_digits;
+    code.placeholder = CFG.postal_digits + ' digits';
+    if (!code.value) { code.value = S.location.postal_code; }
+    if (!$('loc-address').value) { $('loc-address').value = S.location.address; }
+    locOutside = false;
+    show($('loc-result'), false);
+    $('map-hint').textContent = HINT;
+    if (!mapAsked) { mapAsked = true; startMap(); } else if (map) { map.fit(); }
+  }
+
+  function loadGoogle() {
+    if (!MAPS.key) { return Promise.reject(new Error('no key')); }
+    if (googleReady) { return googleReady; }
+    googleReady = new Promise(function (resolve, reject) {
+      window.__partyMapsReady = function () { resolve(window.google.maps); };
+      // Google calls this for a key that does not allow this website, after
+      // its script has loaded and a map may be drawn (as a grey error).
+      // Remember the refusal and draw OpenStreetMap instead.
+      window.gm_authFailure = function () {
+        googleReady = Promise.reject(new Error('Google Maps key rejected'));
+        googleReady.catch(function () {});
+        reject(new Error('Google Maps key rejected'));
+        if (map && map.google) { map.remove(); map = null; startMap(); }
+      };
+      var s = document.createElement('script');
+      s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(MAPS.key) +
+              '&callback=__partyMapsReady&loading=async';
+      s.async = true;
+      s.onerror = function () { reject(new Error('Google Maps did not load')); };
+      document.head.appendChild(s);
+    });
+    return googleReady;
+  }
+  function startPoint() {
+    if (pin.lat != null && pin.lng != null) { return {lat: pin.lat, lng: pin.lng, zoom: 17}; }
+    return MAPS.start || {lat: 22.5, lng: 79.0, zoom: 4};
+  }
+  function lift(on) { $('map-pin').classList.toggle('up', on); }
+  function startMap() {
+    var at = startPoint(), moved = settleThen(at);
+    loadGoogle().then(function (gm) {
+      var g = new gm.Map($('map'), {
+        center: {lat: at.lat, lng: at.lng}, zoom: at.zoom,
+        mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
+        gestureHandling: 'greedy', clickableIcons: false
+      });
+      g.addListener('dragstart', function () { lift(true); });
+      g.addListener('idle', function () { lift(false); var c = g.getCenter(); moved(c.lat(), c.lng()); });
+      map = {google: true,
+             setView: function (lat, lng, zoom) { g.setCenter({lat: lat, lng: lng}); g.setZoom(zoom); },
+             fit: function () { gm.event.trigger(g, 'resize'); },
+             remove: function () { $('map').innerHTML = ''; }};
+    }).catch(function () {
+      if (!window.L) {                              // no map at all: the fields still work
+        show($('map-wrap'), false);
+        HINT = 'Type the address of the venue and its ' + CFG.postal_label + '.';
+        $('map-hint').textContent = HINT;
+        return;
+      }
+      var l = L.map('map', {zoomControl: true}).setView([at.lat, at.lng], at.zoom);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19, attribution: '© OpenStreetMap'
+      }).addTo(l);
+      setTimeout(function () { l.invalidateSize(); }, 80);
+      l.on('movestart', function () { lift(true); });
+      l.on('moveend', function () { lift(false); var c = l.getCenter(); moved(c.lat, c.lng); });
+      map = {setView: function (lat, lng, zoom) { l.setView([lat, lng], zoom); },
+             fit: function () { setTimeout(function () { l.invalidateSize(); }, 80); },
+             remove: function () { l.remove(); }};
+    });
+  }
+  // Note the pin on every move, but look the address up only once the map
+  // has settled: each lookup is a paid or rate-limited call.
+  function settleThen(start) {
+    var timer = null;
+    return function (lat, lng) {
+      // The first draw and a resize are reported as moves too: they are not
+      // the customer choosing a spot.
+      if (Math.abs(lat - start.lat) < 1e-6 && Math.abs(lng - start.lng) < 1e-6) { return; }
+      start = {lat: lat, lng: lng};
+      pin.lat = +lat.toFixed(6); pin.lng = +lng.toFixed(6);
+      clearTimeout(timer);
+      if (skipFill) { skipFill = false; return; }
+      timer = setTimeout(fillFromPin, 700);
+    };
+  }
+  // The address and the PIN code always come from the same spot: a street
+  // from one place beside a PIN code from another reads as a real address.
+  function fillFields(address, code) {
+    $('loc-address').value = address || '';
+    $('loc-pin').value = code || '';
+    locOutside = false; show($('loc-result'), false); fail('location', '');
+    if (step === 'location') { $('bar-main').textContent = 'Check delivery'; }
+  }
+  function fillFromPin() {
+    var mine = ++lookup;
+    $('map-hint').innerHTML = '<span class="inline-flex items-center gap-1.5 font-medium text-brand-700">' + SPINNER + 'Finding the address at the pin…</span>';
+    get('/locate?lat=' + pin.lat + '&lng=' + pin.lng).then(function (data) {
+      if (mine !== lookup) { return; }                 // the pin has moved on since
+      $('map-hint').textContent = HINT;
+      if (!data.ok) {
+        fillFields('', '');
+        $('map-hint').textContent = (data.error || 'We could not find an address there.') + ' You can type it below.';
+        return;
+      }
+      fillFields(data.address, data.postal_code);
+    });
+  }
+  $('loc-search').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var q = ($('loc-q').value || '').trim(), button = $('loc-q-go');
+    if (q.length < 3) { return toast('Type the hall or street, and the area.'); }
+    var mine = ++lookup;                               // a pin lookup still under way is stale now
+    busy(button, true, 'Searching…');
+    get('/search?q=' + encodeURIComponent(q)).then(function (data) {
+      busy(button, false, 'Search');
+      if (mine !== lookup) { return; }
+      if (!data.ok) { return toast(data.error || 'We could not find that place.'); }
+      pin.lat = data.lat; pin.lng = data.lng;
+      fillFields(data.address, data.postal_code);
+      $('loc-q').blur();
+      if (map) {
+        // The search result is the answer: the move it causes must not look
+        // the address up again. (No move at all? Do not swallow the next one.)
+        skipFill = true;
+        map.setView(data.lat, data.lng, 17);
+        setTimeout(function () { skipFill = false; }, 1500);
+      }
+    });
+  });
+
+  // "Use my location". Every way it can fail says so: a browser waiting on
+  // a permission prompt never answers at all, and the page would otherwise
+  // sit there looking broken.
+  var BLOCKED = 'Location is blocked for this page. Tap the icon beside the web address, allow Location, ' +
+                'then try again. Or move the map, or search the venue.';
+  $('locate-me').addEventListener('click', function () {
+    if (locating) { return; }
+    if (!window.isSecureContext || !navigator.geolocation) {
+      return toast('This browser cannot share its location. Move the map to the venue, or search it.');
+    }
+    var label = $('locate-label'), done = false;
+    locating = true;
+    label.innerHTML = '<span class="inline-flex items-center gap-1.5">' + SPINNER + 'Finding you…</span>';
+    $('map-hint').textContent = 'Allow location if your browser asks.';
+    function finish() {
+      done = true; locating = false;
+      clearTimeout(giveUp);
+      label.textContent = 'Use my location';
+      $('map-hint').textContent = HINT;
+    }
+    // Waiting on a permission prompt has no timeout of its own: stop here.
+    var giveUp = setTimeout(function () {
+      if (done) { return; }
+      finish();
+      toast('Your browser did not share your location. Move the map to the venue, or search it.');
+    }, 20000);
+    function ask(precise) {
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        if (done) { return; }
+        finish();
+        pin.lat = +pos.coords.latitude.toFixed(6); pin.lng = +pos.coords.longitude.toFixed(6);
+        if (map) { map.setView(pin.lat, pin.lng, 17); }  // the move fills the fields
+        else { fillFromPin(); }
+      }, function (err) {
+        if (done) { return; }
+        // A laptop has no GPS: the precise fix times out where Wi-Fi location answers.
+        if (precise && err.code !== 1) { return ask(false); }
+        finish();
+        toast(err.code === 1 ? BLOCKED
+          : 'We could not find your location. Move the map to the venue, or search it.');
+      }, precise ? {enableHighAccuracy: true, timeout: 10000, maximumAge: 60000}
+                 : {enableHighAccuracy: false, timeout: 12000, maximumAge: 300000});
+    }
+    ask(true);
+  });
+  ['loc-address', 'loc-pin', 'loc-landmark'].forEach(function (id) {
+    $(id).addEventListener('input', function () {
+      if (!locOutside) { return; }
+      locOutside = false; show($('loc-result'), false);
+      $('bar-main').textContent = 'Check delivery';
+    });
+  });
+  function saveLocation(button) {
+    fail('location', '');
+    var address = [$('loc-landmark').value.trim(), $('loc-address').value.trim()].filter(Boolean).join(', ');
+    busy(button, true, 'Checking…');
+    post('/location', {postal_code: $('loc-pin').value, address: address,
+                       latitude: pin.lat, longitude: pin.lng}).then(function (data) {
+      busy(button, false, 'Check delivery');
+      if (!data.ok) { return fail('location', data.error); }
+      S.location = data.location; analysed = null;
+      if (data.serviceable) { toast('Great, we deliver to ' + S.location.postal_code); return go(afterLocation()); }
+      var box = $('loc-result');
+      box.className = 'mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900';
+      box.innerHTML = '<b>' + esc(S.location.postal_code) + ' is outside our usual delivery area.</b> ' +
+        'You can still plan your order: our party team will review the delivery and confirm with you.';
+      locOutside = true;
+      button.textContent = 'Continue to the menu';
+      drawStepper();
+      if (box.scrollIntoView) { box.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+    });
+  }
+
+  // --- 3. the menu --------------------------------------------------------------------------
+  // One section of one cuisine at a time: a party menu is thousands of
+  // dishes, and a phone should draw a screenful, not all of them.
+  var SEARCH_LIMIT = 60;
+  function drawMenu() {
+    $('menu-for').textContent = S.event.line ? 'Planning for: ' + S.event.line : '';
+    if (menu) { return drawDishes(); }
+    $('menu-list').innerHTML = '<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">' +
+      new Array(7).join('<div class="h-28 animate-pulse rounded-2xl bg-white/70"></div>') + '</div>';
+    get('/menu').then(function (data) {
+      if (!data || !data.cuisines) {
+        $('menu-list').innerHTML = '<p class="rounded-3xl bg-white p-8 text-center text-sm text-red-700">The menu could not be loaded. Please reload the page.</p>';
+        return;
+      }
+      menu = data.cuisines;
+      cuisine = menu.length ? menu[0].slug : '';
+      category = '';
+      drawDishes();
+    });
+  }
+  function stepper(id) {
+    var n = qty[id] || 0;
+    if (!n) {
+      return '<button type="button" data-add="' + esc(id) + '" class="h-10 select-none rounded-xl border border-brand-600 bg-white px-5 text-sm font-semibold text-brand-700 transition active:bg-brand-50">Add</button>';
+    }
+    return '<div class="flex h-10 items-center overflow-hidden rounded-xl border border-brand-600 bg-white">' +
+      '<button type="button" data-less="' + esc(id) + '" aria-label="Less" class="h-10 w-10 select-none touch-manipulation text-xl font-semibold text-brand-700 active:bg-brand-50">−</button>' +
+      '<input type="number" inputmode="numeric" min="0" max="' + CFG.max_quantity + '" value="' + n + '" data-qty="' + esc(id) + '" aria-label="Quantity" class="h-10 w-14 border-x border-brand-200 bg-white text-center text-[15px] font-semibold tabular-nums outline-none focus:bg-brand-50">' +
+      '<button type="button" data-more="' + esc(id) + '" aria-label="More" class="h-10 w-10 select-none touch-manipulation text-xl font-semibold text-brand-700 active:bg-brand-50">+</button></div>';
+  }
+  function dishCard(item, where) {
+    var detail = [item.pack_size, item.serves ? 'Serves ' + item.serves : ''].filter(Boolean).join(' · ') || item.description;
+    var on = (qty[item.id] || 0) > 0;
+    return '<article data-dish="' + esc(item.id) + '" class="flex gap-3 rounded-2xl border bg-white p-3 shadow-card transition ' +
+      (on ? 'border-brand-500 ring-1 ring-brand-500' : 'border-mist-200') + '">' +
+      (item.thumb_url ? '<img src="' + esc(item.thumb_url) + '" alt="" loading="lazy" width="80" height="80" class="h-20 w-20 shrink-0 rounded-xl bg-mist-100 object-cover">'
+        : '<div class="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600/70" aria-hidden="true">' + icon('bowl', 'h-8 w-8') + '</div>') +
+      '<div class="flex min-w-0 flex-1 flex-col"><h3 class="text-[15px] font-semibold leading-snug">' + esc(item.name) + '</h3>' +
+      (where ? '<p class="mt-0.5 truncate text-[11px] font-medium uppercase tracking-wide text-brand-700">' + esc(where) + '</p>' : '') +
+      (detail ? '<p class="mt-0.5 line-clamp-2 text-xs leading-snug text-stone-500">' + esc(detail) + '</p>' : '') +
+      '<div class="mt-auto flex items-end justify-between gap-2 pt-2"><p class="shrink-0 leading-tight"><span class="block text-[15px] font-semibold tabular-nums">' + money(item.price) +
+      '</span><span class="block text-[11px] text-stone-500">each</span></p><div class="shrink-0" data-stepper="' + esc(item.id) + '">' + stepper(item.id) + '</div></div></div></article>';
+  }
+  function chosenIn(cat) {
+    var n = 0;
+    cat.items.forEach(function (item) { if (qty[item.id]) { n++; } });
+    return n;
+  }
+  function drawSections() {
+    var now = menu.filter(function (c) { return c.slug === cuisine; })[0], searching = !!query.trim();
+    $('menu-tabs').innerHTML = menu.length > 1 ? menu.map(function (c) {
+      var on = c.slug === cuisine && !searching;
+      return '<button type="button" data-cuisine="' + esc(c.slug) + '" aria-pressed="' + on + '" class="h-10 shrink-0 select-none whitespace-nowrap rounded-full px-4 text-sm font-semibold transition ' +
+        (on ? 'bg-brand-600 text-white shadow-sm' : 'bg-white text-ink-800 ring-1 ring-mist-200') + '">' + esc(c.name) + '</button>';
+    }).join('') : '';
+    $('menu-cats').innerHTML = now && !searching ? now.categories.map(function (cat) {
+      var on = cat.slug === category, picked = chosenIn(cat);
+      return '<button type="button" data-cat="' + esc(cat.slug) + '" aria-pressed="' + on + '" class="inline-flex h-9 shrink-0 select-none items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium transition ' +
+        (on ? 'bg-ink-800 text-white' : 'bg-white text-ink-700 ring-1 ring-mist-200') + '">' + esc(cat.name) +
+        (picked ? '<span class="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-500 px-1 text-[10px] font-bold text-white">' + picked + '</span>' : '') + '</button>';
+    }).join('') : '';
+    show($('menu-cats'), !!(now && !searching));
+  }
+  function drawDishes() {
+    var needle = query.trim().toLowerCase(), html = '', found = 0, more = false;
+    var now = menu.filter(function (c) { return c.slug === cuisine; })[0];
+    if (now && !now.categories.some(function (cat) { return cat.slug === category; })) {
+      category = now.categories.length ? now.categories[0].slug : '';
+    }
+    drawSections();
+    if (needle) {
+      var hits = [];
+      menu.forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
+        if ((item.name + ' ' + item.description).toLowerCase().indexOf(needle) < 0) { return; }
+        if (hits.length < SEARCH_LIMIT) { hits.push(dishCard(item, c.name + ' · ' + cat.name)); } else { more = true; }
+      }); }); });
+      found = hits.length;
+      html = found ? '<p class="mb-3 text-xs text-stone-500">' + (more ? 'The first ' + SEARCH_LIMIT + ' dishes for' : found + (found === 1 ? ' dish for' : ' dishes for')) +
+        ' “' + esc(query.trim()) + '”' + (more ? '. Type more to narrow it down.' : '') + '</p>' +
+        '<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">' + hits.join('') + '</div>' : '';
+    } else if (now) {
+      now.categories.forEach(function (cat) {
+        if (cat.slug !== category) { return; }
+        found = cat.items.length;
+        html = '<h2 class="mb-3 flex items-baseline gap-2 text-base font-semibold">' + esc(cat.name) +
+          '<span class="text-xs font-normal text-stone-500">' + found + (found === 1 ? ' dish' : ' dishes') + '</span></h2>' +
+          '<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">' + cat.items.map(function (item) { return dishCard(item); }).join('') + '</div>';
+      });
+    }
+    $('menu-list').innerHTML = html;
+    var empty = $('menu-empty');
+    empty.textContent = !menu.length ? 'The party menu is being prepared. Please message us on WhatsApp and our team will help you plan.'
+      : 'No dishes match “' + query.trim() + '”. Try another word.';
+    show(empty, !found);
+  }
+  function price(id) {
+    var hit = null;
+    (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
+      if (item.id === id) { hit = item; }
+    }); }); });
+    if (hit) { return {name: hit.name, price: hit.price}; }
+    var line = S.cart.filter(function (l) { return l.id === id; })[0];
+    return line ? {name: line.name, price: line.price} : {name: '', price: 0};
+  }
+  function setQty(id, value) {
+    var n = Math.max(0, Math.min(CFG.max_quantity, parseInt(value, 10) || 0));
+    qty[id] = n; analysed = null;
+    document.querySelectorAll('[data-stepper="' + sel(id) + '"]').forEach(function (el) {
+      var input = el.querySelector('[data-qty]');
+      if (input && n && document.activeElement === input) { return; }   // do not redraw under their typing
+      if (input && n) { input.value = n; return; }                        // keeps a held button in place
+      el.innerHTML = stepper(id);
+    });
+    document.querySelectorAll('[data-dish="' + sel(id) + '"]').forEach(function (card) {
+      card.classList.toggle('border-brand-500', n > 0); card.classList.toggle('ring-1', n > 0);
+      card.classList.toggle('ring-brand-500', n > 0); card.classList.toggle('border-mist-200', !n);
+    });
+    if (step === 'menu' && menu && !query.trim()) { drawSections(); }
+    drawBar(); drawReviewTotals();
+    waiting[id] = n;
+    clearTimeout(timers[id]);
+    timers[id] = setTimeout(function () { sendNow(id); }, 350);
+  }
+  // Quantities go to the server one at a time, in the order they were set:
+  // two at once would each write the cart back without the other's dish.
+  // What the server answers last is what the cart is.
+  var waiting = {}, cartQueue = Promise.resolve(), inFlight = 0;
+  function sendNow(id) {
+    if (!(id in waiting)) { return; }
+    var n = waiting[id];
+    delete waiting[id];
+    clearTimeout(timers[id]);
+    inFlight++;
+    cartQueue = cartQueue.then(function () { return post('/cart', {id: id, quantity: n}); }).then(function (data) {
+      inFlight--;
+      if (!data.ok) { toast(data.error || 'That could not be saved.'); }
+      if (!data.cart || inFlight || Object.keys(waiting).length) { return; }   // a newer change is on its way
+      S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal;
+      if (!data.ok) { showServerCart(); }
+      drawBar();
+      if (step === 'review') { drawReview(); }
+    });
+  }
+  // Every quantity sent and answered: before anything that prices the cart.
+  function cartSettled() {
+    Object.keys(waiting).forEach(sendNow);
+    return cartQueue;
+  }
+  // The page shows exactly what the server holds.
+  function showServerCart() {
+    qty = {};
+    S.cart.forEach(function (line) { qty[line.id] = line.quantity; });
+    if (step === 'menu' && menu) { drawDishes(); }
+  }
+  function localLines() {
+    var seen = {}, lines = [];
+    S.cart.forEach(function (line) {
+      seen[line.id] = true;
+      if (qty[line.id]) { lines.push({id: line.id, name: line.name, price: line.price, quantity: qty[line.id]}); }
+    });
+    Object.keys(qty).forEach(function (id) {
+      if (!seen[id] && qty[id]) { var p = price(id); lines.push({id: id, name: p.name, price: p.price, quantity: qty[id]}); }
+    });
+    return lines;
+  }
+  function localTotals() {
+    var count = 0, total = 0, dishes = 0;
+    localLines().forEach(function (line) { dishes++; count += line.quantity; total += line.quantity * line.price; });
+    return {count: count, total: total, dishes: dishes};
+  }
+  function drawBar() {
+    if (step !== 'menu') { return; }
+    var t = localTotals(), main = $('bar-main');
+    $('bar-count').textContent = t.count ? t.dishes + (t.dishes === 1 ? ' dish · ' : ' dishes · ') + t.count + (t.count === 1 ? ' portion' : ' portions')
+      : 'Your cart is empty';
+    $('bar-total').textContent = t.count ? money(t.total) + ' food total' : 'Add dishes and quantities';
+    main.textContent = 'Review order';
+    main.disabled = !t.count;
+  }
+  // A tap is one more or one less. Holding the button keeps going, faster
+  // after a moment: party quantities are large. The number itself can be
+  // tapped and typed.
+  var hold = null, heldJustNow = false;
+  function release() {
+    if (!hold) { return; }
+    clearTimeout(hold.timer);
+    heldJustNow = hold.fired;
+    hold = null;
+    if (heldJustNow) { setTimeout(function () { heldJustNow = false; }, 60); }
+  }
+  document.addEventListener('pointerdown', function (e) {
+    var button = e.target.closest('[data-more], [data-less]');
+    if (!button) { return; }
+    var id = button.dataset.more || button.dataset.less, by = button.dataset.more ? 1 : -1, ticks = 0;
+    var mine = hold = {fired: false, timer: null};
+    (function again(wait) {
+      mine.timer = setTimeout(function () {
+        if (hold !== mine) { return; }
+        mine.fired = true; ticks++;
+        var next = (qty[id] || 0) + by * (ticks > 14 ? 5 : 1);
+        if (next <= 0) { setQty(id, 0); return release(); }
+        setQty(id, next);
+        again(ticks > 14 ? 130 : 90);
+      }, wait);
+    })(450);
+  });
+  ['pointerup', 'pointercancel', 'dragstart'].forEach(function (name) { document.addEventListener(name, release); });
+  window.addEventListener('blur', release);
+  document.addEventListener('contextmenu', function (e) {
+    if (e.target.closest('[data-more], [data-less]')) { e.preventDefault(); }
+  });
+  document.addEventListener('click', function (e) {
+    var add = e.target.closest('[data-add]'), less = e.target.closest('[data-less]'), more = e.target.closest('[data-more]');
+    if ((less || more) && heldJustNow) { heldJustNow = false; return; }    // the hold already counted
+    if (add) { setQty(add.dataset.add, 1); }
+    if (less) { setQty(less.dataset.less, (qty[less.dataset.less] || 0) - 1); }
+    if (more) { setQty(more.dataset.more, (qty[more.dataset.more] || 0) + 1); }
+  });
+  document.addEventListener('focusin', function (e) {
+    if (e.target.matches && e.target.matches('[data-qty]')) { e.target.select(); }
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('[data-qty]')) { setQty(e.target.dataset.qty, e.target.value); e.target.blur(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-qty]')) { e.target.blur(); }
+  });
+  $('menu-tabs').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-cuisine]');
+    if (!button) { return; }
+    cuisine = button.dataset.cuisine; category = ''; query = ''; $('menu-search').value = '';
+    drawDishes(); window.scrollTo(0, 0);
+  });
+  $('menu-cats').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-cat]');
+    if (!button) { return; }
+    category = button.dataset.cat;
+    drawDishes(); window.scrollTo(0, 0);
+    var on = $('menu-cats').querySelector('[aria-pressed="true"]');
+    if (on && on.scrollIntoView) { on.scrollIntoView({inline: 'center', block: 'nearest', behavior: 'smooth'}); }
+  });
+  var searchTimer = null;
+  $('menu-search').addEventListener('input', function () {
+    query = this.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () { if (menu) { drawDishes(); } }, 160);
+  });
+
+  // --- 4. the review ------------------------------------------------------------------------
+  var reviewFilled = false;
+  function drawReview() {
+    $('rv-event').textContent = S.event.line;
+    $('rv-location').textContent = S.location.address + ' · ' + S.location.postal_code;
+    var served = $('rv-served');
+    served.innerHTML = S.location.serviceable
+      ? icon('check', 'h-3.5 w-3.5 shrink-0') + '<span>We deliver here</span>'
+      : icon('info', 'h-3.5 w-3.5 shrink-0') + '<span>Outside our usual delivery area: our team will review</span>';
+    served.className = 'mt-1 flex items-center gap-1.5 text-xs font-medium ' + (S.location.serviceable ? 'text-herb-700' : 'text-amber-800');
+    // Filled from the saved order once. Refilling on every redraw brought a
+    // cleared note and an unticked "custom menu" back by themselves.
+    if (!reviewFilled) {
+      $('rv-notes').value = S.notes || '';
+      $('rv-custom').checked = !!S.customisation;
+      reviewFilled = true;
+    }
+    var lines = localLines();
+    $('rv-lines').innerHTML = lines.length ? lines.map(function (line) {
+      return '<div class="flex items-center justify-between gap-3 py-3"><div class="min-w-0"><p class="text-sm font-medium leading-snug">' + esc(line.name) +
+        '</p><p class="mt-0.5 text-xs text-stone-500">' + money(line.price) + ' each · <span class="font-medium text-ink-800" data-line-total="' + esc(line.id) + '">' + money(line.price * line.quantity) +
+        '</span></p></div><div class="shrink-0" data-stepper="' + esc(line.id) + '">' + stepper(line.id) + '</div></div>';
+    }).join('') : '<p class="py-6 text-center text-sm text-stone-500">Your cart is empty. Add dishes from the menu.</p>';
+    drawReviewTotals();
+    drawResult();
+    loadOffers();
+  }
+
+  // --- offers and coupon codes ------------------------------------------------------------
+  var offersNow = [], appliedNow = null, offersSeq = 0;
+  function loadOffers() {
+    var mine = ++offersSeq;
+    // After a quantity still on its way has landed, so the hints match the cart.
+    cartSettled().then(function () {
+      if (mine !== offersSeq) { return; }
+      fetch(BASE + '/offers').then(function (r) { return r.json(); }).then(function (data) {
+        if (mine !== offersSeq || !data || !data.ok) { return; }
+        offersNow = data.offers || []; appliedNow = data.applied || null;
+        S.coupon_code = data.coupon_code || '';
+        if (data.notice) { toast(data.notice); analysed = null; drawResult(); }
+        drawOffers();
+      }).catch(function () {});
+    });
+  }
+  function drawOffers() {
+    var applied = $('rv-applied');
+    if (appliedNow) {
+      applied.innerHTML = '<div class="min-w-0"><p class="font-semibold text-herb-700">' + esc(appliedNow.code) + ' applied</p>' +
+        '<p class="text-xs text-stone-600">' + esc(appliedNow.applied ? appliedNow.headline + ': you save ' + money(appliedNow.saving)
+          : (appliedNow.message || appliedNow.headline)) + '</p></div>' +
+        '<button type="button" id="rv-remove" class="shrink-0 rounded-lg px-2 py-2 text-sm font-semibold text-brand-700">Remove</button>';
+    }
+    applied.classList.toggle('hidden', !appliedNow); applied.classList.toggle('flex', !!appliedNow);
+    $('rv-offers').innerHTML = offersNow.filter(function (o) { return !appliedNow || o.code !== appliedNow.code; }).map(function (o) {
+      return '<div class="flex items-center justify-between gap-3 rounded-xl border border-dashed border-brand-300 bg-brand-50/50 px-4 py-3">' +
+        '<div class="min-w-0"><p class="text-sm font-semibold">' + esc(o.tag) + ' <span class="font-normal text-stone-500">· ' + esc(o.code) + '</span></p>' +
+        '<p class="text-xs text-stone-600">' + esc(o.description || o.headline) + (o.terms && o.terms.length ? ' · ' + esc(o.terms.join(' · ')) : '') + '</p>' +
+        (o.hint ? '<p class="mt-0.5 text-xs font-medium text-amber-800">' + esc(o.hint) + '</p>' : '') + '</div>' +
+        '<button type="button" data-offer="' + esc(o.code) + '" class="h-10 shrink-0 rounded-xl border border-brand-600 bg-white px-4 text-sm font-semibold text-brand-700">Apply</button></div>';
+    }).join('');
+  }
+  function applyCoupon(code) {
+    var button = $('rv-apply');
+    fail('coupon', '');
+    if (!String(code || '').trim()) { return fail('coupon', 'Enter a coupon code.'); }
+    busy(button, true);
+    post('/coupon', {code: code}).then(function (data) {
+      busy(button, false);
+      if (!data.ok) { return fail('coupon', data.error); }
+      $('rv-code').value = ''; S.coupon_code = data.coupon_code;
+      appliedNow = data.coupon; analysed = null;
+      drawOffers(); drawResult();
+      toast(data.coupon.applied ? data.coupon.code + ' applied: you save ' + money(data.coupon.saving)
+        : (data.coupon.message || data.coupon.code + ' applied'));
+    });
+  }
+  $('rv-apply').addEventListener('click', function () { applyCoupon($('rv-code').value); });
+  $('rv-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCoupon(this.value); } });
+  $('rv-coupon-card').addEventListener('click', function (e) {
+    var offer = e.target.closest('[data-offer]');
+    if (offer) { return applyCoupon(offer.dataset.offer); }
+    if (e.target.closest('#rv-remove')) {
+      post('/coupon/remove').then(function (data) {
+        if (data.ok) { S.coupon_code = ''; appliedNow = null; analysed = null; drawOffers(); drawResult(); }
+      });
+    }
+  });
+
+  function drawReviewTotals() {
+    if (step !== 'review') { return; }
+    $('rv-subtotal').textContent = money(localTotals().total);
+    localLines().forEach(function (line) {
+      document.querySelectorAll('[data-line-total="' + sel(line.id) + '"]').forEach(function (el) {
+        el.textContent = money(line.price * line.quantity);
+      });
+    });
+    if (!analysed) { drawResult(); }
+  }
+  function row(label, value, strong) {
+    return '<div class="flex items-center justify-between gap-3' + (strong ? ' border-t border-dashed border-mist-200 pt-2 text-base font-semibold' : '') + '"><span' +
+      (strong ? '' : ' class="text-stone-600"') + '>' + label + '</span><span class="tabular-nums">' + value + '</span></div>';
+  }
+  function billRows(bill) {
+    return row('Food', money(bill.dish_total)) +
+      (bill.delivery_fee ? row('Delivery', money(bill.delivery_fee)) : '') +
+      (bill.discount ? '<div class="flex items-center justify-between gap-3 text-herb-700"><span>' + esc(bill.discount_label || 'Discount') +
+        '</span><span class="tabular-nums">−' + money(bill.discount) + '</span></div>' : '') +
+      (bill.tax ? row('Taxes', money(bill.tax)) : '') + row('Total', money(bill.total), true);
+  }
+  function drawResult() {
+    if (step !== 'review') { return; }
+    var box = $('rv-result'), button = $('bar-main');
+    button.disabled = !localTotals().count;
+    if (!analysed) {
+      show(box, false);
+      button.textContent = 'Analyse order';
+      button.dataset.mode = 'analyse';
+      return;
+    }
+    show(box, true);
+    if (analysed.kind === 'standard') {
+      box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-herb-500/10 px-3 py-1 text-xs font-semibold text-herb-700">' + icon('check', 'h-3.5 w-3.5') + 'Ready to confirm</p>' +
+        '<div class="mt-3 space-y-1.5 text-sm">' + billRows(analysed.bill) + '</div>' +
+        '<p class="mt-3 text-xs text-stone-500">Your payment link will be sent to you on WhatsApp.</p>';
+      button.textContent = 'Confirm & get payment link';
+    } else {
+      box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">This order needs a quick review</p>' +
+        '<p class="mt-3 text-sm text-stone-700">Our party team will check it and send your quote on WhatsApp.</p>' +
+        '<ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-stone-700">' + analysed.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' +
+        '<div class="mt-3 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm"><span class="text-stone-600">Menu estimate (food)</span><span class="font-semibold tabular-nums">' +
+        money(analysed.bill.dish_total) + '</span></div>';
+      button.textContent = 'Send to our party team';
+    }
+    button.dataset.mode = 'confirm';
+  }
+  ['rv-notes', 'rv-custom'].forEach(function (id) {
+    $(id).addEventListener('change', function () { analysed = null; drawResult(); });
+  });
+  function analyse(button) {
+    var confirming = button.dataset.mode === 'confirm' && analysed;
+    var body = {notes: $('rv-notes').value, customisation: $('rv-custom').checked};
+    fail('review', '');
+    if (confirming) { body.kind = analysed.kind; body.total = analysed.bill.total; }
+    busy(button, true, confirming ? 'Sending…' : 'Checking…');
+    // Every quantity is with the server first: the bill is of what it holds.
+    cartSettled().then(function () {
+      post(confirming ? '/confirm' : '/analyse', body).then(function (data) {
+        button.disabled = false;
+        if (data.cart) {
+          S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal;
+          showServerCart();
+        }
+        if (!data.ok) {
+          analysed = null; drawReview();
+          return fail('review', data.error);
+        }
+        if (confirming) { S = data.state; analysed = null; return render(); }
+        S.notes = body.notes; S.customisation = body.customisation;
+        analysed = data;
+        S.coupon_code = data.coupon_code || '';
+        if (data.coupon_notice) { toast(data.coupon_notice); }
+        else if (data.coupon && !data.coupon.applied && data.coupon.message) { toast(data.coupon.message); }
+        if (data.removed && data.removed.length) { toast('No longer available: ' + data.removed.join(', ')); }
+        drawReview();
+        var box = $('rv-result');
+        if (box.scrollIntoView) { box.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+      });
+    });
+  }
+
+  // --- after sending ------------------------------------------------------------------------
+  function drawDone() {
+    var title = '', text = '', pay = false, change = false;
+    if (S.view === 'pay') {
+      title = S.bill.quoted ? 'Your quote is ready' : 'Your payment link is on WhatsApp';
+      text = 'Party order ' + S.number + ': pay ' + money(S.bill.total) + ' to confirm your order.';
+      pay = true; change = S.order_type === 'standard';
+    } else if (S.view === 'review') {
+      title = 'Sent to our party team';
+      text = 'Party order ' + S.number + ' is being reviewed. An executive will send your quote on WhatsApp shortly.';
+    } else if (S.view === 'confirmed') {
+      title = 'Your party order is confirmed';
+      text = 'Party Order ID: ' + S.number + '. We will keep you posted on WhatsApp.';
+    } else {
+      title = 'This party order is closed';
+      text = 'Send Party Order to us on WhatsApp to plan a new event.';
+    }
+    $('done-title').textContent = title;
+    $('done-text').textContent = text;
+    $('done-event').textContent = S.event.line;
+    $('done-lines').innerHTML = S.cart.map(function (line) {
+      return '<div class="flex items-center justify-between gap-3 py-2.5"><span>' + line.quantity + ' × ' + esc(line.name) +
+        '</span><span class="shrink-0 tabular-nums text-stone-600">' + money(line.line_total) + '</span></div>';
+    }).join('');
+    $('done-bill').innerHTML = S.bill.total ? billRows(S.bill) + (S.bill.note ? '<p class="pt-1 text-xs text-stone-500">' + esc(S.bill.note) + '</p>' : '') : '';
+    show($('done-bill'), !!S.bill.total && S.view !== 'review');
+    var payLink = $('done-pay'), wa = $('done-whatsapp');
+    payLink.href = S.pay_url; payLink.textContent = 'Pay ' + money(S.bill.total);
+    payLink.classList.toggle('hidden', !pay); payLink.classList.toggle('flex', pay);
+    wa.href = S.whatsapp_url || '#';
+    var chat = !!S.whatsapp_url;
+    wa.classList.toggle('hidden', !chat); wa.classList.toggle('flex', chat);
+    show($('done-change'), change);
+  }
+  $('done-change').addEventListener('click', function () {
+    var button = this;
+    busy(button, true);
+    post('/reopen').then(function (data) {
+      busy(button, false);
+      if (data.ok) { S = data.state; render(); } else { toast(data.error); }
+    });
+  });
+
+  render();
+})();
+</script>
+{% endif %}
+</body>
+</html>
