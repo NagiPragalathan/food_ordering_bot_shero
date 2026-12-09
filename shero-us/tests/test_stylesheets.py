@@ -12,11 +12,16 @@ PAGES = {
     "admin/base.html": "css/admin.css",
     "admin/login.html": "css/admin.css",
     "admin/sft/base.html": "css/admin.css",
+    "admin/party/base.html": "css/admin.css",
     "order/index.html": "css/order.css",
     "order/location.html": "css/order.css",
     "order/expired.html": "css/order.css",
     "order/sft.html": "css/order.css",
+    "order/party.html": "css/order.css",
+    "order/party_pay.html": "css/order.css",
 }
+# Pages with a dashboard tab of their own get admin.css from that tab's layout.
+OWN_LAYOUT = {"party.html": "admin/party/base.html", "party_tracking.html": "admin/party/base.html"}
 
 
 def test_no_template_loads_tailwind_from_a_cdn():
@@ -34,7 +39,8 @@ def test_every_full_page_links_its_built_stylesheet():
     for template in (TEMPLATE_DIR / "admin").glob("*.html"):
         if template.name.startswith("_") or template.name in {"base.html", "login.html"}:
             continue
-        assert '{% extends "admin/base.html" %}' in template.read_text(encoding="utf-8"), template
+        layout = OWN_LAYOUT.get(template.name, "admin/base.html")
+        assert f'{{% extends "{layout}" %}}' in template.read_text(encoding="utf-8"), template
 
 
 def test_the_stylesheets_carry_the_brand():

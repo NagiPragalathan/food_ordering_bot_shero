@@ -1,4 +1,4 @@
-{% extends "admin/base.html" %}
+{% extends "admin/party/base.html" %}
 {% import "admin/_macros.html" as ui %}
 {% block title %}{{ party_name | default('Party orders') }}{% endblock %}
 {% block heading %}{{ party_name | default('Party orders') }}{% endblock %}
@@ -65,7 +65,7 @@
 <div class="mb-5 flex flex-wrap items-center gap-2" data-party-tabs>
   {% for key, label in tabs.items() %}
   <a href="{{ url(tab=key if key != 'orders' else '') }}"
-     class="rounded-lg border px-3 py-1.5 text-sm {% if tab == key and not order %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
+     class="lg:hidden rounded-lg border px-3 py-1.5 text-sm {% if tab == key and not order %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
   {% endfor %}
   {% if order is defined and order %}
   <span class="rounded-lg border border-brand-600 bg-brand-50 px-3 py-1.5 text-sm font-semibold text-brand-700">{{ order.number }}</span>

@@ -37,16 +37,6 @@ templates.env.globals["tenant_settings"] = settings
 templates.env.globals["static_url"] = static_url
 
 
-def party_here() -> bool:
-    """Party Orders runs for the business being served (SMO US on this
-    server: app/party/config.available)."""
-    from app.party import config
-
-    return config.available()
-
-
-templates.env.globals["party_here"] = party_here
-
 
 def whatsapp(text: str | None):
     """A WhatsApp message as the admin pages show it: *bold* and _italic_ as

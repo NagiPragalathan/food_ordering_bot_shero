@@ -110,15 +110,31 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     # ...as are SFT's own notifications (/admin/notifications?area=sft).
     on_sft = inner == "/admin/sft" or (inner == "/admin/notifications"
                                        and request.query_params.get("area") == "sft")
-    if on_sft:
+    # Party Orders US (app/party/admin.py) is a tab of its own too: SMO US's
+    # event orders, at /admin/party, with its own sidebar.
+    on_party = here.is_default and (inner == "/admin/party" or (
+        inner == "/admin/notifications" and request.query_params.get("area") == "party"))
+    if on_sft or on_party:
         inner = "/admin/"
     tabs = []
     for tenant in tenants.enabled():
-        tabs.append({"key": tenant.key, "name": tenant.name, "active": tenant == here and not on_sft,
+        tabs.append({"key": tenant.key, "name": tenant.name,
+                     "active": tenant == here and not on_sft and not on_party,
                      "url": f"{outer}{tenant.url_prefix}{inner}"})
     tabs.append({"key": "sft", "name": "Shero Food Training", "active": on_sft,
                  "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
+    if _party_here():
+        tabs.append({"key": "party", "name": "Party Orders US", "active": on_party,
+                     "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/party"})
     return tabs
+
+
+def _party_here() -> bool:
+    """SMO US has Party Orders on this server (app/party/config.available)."""
+    from app.party import config as party_config
+
+    with tenants.use(tenants.DEFAULT):
+        return party_config.available()
 
 
 def whatsapp_channel() -> dict:

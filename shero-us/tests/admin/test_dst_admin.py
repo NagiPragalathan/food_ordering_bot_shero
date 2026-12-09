@@ -41,13 +41,23 @@ def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
     assert us.status_code == 200
     assert tabs(us.text) == [("/admin/orders", "SMO US", True),
                              ("/dst/admin/orders", "SMO India", False),
-                             ("/admin/sft", "Shero Food Training", False)]
+                             ("/admin/sft", "Shero Food Training", False),
+                             ("/admin/party", "Party Orders US", False)]
 
     dst = admin.get("/dst/admin/orders")
     assert dst.status_code == 200
     assert tabs(dst.text) == [("/admin/orders", "SMO US", False),
                               ("/dst/admin/orders", "SMO India", True),
-                              ("/admin/sft", "Shero Food Training", False)]
+                              ("/admin/sft", "Shero Food Training", False),
+                              ("/admin/party", "Party Orders US", False)]
+
+    # Party Orders US: its own tab and its own sidebar, not SMO US's.
+    party = admin.get("/admin/party")
+    assert party.status_code == 200
+    assert tabs(party.text)[-1] == ("/admin/party", "Party Orders US", True)
+    assert not any(active for _, _, active in tabs(party.text)[:-1])
+    assert "data-party-sidebar" in party.text and "Shared with SMO US" in party.text
+    assert "Party orders" not in admin.get("/admin/orders").text.split("data-business-tabs")[0]
 
 
 def test_every_link_on_a_dst_page_stays_in_dst(admin):
@@ -74,11 +84,11 @@ def test_the_sidebar_is_the_same_for_both(admin):
         return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav.split("<nav", 2)[1])
 
     us, dst = labels(admin.get("/admin/").text), labels(admin.get("/dst/admin/").text)
-    assert len(us) == len(dst)
-    # Only the delivery page is named for who delivers, SMO India alone has
-    # the Shero POS page (app/pos/), and SMO US alone has Party orders here
-    # (SMO India's run on india.shero.in).
-    assert [x for x in us if x not in dst] == ["Party orders", "Uber queue"]
+    assert len(us) + 1 == len(dst)
+    # Only the delivery page is named for who delivers, and SMO India alone
+    # has the Shero POS page (app/pos/). Party Orders US is a dashboard tab
+    # of its own, not in SMO US's sidebar.
+    assert [x for x in us if x not in dst] == ["Uber queue"]
     assert [x for x in dst if x not in us] == ["Delivery queue", "Shero POS"]
 
 

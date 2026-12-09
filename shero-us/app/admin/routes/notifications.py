@@ -55,7 +55,15 @@ async def page(request: Request, area: str = "", kind: str = "", show: str = "un
         from app.sft import config as sft_config
 
         extra = {"cfg": await sft_config.load(session), "tab": "notifications"}
-    template = "admin/sft/notifications.html" if area == alerts.SFT else "admin/notifications.html"
+    if area == alerts.PARTY:
+        # Its own layout (admin/party/base.html), which shows its mode.
+        from app.admin.deps import whatsapp_channel
+        from app.party import config as party_config
+        from app.party import content as party_content
+        extra = {"cfg": await party_config.load(session), "tab": "notifications",
+                 "party_name": party_content.title(), "channel": whatsapp_channel()}
+    template = {alerts.SFT: "admin/sft/notifications.html",
+                alerts.PARTY: "admin/party/notifications.html"}.get(area, "admin/notifications.html")
     return render(request, template, {
         **extra,
         "current_user": current_user, "area": area, "areas": notify.areas(),

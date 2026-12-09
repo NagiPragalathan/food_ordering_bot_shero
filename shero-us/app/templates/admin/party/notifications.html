@@ -1,0 +1,23 @@
+{% extends "admin/party/base.html" %}
+{# The team's notifications for one business (admin/routes/notifications.py):
+   the list itself is admin/_notifications.html. #}
+{% block title %}Notifications{% endblock %}
+{% block heading %}Notifications{% endblock %}
+{% block subheading %}
+  <p class="text-xs text-stone-500">{{ area_name }}: what needs the team's eye. Only this business's; each has its own.</p>
+{% endblock %}
+
+{% block content %}
+{% include "admin/_notifications.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('[data-local-time]').forEach(function (el) {
+  var when = new Date(el.getAttribute('datetime'));
+  if (!isNaN(when)) {
+    el.textContent = when.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+});
+</script>
+{% endblock %}
