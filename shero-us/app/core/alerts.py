@@ -75,6 +75,9 @@ CATALOGUE: dict[str, tuple[str, str]] = {
     "party_delivery_check_failed": (DELIVERY, "Party order: delivery status check failed"),
     # --- a lead or an order that needs a person -----------------------------------
     "payment_success": (PEOPLE, "New paid order"),
+    # "Talk to us": Gallabox has no API to put the chat in an agent's inbox,
+    # so this is how the team learns a customer is waiting for a person.
+    "handed_over_to_agent": (PEOPLE, "A customer asked to talk to the team"),
     "sft_attention_raised": (PEOPLE, "An SFT lead needs the team"),
     "sft_paid": (PEOPLE, "New SFT enrollment"),
     "party_order_submitted": (PEOPLE, "New party order request"),

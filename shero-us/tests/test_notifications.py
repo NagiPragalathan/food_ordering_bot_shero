@@ -59,6 +59,30 @@ def test_what_each_event_becomes(event, level, area, kind):
     assert (got["area"], got["kind"]) == (area, kind)
 
 
+def test_talk_to_us_reaches_the_team_bell():
+    # Gallabox has no API to put a chat in an agent's inbox, so the bell (and
+    # its browser push) is how the team learns a customer is waiting for them.
+    got = alerts.entry("handed_over_to_agent", "info",
+                       {"customer_id": "c-123", "key": "main_menu"})
+    assert (got["kind"], got["title"]) == ("people", "A customer asked to talk to the team")
+    assert got["ref"] == "handed_over_to_agent:c-123" and got["detail"] == "Step: main_menu"
+    assert notify.link_for(got) == "/admin/customers"
+
+
+async def test_the_handover_calls_no_gallabox_route(monkeypatch):
+    from app.integrations.gallabox.client import GallaboxClient
+
+    called = []
+
+    async def post(self, *a, **k):
+        called.append(a)
+        return {}
+
+    monkeypatch.setattr(GallaboxClient, "post", post)
+    assert await GallaboxClient().handover_to_agent("15550001111", note="x") == {}
+    assert called == []
+
+
 @pytest.mark.parametrize("event, level", [
     ("image_fetch_failed", "warning"), ("upstream_call", "info"), ("whatsapp_sent", "info"),
     ("notification_save_failed", "warning"),

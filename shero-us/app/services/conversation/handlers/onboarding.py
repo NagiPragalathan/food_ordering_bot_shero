@@ -149,7 +149,9 @@ async def handle_main_menu(ctx: FlowContext) -> None:
 
 async def hand_over(ctx: FlowContext) -> None:
     """'Talk to Us' - stop the bot and pass the thread to a Gallabox agent."""
+    was = str(ctx.step)
     await ctx.reply_text(p.HANDOVER)
-    await ctx.handover(note=f"Requested at step {ctx.step}")
+    await ctx.handover(note=f"Requested at step {was}")
     ctx.goto(ConversationStep.HANDED_OVER)
-    log.info("handed_over_to_agent", customer_id=str(ctx.customer.id))
+    # Rings the team's bell (core/alerts.py): Gallabox has no hand-over API.
+    log.info("handed_over_to_agent", customer_id=str(ctx.customer.id), key=was)

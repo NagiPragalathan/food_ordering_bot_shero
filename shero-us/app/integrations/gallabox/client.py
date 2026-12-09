@@ -147,27 +147,18 @@ class GallaboxClient(ApiClient):
 
     # -- agent handover (spec step 5, "Talk to Us") ---------------------------
     async def handover_to_agent(self, to: str, *, note: str | None = None) -> dict:
-        """Take the bot out of the loop so a human agent can take over.
+        """A person takes the chat over: nothing to call at Gallabox.
 
-        Gallabox models this as assigning the contact's conversation to the
-        team inbox. If the client's workspace uses a different mechanism
-        (a bot-flow "handoff" node, say), swap the call here.
-        """
-        payload = {
-            "channelId": channel_id(),
-            "phone": normalise_phone(to),
-            "assignedTo": None,      # null -> unassigned team inbox
-            "botEnabled": False,     # stop the bot replying over the agent
-        }
-        if note:
-            payload["note"] = note
-        try:
-            return await self.post("/conversations/assign", json=payload) or {}
-        except Exception as exc:  # noqa: BLE001 - handover must never break the chat
-            # The customer has already been told an agent is coming; log loudly
-            # so ops can pick it up manually rather than dropping the thread.
-            log.error("handover_failed", to=mask_phone(to), error=str(exc))
-            return {}
+        Gallabox's developer API (developers.gallabox.com, checked 2026-12-08)
+        has no route to assign a conversation or turn its bot off; the old
+        POST /conversations/assign answered 404 on every hand-over. The chat
+        is already in the team's Gallabox inbox, our bot stops replying by
+        itself (HANDED_OVER / with_team), and the team is told by its alert:
+        the ordering bot's `handed_over_to_agent` log line rings the
+        dashboard's bell and browser push (core/alerts.py), SFT and Party
+        Orders send their own team alerts. Kept so callers need not change."""
+        log.info("handover_noted", to=mask_phone(to), note=(note or "")[:120])
+        return {}
 
 
 def normalise_phone(raw: str) -> str:

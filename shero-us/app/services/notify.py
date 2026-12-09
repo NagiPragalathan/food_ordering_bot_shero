@@ -58,6 +58,10 @@ def link_for(entry: dict) -> str | None:
     """The admin page that shows what the notification is about."""
     if entry["area"] == alerts.SFT:
         return f"/admin/sft/leads/{quote(entry['lead'])}" if entry.get("lead") else "/admin/sft?tab=leads"
+    if entry["event"] == "handed_over_to_agent":
+        # No page per customer, and no phone number in a notification: the
+        # list, most recently active first, has them at the top.
+        return "/admin/customers"
     if not entry.get("order"):
         return None
     # A party order's page, or an everyday order's (the party app has both).

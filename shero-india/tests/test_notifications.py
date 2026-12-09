@@ -119,3 +119,25 @@ async def test_a_party_notification_is_pushed_to_party_orders_browsers(session, 
                                    "url": "/dst/admin/notifications?area=party",
                                    "tag": "party_needs_executive:PO-1042"}
     assert json.dumps(me.open(sent[0][1]))
+
+
+def test_talk_to_us_reaches_the_team_bell():
+    # Gallabox has no API to put a chat in an agent's inbox: the bell tells the team.
+    got = alerts.entry("handed_over_to_agent", "info", {"customer_id": "c-123", "key": "main_menu"})
+    assert (got["area"], got["kind"]) == ("party", "people")
+    assert got["title"] == "A customer asked to talk to the team" and got["detail"] == "Step: main_menu"
+    assert notify.link_for(got) == "/admin/customers"
+
+
+async def test_the_handover_calls_no_gallabox_route(monkeypatch):
+    from app.integrations.gallabox.client import GallaboxClient
+
+    called = []
+
+    async def post(self, *a, **k):
+        called.append(a)
+        return {}
+
+    monkeypatch.setattr(GallaboxClient, "post", post)
+    assert await GallaboxClient().handover_to_agent("15550001111", note="x") == {}
+    assert called == []
