@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -103,6 +104,15 @@ class PartyConfigError(ValueError):
     pass
 
 
+def month_key(text) -> str:
+    """A month as "YYYY-MM" (the ad spend's key); ValueError for anything else."""
+    text = str(text or "").strip()[:7]
+    try:
+        return datetime.strptime(text, "%Y-%m").strftime("%Y-%m")
+    except ValueError:
+        raise ValueError(f"{text!r} is not a month (YYYY-MM)") from None
+
+
 class PartyConfig(BaseModel):
     mode: Literal["off", "test", "live"] = OFF
     test_numbers: list[str] = Field(default_factory=list)
@@ -168,6 +178,23 @@ class PartyConfig(BaseModel):
     # The bot's own wording, edited on the admin page: {key: text}. A key
     # that is not here says app/party/content.py's default.
     texts: dict[str, str] = Field(default_factory=dict)
+
+    # Google Ads spend, typed in by an admin for each month: {"2026-12": 1500}.
+    # Party Orders runs on Google Ads, so there is no live spend to read.
+    # Admins only: never shown to an executive (admin.py).
+    ad_spend: dict[str, Decimal] = Field(default_factory=dict)
+
+    @field_validator("ad_spend", mode="before")
+    @classmethod
+    def _ad_spend(cls, value):
+        found = {}
+        for month, amount in (value or {}).items():
+            amount = Decimal(str(amount))
+            if amount < 0:
+                raise ValueError("ad spend cannot be negative")
+            if amount > 0:
+                found[month_key(month)] = amount
+        return found
 
     @field_validator("test_numbers", "team_numbers", mode="before")
     @classmethod

@@ -214,6 +214,10 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         real = [PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False), *between]
         revenue = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.amount_paid), 0)).where(*real)) or 0
+        # What those paid orders were given off: coupons and executives' quote
+        # discounts, as each order recorded it.
+        discount = await session.scalar(
+            select(func.coalesce(func.sum(PartyOrder.discount), 0)).where(*real)) or 0
         stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
                   for stage in c.STAGES}
         context.update(
@@ -238,6 +242,7 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                                         PartyOrder.payment_status == payments.LINK_SENT, *between),
                 "confirmed": await _count(session, *real),
                 "revenue": rules.show(revenue),
+                "discount": rules.show(discount),
             })
     elif tab == "nudges":
         live = await wa_templates.live(fresh=True)

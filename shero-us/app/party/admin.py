@@ -154,6 +154,17 @@ def _search(q: str | None) -> list:
                 PartyOrder.whatsapp_number.like(f"%{orders.digits(q) or q}%"))]
 
 
+def ad_spend(cfg, first: date | None, last: date | None) -> dict:
+    """The Google Ads spend entered for the months the dates touch (whole
+    months: spend is entered per month); every month entered when no dates."""
+    low = first.strftime("%Y-%m") if first else ""
+    high = last.strftime("%Y-%m") if last else "9999-12"
+    months = sorted(m for m in cfg.ad_spend if low <= m <= high)
+    return {"total": sum((cfg.ad_spend[m] for m in months), Decimal("0")),
+            "months": [date.fromisoformat(f"{m}-01").strftime("%b %Y") for m in months],
+            "entered": sorted(cfg.ad_spend.items(), reverse=True)}
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -222,6 +233,10 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         real = [PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False), *between]
         revenue = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.amount_paid), 0)).where(*real)) or 0
+        # What those paid orders were given off: coupons and executives' quote
+        # discounts, as each order recorded it.
+        discount = await session.scalar(
+            select(func.coalesce(func.sum(PartyOrder.discount), 0)).where(*real)) or 0
         stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
                   for stage in c.STAGES}
         context.update(
@@ -246,7 +261,10 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                                         PartyOrder.payment_status == payments.LINK_SENT, *between),
                 "confirmed": await _count(session, *real),
                 "revenue": rules.show(revenue),
-            })
+                "discount": rules.show(discount),
+            },
+            # Google Ads spend typed in by hand: admins only, never an executive.
+            ads=ad_spend(cfg, first, last) if current_user.is_admin else None)
     elif tab == "nudges":
         live = await wa_templates.live(fresh=True)
         context.update(
@@ -369,6 +387,29 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
     asks = "asks for the email" if saved.ask_email else "does not ask for the email"
     return redirect(back, flash=("success", f"Saved. Party Orders is {saved.mode}, and "
                                             f"{asks}."))
+
+
+@router.post("/ad-spend", name="admin_party_ad_spend")
+async def save_ad_spend(request: Request, session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """One month's Google Ads spend, typed in by an admin (0 or empty removes
+    it). An executive may neither see nor change it."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    cfg = await config.load(session, fresh=True)
+    back = _url(request)
+    try:
+        month = config.month_key(form.get("month"))
+        amount = _decimal(form.get("amount"))
+        spend = {**cfg.ad_spend, month: amount}
+        await config.save(session, {**cfg.model_dump(), "ad_spend": spend}, current_user.email)
+    except (PartyConfigError, ValueError) as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    log.info("party_ad_spend_saved", month=month, by=current_user.email)
+    shown = date.fromisoformat(f"{month}-01").strftime("%b %Y")
+    return redirect(back, flash=("success", f"Saved the Google Ads spend for {shown}."
+                                 if amount > 0 else f"Removed the Google Ads spend for {shown}."))
 
 
 def _stage_templates(form, key: str) -> list[str]:
