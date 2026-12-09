@@ -342,6 +342,12 @@
   {{ ui.stat('Revenue', kpis.revenue, 'paid, without test payments') }}
 </div>
 
+{# What the paid orders were given off. No ad spend here: this app's logins
+   have no admin/executive role yet, so spend could not be kept from executives. #}
+<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-marketing>
+  {{ ui.stat('Discount given', kpis.discount, 'coupons and quotes, paid orders') }}
+</div>
+
 <div class="mb-4 flex flex-wrap items-center gap-2">
   {% for key, label in views.items() %}
   <a href="{{ url(view=key, q=query, **days) }}" class="rounded-lg border px-3 py-1.5 text-sm {% if view == key %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">{{ label }}</a>
