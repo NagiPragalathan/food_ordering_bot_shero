@@ -23,7 +23,7 @@ from app.db.models import (
     PaymentStatus,
 )
 from app.db.session import get_session
-from app.services import payments
+from app.services import ad_spend, payments
 from app.services.customers import food_customer
 from app.sft import periods
 
@@ -78,6 +78,11 @@ async def dashboard(
     revenue = await session.scalar(
         select(func.coalesce(func.sum(Order.total), 0)).where(*paid)
     )
+    # What the paid orders were given off: coupons (SHERO30, SHEROFD...) and
+    # loyalty, as each order recorded it.
+    discount = await session.scalar(
+        select(func.coalesce(func.sum(Order.discount), 0)).where(*paid)
+    )
     # The same 30 local days, counted the same way, as the "Last 30 days" range.
     last_30 = periods.resolve("30", tz=settings.default_timezone)
     revenue_30d = await session.scalar(
@@ -126,11 +131,24 @@ async def dashboard(
         .order_by(Order.created_at.desc()).limit(8)
     )
 
+    # Ad spend, and what a lead and a paid order cost: admins only (spend stays
+    # internal). Read live from Meta; None when this business has not set it up.
+    ads = await ad_spend.spend(rng.first, rng.last) if current_user.is_admin else None
+    costs = None
+    if ads is not None and ads.error is None:
+        costs = {
+            "per_lead": ads.total / customers if customers else None,
+            "per_order": ads.total / paid_orders if paid_orders else None,
+        }
+
     return render(request, "admin/dashboard.html", {
         "current_user": current_user,
+        "ads": ads,
+        "costs": costs,
         "stats": {
             "paid_orders": int(paid_orders or 0),
             "revenue": Decimal(revenue or 0),
+            "discount": Decimal(discount or 0),
             "revenue_30d": Decimal(revenue_30d or 0),
             "customers": int(customers or 0),
             "converted": int(converted or 0),

@@ -58,6 +58,14 @@ SETTING_GROUPS: dict[str, list[tuple[str, str, bool]]] = {
         ("META_CAPI_DATASET_ID", "Dataset ID (leave empty: found from the account)", False),
         ("META_CAPI_TEST_CODE", "Test event code (only while testing; empty when live)", False),
     ],
+    # Meta ad spend on the dashboard (services/ad_spend.py), read live.
+    "Meta ad spend": [
+        ("META_ADS_ACCOUNT_ID", "Ad account ID (the number after act_)", False),
+        ("META_ADS_TOKEN", "Access token that may read the account (ads_read)", True),
+        ("META_ADS_CAMPAIGN_MATCH",
+         "This business's campaigns: words in their names, comma-separated "
+         "(e.g. SMO, Sweets; empty = every campaign in the account)", False),
+    ],
     "Business rules": [
         ("TAX_PERCENT", "Tax percent applied to the dish subtotal", False),
         ("PAYMENT_LINK_TTL_MINUTES", "Payment link expiry (minutes, min 30)", False),

@@ -165,6 +165,14 @@ class Settings(BaseSettings):
     meta_capi_dataset_id: str = ""
     meta_capi_test_code: str = ""
 
+    # --- Meta ad spend on the dashboard (app/services/ad_spend.py) -----------
+    # Each business its own, on its Settings page: the ad account its campaigns
+    # run in, a token that may read it (ads_read), and the words that mark its
+    # campaigns (comma-separated, any case; empty: all of the account's).
+    meta_ads_account_id: str = ""
+    meta_ads_token: str = ""
+    meta_ads_campaign_match: str = ""
+
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.
     # Pasted on SFT's Settings page; empty: no course accounts are made.

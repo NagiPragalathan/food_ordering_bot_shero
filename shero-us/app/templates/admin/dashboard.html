@@ -161,6 +161,28 @@
   {% endif %}
 </div>
 
+{# Discount for everyone; ad spend and what a lead / an order cost for admins
+   only (ads is None for an executive, and where Meta ad spend is not set up). #}
+<div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-4" data-marketing-cards>
+  {{ ui.stat('Discount given', locale.money(stats.discount), 'coupons and loyalty, paid orders', icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
+  {% if ads is not none %}
+    {% if ads.error %}
+    <div class="col-span-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card lg:col-span-3" data-ad-spend-error>
+      <div class="font-semibold">Ad spend could not be read from Meta</div>
+      <div class="mt-1 break-words">{{ ads.error }}</div>
+      <a href="{{ url_for('admin_settings') }}" class="mt-1 inline-block font-semibold underline">Check Settings: Meta ad spend</a>
+    </div>
+    {% else %}
+    {% set settle = 'still settling: Meta revises the last 2 days' if ads.settling else (rng.label if ranged else 'all time') %}
+    <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ locale.money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ locale.money(ads.other) }}{% endif %}" data-ad-spend>
+      {{ ui.stat('Ad spend', locale.money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
+    </div>
+    {{ ui.stat('Cost per lead', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d new customer(s)' | format(stats.customers), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+    {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d paid order(s)' | format(stats.paid_orders), icon='M3 3h2l2 12h11l2-8H6') }}
+    {% endif %}
+  {% endif %}
+</div>
+
 <div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-4">
   {{ ui.stat('Live menu items', stats.items_live, icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
   {{ ui.stat('Cuisines', stats.cuisines, icon='M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18') }}
