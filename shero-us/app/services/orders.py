@@ -83,7 +83,9 @@ async def create_draft_order(
         await slots.for_cart(session, [line.retailer_id for line in priced.lines])
         slot = await slots.get_slot(session, slot_id)
         if (slot is None or slot.outlet_id != outlet.id or not slot.is_available
-                or not slots.is_bookable(slot.starts_at, slot.ends_at)):
+                or not slots.is_bookable(slot.starts_at, slot.ends_at)
+                # Set delivery times (FIXED_SLOTS) follow the cart being bought.
+                or not await slots.fits_cart(session, outlet, slot)):
             raise NoSlotsAvailableError("kitchen slot unavailable", customer_message=(
                 "That kitchen's delivery slot is no longer available. Please choose another slot."))
 

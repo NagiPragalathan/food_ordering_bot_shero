@@ -391,10 +391,12 @@ async def check_address(request: Request, token: str,
         "instant": slots.instant(),
         "lead_minutes": settings.instant_lead_minutes if slots.instant() else None,
         # Otherwise "Orders need 24 hours' notice", with the first moment that allows.
-        "lead_hours": None if slots.instant() else settings.slot_min_lead_hours,
+        "lead_hours": None if slots.lead_in_minutes() else settings.slot_min_lead_hours,
         "earliest": _when(slots.earliest_bookable(), tz),
         # Why this order is not offered "Now" where others are.
         "cooked_to_order": cooked_to_order,
+        # A dish delivered at set times only (FIXED_SLOTS): only those are listed.
+        "fixed_times": slots.fixed_times(),
     }
 
 
@@ -471,7 +473,7 @@ def _wants_now(body: dict) -> bool:
 def _slot_gone(body: dict) -> str:
     if _wants_now(body):
         return NOW_GONE
-    return SLOT_GONE_NOW if slots.instant() else SLOT_GONE
+    return SLOT_GONE_NOW if slots.lead_in_minutes() else SLOT_GONE
 
 
 def _slot_label(slot: DeliverySlot, kitchen, body: dict) -> str:
@@ -498,6 +500,10 @@ async def _kitchen_slot(session: AsyncSession, kitchen, slot_id, *,
     if slot is None or slot.outlet_id != kitchen.id:
         return None
     if not slots.is_bookable(slot.starts_at, slot.ends_at):
+        return None
+    # A set delivery time (FIXED_SLOTS) for a cart with such a dish, and
+    # only for one: the cart may have changed since the page listed slots.
+    if not await slots.fits_cart(session, kitchen, slot):
         return None
     return slot
 
