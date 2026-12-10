@@ -5,7 +5,12 @@ POS's envelope, and a line in the sync log (pos_calls). What the POS says is
 always checked and recorded. With POS mode on (Settings page, app/pos/live.py)
 it also runs live ordering: the menu, stock, stores and hours are read from
 what is recorded here, a menu push adds the dishes we did not have, and the
-kitchen's order statuses act on the order. Off, nothing else happens.
+kitchen's order statuses act on the order. Off, nothing else happens, except
+that with the Settings page's "Kitchens open and close with the POS" on, a
+store's toggle switches its kitchen on or off (app/pos/stores.py).
+
+A store code is our kitchen code or the kitchen's Shero id ("1A" for
+"... SKID-IND-1 A"), see app/pos/stores.py.
 """
 
 from __future__ import annotations
@@ -20,11 +25,12 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import tenants
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import MenuItem, Order, OrderStage, Outlet, PaymentStatus
 from app.db.models.pos import PosCall, PosStore, PosStoreItem
 from app.db.session import get_session
-from app.pos import checks, keys, live
+from app.pos import checks, keys, live, stores
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/pos/api/v1", tags=["pos"], include_in_schema=False)
@@ -104,8 +110,9 @@ async def _serve(request: Request, session: AsyncSession, endpoint: str, work) -
 
 
 async def _outlet(session: AsyncSession, code: str) -> Outlet | None:
-    return (await session.execute(select(Outlet).where(
-        func.upper(Outlet.code) == code.strip().upper()))).scalar_one_or_none()
+    """The kitchen a store code names: our kitchen code or its Shero id, "1A"
+    (app/pos/stores.py)."""
+    return await stores.outlet_for(session, code)
 
 
 async def _store(session: AsyncSession, outlet: Outlet, code: str) -> PosStore:
@@ -237,7 +244,11 @@ async def _store_status(session: AsyncSession, body: dict) -> Answer:
         return _unknown_store(code)
     store = await _store(session, outlet, code)
     store.ordering_enabled, store.status_at = enabled, _now()
-    return Answer(200, "Store status updated", store=code, details={"ordering_enabled": enabled})
+    details = {"ordering_enabled": enabled}
+    if settings.pos_kitchen_sync_on:
+        # Kitchens follow the POS (Settings page): on or off, as the Kitchens page's switch.
+        details["kitchen"] = await stores.follow_store(session, outlet, enabled)
+    return Answer(200, "Store status updated", store=code, details=details)
 
 
 # --- 2.4 operating hours --------------------------------------------------------------------
@@ -288,7 +299,7 @@ async def _order_status(session: AsyncSession, body: dict) -> Answer:
     if order is None or order.payment_status != PaymentStatus.PAID:
         return Answer(404, f"Unknown order: {number}", store=code, order=number)
     outlet = await session.get(Outlet, order.outlet_id) if order.outlet_id else None
-    if outlet is None or outlet.code.upper() != code.upper():
+    if outlet is None or not stores.names(outlet, code):
         return Answer(404, f"Order {number} is not an order of store {code}", store=code,
                       order=number)
 

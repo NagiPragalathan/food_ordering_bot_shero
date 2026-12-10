@@ -212,6 +212,28 @@
       </div>
     </form>
 
+    <form method="post" action="{{ url_for('admin_pos_kitchen_sync') }}" data-pos-kitchen-sync
+          class="rounded-lg border px-4 py-3 {{ 'border-emerald-300 bg-emerald-50' if pos.kitchen_sync else 'border-stone-200 bg-stone-50' }}">
+      <input type="hidden" name="on" value="{{ '0' if pos.kitchen_sync else '1' }}">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="max-w-2xl">
+          <p class="font-medium text-stone-800">Kitchens open and close with the POS {{ ui.badge('on', 'good') if pos.kitchen_sync else ui.badge('off') }}</p>
+          <p class="mt-0.5 text-xs text-stone-500">
+            <b>On:</b> when a store is opened or closed on the POS, its kitchen here is switched on or off,
+            the same as the Kitchens page's switch. Our own menu, prices and hours stay as they are, even with
+            POS mode off. A kitchen the POS never mentions stays as the Kitchens page has it.<br>
+            <b>Off:</b> the POS's store toggles are only recorded.</p>
+          <p class="mt-1 text-xs text-stone-600" data-pos-kitchen-counts>From the POS: {{ pos.reported }} store{{ '' if pos.reported == 1 else 's' }}
+            sent open or closed &middot; {{ pos.closed }} closed.
+            The POS names a kitchen by its Shero id (1A is SKID-IND-1 A) or our kitchen code.</p>
+        </div>
+        <button class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm
+                       {{ 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100' if pos.kitchen_sync
+                          else 'bg-emerald-700 text-white hover:bg-emerald-800' }}">
+          {{ 'Stop following the POS' if pos.kitchen_sync else 'Follow the POS' }}</button>
+      </div>
+    </form>
+
     <form method="post" action="{{ url_for('admin_pos_settings') }}" class="space-y-3" data-pos-connection>
       <p class="font-medium text-stone-700">Calls to the POS
         {% if pos.outbox.connected %}{{ ui.badge('connected', 'good') }}{% else %}{{ ui.badge('address or token missing', 'warn') }}{% endif %}</p>

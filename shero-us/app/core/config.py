@@ -331,6 +331,11 @@ class Settings(BaseSettings):
     pos_share_phone: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_SHARE_PHONE")
     # "on": orders paid with a test payment are sent to the POS too, marked TEST.
     pos_test_orders: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
+    # "on": a store opened or closed on the POS switches its kitchen on or off
+    # here too, as the Kitchens page's switch does (app/pos/live.follow_store).
+    # Works with POS mode off: our menu and prices stay ours. Settings page only.
+    pos_kitchen_sync: str = Field(default="",
+                                  validation_alias="ADMIN_PAGE_ONLY_POS_KITCHEN_SYNC")
 
     # --- Team alerts -----------------------------------------------------
     # WhatsApp numbers told about every paid order, "number|name,...". Set on
@@ -425,6 +430,11 @@ class Settings(BaseSettings):
     @property
     def pos_test_orders_on(self) -> bool:
         return self.pos_test_orders.strip().lower() == "on"
+
+    @property
+    def pos_kitchen_sync_on(self) -> bool:
+        """Kitchens open and close with their POS store (Settings page)."""
+        return self.pos_kitchen_sync.strip().lower() == "on"
 
     @property
     def meta_graph_url(self) -> str:
@@ -551,6 +561,8 @@ class DstSettings(Settings):
     pos_sync: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SYNC")
     pos_share_phone: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SHARE_PHONE")
     pos_test_orders: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
+    pos_kitchen_sync: str = Field(default="",
+                                  validation_alias="DST_ADMIN_PAGE_ONLY_POS_KITCHEN_SYNC")
 
     @classmethod
     def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
