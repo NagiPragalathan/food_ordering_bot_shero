@@ -140,6 +140,9 @@ async def dashboard(
         costs = {
             "per_lead": ads.total / customers if customers else None,
             "per_order": ads.total / paid_orders if paid_orders else None,
+            # What winning these orders cost in all: the ads plus the discounts
+            # the paid orders were given (both for the same dates).
+            "marketing": ads.total + Decimal(discount or 0),
         }
 
     return render(request, "admin/dashboard.html", {

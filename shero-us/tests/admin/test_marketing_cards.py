@@ -88,6 +88,7 @@ def test_admin_sees_spend_and_costs(session, orders, meta):
     assert stat(page, "Ad spend").endswith("60.00")          # KOB's 1000 is not this business's
     assert stat(page, "Cost per lead").endswith("20.00")     # 60 / 3 new customers
     assert stat(page, "Cost per order").endswith("30.00")    # 60 / 2 paid orders
+    assert stat(page, "Total marketing spend").endswith("75.00")  # 60 ads + 15 discount
     assert "still settling" in page                           # the range reaches today
     account, params = meta[0]
     assert account == "278974773282719" and "time_range" in params
@@ -102,7 +103,7 @@ def test_an_unsaved_login_counts_as_admin(session, orders, meta):
 def test_an_executive_never_sees_spend(session, orders, meta):
     page = client(session, "executive").get("/admin/").text
     assert "Discount given" in page
-    for hidden in ("data-ad-spend", ">Ad spend<", ">Cost per lead<", ">Cost per order<"):
+    for hidden in ("data-ad-spend", ">Ad spend<", ">Total marketing spend<", ">Cost per lead<", ">Cost per order<"):
         assert hidden not in page
     assert meta == []                                         # Meta is not even asked
 
