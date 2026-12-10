@@ -176,3 +176,73 @@ async def test_the_switch_is_smo_india_only(admin):
     answer = admin.post("/admin/settings/pos/kitchens", data={"on": "1"})
     assert answer.status_code == 303
     assert not settings_for(tenants.DEFAULT).pos_kitchen_sync_on
+
+
+# --- POS kitchens only (Kitchens page switch) -------------------------------------------------
+@pytest.fixture
+def pos_only(monkeypatch):
+    """SMO India takes orders only through the kitchens the POS has sent."""
+    monkeypatch.setattr(DST, "pos_kitchens_only", "on")
+
+
+async def _taking(session) -> list:
+    from app.services import kitchen as kitchen_service
+    with tenants.use(tenants.DST):
+        return [k.id for k in await kitchen_service.taking_kitchens(session)]
+
+
+async def test_off_every_active_kitchen_takes_orders(pos, session, kitchens):
+    toggle(pos, "1A", True)
+    toggle(pos, "11A", False)              # recorded; the kitchen itself stays on (sync off)
+    assert set(await _taking(session)) == {k.id for k in kitchens.values()}
+
+
+async def test_on_only_the_kitchens_the_pos_sent_and_did_not_close(pos, session, kitchens, pos_only):
+    toggle(pos, "1A", True)
+    toggle(pos, "11A", False)
+    assert await _taking(session) == [kitchens["1A"].id]      # 1E: never sent; 11A: closed
+
+
+async def test_on_a_kitchen_the_pos_never_sent_is_not_used(pos, session, customer, kitchens, pos_only):
+    from app.services import kitchen as kitchen_service
+    toggle(pos, "1A", True)
+    customer.preferred_outlet_id = kitchens["1E"].id
+    with tenants.use(tenants.DST):
+        assert (await kitchen_service.kitchen_for(session, customer)).id == kitchens["1A"].id
+        assert (await kitchen_service.get_kitchen(session)).id == kitchens["1A"].id
+
+
+async def test_on_with_nothing_from_the_pos_no_kitchen_takes_orders(session, kitchens, pos_only):
+    from app.services import kitchen as kitchen_service
+    assert await _taking(session) == []
+    with tenants.use(tenants.DST):
+        check = await kitchen_service.check_service(session, None, postal_code="600037")
+    assert not check.is_serviceable
+    assert check.reason == "Our kitchens are not taking orders right now. Please try again a little later."
+
+
+async def test_the_kitchens_page_switch_lists_only_the_pos_kitchens(admin, pos, session, kitchens,
+                                                                    monkeypatch):
+    monkeypatch.setattr(DST, "pos_kitchens_only", "")
+    toggle(pos, "1A", True)
+    page = " ".join(admin.get("/dst/admin/kitchens").text.split())
+    assert "data-pos-kitchens" in page and "Use POS kitchens only" in page
+    assert "SKID-IND-11 A" in page and "SKID-IND-1 E" in page
+    assert "The Shero POS has sent <b>1</b> of them" in page
+    assert "data-pos-kitchens" not in admin.get("/admin/kitchens").text      # SMO US: none
+
+    answer = admin.post("/dst/admin/kitchens/pos-only", data={"on": "1"})
+    assert answer.status_code == 303 and DST.pos_kitchens_only_on
+    page = " ".join(admin.get("/dst/admin/kitchens").text.split())
+    assert "SKID-IND-1 A" in page and "Show all kitchens" in page
+    assert "SKID-IND-11 A" not in page and "SKID-IND-1 E" not in page
+    assert "<b>1</b> of 3 kitchens" in page
+
+    admin.post("/dst/admin/kitchens/pos-only", data={"on": "0"})
+    assert not DST.pos_kitchens_only_on
+    assert "SKID-IND-11 A" in admin.get("/dst/admin/kitchens").text
+
+
+async def test_the_pos_only_switch_is_smo_india_only(admin):
+    assert admin.post("/admin/kitchens/pos-only", data={"on": "1"}).status_code == 303
+    assert not settings_for(tenants.DEFAULT).pos_kitchens_only_on

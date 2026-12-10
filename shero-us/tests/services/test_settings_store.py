@@ -227,6 +227,7 @@ def test_every_grouped_field_is_editable():
                       # SMO India Settings' Shero POS card
                       "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN", "POS_SHARE_PHONE",
                       "POS_TEST_ORDERS", "POS_KITCHEN_SYNC",
+                      "POS_KITCHENS_ONLY",               # SMO India Kitchens page's switch
                       # the Status webhook card
                       "OPS_WEBHOOK_URL", "OPS_WEBHOOK_SECRET"}
 

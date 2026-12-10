@@ -20,6 +20,32 @@
 {% endif %}
 
 <div class="space-y-5">
+{% if pos %}
+  {# SMO India: take orders only through the kitchens the Shero POS has sent (app/pos/stores.py). #}
+  <form method="post" action="{{ url_for('admin_kitchens_pos_only') }}" data-pos-kitchens
+        class="rounded-2xl border px-4 py-3 shadow-card {{ 'border-emerald-300 bg-emerald-50' if pos.on else 'border-stone-200 bg-white' }}">
+    <input type="hidden" name="on" value="{{ '0' if pos.on else '1' }}">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="max-w-3xl">
+        <p class="text-sm font-semibold text-stone-900">Use POS kitchens only
+          {{ ui.badge('on', 'good') if pos.on else ui.badge('off: all kitchens') }}</p>
+        <p class="mt-0.5 text-xs text-stone-600">
+          {% if pos.on %}Customers are matched only to the kitchens the Shero POS has sent, and this list shows only them:
+            <b>{{ pos.sent }}</b> of {{ pos.total }} kitchens{% if pos.closed %}, {{ pos.closed }} closed on the POS{% endif %}.
+            The other {{ pos.total - pos.sent }} take no orders while this is on.
+          {% else %}Every kitchen taking orders here is matched to customers ({{ pos.total }} kitchens).
+            The Shero POS has sent <b>{{ pos.sent }}</b> of them{% if pos.closed %} ({{ pos.closed }} closed){% endif %}.
+            Turn this on to take orders only through those, and list only them.{% endif %}
+          {% if pos.pos_mode %}<span class="text-stone-500">POS mode is on: kitchens already come from the POS's open stores.</span>{% endif %}</p>
+        {% if not pos.on and not pos.sent %}<p class="mt-1 text-xs font-medium text-amber-800">The POS has not sent any kitchen yet: turned on now, SMO India would take no orders.</p>{% endif %}
+      </div>
+      <button class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm
+                     {{ 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100' if pos.on
+                        else 'bg-emerald-700 text-white hover:bg-emerald-800' }}">
+        {{ 'Show all kitchens' if pos.on else 'Use POS kitchens only' }}</button>
+    </div>
+  </form>
+{% endif %}
 {% if kitchens %}
 
   {# --- Numbers ---------------------------------------------------------- #}
@@ -70,7 +96,9 @@
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="text-[15px] font-semibold text-stone-900">{{ k.name }}</h2>
               {% if k.is_primary %}{{ ui.badge('Default', 'info') }}{% endif %}
+              {% if pos and k.id in pos.sent_ids %}{{ ui.badge('POS', 'info') }}{% endif %}
               {% if not k.is_active %}{{ ui.badge('Paused', 'warn') }}
+              {% elif k.id in pos_closed %}{{ ui.badge('Closed on the POS', 'warn') }}
               {% elif st.open_now %}{{ ui.badge('Open now', 'good') }}
               {% elif st.today %}{{ ui.badge('Closed now') }}
               {% else %}{{ ui.badge('Closed today') }}{% endif %}
@@ -177,6 +205,12 @@
     </div>
   </div>
 
+{% elif pos and pos.on %}
+  <div class="rounded-2xl border border-dashed border-amber-300 bg-amber-50 px-6 py-12 text-center" data-pos-kitchens-none>
+    <p class="text-sm font-semibold text-amber-900">The Shero POS has not sent any kitchen yet</p>
+    <p class="mt-1 text-xs text-amber-800">With "Use POS kitchens only" on, SMO India takes no orders until it does.
+      "Show all kitchens" above lists our own {{ pos.total }} again.</p>
+  </div>
 {% else %}
   <div class="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
     <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">

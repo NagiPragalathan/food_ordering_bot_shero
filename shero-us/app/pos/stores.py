@@ -11,15 +11,22 @@ Kitchens follow the POS (Settings page, POS_KITCHEN_SYNC on): a store opened or
 closed on the POS switches its kitchen on or off here, exactly as the Kitchens
 page's switch does, while our own menu, prices and hours stay as they are (POS
 mode can stay off). Off, a store's toggle is only recorded.
+
+POS kitchens only (Kitchens page, POS_KITCHENS_ONLY on): customers are matched
+only to the kitchens the POS has sent (any call naming the store), active here
+and not closed on the POS; the Kitchens page lists only those. Off: every
+active kitchen, as before.
 """
 
 from __future__ import annotations
 
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenants
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import Outlet
 from app.db.models.pos import PosStore
@@ -71,6 +78,31 @@ def names(outlet: Outlet, code: str) -> bool:
         return True
     short = short_code(code)
     return bool(short) and shero_id(outlet.name) == short
+
+
+# --- POS kitchens only --------------------------------------------------------------------
+def pos_only() -> bool:
+    """SMO India matches customers only to the kitchens the POS has sent."""
+    return tenants.current() == tenants.DST and settings.pos_kitchens_only_on
+
+
+def sent_clause():
+    """A kitchen the POS has sent: it has a store for it."""
+    return Outlet.id.in_(select(PosStore.outlet_id))
+
+
+def open_clause():
+    """A kitchen the POS has sent and not closed (no toggle yet counts as open)."""
+    return Outlet.id.in_(select(PosStore.outlet_id).where(
+        or_(PosStore.ordering_enabled.is_(None), PosStore.ordering_enabled.is_(True))))
+
+
+async def allows(session: AsyncSession, outlet: Outlet) -> bool:
+    """This kitchen may take orders as far as the POS-only switch goes."""
+    if not pos_only():
+        return True
+    return bool((await session.execute(
+        select(Outlet.id).where(Outlet.id == outlet.id, open_clause()))).first())
 
 
 # --- kitchens that open and close with the POS ----------------------------------------------

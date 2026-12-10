@@ -295,9 +295,13 @@ async def hold_slot(
 
     # Check partner availability again at the reservation boundary. The UPDATE
     # below remains the authority for the last unit of slot capacity.
+    from app.pos import stores as pos_stores
+    partner = [DeliverySlot.id == slot_uuid, Outlet.is_active.is_(True)]
+    if pos_stores.pos_only():   # SMO India: only the kitchens the POS has sent
+        partner.append(pos_stores.open_clause())
     partner_active = select(Outlet.id).join(
         DeliverySlot, DeliverySlot.outlet_id == Outlet.id
-    ).where(DeliverySlot.id == slot_uuid, Outlet.is_active.is_(True)).exists()
+    ).where(*partner).exists()
 
     # Atomic claim: only succeeds while spare capacity remains.
     claimed = await session.execute(

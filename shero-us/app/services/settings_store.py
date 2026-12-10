@@ -125,6 +125,8 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("POS_SHARE_PHONE", "Send the customer's own number to the kitchen app (on / off)", False),
     ("POS_TEST_ORDERS", "Send test-payment orders to the POS (on / off)", False),
     ("POS_KITCHEN_SYNC", "Kitchens open and close with their Shero POS store (on / off)", False),
+    # The Kitchens page's "Use POS kitchens only" switch (SMO India).
+    ("POS_KITCHENS_ONLY", "Only the kitchens the Shero POS has sent take orders (on / off)", False),
     # The Settings page's Status webhook card (services/ops_webhooks.py).
     ("OPS_WEBHOOK_URL", "Status webhook address", False),
     ("OPS_WEBHOOK_SECRET", "Status webhook signing secret", True),

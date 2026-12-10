@@ -348,6 +348,10 @@ class Settings(BaseSettings):
     # Works with POS mode off: our menu and prices stay ours. Settings page only.
     pos_kitchen_sync: str = Field(default="",
                                   validation_alias="ADMIN_PAGE_ONLY_POS_KITCHEN_SYNC")
+    # "on": customers are matched only to the kitchens the Shero POS has sent
+    # (and not closed), and the Kitchens page lists only those. Kitchens page only.
+    pos_kitchens_only: str = Field(default="",
+                                   validation_alias="ADMIN_PAGE_ONLY_POS_KITCHENS_ONLY")
 
     # --- Team alerts -----------------------------------------------------
     # WhatsApp numbers told about every paid order, "number|name,...". Set on
@@ -447,6 +451,11 @@ class Settings(BaseSettings):
     def pos_kitchen_sync_on(self) -> bool:
         """Kitchens open and close with their POS store (Settings page)."""
         return self.pos_kitchen_sync.strip().lower() == "on"
+
+    @property
+    def pos_kitchens_only_on(self) -> bool:
+        """Only the kitchens the Shero POS has sent take orders (Kitchens page)."""
+        return self.pos_kitchens_only.strip().lower() == "on"
 
     @property
     def meta_graph_url(self) -> str:
@@ -575,6 +584,8 @@ class DstSettings(Settings):
     pos_test_orders: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
     pos_kitchen_sync: str = Field(default="",
                                   validation_alias="DST_ADMIN_PAGE_ONLY_POS_KITCHEN_SYNC")
+    pos_kitchens_only: str = Field(default="",
+                                   validation_alias="DST_ADMIN_PAGE_ONLY_POS_KITCHENS_ONLY")
 
     @classmethod
     def settings_customise_sources(cls, settings_cls, init_settings, env_settings,

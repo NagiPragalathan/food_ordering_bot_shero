@@ -59,13 +59,25 @@ async def active_kitchens(session: AsyncSession) -> list[Outlet]:
     return list(result.scalars())
 
 
+async def taking_kitchens(session: AsyncSession) -> list[Outlet]:
+    """The kitchens customers are matched to: the active ones. SMO India with the
+    Kitchens page's "Use POS kitchens only" on: only those the Shero POS has
+    sent and not closed (app/pos/stores.py)."""
+    from app.pos import stores as pos_stores
+    query = select(Outlet).where(Outlet.is_active.is_(True))
+    if pos_stores.pos_only():
+        query = query.where(pos_stores.open_clause())
+    result = await session.execute(query.order_by(Outlet.is_primary.desc(), Outlet.created_at))
+    return list(result.scalars())
+
+
 async def get_kitchen(session: AsyncSession) -> Outlet | None:
     """The default kitchen: the primary one, else the oldest active one.
 
     Used only where no address has been checked yet (the menu page header,
     an old conversation); orders use the kitchen picked for the address.
     """
-    kitchens = await active_kitchens(session)
+    kitchens = await taking_kitchens(session)
     return kitchens[0] if kitchens else None
 
 
@@ -85,9 +97,16 @@ async def kitchen_for(session: AsyncSession, customer: Customer,
         except ValueError:
             log.warning("kitchen_id_invalid", value=str(candidate))
             continue
-        if found is not None and (found.is_active or await _pos_open(session, found)):
+        if found is not None and ((found.is_active and await _pos_allows(session, found))
+                                  or await _pos_open(session, found)):
             return found
     return await get_kitchen(session)
+
+
+async def _pos_allows(session: AsyncSession, outlet: Outlet) -> bool:
+    """With "Use POS kitchens only" on, a kitchen the POS has sent and not closed."""
+    from app.pos import stores as pos_stores
+    return await pos_stores.allows(session, outlet)
 
 
 async def _pos_open(session: AsyncSession, outlet: Outlet) -> bool:
@@ -138,10 +157,11 @@ async def check_service(session: AsyncSession, point: GeoPoint | None, *,
     """
     from app.pos import live as pos_live
     pos_mode = pos_live.enabled()
-    kitchens = await (pos_live.serving_kitchens(session) if pos_mode else active_kitchens(session))
+    kitchens = await (pos_live.serving_kitchens(session) if pos_mode else taking_kitchens(session))
     if not kitchens:
-        if pos_mode:
-            log.warning("pos_no_store_open")
+        from app.pos import stores as pos_stores
+        if pos_mode or pos_stores.pos_only():
+            log.warning("pos_no_store_open", pos_mode=pos_mode)
             return ServiceCheck(False, None, "Our kitchens are not taking orders right now. "
                                              "Please try again a little later.")
         log.error("no_kitchen_configured")
