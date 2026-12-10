@@ -50,7 +50,16 @@ class AdminUser(Base, UUIDPrimaryKey, Timestamps):
     name: Mapped[str | None] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # "admin" sees everything; "executive" does not see the Party Orders ad
+    # spend (spend stays internal).
+    role: Mapped[str] = mapped_column(String(20), default="admin", server_default="admin",
+                                      nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def is_admin(self) -> bool:
+        """Admin unless marked executive (an unsaved user has no role yet)."""
+        return (self.role or "admin") != "executive"
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<AdminUser {self.email}>"
