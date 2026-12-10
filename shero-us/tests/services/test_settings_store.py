@@ -224,6 +224,7 @@ def test_every_grouped_field_is_editable():
                       "ORDER_ALERT_NUMBERS", "ASK_CUSTOMER_EMAIL", "TEST_PAYMENTS",
                       "INTEGRATION_API_KEY",             # the Integration API card
                       "SFT_PLATFORM_WEBHOOK_SECRET",     # SFT Settings' course platform card
+                      "META_ADS_SFT_CAMPAIGN_MATCH",     # SFT Settings' Meta ad spend card
                       # SMO India Settings' Shero POS card
                       "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN", "POS_SHARE_PHONE",
                       "POS_TEST_ORDERS",
