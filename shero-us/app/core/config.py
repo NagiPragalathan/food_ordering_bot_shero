@@ -398,6 +398,12 @@ class Settings(BaseSettings):
     # slugs, comma-separated, e.g. "Sweets & Snacks"): a cart holding one of
     # their dishes follows SLOT_MIN_LEAD_HOURS and is not offered "Now".
     preorder_cuisines: str = ""
+    # Menu tabs delivered at set times only (names or slugs, comma-separated):
+    # a cart holding one of their dishes is offered only the FIXED_SLOTS
+    # windows, e.g. "11:00-13:00, 17:00-19:00" (kitchen local time). With
+    # FIXED_SLOTS empty nothing changes for any cart (app/services/slots.py).
+    fixed_slot_cuisines: str = "sweets-snacks"
+    fixed_slots: str = ""
     # The kitchen's new-order alert goes out at this hour (kitchen local
     # time) on the delivery day - never later than the Uber booking.
     kitchen_alert_hour: float = Field(default=7.0, ge=0, lt=24)

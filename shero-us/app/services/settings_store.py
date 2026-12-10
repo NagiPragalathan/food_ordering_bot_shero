@@ -95,6 +95,16 @@ SETTING_GROUPS: dict[str, list[tuple[str, str, bool]]] = {
          "Menu tabs cooked to order: an order with one of their dishes needs the "
          "hours of notice above and is not offered Now (tab names, comma-separated, "
          "e.g. Sweets & Snacks)", False),
+        # Set delivery times (app/services/slots.py): a cart with one of these
+        # tabs' dishes - mixed with others or not - is offered only them.
+        ("FIXED_SLOT_CUISINES",
+         "Menu tabs delivered at set times only: an order with one of their dishes "
+         "is offered only the set delivery times below, never Now (tab names, "
+         "comma-separated, e.g. Sweets & Snacks)", False),
+        ("FIXED_SLOTS",
+         "Set delivery times for those tabs: start-end on the 24-hour clock, "
+         "comma-separated, e.g. 11:00-13:00, 17:00-19:00 (empty = they use the "
+         "usual delivery slots)", False),
         ("PUBLIC_BASE_URL", "Public API URL", False),
         ("PAY_REDIRECT_BASE_URL", "Pay redirect URL", False),
     ],
@@ -134,7 +144,8 @@ UBER_ONLY = {"UBER_DISPATCH_HOURS_BEFORE", "DELIVERY_MAX_MILES"}
 OWN_DELIVERY_ONLY = {"OWN_DELIVERY_FEE", "FREE_DELIVERY_ABOVE", "OWN_DELIVERY_MAX_KM"}
 # Shown only to a business that takes orders for now (INSTANT_ORDERS), and
 # only to one that does not: each sees its own pre-ordering lead time.
-INSTANT_ONLY = {"INSTANT_LEAD_MINUTES", "PREORDER_CUISINES"}
+INSTANT_ONLY = {"INSTANT_LEAD_MINUTES", "PREORDER_CUISINES",
+                "FIXED_SLOT_CUISINES", "FIXED_SLOTS"}
 SLOTS_ONLY = {"SLOT_MIN_LEAD_HOURS"}
 
 
@@ -198,6 +209,13 @@ class SettingValueError(ValueError):
 
 def check_value(key: str, value: str) -> None:
     """Raise SettingValueError when `value` is not allowed for `key`."""
+    if key == "FIXED_SLOTS":
+        from app.services.slots import parse_windows
+        try:
+            parse_windows(value)
+        except ValueError as exc:
+            raise SettingValueError(f"Set delivery times: {exc}") from None
+        return
     if key not in NUMBER_RANGES or not (value or "").strip():
         return
     low, high = NUMBER_RANGES[key]

@@ -47,30 +47,96 @@ DEFAULT_DAYS_AHEAD = 3
 # (a menu tab named in PREORDER_CUISINES). Set once per request from the cart
 # (`for_cart`), so every rule below reads the same answer.
 _cooked_to_order: ContextVar[bool] = ContextVar("slots_cooked_to_order", default=False)
+# Whether that cart holds a dish delivered at set times only (a tab named in
+# FIXED_SLOT_CUISINES, while FIXED_SLOTS names the times). Set by `for_cart`.
+_fixed_times: ContextVar[bool] = ContextVar("slots_fixed_times", default=False)
+
+
+def _tab_slugs(text: str | None) -> set[str]:
+    """Menu tab names or slugs, comma-separated, as slugs."""
+    return {re.sub(r"[^a-z0-9]+", "-", part.lower()).strip("-")
+            for part in (text or "").split(",") if part.strip()}
 
 
 def preorder_tabs() -> set[str]:
     """The menu tabs whose dishes need the day's notice even where orders are
     taken for now, as slugs: PREORDER_CUISINES, names or slugs, comma-separated."""
-    return {re.sub(r"[^a-z0-9]+", "-", part.lower()).strip("-")
-            for part in (settings.preorder_cuisines or "").split(",") if part.strip()}
+    return _tab_slugs(settings.preorder_cuisines)
+
+
+def fixed_time_tabs() -> set[str]:
+    """The menu tabs delivered only at the FIXED_SLOTS times, as slugs."""
+    return _tab_slugs(settings.fixed_slot_cuisines)
+
+
+_WINDOW = re.compile(r"^(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})$")
+_WINDOW_EXAMPLE = "e.g. 11:00-13:00, 17:00-19:00"
+
+
+def parse_windows(text: str | None) -> list[tuple[time, time]]:
+    """FIXED_SLOTS as (start, end) times of day, in order: "11:00-13:00,
+    17:00-19:00". Raises ValueError, with a message for the Settings page,
+    on anything else (a window must end later the same day)."""
+    windows: set[tuple[time, time]] = set()
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        match = _WINDOW.match(part)
+        try:
+            if match is None:
+                raise ValueError
+            h1, m1, h2, m2 = (int(g) for g in match.groups())
+            start, end = time(h1, m1), time(h2, m2)
+        except ValueError:
+            raise ValueError(
+                f'"{part}" is not a delivery time. Write each as start-end on the '
+                f"24-hour clock, {_WINDOW_EXAMPLE}.") from None
+        if end <= start:
+            raise ValueError(
+                f'"{part}" ends before it starts. Each delivery time must end '
+                f"later the same day, {_WINDOW_EXAMPLE}.")
+        windows.add((start, end))
+    return sorted(windows)
+
+
+def fixed_windows() -> list[tuple[time, time]]:
+    """The FIXED_SLOTS windows. A value the Settings page would refuse (set
+    in .env by hand) counts as none, so the usual slots stay on offer."""
+    try:
+        return parse_windows(settings.fixed_slots)
+    except ValueError:
+        log.warning("bad_fixed_slots", value=settings.fixed_slots)
+        return []
+
+
+async def _cart_has_tab(session: AsyncSession, ids: list[str], tabs: set[str]) -> bool:
+    """Whether any of these dishes is on one of these menu tabs."""
+    if not tabs or not ids:
+        return False
+    from app.db.models import Category, Cuisine, MenuItem
+    return (await session.execute(
+        select(MenuItem.id)
+        .join(Category, MenuItem.category_id == Category.id)
+        .join(Cuisine, Category.cuisine_id == Cuisine.id)
+        .where(MenuItem.retailer_id.in_(ids), Cuisine.slug.in_(tabs))
+        .limit(1))).first() is not None
 
 
 async def for_cart(session: AsyncSession, retailer_ids) -> bool:
     """Read the cart once: does it hold a dish from a tab that is cooked to
     order? If so this order follows SLOT_MIN_LEAD_HOURS, with no "Now", and
-    the rest of the cart waits with it. Returns that answer."""
-    tabs, ids = preorder_tabs(), [str(i) for i in retailer_ids if i]
-    needs = False
-    if tabs and ids and settings.instant_orders:
-        from app.db.models import Category, Cuisine, MenuItem
-        needs = (await session.execute(
-            select(MenuItem.id)
-            .join(Category, MenuItem.category_id == Category.id)
-            .join(Cuisine, Category.cuisine_id == Cuisine.id)
-            .where(MenuItem.retailer_id.in_(ids), Cuisine.slug.in_(tabs))
-            .limit(1))).first() is not None
+    the rest of the cart waits with it. Returns that answer.
+
+    Also: does it hold a dish delivered at set times only (FIXED_SLOT_CUISINES,
+    once FIXED_SLOTS names the times)? If so only those windows are offered
+    (`fixed_times`) - for the whole cart, so a cart mixing such a dish with
+    ordinary ones is offered only the set times too."""
+    ids = [str(i) for i in retailer_ids if i]
+    needs = bool(settings.instant_orders) and await _cart_has_tab(session, ids, preorder_tabs())
+    fixed = bool(fixed_windows()) and await _cart_has_tab(session, ids, fixed_time_tabs())
     _cooked_to_order.set(needs)
+    _fixed_times.set(fixed)
     return needs
 
 
@@ -79,16 +145,30 @@ def cooked_to_order() -> bool:
     return _cooked_to_order.get()
 
 
+def fixed_times() -> bool:
+    """Whether this request's cart is offered only the FIXED_SLOTS windows."""
+    return _fixed_times.get()
+
+
 def instant() -> bool:
     """Whether this order can be for now: the business takes such orders (DST
-    India) and nothing in the cart is cooked to order."""
+    India), nothing in the cart is cooked to order, and nothing is delivered
+    at set times only (a set time is booked ahead, never "Now")."""
+    return (bool(settings.instant_orders) and not _cooked_to_order.get()
+            and not _fixed_times.get())
+
+
+def lead_in_minutes() -> bool:
+    """Whether the lead time is INSTANT_LEAD_MINUTES rather than hours: the
+    business takes orders for now and nothing in the cart is cooked to order
+    (a set-times cart keeps the minutes; its windows simply start later)."""
     return bool(settings.instant_orders) and not _cooked_to_order.get()
 
 
 def lead_time() -> timedelta:
     """From ordering to the earliest delivery: INSTANT_LEAD_MINUTES for orders
     for now, else SLOT_MIN_LEAD_HOURS (24 by default - cooked to order)."""
-    if instant():
+    if lead_in_minutes():
         return timedelta(minutes=settings.instant_lead_minutes)
     return timedelta(hours=settings.slot_min_lead_hours)
 
@@ -178,12 +258,18 @@ async def list_available_slots(
     whatever it finds first.
     """
     if settings.slot_source == "remote":
+        # The client's own API decides its windows; FIXED_SLOTS is not applied.
         return await _list_slots_remote(outlet, days_ahead=days_ahead, limit=limit)
+    if _fixed_times.get():
+        return await _list_fixed_slots(session, outlet, days_ahead=days_ahead, limit=limit)
 
     # The window starts at the earliest bookable time, so a 24-hour lead
     # still leaves `days_ahead` days of choice rather than eating one.
     await ensure_slots(session, outlet, days_ahead=days_ahead + _lead_days())
     hours = await _pos_hours(session, outlet)
+    # The set-times windows are for set-times carts only (none when FIXED_SLOTS is empty).
+    set_times_only = _set_times_only(outlet, _outlet_tz(outlet), hours)
+    screened = hours is not None or bool(fixed_windows())
 
     now = datetime.now(timezone.utc)
     earliest = earliest_bookable(now)
@@ -202,14 +288,14 @@ async def list_available_slots(
         )
         .order_by(DeliverySlot.starts_at)
         # With the POS's hours, slots made under the kitchen's own are skipped
-        # below, so the limit is applied after.
-        .limit(None if hours is not None else limit)
+        # below (and set-times windows), so the limit is applied after.
+        .limit(None if screened else limit)
     )
     tz = _outlet_tz(outlet)
     fits = _fitter(outlet, tz, hours)
     options = []
     for slot in result.scalars():
-        if not fits(slot):
+        if not fits(slot) or set_times_only(slot):
             continue
         if len(options) >= limit:
             break
@@ -247,8 +333,128 @@ async def now_slot(session: AsyncSession, outlet: Outlet) -> DeliverySlot | None
         )
         .order_by(DeliverySlot.starts_at)
     )
-    fits = _fitter(outlet, _outlet_tz(outlet), await _pos_hours(session, outlet))
-    return next((slot for slot in result.scalars() if fits(slot)), None)
+    tz, hours = _outlet_tz(outlet), await _pos_hours(session, outlet)
+    fits, set_times_only = _fitter(outlet, tz, hours), _set_times_only(outlet, tz, hours)
+    return next((slot for slot in result.scalars()
+                 if fits(slot) and not set_times_only(slot)), None)
+
+
+# --- set delivery times (FIXED_SLOTS) ----------------------------------------
+def _local_window(starts_at: datetime, ends_at: datetime, tz) -> tuple[time, time] | None:
+    """A window's start and end as times of day in the kitchen's zone, or
+    None when it does not start and end on the same day."""
+    start, end = as_utc(starts_at).astimezone(tz), as_utc(ends_at).astimezone(tz)
+    if start.date() != end.date():
+        return None
+    return start.time(), end.time()
+
+
+def _is_set_time(slot, tz, windows) -> bool:
+    """Whether a slot is one of the FIXED_SLOTS windows."""
+    return _local_window(slot.starts_at, slot.ends_at, tz) in set(windows)
+
+
+def _set_times_only(outlet: Outlet, tz, hours: dict | None):
+    """A test: is this slot a set-times window that is not also one of the
+    kitchen's usual windows? Such a slot is never offered to an ordinary
+    cart. Always no while FIXED_SLOTS is empty."""
+    windows = fixed_windows()
+    if not windows:
+        return lambda slot: False
+    usual = _fitter(outlet, tz, hours if hours is not None else (outlet.operating_hours or {}))
+    return lambda slot: _is_set_time(slot, tz, windows) and not usual(slot)
+
+
+def _open_on(week: dict | None, day) -> bool:
+    """Whether the kitchen opens at all that day (any hours for its weekday)."""
+    return bool((week or {}).get(WEEKDAY_KEYS[day.weekday()]))
+
+
+async def _list_fixed_slots(session: AsyncSession, outlet: Outlet, *,
+                            days_ahead: int, limit: int) -> list[SlotOption]:
+    """The FIXED_SLOTS windows for a set-times cart, soonest first: on the
+    days the kitchen opens (its own hours, or the POS's), each starting at
+    least the lead time away (`is_bookable`), never "Now"."""
+    tz, windows = _outlet_tz(outlet), fixed_windows()
+    hours = await _pos_hours(session, outlet)
+    week = outlet.operating_hours if hours is None else hours
+    now = datetime.now(timezone.utc)
+    earliest = earliest_bookable(now)
+    horizon = earliest + timedelta(days=days_ahead)
+    await _ensure_fixed_slots(session, outlet, tz, week, windows, now, horizon)
+
+    result = await session.execute(
+        select(DeliverySlot)
+        .where(
+            DeliverySlot.outlet_id == outlet.id,
+            DeliverySlot.is_active.is_(True),
+            DeliverySlot.starts_at >= earliest,
+            DeliverySlot.starts_at <= horizon,
+            DeliverySlot.reserved_count < DeliverySlot.capacity,
+        )
+        .order_by(DeliverySlot.starts_at)
+    )
+    options = []
+    for slot in result.scalars():
+        if not _is_set_time(slot, tz, windows):
+            continue
+        if not _open_on(week, as_utc(slot.starts_at).astimezone(tz).date()):
+            continue
+        if len(options) >= limit:
+            break
+        options.append(SlotOption(
+            slot_id=str(slot.id),
+            label=slot.label(tz),
+            starts_at=as_utc(slot.starts_at),
+            ends_at=as_utc(slot.ends_at),
+            remaining=slot.remaining,
+        ))
+    return options
+
+
+async def _ensure_fixed_slots(session: AsyncSession, outlet: Outlet, tz, week,
+                              windows, now: datetime, horizon: datetime) -> int:
+    """Make any missing FIXED_SLOTS window, from today to `horizon`, on the
+    days the kitchen opens. A window equal to one of the usual ones is that
+    same slot, so the two share its capacity."""
+    existing = {(as_utc(a), as_utc(b)) for a, b in (await session.execute(
+        select(DeliverySlot.starts_at, DeliverySlot.ends_at).where(
+            DeliverySlot.outlet_id == outlet.id,
+            DeliverySlot.starts_at >= now - timedelta(days=1),
+        ))).all()}
+    created = 0
+    day, last = now.astimezone(tz).date(), horizon.astimezone(tz).date()
+    while day <= last:
+        if _open_on(week, day):
+            for start_at, end_at in windows:
+                start = datetime.combine(day, start_at, tzinfo=tz).astimezone(timezone.utc)
+                end = datetime.combine(day, end_at, tzinfo=tz).astimezone(timezone.utc)
+                if start < now or (start, end) in existing:
+                    continue
+                session.add(DeliverySlot(outlet_id=outlet.id, starts_at=start, ends_at=end,
+                                         capacity=outlet.slot_capacity, reserved_count=0))
+                existing.add((start, end))
+                created += 1
+        day += timedelta(days=1)
+    if created:
+        await session.flush()
+        log.info("fixed_slots_generated", outlet=outlet.code, created=created)
+    return created
+
+
+async def fits_cart(session: AsyncSession, outlet: Outlet, slot) -> bool:
+    """Whether a chosen slot is one this request's cart may book: a set-times
+    cart only a FIXED_SLOTS window, any other cart never a set-times-only one.
+    Checked again at pricing and ordering, as a page left open (or the chat's
+    list) may predate a change to the cart. Always yes while FIXED_SLOTS is
+    empty, or for the client's remote slots."""
+    windows = fixed_windows()
+    if not windows or settings.slot_source == "remote":
+        return True
+    tz = _outlet_tz(outlet)
+    if _fixed_times.get():
+        return _is_set_time(slot, tz, windows)
+    return not _set_times_only(outlet, tz, await _pos_hours(session, outlet))(slot)
 
 
 async def _pos_hours(session: AsyncSession, outlet: Outlet) -> dict | None:
@@ -440,13 +646,20 @@ async def ensure_slots(session: AsyncSession, outlet: Outlet, *,
         back = max(back, timedelta(minutes=outlet.slot_length_minutes or 60))
     cutoff = datetime.now(timezone.utc) - back
     existing_result = await session.execute(
-        select(DeliverySlot.starts_at).where(
+        select(DeliverySlot.starts_at, DeliverySlot.ends_at).where(
             DeliverySlot.outlet_id == outlet.id,
             DeliverySlot.starts_at >= cutoff,
         )
     )
-    existing = {as_utc(dt).astimezone(timezone.utc)
-                for dt in existing_result.scalars()}
+    # A set-times window (FIXED_SLOTS) starting when a usual one does, but
+    # longer, is not that usual window: it must not stop it being made.
+    windows = set(fixed_windows())
+    rows = [(as_utc(start).astimezone(timezone.utc), as_utc(end).astimezone(timezone.utc))
+            for start, end in existing_result.all()]
+    existing = {start for start, end in rows
+                if not (windows and _local_window(start, end, tz) in windows)}
+    # ...while that very window, already made, is never made twice.
+    existing_pairs = set(rows)
 
     created = 0
     for offset in range(days_ahead + 1):
@@ -455,7 +668,8 @@ async def ensure_slots(session: AsyncSession, outlet: Outlet, *,
             # A window already under way is never offered. Older ones are not
             # in `existing`, so making them again duplicated today's past slots
             # on every call.
-            if start.astimezone(timezone.utc) < cutoff or start.astimezone(timezone.utc) in existing:
+            if (start.astimezone(timezone.utc) < cutoff or start.astimezone(timezone.utc) in existing
+                    or (start.astimezone(timezone.utc), end.astimezone(timezone.utc)) in existing_pairs):
                 continue
             session.add(DeliverySlot(
                 outlet_id=outlet.id,

@@ -70,7 +70,10 @@ window.SheroCheckout = function (ui, opts) {
     box.className = '';
     // Orders for now: say how soon, or that "Now" is not on offer just now.
     const canNow = data.instant && data.slots.some(s => s.now);
-    const note = data.instant
+    // A dish delivered at set times only (e.g. Sweets & Snacks): only those times are listed.
+    const fixedNote = data.fixed_times
+      ? 'Your cart has dishes we deliver at set times only. ' : '';
+    const note = fixedNote + (data.instant
       ? (canNow
           ? 'Order now and it reaches you in about <b>' + esc(String(data.lead_minutes)) + ' minutes</b>, or pick a later time.'
           : 'We can&rsquo;t deliver right away just now. Pick a time below.')
@@ -79,7 +82,7 @@ window.SheroCheckout = function (ui, opts) {
             + (Math.round(data.lead_hours) === 1 ? '1 hour&rsquo;s'
               : esc(String(Math.round(data.lead_hours))) + ' hours&rsquo;') + ' notice</b>. ' +
             'Earliest delivery: <b>' + esc(data.earliest) + '</b>.'
-          : '');
+          : (data.fixed_times ? 'Pick one below.' : '')));
     box.innerHTML =
       (note ? '<p class="mb-3 flex items-start gap-2 rounded-xl bg-mist-100 px-3 py-2 text-xs text-ink-700/80">' +
         '<span>🕒</span><span>' + note + '</span></p>' : '') +
