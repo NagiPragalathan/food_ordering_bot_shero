@@ -227,7 +227,7 @@ def test_every_grouped_field_is_editable():
                       "META_ADS_SFT_CAMPAIGN_MATCH",     # SFT Settings' Meta ad spend card
                       # SMO India Settings' Shero POS card
                       "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN", "POS_SHARE_PHONE",
-                      "POS_TEST_ORDERS",
+                      "POS_TEST_ORDERS", "POS_KITCHEN_SYNC",
                       # the Status webhook card
                       "OPS_WEBHOOK_URL", "OPS_WEBHOOK_SECRET"}
 
