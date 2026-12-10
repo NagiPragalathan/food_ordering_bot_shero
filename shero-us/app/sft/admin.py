@@ -103,12 +103,12 @@ def _local(cfg, when) -> str:
     when = leads.aware(when)
     if when is None:
         return ""
-    return when.astimezone(ZoneInfo(cfg.timezone)).strftime("%d %b, %I:%M %p")
+    return when.astimezone(ZoneInfo(settings.report_timezone)).strftime("%d %b, %I:%M %p")
 
 
 def _range(request: Request, cfg, tab: str) -> periods.Range:
     q = request.query_params
-    return periods.resolve(q.get("range"), q.get("from"), q.get("to"), tz=cfg.timezone,
+    return periods.resolve(q.get("range"), q.get("from"), q.get("to"), tz=settings.report_timezone,
                            default=RANGED.get(tab, "30"))
 
 
@@ -1247,7 +1247,7 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
     what = what if what in ("leads", "payments", "customers", "nudges") else "leads"
     rng = _range(request, cfg, "payments" if what == "payments" else what)
     qp = request.query_params
-    stamp = leads.now().astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d")
+    stamp = leads.now().astimezone(ZoneInfo(settings.report_timezone)).strftime("%Y-%m-%d")
     if what == "nudges":
         return _report_csv(await nudge_report.build(session, rng.where(SftEvent.at)), stamp)
     if what == "leads":
@@ -1303,7 +1303,7 @@ def _dated(cfg, when) -> str:
     when = leads.aware(when)
     if when is None:
         return ""
-    return when.astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d %H:%M")
+    return when.astimezone(ZoneInfo(settings.report_timezone)).strftime("%Y-%m-%d %H:%M")
 
 
 def _csv(out: io.StringIO, filename: str) -> StreamingResponse:

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.integration import MAX_LIMIT, page, require_api_key, start_at, when
 from app.core import tenants
+from app.core.config import settings
 from app.db.models import SftEvent, SftLead
 from app.db.session import get_session
 from app.sft import analytics, config, nudge_report, periods
@@ -48,8 +49,7 @@ def _money(value) -> str | None:
 
 async def _range(session: AsyncSession, key: str | None, start: str | None, end: str | None,
                  default: str = "30") -> periods.Range:
-    cfg = await config.load(session)
-    return periods.resolve(key, start, end, tz=cfg.timezone, default=default)
+    return periods.resolve(key, start, end, tz=settings.report_timezone, default=default)
 
 
 def _dates(rng: periods.Range) -> dict:

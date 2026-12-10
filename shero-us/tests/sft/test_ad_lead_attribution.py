@@ -91,3 +91,13 @@ async def test_an_sft_ad_never_becomes_an_ordering_customer(session, cfg, rec, m
     assert await _customer(session) is None
     await _keep_ad_lead(session, event("Hello!", number="15559990030", ad_id="778", referral=AD))
     assert (await _customer(session)).ad_id == "778"
+
+
+def test_reports_count_meta_s_day():
+    """Meta Ads Manager reports in Pacific: a lead at 04:38 UTC on 10 Dec is
+    9 Dec there, so the Customers page shows it on Meta's day."""
+    from app.admin.routes.customers import _local
+    from app.core.config import settings
+
+    assert settings.report_timezone == "America/Los_Angeles"
+    assert _local(datetime(2026, 12, 10, 4, 38)) == "09 Dec, 20:38"

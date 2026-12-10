@@ -86,7 +86,7 @@ async def dashboard(
         select(func.coalesce(func.sum(Order.discount), 0)).where(*paid)
     )
     # The same 30 local days, counted the same way, as the "Last 30 days" range.
-    last_30 = periods.resolve("30", tz=settings.default_timezone)
+    last_30 = periods.resolve("30", tz=settings.report_timezone)
     revenue_30d = await session.scalar(
         select(func.coalesce(func.sum(Order.total), 0)).where(
             Order.payment_status == PaymentStatus.PAID, payments.real_payment(),
@@ -147,7 +147,7 @@ async def dashboard(
             if started is not None:
                 if started.tzinfo is None:
                     started = started.replace(tzinfo=timezone.utc)
-                first = started.astimezone(ZoneInfo(settings.default_timezone)).date()
+                first = started.astimezone(ZoneInfo(settings.report_timezone)).date()
         ads = await ad_spend.spend(first, rng.last)
     costs = None
     if ads is not None and ads.error is None:
@@ -203,7 +203,7 @@ def dashboard_range(request: Request) -> periods.Range:
     """The dashboard's date range from the URL, in this business's timezone."""
     q = request.query_params
     return periods.resolve(q.get("range"), q.get("from"), q.get("to"),
-                           tz=settings.default_timezone, default="all")
+                           tz=settings.report_timezone, default="all")
 
 
 async def _cuisines_chosen(session: AsyncSession, joined: list, has_paid) -> list[dict]:

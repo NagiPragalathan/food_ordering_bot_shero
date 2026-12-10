@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     postal_code_digits: int = Field(default=5, ge=3, le=10)
     # A new kitchen's timezone until its map pin says otherwise.
     default_timezone: str = "America/New_York"
+    # The day reports, dashboards and exports count by: Meta Ads Manager's
+    # (the ad account's), so a day here is the same day as in Meta.
+    report_timezone: str = "America/Los_Angeles"
     # Who takes the payment, and who carries the food.
     payment_provider: Literal["stripe", "razorpay"] = "stripe"
     delivery_provider: Literal["uber", "own"] = "uber"
@@ -551,6 +554,7 @@ class DstSettings(Settings):
     postal_code_label: str = "PIN code"
     postal_code_digits: int = Field(default=6, ge=3, le=10)
     default_timezone: str = "Asia/Kolkata"
+    report_timezone: str = "Asia/Kolkata"
     payment_provider: Literal["stripe", "razorpay"] = "razorpay"
     delivery_provider: Literal["uber", "own"] = "own"
     template_prefix: str = "dst_"

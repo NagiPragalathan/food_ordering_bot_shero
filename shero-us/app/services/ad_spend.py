@@ -80,7 +80,7 @@ async def spend(first: date | None, last: date | None, rules: str | None = None)
     if not configured():
         return None
     account = _account()
-    today = datetime.now(ZoneInfo(settings.default_timezone)).date()
+    today = datetime.now(ZoneInfo(settings.report_timezone)).date()
     rules = rules if rules is not None else settings.meta_ads_campaign_match
     key = (tenants.current().key, account, rules, first, last)
     hit = _cache.get(key)

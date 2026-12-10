@@ -64,7 +64,7 @@ async def test_the_overview_is_the_page_s_numbers(api, session, cfg, rec):
     await _three(session, cfg)
     got = api.get("/api/v1/sft/overview", params={"range": "all"}).json()["data"]
     assert (got["leads"], got["enrolled"], got["revenue"]) == (2, 1, "$99")      # no test chat
-    assert got["range"] == "all" and got["timezone"] == "America/New_York"
+    assert got["range"] == "all" and got["timezone"] == "America/Los_Angeles"   # Meta's day
     funnel = {row["stage"]: row["reached"] for row in got["funnel"]}
     assert funnel["New"] == 2 and funnel["Paid (Enrolled)"] == 1
     overall = next(r for r in got["rates"] if r["name"] == "Overall conversion")

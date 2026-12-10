@@ -233,7 +233,7 @@
             <td class="whitespace-nowrap px-4 py-3">
               {% set seen = c.last_seen_at or c.created_at %}
               <div class="text-xs font-medium text-stone-700">{{ ago(seen) }}</div>
-              <div class="text-[11px] text-stone-400">{{ seen.strftime('%d %b, %H:%M') }}</div>
+              <div class="text-[11px] text-stone-400">{{ local(seen) }}</div>
             </td>
             <td class="px-4 py-3">
               <div class="flex justify-end gap-1.5">

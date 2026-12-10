@@ -29,12 +29,21 @@ router = APIRouter(prefix="/customers", tags=["admin"])
 PER_PAGE = 25
 
 
+def _local(when) -> str:
+    """A time on the Customers page, in the report time zone (as the CSV)."""
+    if when is None:
+        return ""
+    if when.tzinfo is None:                       # SQLite hands back naive UTC
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(ZoneInfo(settings.report_timezone)).strftime("%d %b, %H:%M")
+
+
 def date_range(request: Request) -> tuple[periods.Range, str]:
     """The page's dates (?range=, or ?range=custom&from=&to=), in this
     business's timezone (all time by default), and what they mean (?date=)."""
     q = request.query_params
     rng = periods.resolve(q.get("range"), q.get("from"), q.get("to"),
-                          tz=settings.default_timezone, default="all")
+                          tz=settings.report_timezone, default="all")
     return rng, listing.choice(q.get("date"), customer_admin.DATE_BASES, "came")
 
 
@@ -77,7 +86,7 @@ async def customers_index(
         # "New this week": the same 7 local days as the Dashboard's "Last 7 days".
         # With dates, every card counts inside them, as the Dashboard does.
         "stats": await customer_admin.customer_stats(
-            session, since=periods.resolve("7", tz=settings.default_timezone).start,
+            session, since=periods.resolve("7", tz=settings.report_timezone).start,
             start=rng.start, end=rng.end),
         "rng": rng, "date_by": date_by, "date_bases": customer_admin.DATE_BASES,
         "presets": periods.PRESETS,
@@ -87,6 +96,7 @@ async def customers_index(
         "sort_options": customer_admin.SORTS,
         "url_with": partial(listing.url_with, request),
         "ago": listing.ago,
+        "local": _local,
         "zoho_connected": customer_admin.zoho_connected(),
         "unsynced": sum(1 for r in rows if r.needs_push),
         # Upload CSV (services/customer_import.py).
@@ -108,7 +118,6 @@ async def customers_export(
 ):
     """Everyone the page lists (its search, filters and order), as a CSV."""
     from app.services import customer_export
-    from app.services.nudges import config as nudge_config
 
     filters = {
         "stage": listing.choice(stage, {str(s) for s in LeadStage}, "") or None,
@@ -116,12 +125,11 @@ async def customers_export(
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
     }
     rng, date_by = date_range(request)
-    cfg = await nudge_config.load(session)
     text, count = await customer_export.csv_text(
-        session, timezone=cfg.timezone, query=q,
+        session, timezone=settings.report_timezone, query=q,
         sort=listing.choice(sort, customer_admin.SORTS, "recent"), **filters,
         **_dates(rng, date_by))
-    stamp = datetime.now(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d")
+    stamp = datetime.now(ZoneInfo(settings.report_timezone)).strftime("%Y-%m-%d")
     log.info("customers_exported", count=count)
     return Response(content=text, media_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": f'attachment; filename="customers-{stamp}.csv"'})
