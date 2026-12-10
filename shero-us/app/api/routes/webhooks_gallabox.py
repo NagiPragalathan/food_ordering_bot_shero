@@ -144,6 +144,34 @@ def _status_words(body: dict) -> list[str]:
     return found[:10]
 
 
+async def _keep_ad_lead(session: AsyncSession, event) -> None:
+    """An ad click answered with the welcome menu is still the ad's lead.
+    The menu used to keep no record: the customer was made only when they
+    tapped a button, from a message without the ad, so they were tagged
+    "WhatsApp"; someone who never tapped was not in the CRM at all (SMO US,
+    1-9 Dec 2026: 12 such clicks, 17 mistagged). Never in the way of the
+    menu: a failure is logged and the message carries on."""
+    if not (event.referral and event.ad_id and event.whatsapp_number):
+        return
+    from app.services import capi
+    from app.services.customers import get_or_create_customer
+    from app.sft import config as sft_config
+    try:
+        async with session.begin_nested():
+            # An ad listed as SFT's is SFT's lead, never an ordering customer.
+            if tenants.current().is_default and \
+                    event.ad_id in (await sft_config.load(session)).ad_ids:
+                return
+            customer, created = await get_or_create_customer(
+                session, event.whatsapp_number, ad_id=event.ad_id or None,
+                campaign_id=event.campaign_id or None, referral_payload=event.referral)
+            clid = capi.note_click(customer, event.referral)
+            if clid and (created or customer.ad_id == event.ad_id):
+                await capi.record(session, capi.LEAD, f"lead:{customer.id}", clid)
+    except Exception:  # noqa: BLE001 - the menu must still go out
+        log.exception("ad_lead_not_kept", ad_id=event.ad_id)
+
+
 async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> dict:
     """One message (or receipt) on one business's own number."""
     # A delivery or read receipt for a message we sent (Gallabox's
@@ -190,6 +218,7 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
         # an ad is out of sight (app/sft/ad_clicks.py).
         await ad_clicks.note(session, event)
     if decision.action == welcome_menu.SEND:
+        await _keep_ad_lead(session, event)
         sent = await welcome_menu.send(session, number)
         return {"status": "ok" if sent else "ignored", "reason": "welcome menu"}
     if decision.action == welcome_menu.LEFT_TO_GALLABOX:

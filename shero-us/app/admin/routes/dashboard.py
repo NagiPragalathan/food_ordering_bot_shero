@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
@@ -134,7 +136,19 @@ async def dashboard(
 
     # Ad spend, and what a lead and a paid order cost: admins only (spend stays
     # internal). Read live from Meta; None when this business has not set it up.
-    ads = await ad_spend.spend(rng.first, rng.last) if current_user.is_admin else None
+    # "All time" means since this bot's first customer: Meta's lifetime spend
+    # reaches back to campaigns run before the bot existed (SMO India: April),
+    # which counted months of spend against a few weeks of customers.
+    ads = None
+    if current_user.is_admin:
+        first = rng.first
+        if first is None:
+            started = await session.scalar(select(func.min(Customer.created_at)))
+            if started is not None:
+                if started.tzinfo is None:
+                    started = started.replace(tzinfo=timezone.utc)
+                first = started.astimezone(ZoneInfo(settings.default_timezone)).date()
+        ads = await ad_spend.spend(first, rng.last)
     costs = None
     if ads is not None and ads.error is None:
         costs = {

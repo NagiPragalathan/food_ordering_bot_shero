@@ -115,7 +115,9 @@ async def handle_event(session: AsyncSession, event: InboundEvent, *,
     # Meta Conversions API (services/capi.py): a message from an ad carries
     # the click id. Kept with the customer; their first is a lead.
     clid = capi.note_click(customer, event.referral)
-    if clid and _created:
+    # A new customer, or one just matched to the ad they came from
+    # (customers.attribute_ad). Recorded once per customer (the event id).
+    if clid and (_created or customer.lead_source == "Meta Ad" and customer.ad_id == (event.ad_id or None)):
         await capi.record(session, capi.LEAD, f"lead:{customer.id}", clid)
     ops_webhooks.customer_event(session, customer, ops_webhooks.MESSAGE_RECEIVED, {
         "message_id": event.message_id or None, "type": str(event.kind),

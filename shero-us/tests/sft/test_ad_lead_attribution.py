@@ -1,0 +1,93 @@
+"""Every ad click is a Meta Ad lead in the CRM (SMO US audit, 1-9 Dec 2026):
+a click answered with the welcome menu used to leave no customer, and the
+tap that followed made one tagged "WhatsApp". And the dashboard's "All time"
+ad spend starts with the bot's first customer, not Meta's lifetime."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy import select
+
+from app.db.models import Customer
+from app.services import ad_spend
+from app.services.customers import get_or_create_customer
+from tests.admin.test_marketing_cards import client
+from tests.sft.test_unknown_ads import _post
+
+AD = {"source_id": "777", "source_type": "ad", "headline": "Missing South Indian Food?",
+      "ctwa_clid": "clid-1"}
+
+
+async def _customer(session, number="15559990030"):
+    return (await session.execute(
+        select(Customer).where(Customer.whatsapp_number.like(f"%{number}")))).scalar_one_or_none()
+
+
+async def test_an_ad_click_answered_with_the_menu_is_a_meta_ad_lead(session, cfg, rec, monkeypatch):
+    from app.services import welcome_menu
+
+    result = await _post(session, monkeypatch, action=welcome_menu.SEND, answer=False)
+    assert result["reason"] == "welcome menu"
+    person = await _customer(session)
+    assert person is not None and person.lead_source == "Meta Ad" and person.ad_id == "777"
+
+
+async def test_a_plain_message_with_the_menu_makes_no_customer(session, cfg, rec, monkeypatch):
+    from app.services import welcome_menu
+
+    await _post(session, monkeypatch, action=welcome_menu.SEND, answer=False, referral=None)
+    assert await _customer(session) is None
+
+
+async def test_hi_then_the_ad_text_is_still_the_ads_lead(session):
+    person, made = await get_or_create_customer(session, "15559990031")
+    assert made and person.lead_source == "WhatsApp"
+    again, made = await get_or_create_customer(session, "15559990031", ad_id="777",
+                                               referral_payload=AD)
+    assert not made and again.lead_source == "Meta Ad" and again.ad_id == "777"
+    assert again.referral_payload.get("headline") == AD["headline"]
+
+
+async def test_a_returning_customer_keeps_their_source(session):
+    old = Customer(whatsapp_number="15559990032", lead_source="WhatsApp",
+                   created_at=datetime.now(timezone.utc) - timedelta(days=5))
+    session.add(old)
+    await session.flush()
+    again, _ = await get_or_create_customer(session, "15559990032", ad_id="777")
+    assert again.lead_source == "WhatsApp" and again.ad_id is None
+    first_ad = Customer(whatsapp_number="15559990033", lead_source="Meta Ad", ad_id="111")
+    session.add(first_ad)
+    await session.flush()
+    again, _ = await get_or_create_customer(session, "15559990033", ad_id="777")
+    assert again.ad_id == "111"
+
+
+async def test_all_time_spend_starts_with_the_first_customer(session, monkeypatch):
+    asked = []
+
+    async def spend(first, last, rules=None):
+        asked.append((first, last))
+        return ad_spend.Spend()
+
+    monkeypatch.setattr(ad_spend, "spend", spend)
+    session.add(Customer(whatsapp_number="15559990034",
+                         created_at=datetime(2026, 11, 27, 12, tzinfo=timezone.utc)))
+    await session.flush()
+    assert client(session, None).get("/admin/?range=all").status_code == 200
+    assert asked and asked[-1][0] == date(2026, 11, 27)
+
+
+async def test_an_sft_ad_never_becomes_an_ordering_customer(session, cfg, rec, monkeypatch):
+    from app.sft import config
+
+    data = (await config.load(session, fresh=True)).model_dump(mode="json")
+    data["ad_ids"] = [*data["ad_ids"], "777"]
+    await config.save(session, data, "test")
+    from app.api.routes.webhooks_gallabox import _keep_ad_lead
+    from tests.sft.conftest import event
+
+    await _keep_ad_lead(session, event("Hello!", number="15559990030", ad_id="777", referral=AD))
+    assert await _customer(session) is None
+    await _keep_ad_lead(session, event("Hello!", number="15559990030", ad_id="778", referral=AD))
+    assert (await _customer(session)).ad_id == "778"

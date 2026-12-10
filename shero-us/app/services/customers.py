@@ -7,7 +7,7 @@ flow.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,13 +55,16 @@ async def get_or_create_customer(
 ) -> tuple[Customer, bool]:
     """Return (customer, was_created).
 
-    Ad attribution is only written on creation, so a returning customer keeps
-    the campaign that originally brought them in.
+    Ad attribution is written on creation, so a returning customer keeps
+    the campaign that originally brought them in; see attribute_ad for the
+    one exception.
     """
     number = normalise_phone(whatsapp_number)
     customer = await get_customer(session, number)
     if customer:
         customer.last_seen_at = datetime.now(timezone.utc)
+        attribute_ad(customer, ad_id=ad_id, campaign_id=campaign_id,
+                     referral_payload=referral_payload)
         return customer, False
 
     customer = Customer(
@@ -81,6 +84,34 @@ async def get_or_create_customer(
                                 {"stage": customer.lead_stage, "lead_source": customer.lead_source,
                                  "ad_id": ad_id, "campaign_id": campaign_id})
     return customer, True
+
+
+AD_GRACE = timedelta(days=1)
+
+
+def attribute_ad(customer: Customer, *, ad_id: str | None, campaign_id: str | None,
+                 referral_payload: dict | None) -> bool:
+    """A customer made from a plain message moments before their ad click was
+    read (a chat that opened with "hi" and then the ad's prefilled text) is
+    the ad's lead: tagged "WhatsApp" they went missing from the Meta Ad
+    count (SMO US, 1-9 Dec 2026). Only within a day of being created, and
+    only when they have no ad yet, so a returning customer is never moved."""
+    if not (ad_id or campaign_id) or customer.ad_id or customer.campaign_id \
+            or customer.lead_source != "WhatsApp":
+        return False
+    created = customer.created_at
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - created > AD_GRACE:
+        return False
+    customer.ad_id = ad_id
+    customer.campaign_id = campaign_id
+    customer.referral_payload = {**(referral_payload or {}), **(customer.referral_payload or {})}
+    customer.lead_source = "Meta Ad"
+    log.info("customer_ad_attributed", customer_id=str(customer.id), ad_id=ad_id)
+    return True
 
 
 async def get_or_create_conversation(session: AsyncSession,
