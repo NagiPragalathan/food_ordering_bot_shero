@@ -225,6 +225,34 @@
         {{ ui.empty('No customers yet. The funnel fills as people message the bot.') }}
       {% endif %}
     {% endcall %}
+
+    <div class="mt-5" data-cuisines-chosen>
+    {% call ui.card('Cuisine chosen', ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
+                    else 'Last cuisine each customer picked') %}
+      {% if cuisines_chosen %}
+        <div class="space-y-3">
+          {% for row in cuisines_chosen %}
+          <div data-cuisine-row="{{ row.slug or '' }}">
+            <div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
+              <span class="truncate font-medium {{ 'text-stone-400' if not row.slug else 'text-stone-700' }}">{{ row.name }}</span>
+              <span class="shrink-0 whitespace-nowrap tabular-nums text-stone-500">
+                {{ row.count }} <span class="text-stone-400">· {{ row.paid }} paid</span>
+              </span>
+            </div>
+            {% if row.slug %}
+            <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+              <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600" style="width: {{ row.bar }}%"></div>
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        {{ ui.empty('No customers in these dates.' if rng.key != 'all' else 'No customers yet.') }}
+      {% endif %}
+    {% endcall %}
+    <span hidden data-cuisines-chosen-end></span>
+    </div>
   </div>
 
   <div class="lg:col-span-3 space-y-5">

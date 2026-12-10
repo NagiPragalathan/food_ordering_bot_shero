@@ -115,6 +115,7 @@ async def dashboard(
         select(func.count(func.distinct(Order.customer_id))).where(*paid)) or 0) \
         if by_event else cohort_paid
     funnel = await _funnel_counts(session, joined, rng if by_event else None, converted=paying)
+    cuisines_chosen = await _cuisines_chosen(session, joined, has_paid)
     # The card and the funnel's last step are one number. (Not is_converted:
     # a Zoho sync sets that too.)
     converted = next(r["count"] for r in funnel if r["stage"] == str(LeadStage.CONVERTED))
@@ -158,6 +159,7 @@ async def dashboard(
             "categories": int(category_count or 0),
         },
         "funnel": funnel,
+        "cuisines_chosen": cuisines_chosen,
         "active_orders": list(active.scalars()),
         "recent_orders": list(recent.scalars()),
         "rng": rng,
@@ -185,6 +187,38 @@ def dashboard_range(request: Request) -> periods.Range:
     q = request.query_params
     return periods.resolve(q.get("range"), q.get("from"), q.get("to"),
                            tz=settings.default_timezone, default="all")
+
+
+async def _cuisines_chosen(session: AsyncSession, joined: list, has_paid) -> list[dict]:
+    """The cuisine each customer chose, among those who first messaged in the
+    dashboard's range: how many chose it and how many of them have paid.
+
+    `cuisine_preference` is the latest choice, from the bot's cuisine list or
+    the dishes added on the web menu, so a customer counts once, under the
+    cuisine they last picked. Those who never picked one come last.
+    """
+    rows = (await session.execute(
+        select(
+            Customer.cuisine_preference,
+            func.count(Customer.id),
+            func.count(Customer.id).filter(has_paid),
+        ).where(*joined).group_by(Customer.cuisine_preference)
+    )).all()
+    names = dict((await session.execute(select(Cuisine.slug, Cuisine.name))).all())
+    chosen = [
+        {"slug": slug, "name": names.get(slug) or slug.replace("-", " ").title(),
+         "count": int(n), "paid": int(p)}
+        for slug, n, p in rows if slug
+    ]
+    chosen.sort(key=lambda r: (-r["count"], r["name"]))
+    top = max((r["count"] for r in chosen), default=0)
+    for r in chosen:
+        r["bar"] = round(r["count"] / top * 100) if top else 0
+    unchosen = sum(int(n) for slug, n, _ in rows if not slug)
+    if unchosen:
+        chosen.append({"slug": None, "name": "Not chosen yet", "count": unchosen,
+                       "paid": sum(int(p) for slug, _, p in rows if not slug), "bar": 0})
+    return chosen
 
 
 async def _funnel_counts(session: AsyncSession, joined: list | None = None,
