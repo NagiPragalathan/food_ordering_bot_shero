@@ -19,14 +19,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
-from app.core import locale
+from app.core import locale, tenants
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage, Outlet, PaymentStatus
+from app.db.models.pos import PosStore
 from app.db.session import get_session
 from app.core.config import settings
 from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geocode
 from app.services import catalogue_sync, kitchen_admin, slots, zoho_connect
 from app.services import kitchen as kitchen_service
+from app.services.settings_store import save_many
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/kitchens", tags=["admin"])
@@ -49,17 +51,25 @@ async def kitchens_page(
     kitchens = list((await session.execute(
         select(Outlet).order_by(Outlet.is_primary.desc(), Outlet.created_at)
     )).scalars())
+    pos = await _pos_kitchens(session, kitchens)
+    if pos and pos["on"]:
+        # Use POS kitchens only: the list, the numbers and the map are the POS's kitchens.
+        kitchens = [k for k in kitchens if k.id in pos["sent_ids"]]
+    closed = pos["closed_ids"] if pos and pos["on"] else set()
     now = datetime.now(timezone.utc)
     states = {k.id: kitchen_admin.open_state(k, now) for k in kitchens}
     chosen = listing.choice(status, STATUS_FILTERS, "")
+
+    def taking(k: Outlet) -> bool:
+        return k.is_active and k.id not in closed
 
     def shown(k: Outlet) -> bool:
         text = " ".join(str(v or "") for v in (k.name, k.code, k.address_line1, k.city, k.state,
                                                 k.postal_code)).lower()
         if find.strip() and find.strip().lower() not in text:
             return False
-        return {"active": k.is_active, "paused": not k.is_active,
-                "open": k.is_active and states[k.id].open_now}.get(chosen, True)
+        return {"active": taking(k), "paused": not taking(k),
+                "open": taking(k) and states[k.id].open_now}.get(chosen, True)
 
     return render(request, "admin/kitchens.html", {
         "current_user": current_user,
@@ -73,11 +83,13 @@ async def kitchens_page(
         "shown": [k for k in kitchens if shown(k)],
         "states": states,
         "stats": {
-            "active": sum(1 for k in kitchens if k.is_active),
-            "paused": sum(1 for k in kitchens if not k.is_active),
-            "open": sum(1 for k in kitchens if k.is_active and states[k.id].open_now),
-            "no_hours": sum(1 for k in kitchens if k.is_active and not k.operating_hours),
+            "active": sum(1 for k in kitchens if taking(k)),
+            "paused": sum(1 for k in kitchens if not taking(k)),
+            "open": sum(1 for k in kitchens if taking(k) and states[k.id].open_now),
+            "no_hours": sum(1 for k in kitchens if taking(k) and not k.operating_hours),
         },
+        "pos": pos,
+        "pos_closed": closed,
         "status": chosen,
         "status_options": STATUS_FILTERS,
         "find": find,
@@ -91,6 +103,41 @@ async def kitchens_page(
         "check": await _address_check(session, q) if q.strip() else None,
         "q": q,
     })
+
+
+async def _pos_kitchens(session: AsyncSession, kitchens: list[Outlet]) -> dict | None:
+    """SMO India's "Use POS kitchens only" switch: which kitchens the Shero POS
+    has sent, and which of them it closed (app/pos/stores.py)."""
+    if tenants.current() != tenants.DST:
+        return None
+    rows = (await session.execute(select(PosStore.outlet_id, PosStore.ordering_enabled))).all()
+    sent = {outlet_id for outlet_id, _ in rows}
+    closed = {outlet_id for outlet_id, open_ in rows if open_ is False}
+    return {"on": settings.pos_kitchens_only_on, "pos_mode": settings.pos_sync_on,
+            "sent_ids": sent, "closed_ids": closed, "sent": len(sent), "closed": len(closed),
+            "total": len(kitchens)}
+
+
+@router.post("/pos-only", name="admin_kitchens_pos_only")
+async def pos_only_switch(request: Request, session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    """Use POS kitchens only, or every kitchen (SMO India)."""
+    url = str(request.url_for("admin_kitchens"))
+    if tenants.current() != tenants.DST:
+        return redirect(url, flash=("error", "POS kitchens are SMO India's only."))
+    on = (await request.form()).get("on") == "1"
+    await save_many(session, {"POS_KITCHENS_ONLY": "on" if on else "off"},
+                    updated_by=current_user.email, allow_blank={"POS_KITCHENS_ONLY"})
+    log.info("pos_kitchens_only_switched", on=on, by=current_user.email)
+    if not on:
+        return redirect(url, flash=("success", "All kitchens again: customers are matched to every "
+                                               "kitchen taking orders, and the list shows them all."))
+    taking = len(await kitchen_service.taking_kitchens(session))
+    if not taking:
+        return redirect(url, flash=("warning", "POS kitchens only is on, but the Shero POS has not sent "
+                                               "an open kitchen yet, so SMO India takes no orders until it does."))
+    return redirect(url, flash=("success", f"POS kitchens only: {taking} kitchen"
+                                           f"{'' if taking == 1 else 's'} from the Shero POS now take orders."))
 
 
 @router.get("/geo/lookup", name="admin_kitchen_geo")
