@@ -118,6 +118,11 @@ async def pos_card(session: AsyncSession) -> dict:
         "token_set": not is_unset(settings.pos_api_token),
         "share_phone": settings.pos_share_phone_on,
         "test_orders": settings.pos_test_orders_on,
+        "kitchen_sync": settings.pos_kitchen_sync_on,
+        "reported": int(await session.scalar(select(func.count()).select_from(PosStore)
+                                             .where(PosStore.ordering_enabled.is_not(None))) or 0),
+        "closed": int(await session.scalar(select(func.count()).select_from(PosStore)
+                                           .where(PosStore.ordering_enabled.is_(False))) or 0),
         "outbox": await pos_outbound.status(session, limit=0),
     }
 
@@ -148,6 +153,29 @@ async def pos_switch(request: Request, session: AsyncSession = Depends(get_sessi
         return redirect(url, flash=("warning", message + " No store is open yet, so SMO India takes no "
                                                "orders until the POS sends a menu."))
     return redirect(url, flash=("success", message))
+
+
+@router.post("/pos/kitchens", name="admin_pos_kitchen_sync")
+async def pos_kitchen_sync(request: Request, session: AsyncSession = Depends(get_session),
+                           current_user: AdminUser = Depends(require_admin)):
+    """Kitchens open and close with their POS store, or not (app/pos/stores.py).
+    On: each kitchen takes the last state its store sent, straight away."""
+    url = str(request.url_for("admin_settings")) + "#shero-pos"
+    if tenants.current() != tenants.DST:
+        return redirect(url, flash=("error", "The Shero POS is SMO India's only."))
+    from app.pos import stores as pos_stores
+
+    on = (await request.form()).get("on") == "1"
+    await save_many(session, {"POS_KITCHEN_SYNC": "on" if on else "off"},
+                    updated_by=current_user.email, allow_blank={"POS_KITCHEN_SYNC"})
+    log.info("pos_kitchen_sync_switched", on=on, by=current_user.email)
+    if not on:
+        return redirect(url, flash=("success", "Kitchens no longer follow the POS: the Kitchens page's "
+                                               "switch alone decides. The POS's store toggles are still recorded."))
+    counts = await pos_stores.follow_all(session)
+    return redirect(url, flash=("success", "Kitchens now open and close with their POS store. "
+                                           f"From the POS's last toggles: {counts['on']} switched on, "
+                                           f"{counts['off']} switched off, {counts['same']} already right."))
 
 
 @router.post("/pos", name="admin_pos_settings")
