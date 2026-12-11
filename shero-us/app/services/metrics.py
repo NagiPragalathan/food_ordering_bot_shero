@@ -4,8 +4,11 @@ The Dashboard shows them, the "Download report" spreadsheet lists them (with
 the rows behind them, services/report.py), so the two can never disagree.
 
 The meanings, once:
-- Leads: customers who first messaged in the range (Shero Food Training's
-  leads on the shared number are not counted: services/customers.food_customer).
+- Leads: everyone who first messaged in the range, as the team counts them.
+  Some are Shero Food Training enquiries that reached the shared US number
+  (an SFT lead who never ordered food: services/customers.food_customer):
+  they are counted and named apart ("sft_leads"), and the food figures
+  (conversion, funnel, cuisines) are over the food leads ("customers").
 - Paid orders and revenue: real payments (no test-page payments), on the day
   paid; revenue is what was kept after part refunds.
 - Converted: customers with a real paid order. By conversion date, those who
@@ -78,6 +81,11 @@ def refunded_in(rng: periods.Range) -> list:
             *rng.where(func.coalesce(Order.refunded_at, paid_on()))]
 
 
+def messaged_in(rng: periods.Range) -> list:
+    """Everyone who first messaged in the range, SFT enquiries included."""
+    return list(rng.where(Customer.created_at))
+
+
 def joined_in(rng: periods.Range) -> list:
     """The ordering bot's leads who first messaged in the range."""
     return [food_customer(), *rng.where(Customer.created_at)]
@@ -112,10 +120,12 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     last_30 = periods.resolve("30", tz=settings.report_timezone)
     revenue_30d = await session.scalar(select(kept()).where(*paid_in(last_30)))
     customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
-    # The leads a Meta ad brought: what the ad spend bought, so cost per lead
-    # divides by these, not by every lead.
+    # Everyone who messaged, SFT enquiries on the shared number included.
+    leads = await session.scalar(select(func.count(Customer.id)).where(*messaged_in(rng)))
+    # The leads a Meta ad brought (whatever they asked about): what the ad
+    # spend bought, so cost per lead divides by these, not by every lead.
     meta_leads = await session.scalar(
-        select(func.count(Customer.id)).where(*joined, Customer.lead_source == "Meta Ad"))
+        select(func.count(Customer.id)).where(*messaged_in(rng), Customer.lead_source == "Meta Ad"))
     items_live = await session.scalar(
         select(func.count(MenuItem.id)).where(MenuItem.is_available.is_(True)))
     cuisine_count = await session.scalar(
@@ -164,7 +174,9 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "revenue_30d": Decimal(revenue_30d or 0),
             "refunded": Decimal(refunded or 0),
             "refunded_orders": int(refunded_orders or 0),
+            "leads": int(leads or 0),
             "customers": int(customers or 0),
+            "sft_leads": int(leads or 0) - int(customers or 0),
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),

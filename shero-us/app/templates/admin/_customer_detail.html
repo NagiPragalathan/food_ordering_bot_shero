@@ -44,13 +44,15 @@
   </header>
 
   {# --- Key numbers ---------------------------------------------------------- #}
-  <div class="grid grid-cols-2 gap-px border-b border-stone-200 bg-stone-200 sm:grid-cols-4" data-detail-numbers>
+  <div class="grid grid-cols-2 gap-px border-b border-stone-200 bg-stone-200 sm:grid-cols-5" data-detail-numbers>
     {% for label, value, sub in [
          ('Paid in all', money(d.paid_total), ('%s refunded' | format(money(d.refunded_total))) if d.refunded_total else 'after refunds'),
-         ('Paid orders', d.paid_orders, ('%d repeat' | format(d.repeat_orders)) if d.repeat_orders else '%d order(s) in all' | format(d.orders | length)),
+         ('Paid orders', d.paid_orders, '%d order(s) in all' | format(d.orders | length)),
+         ('Reorders', d.repeat_orders, 'paid after the first' if d.repeat_orders else 'no reorder yet'),
          ('Average order', money(d.average_order) if d.average_order is not none else '—', 'per paid order'),
          ('Loyalty points', d.loyalty_balance if d.loyalty_balance is not none else '—', 'balance now')] %}
-    <div class="bg-white px-5 py-3">
+    {# Five tiles: on a phone (two across) the last one takes the full row. #}
+    <div class="bg-white px-5 py-3 {{ 'col-span-2 sm:col-span-1' if loop.last }}" {% if label == 'Reorders' %}data-reorders="{{ d.repeat_orders }}"{% endif %}>
       <div class="text-[11px] font-medium uppercase tracking-wide text-stone-500">{{ label }}</div>
       <div class="mt-0.5 text-lg font-semibold tabular-nums text-stone-900">{{ value }}</div>
       <div class="text-[11px] text-stone-500">{{ sub }}</div>

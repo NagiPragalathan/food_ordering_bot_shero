@@ -87,8 +87,10 @@ async def test_each_sheet_adds_up_to_its_figure(admin, session, outlet):
 
     leads = _rows(wb["Leads"])
     assert len(leads) == s["Leads"]
-    paid = sum(1 for lead in leads if lead["Paid"] == "Yes")
-    assert paid / len(leads) == s["Lead conversion"]
+    food = [lead for lead in leads if lead["For"] == "Food"]
+    assert len(food) == s["  food leads"]
+    paid = sum(1 for lead in food if lead["Paid"] == "Yes")
+    assert paid / len(food) == s["Lead conversion"]
 
     refunds = _rows(wb["Refunds"])
     assert sum(r["Refunded"] for r in refunds) == s["Refunded"]
@@ -97,6 +99,27 @@ async def test_each_sheet_adds_up_to_its_figure(admin, session, outlet):
     assert sum(r["Buyers"] for r in came_in) == s["Converted (customers who paid)"]
     funnel = {r["Step"]: r["Customers"] for r in _rows(wb["Funnel"]) if r["Customers"] is not None}
     assert funnel["Converted"] == s["Converted (customers who paid)"]
+
+
+async def test_a_shero_food_training_enquiry_is_a_lead_and_named(admin, session, outlet):
+    """The team counts everyone who messaged (December 2026: 388 against the
+    Dashboard's 385): the SFT enquiry is a lead, named on both."""
+    from app.db.models import SftLead
+
+    await _mix(session, outlet)
+    session.add(Customer(whatsapp_number="15551110009", name="SFT asker", created_at=NOW,
+                         stage_timestamps={"New Enquiry": NOW.isoformat()}))
+    session.add(SftLead(whatsapp_number="15551110009", name="SFT asker", source="WhatsApp",
+                        stage="new", pay_token="rep-sft-1"))
+    await session.flush()
+    page = admin.get("/admin/?range=7").text
+    s = _summary(_book(admin))
+    assert str(s["Leads"]) == stat(page, "Leads") == "4"
+    assert s["  Shero Food Training enquiries"] == 1 and s["  food leads"] == 3
+    assert "3 food + 1 Shero Food Training" in page
+    lead = next(r for r in _rows(_book(admin)["Leads"]) if r["Customer"] == "SFT asker")
+    assert lead["For"] == "Shero Food Training"
+    assert f"{round(s['Lead conversion'] * 100)}%" == stat(page, "Lead conversion") == "33%"
 
 
 async def test_a_name_that_looks_like_a_formula_stays_text(admin, session, outlet):

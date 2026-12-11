@@ -97,8 +97,8 @@
       <p class="mt-2 max-w-lg text-sm text-white/80">
         {% if active_orders %}{{ active_orders | length }} paid order(s) waiting to be delivered.
         {% else %}No paid orders waiting right now.{% endif %}
-        {% if rng.key != 'all' %}{{ stats.customers }} new customer(s) in these dates.
-        {% else %}{{ stats.customers }} customer(s) have messaged the bot.{% endif %}
+        {% if rng.key != 'all' %}{{ stats.leads }} new lead(s) in these dates.
+        {% else %}{{ stats.leads }} people have messaged the bot.{% endif %}
       </p>
       <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm" data-channel>
         {% if channel.number %}
@@ -182,15 +182,21 @@
 {% set full_ads = ads is not none and not ads.error %}
 <h3 class="mt-6 {{ group_label }}" data-tile-group="marketing">Customers &amp; marketing</h3>
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3" data-marketing-cards>
-  {{ ui.stat('Leads', stats.customers, '%d from Meta ads' | format(stats.meta_leads), 'accent', icon=people) }}
+  {# Everyone who messaged, as the team counts them. Shero Food Training
+     enquiries on the shared US number are named, and the food figures
+     (conversion, funnel, cuisines) are over the food leads. #}
+  {{ ui.stat('Leads', stats.leads,
+             ('%d from Meta ads' | format(stats.meta_leads))
+             ~ ((' · %d food + %d Shero Food Training' | format(stats.customers, stats.sft_leads)) if stats.sft_leads else ''),
+             'accent', icon=people) }}
   {# By conversion date the buyers include leads from before these dates
      (the "Came in" card below splits them); by lead date they are these leads. #}
   {{ ui.stat('Converted', stats.converted,
              ('%d new + %d earlier lead(s)' | format(new_buyers, stats.converted - new_buyers)) if by_event
              else 'of these leads have paid', icon='M5 13l4 4L19 7') }}
   {{ ui.stat('Lead conversion', '%d%%' | format(stats.conversion_rate) if stats.conversion_rate is not none else '—',
-             ('%d of %d lead(s) from these dates have paid so far' if ranged else '%d of %d lead(s) have paid')
-             | format(stats.cohort_paid, stats.customers), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+             ('%d of %d %s from these dates have paid so far' if ranged else '%d of %d %s have paid')
+             | format(stats.cohort_paid, stats.customers, 'food lead(s)' if stats.sft_leads else 'lead(s)'), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
   {% if ads is not none and ads.error %}
   <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-ad-spend-error>
     <div class="font-semibold">Ad spend could not be read from Meta</div>
@@ -287,7 +293,7 @@
         {% if by_event %}
         <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-funnel-note>
           Each step is counted on the day it happened, by any customer, so the steps are not one group of people.
-          Of the <b>{{ stats.customers }}</b> new customer(s) in these dates, <b>{{ stats.cohort_paid }}</b> have paid so far.
+          Of the <b>{{ stats.customers }}</b> new {{ 'food lead(s)' if stats.sft_leads else 'customer(s)' }} in these dates, <b>{{ stats.cohort_paid }}</b> have paid so far.
           For how far that group got, switch to <b>Lead came in</b>.</p>
         {% endif %}
       {% else %}

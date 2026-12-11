@@ -52,9 +52,14 @@ async def test_the_customers_page_leaves_them_out_and_says_so(session, people):
     assert stats["total"] == 2 and stats["new"] == 2 and stats["sft_only"] == 1
 
 
-def test_the_dashboard_counts_only_ordering_customers(admin, people):  # noqa: F811
+def test_the_dashboard_counts_every_lead_and_names_the_sft_ones(admin, people):  # noqa: F811
+    """Leads is everyone who messaged, as the team counts them (December 2026:
+    the team's 388 against the Dashboard's 385). The SFT enquiry is named, and
+    the food figures stay over the food leads."""
     page = admin.get("/admin/").text
-    assert stat(page, "Leads") == "2"
+    assert stat(page, "Leads") == "3"
+    assert "2 food + 1 Shero Food Training" in page
+    assert "1 of 2 food lead(s) have paid" in page               # BOTH paid; SFT_ONLY left out
 
 
 async def test_food_nudges_skip_sft_leads(session, customer, phone):  # noqa: F811

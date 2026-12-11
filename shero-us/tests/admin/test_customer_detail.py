@@ -76,6 +76,7 @@ def test_the_popup_has_everything_about_the_customer(admin, asha):
     assert 'id="customer-dialog-title"' in page and "Asha Rao" in page
     numbers = page.split("data-detail-numbers", 1)[1].split("role=\"tablist\"", 1)[0]
     assert "$65.00" in numbers and "$5.00 refunded" in numbers and ">2<" in re.sub(r"\s+", "", numbers)
+    assert 'data-reorders="1"' in numbers and "paid after the first" in numbers   # 2 paid orders
     assert "Maryland" in page and "21076" in page
     assert "Missing South Indian Food?" in page and "120001" in page
     for kind in ("Clicked an ad and wrote", "Nudge sent: smo_new_enquiry_1", "Paid ASHA-0",
