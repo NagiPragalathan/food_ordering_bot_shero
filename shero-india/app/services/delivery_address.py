@@ -16,6 +16,7 @@ whose town cannot be found is refused and the customer asked to check it.
 
 from __future__ import annotations
 
+from app.core import locale
 from app.core.exceptions import BotFlowError
 from app.core.logging import get_logger
 from app.db.models import Outlet
@@ -48,7 +49,12 @@ async def locate(*, street: str | None, postal_code: str | None,
         pin = GeoPoint(latitude=float(latitude), longitude=float(longitude),
                        postal_code=zip_code, source="pin")
 
-    reference, tolerance = await _typed_point(street, zip_code), PIN_AT_ADDRESS_KM
+    # DST India: the customer placed the pin on their door, and an Indian
+    # street geocodes to the PIN code's centre far more often than to the
+    # door, so the pin is never measured against the typed street there -
+    # only against its PIN code, which catches a pin dropped in another town.
+    typed = None if locale.map_pin_required() else await _typed_point(street, zip_code)
+    reference, tolerance = typed, PIN_AT_ADDRESS_KM
     if reference is None and zip_code:
         reference, tolerance = await geocode_postal_code(zip_code), PIN_IN_ZIP_KM
     if reference is None:

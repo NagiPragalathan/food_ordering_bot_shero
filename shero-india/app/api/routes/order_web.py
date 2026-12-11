@@ -342,6 +342,7 @@ async def check_address(request: Request, token: str,
     body = await request.json()
     try:
         address = await addresses.get_owned(session, customer, body.get("address_id"))
+        addresses.require_pin(address)
     except addresses.AddressError as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -513,6 +514,7 @@ async def quote(request: Request, token: str,
 
     try:
         address = await addresses.get_owned(session, customer, body.get("address_id"))
+        addresses.require_pin(address)
     except addresses.AddressError as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -595,6 +597,7 @@ async def confirm(request: Request, token: str,
 
     try:
         address = await addresses.get_owned(session, customer, body.get("address_id"))
+        addresses.require_pin(address)
     except addresses.AddressError as exc:
         return {"ok": False, "error": str(exc)}
 

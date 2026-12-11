@@ -40,6 +40,21 @@ class AddressError(ValueError):
     """A problem the customer can fix; the message is shown to them as-is."""
 
 
+# DST India (locale.map_pin_required): the rider goes to the pin, so none is
+# saved or ordered to without one.
+PIN_TO_SAVE = ("Move the map so the 📍 sits exactly on your door, or tap "
+               "“Use my current location”, then save.")
+PIN_TO_ORDER = ("Please pin your exact location so the rider finds your door: tap Edit "
+                "on this address and move the map so the 📍 sits on your door.")
+
+
+def require_pin(address: CustomerAddress) -> None:
+    """AddressError when this business delivers to the pin and the address
+    has none (one saved before pins were required)."""
+    if locale.map_pin_required() and (address.latitude is None or address.longitude is None):
+        raise AddressError(PIN_TO_ORDER)
+
+
 # --- reading -------------------------------------------------------------------
 async def list_for(session: AsyncSession, customer: Customer) -> list[CustomerAddress]:
     """The customer's addresses, the default first, then most recently changed."""
@@ -144,6 +159,8 @@ def clean(data: dict) -> dict:
     # Half a pin is no pin: without both, fall back to the ZIP.
     if latitude is None or longitude is None:
         latitude = longitude = None
+        if locale.map_pin_required():
+            raise AddressError(PIN_TO_SAVE)
 
     return {
         "label": label,
