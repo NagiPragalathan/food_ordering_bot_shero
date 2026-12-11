@@ -208,7 +208,12 @@ async def _query(session: AsyncSession, customer: Customer) -> list[CustomerAddr
 
 
 async def _carry_over(session: AsyncSession, customer: Customer) -> CustomerAddress:
-    """Turn the single pre-existing address into the first saved one."""
+    """Turn the single pre-existing address into the first saved one.
+
+    Where the rider goes to the pin (DST India), the customer's point is not
+    carried over: it may be a typed PIN code's centre, which would then pass
+    as a pin. The address asks to be pinned instead (require_pin)."""
+    exact = not locale.map_pin_required()
     address = CustomerAddress(
         customer_id=customer.id,
         label=CARRIED_OVER_LABEL,
@@ -216,8 +221,8 @@ async def _carry_over(session: AsyncSession, customer: Customer) -> CustomerAddr
         apartment_unit=customer.apartment_unit,
         postal_code=(customer.postal_code or "")[:MAX_ZIP],
         delivery_instructions=customer.delivery_instructions,
-        latitude=customer.latitude,
-        longitude=customer.longitude,
+        latitude=customer.latitude if exact else None,
+        longitude=customer.longitude if exact else None,
         is_default=True,
     )
     session.add(address)

@@ -132,7 +132,9 @@ window.SheroAddressBook = function (deps) {
     const editing = a || {};
     const label = editing.label || 'Home';
     const preset = LABELS.includes(label) ? label : 'Other';
-    const pin = { lat: editing.latitude, lng: editing.longitude };
+    // `exact`: the customer put it on the door (moved the map, or their
+    // phone's location) - a search only finds the street, often its area's centre.
+    const pin = { lat: editing.latitude, lng: editing.longitude, exact: pinned(editing) };
 
     openSheet(a ? 'Edit address' : 'Add a delivery address',
       '<div class="mb-3 flex gap-2">' + LABELS.map(l =>
@@ -211,8 +213,10 @@ window.SheroAddressBook = function (deps) {
     };
     if (!payload.address_line1) { toast('Enter your street address.'); return; }
     if (!payload.postal_code) { toast('Enter your ' + POSTAL + '.'); return; }
-    if (NEED_PIN && (pin.lat == null || pin.lng == null)) {
-      toast('Move the map so the 📍 sits exactly on your door, or tap “Use my current location”, then save.');
+    if (NEED_PIN && (pin.lat == null || pin.lng == null || !pin.exact)) {
+      toast(pin.lat == null
+        ? 'Move the map so the 📍 sits exactly on your door, or tap “Use my current location”, then save.'
+        : 'The search found your street. Now move the map so the 📍 sits exactly on your door, then save.');
       const hint = $('map-hint');
       if (hint) {
         hint.textContent = 'Your exact location is needed: move the map so the 📍 sits on your door.';
@@ -333,9 +337,10 @@ window.SheroAddressBook = function (deps) {
       // kitchen's street would be worse than leaving it blank.
       if (Math.abs(lat - start.lat) < 1e-6 && Math.abs(lng - start.lng) < 1e-6) return;
       pin.lat = +lat.toFixed(6); pin.lng = +lng.toFixed(6);
-      if ($('map-hint')) $('map-hint').classList.remove('font-semibold', 'text-red-600');
       clearTimeout(timer);
-      if (skipFill) { skipFill = false; return; }
+      if (skipFill) { skipFill = false; return; }   // the search's own move: not the door yet
+      pin.exact = true;
+      if ($('map-hint')) $('map-hint').classList.remove('font-semibold', 'text-red-600');
       timer = setTimeout(() => fillFrom(pin), 700);
     };
   }
@@ -389,6 +394,12 @@ window.SheroAddressBook = function (deps) {
       if (mine !== lookup) return;
       if (!data.ok) { toast(data.error); return; }
       pin.lat = data.lat; pin.lng = data.lng;
+      pin.exact = !map;                             // with a map, the customer places it on the door
+      const h = $('map-hint');
+      if (map && NEED_PIN && h) {
+        h.textContent = 'Found your street. Now move the map so the 📍 sits exactly on your door.';
+        h.classList.add('font-semibold', 'text-red-600');
+      }
       fillFields(data.address_line1, data.postal_code);
       skipFill = true;                              // the search result is the answer
       if (map) map.setView(data.lat, data.lng, 18);

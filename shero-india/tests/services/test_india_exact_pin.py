@@ -112,6 +112,102 @@ async def test_an_old_address_without_a_pin_must_be_pinned_before_ordering(
     addresses.require_pin(pinned)                                    # no longer refused
 
 
+# --- the WhatsApp chat --------------------------------------------------------------
+class FakeChat:
+    """Just enough of FlowContext for the location step."""
+
+    def __init__(self, customer, *, text="", latitude=None, longitude=None, data=None):
+        from types import SimpleNamespace
+        self.customer, self.text, self.data = customer, text, dict(data or {})
+        self.event = SimpleNamespace(latitude=latitude, longitude=longitude)
+        self.asked, self.step = [], None
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def put(self, **values):
+        self.data.update(values)
+
+    async def request_location(self, body):
+        self.asked.append(body)
+
+    def goto(self, step):
+        self.step = step
+
+
+@pytest.fixture
+def served(monkeypatch):
+    """Records confirm_service instead of checking kitchens."""
+    from app.services.conversation.handlers import location
+    calls = []
+
+    async def confirm(ctx):
+        calls.append((ctx.customer.latitude, ctx.customer.longitude))
+    monkeypatch.setattr(location, "confirm_service", confirm)
+    return calls
+
+
+async def test_the_chat_asks_for_a_shared_pin_not_a_typed_pin_code(customer, india, served):
+    from app.services.conversation import prompts as p
+    from app.services.conversation.handlers import location
+    chat = FakeChat(customer, text="600044")
+    await location.handle_location(chat)
+    assert chat.asked == [p.ASK_EXACT_PIN] and served == []
+
+
+async def test_the_chat_takes_a_shared_pin_as_the_door(customer, india, served, monkeypatch):
+    from app.services import kitchen as kitchen_service
+    from app.services.conversation.handlers import location
+
+    async def resolve(latitude, longitude, postal_code=None):
+        return GeoPoint(latitude, longitude, postal_code="600044", source="pin")
+    monkeypatch.setattr(kitchen_service, "resolve_location", resolve)
+    chat = FakeChat(customer, latitude=DOOR[0], longitude=DOOR[1])
+    await location.handle_location(chat)
+    assert served == [DOOR] and chat.get(location.PIN_SHARED) is True
+
+
+async def test_a_pin_code_from_check_availability_is_not_reused_as_the_door(
+        customer, india, served):
+    from app.services.conversation import prompts as p
+    from app.services.conversation.handlers import location
+    customer.latitude, customer.longitude = PIN_CENTRE.latitude, PIN_CENTRE.longitude
+    chat = FakeChat(customer, data={location.PIN_SHARED: False})
+    await location.request_or_resume(chat)
+    assert chat.asked == [p.ASK_EXACT_PIN] and served == []
+
+    shared = FakeChat(customer, data={location.PIN_SHARED: True})
+    await location.request_or_resume(shared)
+    assert shared.asked == [] and len(served) == 1
+
+
+async def test_in_the_us_a_zip_from_check_availability_is_still_reused(customer, served):
+    from app.services.conversation.handlers import location
+    customer.latitude, customer.longitude = 40.52, -74.41
+    chat = FakeChat(customer)
+    await location.request_or_resume(chat)
+    assert chat.asked == [] and len(served) == 1
+
+
+# --- carried over, and what the rider is sent ------------------------------------------
+async def test_an_old_point_is_not_carried_over_as_a_pin(session, customer, india):
+    """The customer's point may be a typed PIN code's centre: it is not a pin."""
+    customer.address_line1, customer.postal_code = HOME["address_line1"], "600044"
+    customer.latitude, customer.longitude = PIN_CENTRE.latitude, PIN_CENTRE.longitude
+    [carried] = await addresses.list_for(session, customer)
+    assert carried.latitude is None and carried.longitude is None
+    with pytest.raises(AddressError):
+        addresses.require_pin(carried)
+
+
+def test_the_rider_gets_a_link_to_the_exact_pin():
+    from types import SimpleNamespace
+    from app.services.shiprocket_booking import pin_link
+    order = SimpleNamespace(delivery_latitude=DOOR[0], delivery_longitude=DOOR[1])
+    assert pin_link(order) == "Pin: https://maps.google.com/?q=12.951600,80.146200"
+    assert pin_link(SimpleNamespace(delivery_latitude=None, delivery_longitude=None)) == ""
+
+
 def test_the_page_knows_the_pin_is_required(india):
     """The address book keeps the pin when the street is edited, and will not
     save without one, only where the server requires it."""
@@ -119,5 +215,9 @@ def test_the_page_knows_the_pin_is_required(india):
     page = Path("app/templates/order/_address_book.html").read_text(encoding="utf-8")
     assert "const NEED_PIN = {{ locale.map_pin_required() | tojson }};" in page
     assert "if (!NEED_PIN) ['f-address', 'f-zip'].forEach" in page
-    assert "if (NEED_PIN && (pin.lat == null || pin.lng == null))" in page
     assert "maximumAge: 0" in page
+    # A search only finds the street: the customer still places the pin.
+    assert "pin.exact = !map;" in page and "pin.lat == null || pin.lng == null || !pin.exact" in page
+    party = Path("app/templates/order/party.html").read_text(encoding="utf-8")
+    assert "maximumAge: 0" in party and "pin.exact = !map;" in party
+    assert "if (map && (pin.lat == null || pin.lng == null || !pin.exact))" in party

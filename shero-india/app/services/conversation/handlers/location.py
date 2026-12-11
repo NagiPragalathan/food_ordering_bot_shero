@@ -7,6 +7,7 @@ that delivers there is chosen (services/kitchen.check_service).
 
 from __future__ import annotations
 
+from app.core import locale
 from app.core.logging import get_logger
 from app.db.models import ConversationStep, LeadStage
 from app.services import kitchen as kitchen_service
@@ -18,20 +19,38 @@ from app.services.crm_sync import push_details
 log = get_logger(__name__)
 
 
+PIN_SHARED = "pin_shared"   # this conversation's point came from a shared WhatsApp pin
+
+
+def _has_exact_pin(ctx: FlowContext) -> bool:
+    return ctx.event.latitude is not None and ctx.event.longitude is not None
+
+
 async def request_or_resume(ctx: FlowContext) -> None:
-    """Step 9: ask for a location, unless Check Availability already got one."""
-    if ctx.customer.latitude is not None and ctx.customer.longitude is not None:
+    """Step 9: ask for a location, unless Check Availability already got one.
+
+    DST India (locale.map_pin_required) reuses only a shared pin: a typed PIN
+    code checked availability, but its point is the area's centre, not the
+    door the rider must find.
+    """
+    exact_needed = locale.map_pin_required()
+    if (ctx.customer.latitude is not None and ctx.customer.longitude is not None
+            and (not exact_needed or ctx.get(PIN_SHARED))):
         log.info("location_reused_from_availability_check",
                  customer_id=str(ctx.customer.id))
         await confirm_service(ctx)
         return
 
-    await ctx.request_location(p.ASK_LOCATION)
+    await ctx.request_location(p.ASK_EXACT_PIN if exact_needed else p.ASK_LOCATION)
     ctx.goto(ConversationStep.AWAIT_LOCATION)
 
 
 async def handle_location(ctx: FlowContext) -> None:
     """Parse the pin or ZIP, re-asking if it cannot be read."""
+    if locale.map_pin_required() and not _has_exact_pin(ctx):
+        await ctx.request_location(p.ASK_EXACT_PIN)
+        return
+    ctx.put(**{PIN_SHARED: _has_exact_pin(ctx)})
     postal_code = clean_postal_code(ctx.text)
     point = await kitchen_service.resolve_location(
         latitude=ctx.event.latitude,
