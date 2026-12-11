@@ -21,7 +21,7 @@ from app.db.session import get_session, session_scope
 from app.integrations.gallabox import channel
 from app.schemas.inbound import parse_inbound
 from app.services import allowlist, reply_triggers, welcome_menu
-from app.services.conversation.engine import claim_message, handle_event
+from app.services.conversation.engine import claim_message, handle_event, remember_ad_click
 from app.party import router as party_router
 from app.services.nudges import delivery
 from app.sft import ad_clicks
@@ -209,6 +209,10 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     claimed = bool(acts and event.is_actionable and event.message_id)
     if claimed and not await claim_message(session, event):
         return {"status": "ignored", "reason": "duplicate"}
+    if not acts:
+        # An ad click left to Gallabox's own bot: kept, so the customer the
+        # tap on that bot's menu makes is still the ad's lead.
+        await remember_ad_click(session, event)
     # The welcome menu: a new chat gets it; a button for a Gallabox flow is
     # left to that flow (Gallabox starts it on the button's words).
     if (decision.action == welcome_menu.SEND or not decision.answer) \

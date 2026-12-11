@@ -93,6 +93,57 @@ async def test_an_sft_ad_never_becomes_an_ordering_customer(session, cfg, rec, m
     assert (await _customer(session)).ad_id == "778"
 
 
+async def _tap(session, number="15559990030"):
+    """The tap on Gallabox's bot menu that reaches this bot: no ad in it."""
+    from app.services.conversation.engine import handle_event
+    from tests.sft.conftest import event
+
+    await handle_event(session, event(button="Single Meal Order", title="Single Meal Order",
+                                      number=number))
+    return await _customer(session, number)
+
+
+async def test_an_ad_click_answered_by_gallabox_s_bot_is_still_the_ad_s_lead(
+        session, cfg, rec, monkeypatch):
+    """Gallabox's own bot answered the click; the bot first heard of the chat
+    at the tap on that bot's menu (SMO US, 1-9 Dec 2026: 54 such leads were
+    tagged "WhatsApp"). The click is kept, and the tap's customer is the ad's,
+    a lead for Meta too."""
+    from app.db.models import CapiEvent
+    from app.services import capi
+
+    monkeypatch.setattr(capi, "enabled", lambda: True)
+    result = await _post(session, monkeypatch, action="", answer=False, referral=AD)
+    assert result["reason"] == "no trigger keyword"
+    assert await _customer(session) is None
+    monkeypatch.undo()
+    monkeypatch.setattr(capi, "enabled", lambda: True)
+    person = await _tap(session)
+    assert person.lead_source == "Meta Ad" and person.ad_id == "777"
+    assert person.referral_payload.get("headline") == AD["headline"]
+    leads = (await session.execute(select(CapiEvent).where(
+        CapiEvent.event_id == f"lead:{person.id}"))).scalars().all()
+    assert len(leads) == 1 and leads[0].ctwa_clid == "clid-1"
+
+
+async def test_a_tap_without_a_kept_click_stays_whatsapp(session, cfg, rec):
+    person = await _tap(session, "15559990035")
+    assert person.lead_source == "WhatsApp" and person.ad_id is None
+
+
+async def test_a_click_kept_over_a_day_ago_is_not_the_lead_s(session, cfg, rec, monkeypatch):
+    from app.db.models.conversation import InboundMessage
+
+    await _post(session, monkeypatch, action="", answer=False)
+    monkeypatch.undo()
+    kept = (await session.execute(select(InboundMessage).where(
+        InboundMessage.provider_message_id == "w-ad"))).scalar_one()
+    kept.created_at = datetime.now(timezone.utc) - timedelta(days=2)
+    await session.flush()
+    person = await _tap(session)
+    assert person.lead_source == "WhatsApp" and person.ad_id is None
+
+
 def test_reports_count_meta_s_day():
     """Meta Ads Manager reports in Pacific: a lead at 04:38 UTC on 10 Dec is
     9 Dec there, so the Customers page shows it on Meta's day."""

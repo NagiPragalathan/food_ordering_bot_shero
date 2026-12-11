@@ -99,12 +99,15 @@ async def handle_event(session: AsyncSession, event: InboundEvent, *,
     if not claimed and not await claim_message(session, event):
         return False
 
+    # The message that carried the ad, when it is not this one: Gallabox's
+    # own bot answered the click and this is the tap on its menu.
+    click = event if event.referral else (await earlier_ad_click(session, event) or event)
     customer, _created = await get_or_create_customer(
         session,
         event.whatsapp_number,
-        ad_id=event.ad_id or None,
-        campaign_id=event.campaign_id or None,
-        referral_payload=event.referral,
+        ad_id=click.ad_id or None,
+        campaign_id=click.campaign_id or None,
+        referral_payload=click.referral,
     )
     # The WhatsApp profile name is deliberately not used as the customer's
     # name: many people leave it as a nickname, an emoji or a business name
@@ -114,10 +117,10 @@ async def handle_event(session: AsyncSession, event: InboundEvent, *,
     await _note_profile_name(customer, event.contact_name, is_new=_created)
     # Meta Conversions API (services/capi.py): a message from an ad carries
     # the click id. Kept with the customer; their first is a lead.
-    clid = capi.note_click(customer, event.referral)
+    clid = capi.note_click(customer, click.referral)
     # A new customer, or one just matched to the ad they came from
     # (customers.attribute_ad). Recorded once per customer (the event id).
-    if clid and (_created or customer.lead_source == "Meta Ad" and customer.ad_id == (event.ad_id or None)):
+    if clid and (_created or customer.lead_source == "Meta Ad" and customer.ad_id == (click.ad_id or None)):
         await capi.record(session, capi.LEAD, f"lead:{customer.id}", clid)
     ops_webhooks.customer_event(session, customer, ops_webhooks.MESSAGE_RECEIVED, {
         "message_id": event.message_id or None, "type": str(event.kind),
@@ -363,6 +366,53 @@ def _current_step(ctx: FlowContext) -> ConversationStep:
     except ValueError:
         log.warning("unknown_step_value", step=ctx.conversation.step)
         return ConversationStep.START
+
+
+EARLIER_LOOKBACK = 20
+
+
+async def earlier_ad_click(session: AsyncSession, event: InboundEvent) -> InboundEvent | None:
+    """This number's ad click, kept in the last day (customers.AD_GRACE),
+    when the message in hand carries none. Gallabox's own bot can answer the
+    click: the bot first hears of the chat at the tap on that bot's menu,
+    which has no ad in it, so the lead was made "WhatsApp" (SMO US, 1-9 Dec
+    2026: 54 of 70 such leads had come from an ad). The webhook keeps the
+    click (remember_ad_click) for this."""
+    if event.referral or not event.whatsapp_number:
+        return None
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from app.schemas.inbound import parse_inbound
+
+    since = datetime.now(timezone.utc) - customers.AD_GRACE
+    rows = (await session.execute(
+        select(InboundMessage.provider_message_id, InboundMessage.payload, InboundMessage.created_at)
+        .where(InboundMessage.whatsapp_number == event.whatsapp_number)
+        .order_by(InboundMessage.created_at.desc()).limit(EARLIER_LOOKBACK))).all()
+    for message_id, payload, created in rows:
+        if message_id == event.message_id or not isinstance(payload, dict):
+            continue
+        if created is not None and (created if created.tzinfo else
+                                    created.replace(tzinfo=timezone.utc)) < since:
+            break
+        earlier = parse_inbound(payload)
+        if earlier.referral and earlier.ad_id:
+            return earlier
+    return None
+
+
+async def remember_ad_click(session: AsyncSession, event: InboundEvent) -> None:
+    """Keep an ad click the bot does not answer (Gallabox's bot does), so the
+    lead it turns into is still the ad's (earlier_ad_click). Never in the way
+    of the message: a failure is logged."""
+    if not (event.referral and event.ad_id and event.message_id and event.whatsapp_number):
+        return
+    try:
+        await claim_message(session, event)
+    except Exception:  # noqa: BLE001 - attribution must never break the webhook
+        log.exception("ad_click_not_kept", ad_id=event.ad_id)
 
 
 async def claim_message(session: AsyncSession, event: InboundEvent) -> bool:
