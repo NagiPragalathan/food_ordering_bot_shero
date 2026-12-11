@@ -144,8 +144,15 @@
 </div>
 {% endif %}
 
+{# Three groups, each row full: sales (4), customers & marketing (spend, then
+   what it bought), menu (3). Ad spend and the cost tiles are for admins only
+   (ads is None for an executive, and where Meta ad spend is not set up). #}
+{% set ranged = rng.key != 'all' %}
+{% set people = 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8' %}
+{% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
+
+<h3 class="{{ group_label }}" data-tile-group="sales">Sales</h3>
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-  {% set ranged = rng.key != 'all' %}
   {{ ui.stat('Paid orders', stats.paid_orders, rng.label if ranged else None, icon='M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z') }}
   {{ ui.stat('Revenue', locale.money(stats.revenue), rng.label if ranged else 'all time', 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
   {% if ranged %}
@@ -153,44 +160,47 @@
   {% else %}
   {{ ui.stat('Last 30 days', locale.money(stats.revenue_30d), icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
   {% endif %}
-  {% set people = 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8' %}
+  {{ ui.stat('In progress', active_orders | length, 'paid, not yet delivered', 'warn' if active_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+</div>
+
+{% set full_ads = ads is not none and not ads.error %}
+<h3 class="mt-6 {{ group_label }}" data-tile-group="marketing">Customers &amp; marketing</h3>
+<div class="grid grid-cols-2 gap-3 sm:gap-4 {{ 'lg:grid-cols-2' if ads is none else 'lg:grid-cols-3' }}" data-marketing-cards>
+  {% if ads is not none and ads.error %}
+  <div class="col-span-2 lg:col-span-1 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-ad-spend-error>
+    <div class="font-semibold">Ad spend could not be read from Meta</div>
+    <div class="mt-1 break-words">{{ ads.error }}</div>
+    <a href="{{ url_for('admin_settings') }}" class="mt-1 inline-block font-semibold underline">Check Settings: Meta ad spend</a>
+  </div>
+  {% endif %}
+  {% if full_ads %}
+  {% set settle = 'still settling: Meta revises the last 2 days' if ads.settling else (rng.label if ranged else 'all time') %}
+  <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ locale.money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ locale.money(ads.other) }}{% endif %}" data-ad-spend>
+    {{ ui.stat('Ad spend', locale.money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
+  </div>
+  {% endif %}
+  {{ ui.stat('Discount given', locale.money(stats.discount), 'coupons and loyalty, paid orders', icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
+  {% if full_ads %}
+  <div data-marketing-total>
+    {{ ui.stat('Total marketing spend', locale.money(costs.marketing), 'ad spend + discount given', 'warn' if ads.settling else 'default', icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
+  </div>
+  {% endif %}
   {% if by_event %}
   {{ ui.stat('Converted', stats.converted, '%d new lead(s) in the range' | format(stats.customers), 'accent', icon=people) }}
   {% else %}
   {{ ui.stat('New customers' if ranged else 'Customers', stats.customers, '%d converted' | format(stats.converted), 'accent', icon=people) }}
   {% endif %}
-</div>
-
-{# Discount for everyone; ad spend and what a lead / an order cost for admins
-   only (ads is None for an executive, and where Meta ad spend is not set up). #}
-<div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 {{ 'lg:grid-cols-5' if ads is not none and not ads.error else 'lg:grid-cols-4' }}" data-marketing-cards>
-  {{ ui.stat('Discount given', locale.money(stats.discount), 'coupons and loyalty, paid orders', icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
-  {% if ads is not none %}
-    {% if ads.error %}
-    <div class="col-span-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card lg:col-span-3" data-ad-spend-error>
-      <div class="font-semibold">Ad spend could not be read from Meta</div>
-      <div class="mt-1 break-words">{{ ads.error }}</div>
-      <a href="{{ url_for('admin_settings') }}" class="mt-1 inline-block font-semibold underline">Check Settings: Meta ad spend</a>
-    </div>
-    {% else %}
-    {% set settle = 'still settling: Meta revises the last 2 days' if ads.settling else (rng.label if ranged else 'all time') %}
-    <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ locale.money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ locale.money(ads.other) }}{% endif %}" data-ad-spend>
-      {{ ui.stat('Ad spend', locale.money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
-    </div>
-    <div data-marketing-total>
-      {{ ui.stat('Total marketing spend', locale.money(costs.marketing), 'ad spend + discount given', 'warn' if ads.settling else 'default', icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
-    </div>
-    {{ ui.stat('Cost per lead', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d new customer(s)' | format(stats.customers), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
-    {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d paid order(s)' | format(stats.paid_orders), icon='M3 3h2l2 12h11l2-8H6') }}
-    {% endif %}
+  {% if full_ads %}
+  {{ ui.stat('Cost per lead', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d new customer(s)' | format(stats.customers), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+  {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d paid order(s)' | format(stats.paid_orders), icon='M3 3h2l2 12h11l2-8H6') }}
   {% endif %}
 </div>
 
-<div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-4">
+<h3 class="mt-6 {{ group_label }}" data-tile-group="menu">Menu</h3>
+<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
   {{ ui.stat('Live menu items', stats.items_live, icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
   {{ ui.stat('Cuisines', stats.cuisines, icon='M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18') }}
-  {{ ui.stat('Categories', stats.categories, icon='M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z') }}
-  {{ ui.stat('In progress', active_orders | length, 'paid, not yet delivered', 'warn' if active_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+  <div class="col-span-2 lg:col-span-1">{{ ui.stat('Categories', stats.categories, icon='M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z') }}</div>
 </div>
 
 <div class="mt-6 grid gap-5 lg:grid-cols-5">
