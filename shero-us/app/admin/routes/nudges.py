@@ -69,6 +69,8 @@ def _in_use(cfg: config.NudgeSettings) -> set[str]:
     for seq in cfg.sequences.values():
         if seq.active:
             used |= {n for n in (seq.first_message, seq.follow_up_message) if n}
+    if cfg.party.active:
+        used |= {n for n in (cfg.party.message, cfg.party.reminder) if n}
     return used
 
 
@@ -221,6 +223,25 @@ async def save_rules(request: Request, session: AsyncSession = Depends(get_sessi
         return redirect(_url(request, "rules"), flash=("error", f"Not saved: {exc}"))
     return await _save(request, session, cfg.model_dump() | {"rules": rules}, current_user.email,
                        "rules", "Targeting rules saved.")
+
+
+@router.post("/party", name="admin_nudges_party")
+async def save_party(request: Request, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """The party-order invitation's card on Targeting rules (nudges/party.py)."""
+    form = await request.form()
+    cfg = await config.load(session)
+    try:
+        party = {"active": form.get("party_active") == "on",
+                 "wait_hours": _int(form.get("party_wait"), 24),
+                 "message": str(form.get("party_message") or "") or None,
+                 "reminder_hours": _int(form.get("party_reminder_hours"), 24),
+                 "reminder": str(form.get("party_reminder") or "") or None}
+    except NudgeConfigError as exc:
+        return redirect(_url(request, "rules"), flash=("error", f"Not saved: {exc}"))
+    return await _save(request, session, cfg.model_dump() | {"party": party}, current_user.email,
+                       "rules", "Party order nudge is on." if party["active"]
+                       else "Party order nudge saved. It is off: nothing is sent.")
 
 
 @router.post("/sequences", name="admin_nudges_sequences")

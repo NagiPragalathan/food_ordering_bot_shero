@@ -3,7 +3,9 @@ WhatsApp did with it, what customers answered, and who ordered afterwards.
 
 One row per stage a customer was in when a message went. A stage's own
 message (the targeting rule) and the follow-ups sent to customers who went
-quiet in that stage (No response / Later / No) are counted apart.
+quiet in that stage (No response / Later / No) are counted apart. The
+party-order invitation has a row of its own ("Party order"): the invitation
+as its first message, the reminder as its follow-up.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from app.db.models import NudgeSend, Order, PaymentStatus
 from app.services.nudges.config import STAGES
 
 STAGE_KIND = "stage"
+FIRST_KINDS = (STAGE_KIND, "party")          # a row's first message (nudges/party.INVITE)
 DELIVERED = ("delivered", "read")
 COLUMNS = ("Stage", "Stage message sent", "Follow-ups sent", "Not sent (failed)", "Delivered",
            "Read", "Replied", "Replies", "Customers messaged", "Ordered after", "Ordered %")
@@ -84,7 +87,7 @@ async def build(session: AsyncSession, start: datetime | None = None,
         if status != "sent" or delivery == "failed":
             found.failed += count
             continue
-        if kind == STAGE_KIND:
+        if kind in FIRST_KINDS:
             found.stage_sent += count
         else:
             found.followups_sent += count

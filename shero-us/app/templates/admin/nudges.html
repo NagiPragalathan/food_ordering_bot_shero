@@ -169,6 +169,47 @@
 </section>
 </form>
 
+{# --- Party order: any stage (services/nudges/party.py) ------------------- #}
+{% set p = cfg.party %}
+<form method="post" action="{{ url_for('admin_nudges_party') }}" class="mt-5" data-party-nudge>
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-4">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Party order</h2>
+    <p class="mt-0.5 text-xs text-stone-500">Invites customers at any stage, including those who have ordered, to a party order: once, after the wait in their current stage.
+      Then a reminder if they haven't written back. Never to a customer who already has a party order, never on the same day as another nudge,
+      and only to customers who reached their stage within the last 7 days, so switching it on doesn't message everyone at once.</p>
+  </header>
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-3">Nudge</th><th class="px-4 py-3">Wait time</th><th class="px-4 py-3">Trigger condition</th>
+          <th class="px-4 py-3">Message</th><th class="px-4 py-3">Status</th></tr>
+    </thead>
+    <tbody class="border-t border-stone-100 {{ '' if p.active else 'bg-stone-50/40' }}">
+      <tr class="align-top">
+        <td class="px-4 pt-4 font-semibold text-stone-900">Party order</td>
+        <td class="whitespace-nowrap px-4 pt-3"><input name="party_wait" type="number" min="1" value="{{ p.wait_hours }}" class="{{ num }}"> hours in stage</td>
+        <td class="px-4 pt-4 text-stone-600">Any stage, party message not sent to them yet</td>
+        <td class="px-4 pt-3"><div class="flex flex-wrap items-center gap-2">{{ message_select('party_message', p.message) }} {{ wa_status(p.message) }}</div></td>
+        <td class="px-4 pt-4">{{ switch('party_active', p.active) }}</td>
+      </tr>
+      <tr class="align-top">
+        <td class="px-4 py-3 text-stone-400">&rarr;</td>
+        <td class="whitespace-nowrap px-4 py-2"><input name="party_reminder_hours" type="number" min="1" value="{{ p.reminder_hours }}" class="{{ num }}"> hours after that message</td>
+        <td class="px-4 py-3 text-stone-600">No reply to the party message &rarr; reminder</td>
+        <td class="px-4 py-2"><div class="flex flex-wrap items-center gap-2">{{ message_select('party_reminder', p.reminder, blank='No reminder') }} {{ wa_status(p.reminder) }}</div></td>
+        <td class="px-4 py-3">{{ ui.badge('Active', 'good') if p.active else ui.badge('Off') }}</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="flex items-center justify-between gap-3 border-t border-stone-100 px-5 py-4">
+    <p class="text-xs text-stone-500">Sends only while Nudges are on (top of the page). Choose messages that fill in only {name}.</p>
+    <button class="{{ button }}">Save party order nudge</button>
+  </div>
+</section>
+</form>
+
 {% elif tab == 'sequence' %}
 {# --- No / Later / No response ------------------------------------------- #}
 <form method="post" action="{{ url_for('admin_nudges_sequences') }}">
@@ -372,7 +413,7 @@
   {%- else -%}{{ ui.badge('Sent', 'info') }}{%- endif -%}
 {%- endmacro %}
 {% macro about(kind, stage, attempt) -%}
-  {%- if kind == 'stage' %}{{ stage }}{% else %}{{ bucket_names.get(kind, kind) }} · message {{ attempt }}{% endif -%}
+  {%- if kind == 'stage' %}{{ stage }}{% elif kind == 'party' %}Party order{% elif kind == 'party_reminder' %}Party order · reminder{% else %}{{ bucket_names.get(kind, kind) }} · message {{ attempt }}{% endif -%}
 {%- endmacro %}
 {% set leads_url = url_for('admin_nudges') ~ '?tab=leads' %}
 

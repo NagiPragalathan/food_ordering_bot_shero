@@ -210,6 +210,29 @@ class Sequence(BaseModel):
         return bool(self.phases) and self.phases[-1].times is None and not self.dead_after_messages
 
 
+# What the party-order invitation's sends are called: their stage on the
+# Report and the timeline (NudgeSend.stage), next to the funnel's stages.
+PARTY_STAGE = "Party order"
+
+
+class PartyNudge(BaseModel):
+    """The party-order invitation (Targeting rules, "Party order"): to a
+    customer at any stage - ordered ones too - once, `wait_hours` after they
+    reached their current stage; then, if they have not written back,
+    `reminder` `reminder_hours` after it (services/nudges/party.py)."""
+    active: bool = False
+    wait_hours: int = Field(default=24, ge=1, le=MAX_HOURS)
+    message: str | None = None
+    reminder_hours: int = Field(default=24, ge=1, le=MAX_HOURS)
+    reminder: str | None = None              # None: no reminder
+
+    @model_validator(mode="after")
+    def _needs_message(self) -> PartyNudge:
+        if self.active and not self.message:
+            raise ValueError(f"{PARTY_STAGE}: choose a message before turning it on")
+        return self
+
+
 def _default_rules() -> list[StageRule]:
     return [StageRule(stage=s, wait_hours=DEFAULT_WAIT_HOURS.get(s, 24)) for s in STAGES]
 
@@ -245,6 +268,7 @@ class NudgeSettings(BaseModel):
     zoho_sync: bool = Field(default_factory=lambda: settings.zoho_required)
     rules: list[StageRule] = Field(default_factory=_default_rules)
     sequences: dict[str, Sequence] = Field(default_factory=_default_sequences)
+    party: PartyNudge = Field(default_factory=PartyNudge)
     messages: list[Message] = Field(default_factory=list)
 
     @field_validator("timezone")
@@ -270,10 +294,17 @@ class NudgeSettings(BaseModel):
         if len(names) != len(set(names)):
             raise ValueError("two messages have the same name")
         used = [r.message for r in self.rules] + [
-            n for s in self.sequences.values() for n in (s.first_message, s.follow_up_message)]
+            n for s in self.sequences.values() for n in (s.first_message, s.follow_up_message)] + [
+            self.party.message, self.party.reminder]
         missing = sorted({n for n in used if n and n not in names})
         if missing:
             raise ValueError(f"no such message: {', '.join(missing)}")
+        # Party messages go to anyone, ordered or not: nothing to fill in but the name.
+        for name in (self.party.message, self.party.reminder):
+            chosen = self.message(name)
+            if chosen is not None and set(chosen.fields) - {"name"}:
+                raise ValueError(f"{PARTY_STAGE}: {name} fills in more than the first name; "
+                                 "choose a message with only {name}")
         return self
 
     def rule(self, stage: str) -> StageRule | None:
@@ -288,6 +319,8 @@ class NudgeSettings(BaseModel):
         for bucket, seq in self.sequences.items():
             if name in (seq.first_message, seq.follow_up_message):
                 where.append(BUCKETS[bucket])
+        if name in (self.party.message, self.party.reminder):
+            where.append(PARTY_STAGE)
         return where
 
 

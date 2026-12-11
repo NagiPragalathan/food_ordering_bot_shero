@@ -223,10 +223,13 @@ class Run:
 
     # -- sending ---------------------------------------------------------------------
     async def _send(self, customer, lead, conversation, name: str | None, *, kind: str,
-                    attempt: int) -> str:
+                    attempt: int, follow_zoho: bool = True) -> str:
         """Send `name`. The step is done when this is not empty: SENT, SKIPPED
         (a value it needs can't be filled for this customer), or GAVE_UP
-        (failed too often). Empty: it waits, and `lead.waiting` says why."""
+        (failed too often). Empty: it waits, and `lead.waiting` says why.
+
+        `follow_zoho` False: Zoho's stage is not asked first (the party-order
+        invitation, which goes to customers who have ordered as well)."""
         message = self.cfg.message(name)
         if message is None:
             lead.waiting = "No message chosen"
@@ -246,7 +249,7 @@ class Run:
             return WAITS
         # Zoho first: the team's decision there (Converted, closed, a bucket)
         # wins over what the bot was about to send.
-        if self.zoho:
+        if self.zoho and follow_zoho:
             why = await crm.follow(customer, lead, self.now)
             if why:
                 lead.waiting = why
@@ -374,6 +377,9 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
         # (SQLite), and a hundred sends in one transaction kept every other
         # request waiting until "database is locked".
         await session.commit()
+    if cfg.party.active:
+        from app.services.nudges import party
+        await party.run(session, job)
     if any(job.counts.values()):
         log.info("nudges_run", **job.counts)
     return job.counts
