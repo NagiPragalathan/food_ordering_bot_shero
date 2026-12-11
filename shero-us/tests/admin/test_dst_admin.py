@@ -50,18 +50,20 @@ def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
                               ("/admin/sft", "Shero Food Training", False)]
 
 
-def test_party_orders_us_is_a_dashboard_of_its_own_with_no_links_either_way(admin):
-    """At /admin/party only: no tab, no sidebar item and no notification
-    switch leads to it from SMO US's dashboard, and nothing on it leads back."""
+def test_party_orders_us_is_a_dashboard_of_its_own_in_smo_us_sidebar(admin):
+    """At /admin/party: SMO US's sidebar has a "Party orders" item to it
+    (11 Dec 2026, the owner's ask); SMO India's has none (its party orders run
+    on india.shero.in). The party dashboard itself keeps its own sidebar."""
     party = admin.get("/admin/party")
     assert party.status_code == 200 and "data-party-sidebar" in party.text
     assert "data-business-tabs" not in party.text
     for page in ("/admin/menu", "/admin/kitchens", "/admin/promotions", "/admin/orders",
                  "/admin/sft"):
         assert f'href="http://testserver{page}"' not in party.text, page
-    for page in ("/admin/", "/admin/orders", "/admin/notifications", "/dst/admin/",
-                 "/admin/sft?tab=leads"):
-        assert "/admin/party" not in admin.get(page).text, page
+    for page in ("/admin/", "/admin/orders"):
+        html = admin.get(page).text
+        assert 'href="http://testserver/admin/party"' in html and "Party orders" in html, page
+    assert "/admin/party" not in admin.get("/dst/admin/").text
     alerts = admin.get("/admin/notifications?area=party").text
     assert "data-party-sidebar" in alerts and "?area=sft" not in alerts
 
@@ -90,11 +92,11 @@ def test_the_sidebar_is_the_same_for_both(admin):
         return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav.split("<nav", 2)[1])
 
     us, dst = labels(admin.get("/admin/").text), labels(admin.get("/dst/admin/").text)
-    assert len(us) + 1 == len(dst)
-    # Only the delivery page is named for who delivers, and SMO India alone
-    # has the Shero POS page (app/pos/). Party Orders US is a dashboard tab
-    # of its own, not in SMO US's sidebar.
-    assert [x for x in us if x not in dst] == ["Uber queue"]
+    assert len(us) == len(dst)
+    # Only the delivery page is named for who delivers, SMO India alone has
+    # the Shero POS page (app/pos/), and SMO US alone links its Party Orders
+    # dashboard (SMO India's party orders run on india.shero.in).
+    assert [x for x in us if x not in dst] == ["Party orders", "Uber queue"]
     assert [x for x in dst if x not in us] == ["Delivery queue", "Shero POS"]
 
 
