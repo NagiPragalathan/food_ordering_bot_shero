@@ -94,6 +94,10 @@ async def dashboard(
         )
     )
     customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
+    # The leads a Meta ad brought (customers.py tags them "Meta Ad"): what the
+    # ad spend bought, so cost per lead divides by these, not by every lead.
+    meta_leads = await session.scalar(
+        select(func.count(Customer.id)).where(*joined, Customer.lead_source == "Meta Ad"))
     items_live = await session.scalar(
         select(func.count(MenuItem.id)).where(MenuItem.is_available.is_(True))
     )
@@ -121,6 +125,13 @@ async def dashboard(
     # The card and the funnel's last step are one number. (Not is_converted:
     # a Zoho sync sets that too.)
     converted = next(r["count"] for r in funnel if r["stage"] == str(LeadStage.CONVERTED))
+    # Repeat customers: of those who paid in the range, the ones with two or
+    # more real paid orders (whenever the others were).
+    regulars = (select(Order.customer_id).where(*real_paid)
+                .group_by(Order.customer_id).having(func.count(Order.id) >= 2))
+    repeat = int(await session.scalar(
+        select(func.count(func.distinct(Order.customer_id)))
+        .where(*paid, Order.customer_id.in_(regulars))) or 0)
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -152,7 +163,7 @@ async def dashboard(
     costs = None
     if ads is not None and ads.error is None:
         costs = {
-            "per_lead": ads.total / customers if customers else None,
+            "per_lead": ads.total / meta_leads if meta_leads else None,
             "per_order": ads.total / paid_orders if paid_orders else None,
             # What winning these orders cost in all: the ads plus the discounts
             # the paid orders were given (both for the same dates).
@@ -171,6 +182,12 @@ async def dashboard(
             "customers": int(customers or 0),
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
+            "meta_leads": int(meta_leads or 0),
+            "repeat": repeat,
+            # Of the leads who came in during the range, the share that has
+            # paid (whenever): one group of people over itself, never this
+            # range's payers over this range's leads.
+            "conversion_rate": round(100 * cohort_paid / customers) if customers else None,
             "items_live": int(items_live or 0),
             "cuisines": int(cuisine_count or 0),
             "categories": int(category_count or 0),

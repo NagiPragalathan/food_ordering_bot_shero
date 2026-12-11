@@ -54,7 +54,7 @@ async def test_the_customers_page_leaves_them_out_and_says_so(session, people):
 
 def test_the_dashboard_counts_only_ordering_customers(admin, people):  # noqa: F811
     page = admin.get("/admin/").text
-    assert stat(page, "Customers") == "2"
+    assert stat(page, "Leads") == "2"
 
 
 async def test_food_nudges_skip_sft_leads(session, customer, phone):  # noqa: F811
