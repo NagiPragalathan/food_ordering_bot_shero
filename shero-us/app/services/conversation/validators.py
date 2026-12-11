@@ -28,13 +28,73 @@ MAX_PHONE_DIGITS = 15  # E.164 maximum
 
 
 def clean_name(raw: str | None) -> str | None:
+    """The name a customer typed, or None when what they typed is not a name.
+
+    Asked for their name, people also answer with a question ("Do you deliver
+    to Ellicott City?"), their ZIP ("Zip is 21221"), a reply ("Yes", "Hi") or
+    what they want ("Menu please"); stored as the name, those showed on the
+    Customers page and went to Zoho. Those are re-asked instead. "My name is
+    Asha" keeps Asha.
+    """
     name = " ".join((raw or "").split())
+    name = _GREETING.sub("", name, count=1)
+    name = _NAME_LEAD.sub("", name, count=1).strip(" .,!:-")
     if not MIN_NAME_LENGTH <= len(name) <= MAX_NAME_LENGTH:
         return None
     # A name made only of digits or punctuation is a mis-send, not a name.
     if not any(ch.isalpha() for ch in name):
         return None
+    if not looks_like_a_name(name):
+        return None
     return name
+
+
+# "My name is Asha", "I'm Asha", "This is Asha", "Name: Asha", "It's Asha".
+_GREETING = re.compile(r"^(?:hi+|hello|hey|hai|hlo|namaste|vanakkam)\b[,!.]*\s+(?=\S)", re.IGNORECASE)
+_NAME_LEAD = re.compile(
+    r"^(?:my\s+name\s+is|my\s+name'?s|name\s+is|name\s*[:\-]|i\s+am|i'?m|this\s+is|it'?s)\s+",
+    re.IGNORECASE)
+# A whole answer that is a reply, a greeting or a request, never a name.
+_NOT_NAMES = frozenset("""
+yes yeah yep yup ya yea no nope nah ok okay k kk sure fine done thanks thank thankyou thx ty
+hi hii hiii hello helo hey hlo hai namaste vanakkam good morning evening afternoon night
+menu order orders food help start stop cancel back next skip continue please pls plz
+hungry interested details info information price prices cost rate rates offer offers
+delivery deliver pickup today tomorrow now later what why how when where who which
+there sir madam mam maam bro brother sister team all everyone friend dear boss
+bye sorry welcome great nice cool
+""".split())
+# Words that mean the message is about the order, not who they are.
+_ORDER_WORDS = frozenset("""
+deliver delivery delivering zip zipcode pincode pin postal code address location area
+menu price prices cost order ordering food dish dishes available availability open
+timing timings slot payment pay link want need send show tell
+looking living sorry
+""".split())
+# A question or request opens with one of these ("Do you...", "Can I...").
+_QUESTION_START = frozenset("do does did can could would is are was were what where when "
+                            "why how which who shall should".split())
+# ...when the next word makes it one: "Do you", "Can I", "What is" (not "Do Anh Tuan").
+_QUESTION_NEXT = frozenset("you u i we they it this that there your my the a an is are do does "
+                           "can will much many long far to".split())
+
+
+def looks_like_a_name(name: str) -> bool:
+    if "?" in name or "@" in name or "http" in name.lower() or "www." in name.lower():
+        return False
+    if any(ch.isdigit() for ch in name):                # a ZIP, a phone, an order number
+        return False
+    words = [w.strip(".,!:;'\"()-").lower() for w in name.split()]
+    words = [w for w in words if w]
+    if not words or len(words) > 5:
+        return False
+    if all(w in _NOT_NAMES for w in words):              # "yes", "ok thanks", "good morning"
+        return False
+    if words[0] in _QUESTION_START and len(words) > 1 and words[1] in _QUESTION_NEXT:
+        return False
+    if any(w in _ORDER_WORDS for w in words):            # "zip is", "menu please", "need food"
+        return False
+    return True
 
 
 def clean_email(raw: str | None) -> str | None:

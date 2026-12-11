@@ -43,6 +43,31 @@ def test_invalid_names_are_rejected(raw):
     assert clean_name(raw) is None
 
 
+@pytest.mark.parametrize("raw,expected", [
+    ("My name is Asha", "Asha"),
+    ("Hi, I'm Asha Menon", "Asha Menon"),
+    ("Hello Asha", "Asha"),
+    ("Sameer Kumar Misra.", "Sameer Kumar Misra"),
+    ("Do Anh Tuan", "Do Anh Tuan"),
+    ("May Lin", "May Lin"),
+    ("Will Smith", "Will Smith"),
+])
+def test_a_name_inside_a_greeting_is_kept(raw, expected):
+    assert clean_name(raw) == expected
+
+
+# Real answers the bot once saved as customer names.
+@pytest.mark.parametrize("raw", [
+    "Do you deliver to Ellicott City?", "Can you send me your menu", "Where are you located",
+    "Zip is 21221", "Yes", "ok thanks", "Hi", "Hey there", "Menu please", "Order now",
+    "Hungry Now. Order Food", "New menu link", "Price please", "How much",
+    "someone@example.com", "https://example.com", "Bye,", "Sorry, not living in MD.",
+    "I'm looking for coffee powder", "Single Meal Order",
+])
+def test_questions_and_replies_are_not_names(raw):
+    assert clean_name(raw) is None
+
+
 def test_phone_same_falls_back_to_the_whatsapp_number():
     assert clean_phone("same", fallback="+1 732 555 0142") == "17325550142"
     assert clean_phone("", fallback="17325550142") == "17325550142"

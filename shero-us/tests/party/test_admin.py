@@ -213,10 +213,11 @@ async def test_two_presses_on_an_order_run_one_after_the_other(
 
 
 async def test_a_formula_typed_as_a_name_is_text_in_the_csv(session, cfg, rec, client):
-    order = await to_link(session, cfg, name='=HYPERLINK("http://evil.example","Pay")')
+    # A name that passes the name check but would run as a formula in a sheet.
+    order = await to_link(session, cfg, name="=Asha Menon")
     sheet = client.get(f"{PAGE}/export.csv").text
-    assert order.number in sheet and "'=HYPERLINK(" in sheet
-    assert not re.search(r'(^|,)"?=HYPERLINK', sheet, re.M)
+    assert order.number in sheet and "'=Asha Menon" in sheet
+    assert not re.search(r'(^|,)"?=Asha', sheet, re.M)
 
 
 async def test_the_csv_follows_the_view_and_the_search(session, cfg, rec, client):
