@@ -73,6 +73,16 @@
 </details>
 {% endblock %}
 
+{% block actions %}
+{# These figures, for these dates, as a spreadsheet with the orders, leads and
+   refunds behind them (services/report.py: the same calculation as this page). #}
+<a href="{{ url_for('admin_report') }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" data-report-download
+   title="The figures below for these dates, with every order, lead and refund behind them"
+   class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v12m0 0-4-4m4 4 4-4M4 20h16"/></svg>
+  Download report</a>
+{% endblock %}
+
 {% block content %}
 
 <!-- Welcome banner, in the sign-in page's teal. -->

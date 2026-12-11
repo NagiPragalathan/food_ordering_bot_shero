@@ -1,0 +1,350 @@
+"""The Dashboard's "Download report": one spreadsheet for a date range.
+
+Summary carries the Dashboard's own figures (services/metrics.py, one
+calculation for both), each with how it is counted. The sheets after it list
+the rows behind them, so every figure can be checked by adding up a column:
+
+- Orders: every real paid order paid in the range (count = Paid orders, the
+  Kept column adds up to Revenue, Discount to Discounts).
+- Leads: everyone who first messaged in the range (count = Leads; "Paid" yes
+  = the paying leads behind Lead conversion).
+- Refunds: money given back in the range (adds up to Refunded).
+- Funnel, Came in, Cuisines: as the Dashboard shows them.
+
+Times are the business's own (report timezone), as real dates a spreadsheet
+sorts. Test-page payments are in none of it.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import locale, tenants
+from app.core.config import settings
+from app.db.models import Customer, Order, Outlet
+from app.services import locations, metrics
+from app.sft import periods
+
+HEAD = Font(bold=True, color="FFFFFF")
+HEAD_FILL = PatternFill("solid", fgColor="0F766E")
+BOLD = Font(bold=True)
+MUTED = Font(color="6B7280")
+WHEN = "yyyy-mm-dd hh:mm"
+
+
+def _local(value: datetime | None, zone: ZoneInfo) -> datetime | None:
+    """A naive local time for the cell (spreadsheets have no timezones)."""
+    if value is None:
+        return None
+    if value.tzinfo is None:                     # SQLite hands back naive UTC
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(zone).replace(tzinfo=None)
+
+
+def _num(value) -> float | None:
+    return None if value is None else float(Decimal(value))
+
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+class _Sheet:
+    """A sheet with a header row, typed columns and safe text."""
+
+    def __init__(self, wb: Workbook, title: str, columns: list[tuple[str, str, int]], *, first=False):
+        self.ws = wb.active if first else wb.create_sheet()
+        self.ws.title = title
+        self.kinds = [kind for _, kind, _ in columns]
+        self.ws.append([name for name, _, _ in columns])
+        for i, (_, _, width) in enumerate(columns, start=1):
+            cell = self.ws.cell(row=1, column=i)
+            cell.font, cell.fill = HEAD, HEAD_FILL
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            self.ws.column_dimensions[get_column_letter(i)].width = width
+        self.ws.freeze_panes = "A2"
+
+    def add(self, values: list, font: Font | None = None) -> None:
+        r = self.ws.max_row + 1
+        for i, (value, kind) in enumerate(zip(values, self.kinds), start=1):
+            cell = self.ws.cell(row=r, column=i, value=value)
+            safe_text(cell)
+            if kind == "money":
+                cell.number_format = money_format()
+            elif kind == "when":
+                cell.number_format = WHEN
+            elif kind == "pct":
+                cell.number_format = "0%"
+            if font:
+                cell.font = font
+
+    def done(self) -> None:
+        if self.ws.max_row > 1:
+            self.ws.auto_filter.ref = self.ws.dimensions
+
+
+def safe_text(cell) -> None:
+    """Text from customers ("=HYPERLINK(...)" as a name) stays text, never a formula."""
+    if isinstance(cell.value, str) and cell.value[:1] in ("=", "+", "-", "@"):
+        cell.data_type = "s"
+
+
+def money_format() -> str:
+    """Amounts as numbers, shown in this business's currency."""
+    return f'"{locale.symbol()}"#,##0.00'
+
+
+async def workbook(session: AsyncSession, rng: periods.Range, by: str, *,
+                   with_spend: bool = False) -> bytes:
+    zone = ZoneInfo(settings.report_timezone)
+    s = await metrics.summary(session, rng, by, with_spend=with_spend)
+    wb = Workbook()
+    _summary(wb, s, zone)
+    await _orders(wb, session, rng, zone)
+    await _leads(wb, session, rng, zone)
+    await _refunds(wb, session, rng, zone)
+    _funnel(wb, s)
+    if s.came_in:
+        _came_in(wb, s)
+    _cuisines(wb, s)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
+    rng, st = s.rng, s.stats
+    ws = wb.active
+    ws.title = "Summary"
+    if rng.first and rng.last:
+        dates = f"{rng.first:%d %b %Y} to {rng.last:%d %b %Y}"
+    elif rng.first:
+        dates = f"From {rng.first:%d %b %Y}"
+    else:
+        dates = "All time"
+    basis = ("By conversion date: each sale and each step on the day it happened, "
+             "whenever the lead came in") if s.by_event else \
+            ("By the date leads came in (orders and revenue by payment date)"
+             if rng.first or rng.last else "All time")
+    made = datetime.now(zone).strftime("%Y-%m-%d %H:%M")
+    for row in ([f"{tenants.current().name} report"], ["Dates", f"{rng.label} · {dates}"],
+                ["Counted", basis], ["Timezone", settings.report_timezone],
+                ["Made", made], []):
+        ws.append(row)
+    ws["A1"].font = Font(bold=True, size=14)
+    for r in range(2, 6):
+        ws.cell(row=r, column=1).font = MUTED
+
+    header = ws.max_row + 1
+    ws.append(["Figure", "Value", "How it is counted"])
+    for c in range(1, 4):
+        ws.cell(row=header, column=c).font, ws.cell(row=header, column=c).fill = HEAD, HEAD_FILL
+
+    avg = st["revenue"] / st["paid_orders"] if st["paid_orders"] else None
+    converted_how = ("Customers with a real paid order in these dates, whenever they came in"
+                     f" ({s.new_buyers} new + {st['converted'] - s.new_buyers} earlier leads:"
+                     " see Came in)") if s.by_event else \
+        "Of these dates' leads, those with a real paid order (whenever)"
+    rows = [
+        ("Leads", st["customers"], "int",
+         "People who first messaged the bot in these dates (Leads sheet). Shero Food "
+         "Training's leads on the same number are left out unless they ordered food."),
+        ("  from a Meta ad", st["meta_leads"], "int", "Leads who came from a Meta ad (Came from = Meta Ad)"),
+        ("Paid orders", st["paid_orders"], "int",
+         "Real paid orders, on the day paid (Orders sheet). Test payments are not counted."),
+        ("Revenue", _num(st["revenue"]), "money",
+         "What the paid orders kept: total minus any part refund (Orders sheet, Kept column)"),
+        ("Average order", _num(avg), "money", "Revenue / Paid orders"),
+        ("Discounts given", _num(st["discount"]), "money",
+         "Coupons and loyalty the paid orders were given (Orders sheet, Discount column)"),
+        ("Refunded", _num(st["refunded"]), "money",
+         f"Money given back on {st['refunded_orders']} order(s), on the day it went back (Refunds sheet)"),
+        ("Converted (customers who paid)", st["converted"], "int", converted_how),
+        ("Lead conversion", (st["cohort_paid"] / st["customers"]) if st["customers"] else None, "pct",
+         f"{st['cohort_paid']} of {st['customers']} leads from these dates have paid so far "
+         "(Leads sheet, Paid = Yes)"),
+        ("Repeat customers", st["repeat"], "int",
+         "Customers who paid in these dates and have 2 or more paid orders in all"),
+        ("Revenue, last 30 days", _num(st["revenue_30d"]), "money",
+         "The 30 days up to today, whatever dates the report covers"),
+    ]
+    if s.ads is not None:
+        if s.ads.error is None:
+            rows += [
+                ("Ad spend (Meta)", _num(s.ads.total), "money", "Read from Meta for the same dates"),
+                ("Cost per Meta lead", _num(s.costs and s.costs["per_lead"]), "money",
+                 "Ad spend / leads from a Meta ad"),
+                ("Cost per paid order", _num(s.costs and s.costs["per_order"]), "money",
+                 "Ad spend / paid orders"),
+                ("Ads + discounts", _num(s.costs and s.costs["marketing"]), "money",
+                 "What winning these orders cost in all"),
+            ]
+        else:
+            rows.append(("Ad spend (Meta)", None, "int", f"Could not be read from Meta: {s.ads.error}"))
+    for label, value, kind, how in rows:
+        ws.append([label, value, how])
+        cell = ws.cell(row=ws.max_row, column=2)
+        cell.number_format = {"money": money_format(), "pct": "0%", "int": "0"}[kind]
+        ws.cell(row=ws.max_row, column=1).font = BOLD
+        ws.cell(row=ws.max_row, column=3).alignment = Alignment(wrap_text=True, vertical="top")
+        safe_text(ws.cell(row=ws.max_row, column=3))
+    ws.column_dimensions["A"].width = 32
+    ws.column_dimensions["B"].width = 16
+    ws.column_dimensions["C"].width = 90
+
+
+async def _paid_counts(session: AsyncSession, ids: list) -> dict:
+    """Per customer: every real paid order's (paid day, order id), oldest first."""
+    out: dict = {}
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        rows = await session.execute(
+            select(Order.customer_id, metrics.paid_on(), Order.id)
+            .where(Order.customer_id.in_(part), *metrics.real_paid()))
+        for cid, when, oid in rows:
+            out.setdefault(cid, []).append((when, oid))
+    for v in out.values():
+        v.sort(key=lambda t: (t[0] is None, t[0]))
+    return out
+
+
+def _items(items: list) -> tuple[int, str]:
+    lines = [i for i in (items or []) if isinstance(i, dict)]
+    count = sum(int(i.get("quantity") or 1) for i in lines)
+    return count, ", ".join(f"{int(i.get('quantity') or 1)}× {i.get('name') or '?'}" for i in lines)
+
+
+async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo) -> None:
+    sheet = _Sheet(wb, "Orders", [
+        ("Order", "text", 14), ("Paid at", "when", 17), ("Customer", "text", 22),
+        ("WhatsApp", "text", 16), ("Came in", "when", 17), ("Came in (group)", "text", 14),
+        ("Came from", "text", 12), ("Ad", "text", 26), ("Customer's order", "text", 10),
+        ("State", "text", 14), ("ZIP / PIN", "text", 10), ("Kitchen", "text", 20),
+        ("Items", "int", 7), ("What they ordered", "text", 40),
+        ("Dishes", "money", 11), ("Delivery", "money", 10), ("Tax", "money", 9),
+        ("Discount", "money", 10), ("Promo code", "text", 12), ("Total", "money", 11),
+        ("Refunded", "money", 10), ("Kept", "money", 11), ("Stage", "text", 18),
+    ])
+    rows = (await session.execute(
+        select(Order, Customer, Outlet.name)
+        .join(Customer, Customer.id == Order.customer_id)
+        .outerjoin(Outlet, Outlet.id == Order.outlet_id)
+        .where(*metrics.paid_in(rng)).order_by(metrics.paid_on(), Order.order_number))).all()
+    history = await _paid_counts(session, list({c.id for _, c, _ in rows}))
+    country = locations.country_code()
+    totals = {"discount": Decimal(0), "total": Decimal(0), "refund": Decimal(0), "kept": Decimal(0)}
+    for o, c, kitchen in rows:
+        place = [oid for _, oid in history.get(c.id, [])]
+        nth = _ordinal(place.index(o.id) + 1) if o.id in place else ""
+        count, what = _items(o.items)
+        zip_code = o.postal_code or c.postal_code
+        refund = Decimal(o.refund_amount or 0)
+        kept = Decimal(o.total or 0) - refund
+        _, group = metrics.came_in_month(c.created_at, rng) if c.created_at else ((), "")
+        sheet.add([
+            o.order_number, _local(o.paid_at or o.created_at, zone), c.shown_name or "",
+            f"+{c.whatsapp_number}", _local(c.created_at, zone), group,
+            c.lead_source or "", (c.referral_payload or {}).get("headline") or "", nth,
+            locations.state_of(zip_code, country) or "", zip_code or "", kitchen or "",
+            count, what, _num(o.dish_total), _num(o.delivery_fee), _num(o.tax),
+            _num(o.discount), o.promo_code or "", _num(o.total), _num(refund) if refund else None,
+            _num(kept), o.stage,
+        ])
+        totals["discount"] += Decimal(o.discount or 0)
+        totals["total"] += Decimal(o.total or 0)
+        totals["refund"] += refund
+        totals["kept"] += kept
+    sheet.done()
+    if rows:
+        blank = [None] * len(sheet.kinds)
+        blank[0] = f"Total ({len(rows)} orders)"
+        blank[17], blank[19] = _num(totals["discount"]), _num(totals["total"])
+        blank[20], blank[21] = _num(totals["refund"]), _num(totals["kept"])
+        sheet.add(blank, font=BOLD)
+
+
+async def _leads(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo) -> None:
+    sheet = _Sheet(wb, "Leads", [
+        ("Customer", "text", 22), ("WhatsApp", "text", 16), ("Email", "text", 24),
+        ("Came in", "when", 17), ("Came from", "text", 12), ("Ad", "text", 26),
+        ("Ad id", "text", 18), ("Campaign id", "text", 18), ("State", "text", 14),
+        ("ZIP / PIN", "text", 10), ("Stage now", "text", 18), ("Cuisine", "text", 14),
+        ("Paid", "text", 6), ("Paid orders", "int", 8), ("Paid in all", "money", 11),
+        ("First paid", "when", 17), ("Last active", "when", 17),
+    ])
+    customers = (await session.execute(
+        select(Customer).where(*metrics.joined_in(rng)).order_by(Customer.created_at))).scalars().all()
+    money: dict = {}
+    ids = [c.id for c in customers]
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        for cid, n, total, first in await session.execute(
+                select(Order.customer_id, func.count(Order.id),
+                       func.sum(Order.total - func.coalesce(Order.refund_amount, 0)),
+                       func.min(metrics.paid_on()))
+                .where(Order.customer_id.in_(part), *metrics.real_paid())
+                .group_by(Order.customer_id)):
+            money[cid] = (int(n), total, first)
+    country = locations.country_code()
+    for c in customers:
+        n, total, first = money.get(c.id, (0, None, None))
+        ref = c.referral_payload or {}
+        sheet.add([
+            c.shown_name or "", f"+{c.whatsapp_number}", c.email or "", _local(c.created_at, zone),
+            c.lead_source or "", ref.get("headline") or "", c.ad_id or "", c.campaign_id or "",
+            locations.state_of(c.postal_code, country) or "", c.postal_code or "",
+            c.lead_stage or "", c.cuisine_preference or "", "Yes" if n else "No",
+            n, _num(total) if n else None, _local(first, zone), _local(c.last_seen_at, zone),
+        ])
+    sheet.done()
+
+
+async def _refunds(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo) -> None:
+    sheet = _Sheet(wb, "Refunds", [
+        ("Order", "text", 14), ("Refunded on", "when", 17), ("Customer", "text", 22),
+        ("WhatsApp", "text", 16), ("Order total", "money", 11), ("Refunded", "money", 11),
+        ("Reason", "text", 40),
+    ])
+    rows = (await session.execute(
+        select(Order, Customer).join(Customer, Customer.id == Order.customer_id)
+        .where(*metrics.refunded_in(rng)).order_by(Order.refunded_at))).all()
+    for o, c in rows:
+        sheet.add([o.order_number, _local(o.refunded_at or o.paid_at or o.created_at, zone),
+                   c.shown_name or "", f"+{c.whatsapp_number}", _num(o.total),
+                   _num(o.refund_amount), o.refund_reason or ""])
+    sheet.done()
+
+
+def _funnel(wb: Workbook, s: metrics.Summary) -> None:
+    sheet = _Sheet(wb, "Funnel", [("Step", "text", 22), ("Customers", "int", 11),
+                                  ("Of the first step", "pct", 14)])
+    for row in s.funnel:
+        sheet.add([row["stage"], row["count"],
+                   row["percent"] / 100 if row["percent"] is not None else None])
+    if s.by_event:
+        sheet.add([])
+        sheet.add(["Each step counts the customers who reached it in these dates, whenever "
+                   "they came in, so no step is a share of another."], font=MUTED)
+
+
+def _came_in(wb: Workbook, s: metrics.Summary) -> None:
+    sheet = _Sheet(wb, "Came in", [("Came in", "text", 16), ("Buyers", "int", 9),
+                                   ("Paid in these dates", "money", 18)])
+    for row in s.came_in:
+        sheet.add([row["label"], row["buyers"], _num(row["revenue"])])
+
+
+def _cuisines(wb: Workbook, s: metrics.Summary) -> None:
+    sheet = _Sheet(wb, "Cuisines", [("Cuisine chosen", "text", 22), ("Leads", "int", 9),
+                                    ("Of them paid", "int", 12)])
+    for row in s.cuisines_chosen:
+        sheet.add([row["name"], row["count"], row["paid"]])
