@@ -108,18 +108,23 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     # Shero Food Training (app/sft/admin.py) is a tab of its own: Shero US's
     # course bot, at /admin/sft. From it, a business tab opens its dashboard.
     # ...as are SFT's own notifications (/admin/notifications?area=sft).
-    on_sft = inner == "/admin/sft" or (inner == "/admin/notifications"
-                                       and request.query_params.get("area") == "sft")
-    if on_sft:
+    area = request.query_params.get("area")
+    on_sft = inner == "/admin/sft" or (inner == "/admin/notifications" and area == "sft")
+    # Party Orders (app/party/admin.py, Shero US's party bot at /admin/party)
+    # is a tab of its own too (the owner's ask, 11 Dec 2026), with its alerts.
+    on_party = tenants.current().is_default and (
+        inner == "/admin/party" or (inner == "/admin/notifications" and area == "party"))
+    if on_sft or on_party:
         inner = "/admin/"
     tabs = []
     for tenant in tenants.enabled():
-        tabs.append({"key": tenant.key, "name": tenant.name, "active": tenant == here and not on_sft,
+        tabs.append({"key": tenant.key, "name": tenant.name,
+                     "active": tenant == here and not on_sft and not on_party,
                      "url": f"{outer}{tenant.url_prefix}{inner}"})
     tabs.append({"key": "sft", "name": "Shero Food Training", "active": on_sft,
                  "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
-    # Party Orders US (/admin/party) has no tab: a dashboard of its own, with
-    # no link to or from this one (admin/party/base.html).
+    tabs.append({"key": "party", "name": "Party Orders", "active": on_party,
+                 "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/party"})
     return tabs
 
 
