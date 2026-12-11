@@ -9,6 +9,10 @@ window.SheroAddressBook = function (deps) {
 
   // "ZIP code" for Shero US, "PIN code" for DST India.
   const POSTAL = {{ (postal_label if postal_label is defined else locale.postal_label()) | tojson }};
+  // DST India delivers to the map pin (locale.map_pin_required): no address
+  // is saved or ordered to without one, and typing the street keeps it.
+  const NEED_PIN = {{ locale.map_pin_required() | tojson }};
+  const pinned = (a) => a && a.latitude != null && a.longitude != null;
   let LIST = [];          // saved addresses from the server
   let LABELS = ['Home', 'Office', 'Other'];
   let CONTACT = '';       // the WhatsApp number - shown, never editable
@@ -59,7 +63,9 @@ window.SheroAddressBook = function (deps) {
       '<div class="text-[13px] leading-snug text-ink-700/80 [overflow-wrap:anywhere]">' +
       esc(a.address_line1) + (a.apartment_unit ? ', ' + esc(a.apartment_unit) : '') +
       ' · ' + esc(a.postal_code) + '</div>' +
-      (a.latitude != null ? '<div class="mt-0.5 text-[11px] text-herb-700">📍 Pinned on the map</div>' : '') +
+      (pinned(a) ? '<div class="mt-0.5 text-[11px] text-herb-700">📍 Pinned on the map</div>'
+        : NEED_PIN ? '<div class="mt-0.5 text-[11px] font-semibold text-amber-700">⚠️ Not pinned yet: tap Edit to place the 📍 on your door</div>'
+        : '') +
       '<div class="mt-1.5 flex gap-3 text-xs font-semibold">' +
       '<button class="edit text-brand-600" data-id="' + a.id + '">Edit</button>' +
       '<button class="del text-ink-700/60" data-id="' + a.id + '">Delete</button></div></div>' +
@@ -89,7 +95,16 @@ window.SheroAddressBook = function (deps) {
     document.querySelectorAll('#sheet-body .del').forEach(b =>
       b.addEventListener('click', (e) => { e.stopPropagation(); remove(b.dataset.id); }));
     $('addr-new').addEventListener('click', () => showForm(null));
-    $('check').addEventListener('click', () => checkDelivery(selected));
+    $('check').addEventListener('click', () => {
+      const a = LIST.find(x => x.id === selected);
+      // An address saved before pins were required: pin it first.
+      if (NEED_PIN && a && !pinned(a)) {
+        showForm(a);
+        toast('Place the 📍 exactly on your door so the rider finds you, then save.');
+        return;
+      }
+      checkDelivery(selected);
+    });
   }
 
   async function remove(id) {
@@ -117,7 +132,9 @@ window.SheroAddressBook = function (deps) {
     const editing = a || {};
     const label = editing.label || 'Home';
     const preset = LABELS.includes(label) ? label : 'Other';
-    const pin = { lat: editing.latitude, lng: editing.longitude };
+    // `exact`: the customer put it on the door (moved the map, or their
+    // phone's location) - a search only finds the street, often its area's centre.
+    const pin = { lat: editing.latitude, lng: editing.longitude, exact: pinned(editing) };
 
     openSheet(a ? 'Edit address' : 'Add a delivery address',
       '<div class="mb-3 flex gap-2">' + LABELS.map(l =>
@@ -171,8 +188,10 @@ window.SheroAddressBook = function (deps) {
     startMap(pin);
     // A street or ZIP typed by hand is no longer what the pin marks, so the
     // pin is dropped and the address is placed by what was typed. (Values the
-    // map or the search fill in do not fire 'input'.)
-    ['f-address', 'f-zip'].forEach(id => $(id).addEventListener('input', () => {
+    // map or the search fill in do not fire 'input'.) Not where the rider
+    // goes to the pin: there the street is only what the rider reads, and
+    // fixing a reverse-geocoded "Unnamed Road" must not throw the pin away.
+    if (!NEED_PIN) ['f-address', 'f-zip'].forEach(id => $(id).addEventListener('input', () => {
       pin.lat = null; pin.lng = null;
     }));
     $('locate-me').addEventListener('click', () => locateMe(pin));
@@ -194,6 +213,18 @@ window.SheroAddressBook = function (deps) {
     };
     if (!payload.address_line1) { toast('Enter your street address.'); return; }
     if (!payload.postal_code) { toast('Enter your ' + POSTAL + '.'); return; }
+    if (NEED_PIN && (pin.lat == null || pin.lng == null || !pin.exact)) {
+      toast(pin.lat == null
+        ? 'Move the map so the 📍 sits exactly on your door, or tap “Use my current location”, then save.'
+        : 'The search found your street. Now move the map so the 📍 sits exactly on your door, then save.');
+      const hint = $('map-hint');
+      if (hint) {
+        hint.textContent = 'Your exact location is needed: move the map so the 📍 sits on your door.';
+        hint.classList.add('font-semibold', 'text-red-600');
+      }
+      if ($('map-wrap')) $('map-wrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
 
     const done = busy($('addr-save'), 'Saving…');
     try {
@@ -307,7 +338,9 @@ window.SheroAddressBook = function (deps) {
       if (Math.abs(lat - start.lat) < 1e-6 && Math.abs(lng - start.lng) < 1e-6) return;
       pin.lat = +lat.toFixed(6); pin.lng = +lng.toFixed(6);
       clearTimeout(timer);
-      if (skipFill) { skipFill = false; return; }
+      if (skipFill) { skipFill = false; return; }   // the search's own move: not the door yet
+      pin.exact = true;
+      if ($('map-hint')) $('map-hint').classList.remove('font-semibold', 'text-red-600');
       timer = setTimeout(() => fillFrom(pin), 700);
     };
   }
@@ -318,6 +351,7 @@ window.SheroAddressBook = function (deps) {
   // Each lookup is numbered: only the newest may fill the form, so a slow
   // answer for where the pin WAS never lands after the one for where it is.
   let lookup = 0;
+  let roughNote = null;       // set by "Use my current location" when the fix is rough
 
   // Both fields always come from the same spot: a street from one place
   // beside a PIN code from another reads as a real address and is not one.
@@ -340,7 +374,13 @@ window.SheroAddressBook = function (deps) {
       // Not fatal: the pin is still saved, and the street can be typed.
       console.warn('locate failed', err);
     } finally {
-      if (mine === lookup && $('map-hint')) $('map-hint').textContent = HINT;
+      const h = $('map-hint');
+      if (mine === lookup && h) {
+        h.textContent = roughNote || HINT;
+        h.classList.toggle('font-semibold', !!roughNote);
+        h.classList.toggle('text-red-600', !!roughNote);
+        roughNote = null;                           // shown once; the next move is the customer's own
+      }
     }
   }
 
@@ -354,6 +394,12 @@ window.SheroAddressBook = function (deps) {
       if (mine !== lookup) return;
       if (!data.ok) { toast(data.error); return; }
       pin.lat = data.lat; pin.lng = data.lng;
+      pin.exact = !map;                             // with a map, the customer places it on the door
+      const h = $('map-hint');
+      if (map && NEED_PIN && h) {
+        h.textContent = 'Found your street. Now move the map so the 📍 sits exactly on your door.';
+        h.classList.add('font-semibold', 'text-red-600');
+      }
       fillFields(data.address_line1, data.postal_code);
       skipFill = true;                              // the search result is the answer
       if (map) map.setView(data.lat, data.lng, 18);
@@ -373,6 +419,7 @@ window.SheroAddressBook = function (deps) {
                   '(🔒 or ⓘ), allow Location, then tap “Use my current location” again. ' +
                   'Or move the map to your door, or search the address.';
   let locating = false;
+  const ROUGH_FIX_M = 50;     // a fix less sure than this asks for a nudge of the map
 
   async function locateMe(pin) {
     if (locating) return;
@@ -412,6 +459,12 @@ window.SheroAddressBook = function (deps) {
       if (done) return;
       finish();
       pin.lat = +pos.coords.latitude.toFixed(6); pin.lng = +pos.coords.longitude.toFixed(6);
+      // A Wi-Fi or mobile-tower fix can be hundreds of metres out: the street
+      // lookup this move starts says so when it is done.
+      const metres = Math.round(pos.coords.accuracy || 0);
+      roughNote = metres > ROUGH_FIX_M
+        ? 'Your phone placed you within about ' + metres + ' m. Move the map so the 📍 sits exactly on your door.'
+        : null;
       if (map) map.setView(pin.lat, pin.lng, 18);   // the move fills the fields
       else fillFrom(pin);
     }, (err) => {
@@ -423,7 +476,8 @@ window.SheroAddressBook = function (deps) {
         : err.code === 2 ? 'Your device could not find its location - is Location switched on in its ' +
                            'settings? Move the map to your door, or search the address.'
         : 'Finding your location took too long. Move the map to your door, or search the address.');
-    }, precise ? { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    // A fresh GPS fix first: a position cached from earlier may be somewhere else.
+    }, precise ? { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
                : { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 });
     ask(true);
   }

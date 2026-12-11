@@ -637,7 +637,10 @@
   // fit() - so the rest does not care which one is drawn: Google when a
   // browser key is set and this website is on its allowed list, else
   // OpenStreetMap through Leaflet. With neither, the address is typed.
-  var pin = {lat: S.location.latitude, lng: S.location.longitude};
+  // `exact`: placed on the venue by the customer (moving the map, or their
+  // phone's location). A search only finds the street, often its area's centre.
+  var pin = {lat: S.location.latitude, lng: S.location.longitude,
+             exact: S.location.latitude != null && S.location.longitude != null};
   var map = null, mapAsked = false, googleReady = null, skipFill = false, lookup = 0, locating = false;
   var HINT = 'Move the map until the pin is on the venue. We fill in the address for you.';
 
@@ -726,7 +729,8 @@
       start = {lat: lat, lng: lng};
       pin.lat = +lat.toFixed(6); pin.lng = +lng.toFixed(6);
       clearTimeout(timer);
-      if (skipFill) { skipFill = false; return; }
+      if (skipFill) { skipFill = false; return; }   // the search's own move: not the venue yet
+      pin.exact = true;
       timer = setTimeout(fillFromPin, 700);
     };
   }
@@ -763,9 +767,11 @@
       if (mine !== lookup) { return; }
       if (!data.ok) { return toast(data.error || 'We could not find that place.'); }
       pin.lat = data.lat; pin.lng = data.lng;
+      pin.exact = !map;                              // with a map, the customer places it on the venue
       fillFields(data.address, data.postal_code);
       $('loc-q').blur();
       if (map) {
+        $('map-hint').textContent = 'Found it. Now move the map so the pin sits exactly on the venue.';
         // The search result is the answer: the move it causes must not look
         // the address up again. (No move at all? Do not swallow the next one.)
         skipFill = true;
@@ -815,7 +821,8 @@
         finish();
         toast(err.code === 1 ? BLOCKED
           : 'We could not find your location. Move the map to the venue, or search it.');
-      }, precise ? {enableHighAccuracy: true, timeout: 10000, maximumAge: 60000}
+      // A fresh GPS fix first: a position cached from earlier may be somewhere else.
+      }, precise ? {enableHighAccuracy: true, timeout: 10000, maximumAge: 0}
                  : {enableHighAccuracy: false, timeout: 12000, maximumAge: 300000});
     }
     ask(true);
@@ -829,6 +836,15 @@
   });
   function saveLocation(button) {
     fail('location', '');
+    // The rider (Shadowfax) is sent to the pin: with a map on screen, the
+    // venue is pinned before delivery is checked.
+    if (map && (pin.lat == null || pin.lng == null || !pin.exact)) {
+      $('map-hint').textContent = 'Move the map so the pin sits exactly on the venue, or tap “Use my location”.';
+      if ($('map-wrap').scrollIntoView) { $('map-wrap').scrollIntoView({block: 'center', behavior: 'smooth'}); }
+      return fail('location', pin.lat == null
+        ? 'Please place the pin on the venue: move the map until the pin sits on it.'
+        : 'The search found the street. Now move the map so the pin sits exactly on the venue.');
+    }
     var address = [$('loc-landmark').value.trim(), $('loc-address').value.trim()].filter(Boolean).join(', ');
     busy(button, true, 'Checking…');
     post('/location', {postal_code: $('loc-pin').value, address: address,

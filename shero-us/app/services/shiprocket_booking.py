@@ -150,6 +150,14 @@ def _money(value) -> float:
     return float(Decimal(str(value or 0)).quantize(Decimal("0.01")))
 
 
+def pin_link(order: Order) -> str:
+    """"Pin: <Google Maps link>" at the customer's exact pin, or "" without one."""
+    lat, lng = _coord(order.delivery_latitude), _coord(order.delivery_longitude)
+    if lat is None or lng is None:
+        return ""
+    return f"Pin: https://maps.google.com/?q={lat:.6f},{lng:.6f}"
+
+
 def _coord(value) -> float | None:
     """A map-pin coordinate as a plain number. The order's pin is a Numeric
     column, so it comes back from the database as a Decimal, which JSON
@@ -261,7 +269,10 @@ def order_payload(order: Order, outlet: Outlet, customer: Customer | None, *,
         "billing_customer_name": first[:60],
         "billing_last_name": last[:60],
         "billing_address": (order.delivery_address or "")[:200],
-        "billing_address_2": ", ".join(p for p in (order.apartment_unit, order.delivery_instructions) if p)[:200],
+        # The rider reads this line: the exact pin comes first, as a link that
+        # opens the map at the door, so a cut at 200 characters cannot lose it.
+        "billing_address_2": ", ".join(p for p in (pin_link(order), order.apartment_unit,
+                                                   order.delivery_instructions) if p)[:200],
         # A hyperlocal drop is in the kitchen's own city.
         "billing_city": (outlet.city or "")[:30],
         "billing_pincode": pincode(order.postal_code),
