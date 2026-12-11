@@ -148,7 +148,7 @@ def test_lead_came_in_counts_only_this_ranges_leads(admin, late_convert):
     page = admin.get("/admin/?range=7&by=lead").text
     assert re.search(r'aria-current="true"[^>]*>Lead came in</a>', page)
     assert "by the date leads came in" in page and "· Lead date" in page
-    assert stat(page, "New customers") == "1"             # only today's lead
+    assert stat(page, "Leads") == "1"                     # only today's lead
     steps = funnel(page)
     assert steps["New Enquiry"] == 1 and steps["Converted"] == 0
 
@@ -156,7 +156,7 @@ def test_lead_came_in_counts_only_this_ranges_leads(admin, late_convert):
 def test_all_time_is_the_same_in_both_modes(admin, late_convert):
     def numbers(by):
         page = admin.get(f"/admin/?by={by}").text
-        return stat(page, "Customers"), funnel(page)
+        return stat(page, "Leads"), funnel(page)
     assert numbers("converted") == numbers("lead")
 
 
@@ -265,9 +265,7 @@ async def test_converted_means_a_real_paid_order_on_every_page(admin, session, o
     for query in ("?range=7&by=lead", "?range=7&by=converted", ""):
         page = admin.get(f"/admin/{query}").text
         assert funnel(page)["Converted"] == 2, query
-        # A card of its own by conversion date; a line under the customers card otherwise.
-        shown = stat(page, "Converted") if ">Converted</div>" in page             else re.search(r"(\d+) converted", page).group(1)
-        assert shown == "2", query
+        assert stat(page, "Converted") == "2", query
     customers = admin.get("/admin/customers").text
     assert stat(customers, "Paying") == "2"
     paid_list = admin.get("/admin/customers?activity=paid").text
@@ -305,7 +303,7 @@ async def test_new_this_week_is_the_dashboard_s_last_7_days(admin, session, outl
     await _person(session, outlet, 0, created=NOW, status=None, stamps=("New Enquiry",))
     await _person(session, outlet, 1, created=OLD, status=None, stamps=("New Enquiry",))
     dash = admin.get("/admin/?range=7&by=lead").text
-    assert stat(admin.get("/admin/customers").text, "New this week") == stat(dash, "New customers") == "1"
+    assert stat(admin.get("/admin/customers").text, "New this week") == stat(dash, "Leads") == "1"
 
 
 async def test_the_customers_page_dates_match_the_dashboard(admin, session, outlet):
@@ -329,7 +327,7 @@ async def test_the_customers_page_dates_match_the_dashboard(admin, session, outl
     assert "Rule 2" in paid and "Rule 1" not in paid and "Rule 4" not in paid
     came = admin.get("/admin/customers?range=7&date=came").text
     lead = admin.get("/admin/?range=7&by=lead").text
-    assert stat(came, "New customers") == stat(lead, "New customers") == "2"
+    assert stat(came, "New customers") == stat(lead, "Leads") == "2"
     assert "Rule 3" in came and "Rule 4" in came and "Rule 2" not in came
     # The control keeps the search and filters; the filters keep the dates.
     page = admin.get("/admin/customers?range=7&date=paid&stage=Converted&q=Rule").text
@@ -347,3 +345,34 @@ async def test_the_customers_csv_follows_the_dates(admin, session, outlet):
     csv_new = admin.get("/admin/customers/export.csv?range=7&date=came").text
     assert "Rule 1" in csv_all and "Rule 3" in csv_all
     assert "Rule 3" in csv_new and "Rule 1" not in csv_new
+
+
+async def test_leads_meta_leads_conversion_rate_and_repeat_customers(admin, session, outlet):
+    """The lead tiles: every lead and those a Meta ad brought, the share of
+    this range's leads who paid (test payments are no payment), and the
+    customers with two or more real paid orders."""
+    regular = await _person(session, outlet, 1, created=NOW, status=PaymentStatus.PAID)
+    regular.lead_source = "Meta Ad"
+    session.add(Order(order_number="RULE-1B", customer_id=regular.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("10"), total=Decimal("10"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      stripe_session_id="cs_live_1b", stripe_payment_intent_id="pi_1b",
+                      paid_at=NOW, created_at=NOW))                                      # ordered again
+    browsing = await _person(session, outlet, 2, created=NOW, status=None, stamps=("New Enquiry",))
+    browsing.lead_source = "Meta Ad"
+    others = [await _person(session, outlet, 3, created=NOW, status=PaymentStatus.PAID),  # paid once
+              await _person(session, outlet, 4, created=NOW, status=PaymentStatus.PAID,
+                            session_id="mock_cs", intent=None),                   # test payment only
+              await _person(session, outlet, 5, created=OLD, status=PaymentStatus.PAID)]  # came long ago
+    for person in others:
+        person.lead_source = "WhatsApp"
+    await session.flush()
+
+    page = admin.get("/admin/?range=7").text
+    assert stat(page, "Leads") == "4" and "2 from Meta ads" in page
+    assert stat(page, "Conversion rate") == "50%" and "2 of 4 lead(s) have paid" in page
+    assert stat(page, "Repeat customers") == "1"
+
+    everything = admin.get("/admin/").text
+    assert stat(everything, "Leads") == "5" and stat(everything, "Conversion rate") == "60%"
+    assert stat(everything, "Repeat customers") == "1"
