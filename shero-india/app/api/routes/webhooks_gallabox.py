@@ -21,7 +21,7 @@ from app.db.session import get_session, session_scope
 from app.integrations.gallabox import channel
 from app.schemas.inbound import parse_inbound
 from app.services import allowlist, reply_triggers, welcome_menu
-from app.services.conversation.engine import handle_event
+from app.services.conversation.engine import handle_event, remember_ad_click
 from app.services.nudges import delivery
 from app.party import router as party_router
 from app.sft import router as sft
@@ -124,6 +124,11 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     # whitelist, a message that does not is left for your team untouched.
     decision = await reply_triggers.decide(session, event)
     number = event.whatsapp_number
+    if not (decision.answer or decision.action in (welcome_menu.SEND,
+                                                   welcome_menu.LEFT_TO_GALLABOX)):
+        # An ad click left to Gallabox's own bot: kept, so the party lead the
+        # tap on that bot's menu makes is still the ad's (Meta CAPI).
+        await remember_ad_click(session, event)
     # The welcome menu: a new chat gets it; a button for a Gallabox flow is
     # left to that flow (Gallabox starts it on the button's words).
     if decision.action == welcome_menu.SEND:

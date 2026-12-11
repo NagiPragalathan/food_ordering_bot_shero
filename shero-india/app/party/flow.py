@@ -79,6 +79,12 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
     # Meta Conversions API (services/capi.py): the ad's click id, kept with the
     # order; a new party lead from an ad is a lead for Meta too.
     clid = capi.clid_of(ev.referral)
+    if not clid and fresh:
+        # Gallabox's own bot can answer the ad click: the "Party Order" tap on
+        # its menu carries no ad, so the click kept by the webhook is used.
+        from app.services.conversation.engine import earlier_ad_click
+        click = await earlier_ad_click(session, ev)
+        clid = capi.clid_of(click.referral) if click else None
     if clid and order.ctwa_clid != clid:
         order.ctwa_clid = clid
     if fresh and order.ctwa_clid:
