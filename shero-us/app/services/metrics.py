@@ -190,6 +190,31 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
         })
 
 
+async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
+    """Day by day in the range (the business's own days): leads (everyone who
+    messaged), food leads, paid orders and revenue, counted as summary() counts
+    them. Days with nothing still appear, so the list reads as a calendar.
+    Empty for "all time" (no first day to start from)."""
+    if rng.first is None:
+        return []
+    days = {d: {"day": d, "leads": 0, "food_leads": 0, "paid_orders": 0, "revenue": Decimal(0)}
+            for d in rng.days()}
+    food = set((await session.execute(select(Customer.id).where(*joined_in(rng)))).scalars())
+    for cid, created in await session.execute(
+            select(Customer.id, Customer.created_at).where(*messaged_in(rng))):
+        row = days.get(rng.day_of(created))
+        if row is not None:
+            row["leads"] += 1
+            row["food_leads"] += cid in food
+    for when, total, refund in await session.execute(
+            select(paid_on(), Order.total, Order.refund_amount).where(*paid_in(rng))):
+        row = days.get(rng.day_of(when))
+        if row is not None:
+            row["paid_orders"] += 1
+            row["revenue"] += Decimal(total or 0) - Decimal(refund or 0)
+    return list(days.values())
+
+
 def regulars():
     """Customers with two or more real paid orders."""
     return (select(Order.customer_id).where(*real_paid())

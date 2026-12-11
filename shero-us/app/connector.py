@@ -77,6 +77,9 @@ table when there are several). Do not build a dashboard, artifact, page,
 file or chart unless the user explicitly asks for one; if one might help,
 offer it in a line and wait. Ask before fetching many pages (for example
 every customer one by one): start with totals and a first page.
+For leads, orders, revenue or conversion over a period use daily_report: it
+gives the admin Dashboard's own figures (its dates are the business's own days,
+not UTC), so never add them up from list_customers or list_orders.
 system_errors is for developers: use it only when asked about errors."""
 
 # The app the tools call: app.main.app, looked up on first use (it imports
@@ -166,6 +169,30 @@ def _tools() -> FastMCP:
                         order_number: Annotated[str, Field(description="e.g. DST-261204-AB12C")]) -> dict:
         """One order in full."""
         return await _get(business, f"/orders/{_ref(order_number)}")
+
+    @tool(annotations=READ_ONLY)
+    async def daily_report(business: BusinessArg,
+                           date_range: Annotated[str | None, Field(
+                               description="yesterday (default), today, 7, 30, 90, month, "
+                                           "last_month, all, or custom with date_from/date_to")] = None,
+                           date_from: Annotated[str | None, Field(
+                               description="YYYY-MM-DD, the business's own day (with custom)")] = None,
+                           date_to: Annotated[str | None, Field(
+                               description="YYYY-MM-DD, the business's own day (with custom)")] = None,
+                           count_by: Annotated[
+                               Literal["converted", "lead"],
+                               Field(description="converted: each sale on the day it happened; "
+                                                 "lead: the leads who came in during the range")
+                           ] = "converted") -> dict:
+        """The Dashboard's figures for a date range, the same numbers as the
+        admin Dashboard and its Download report: leads (with Meta ad leads, food
+        leads and Shero Food Training enquiries), paid orders, revenue after
+        refunds, discounts, refunds, converted, lead conversion, repeat
+        customers, ad spend and costs, the funnel, buyers by when they came in,
+        and a day-by-day list. Dates are the business's own days (US: Pacific).
+        Use this for any "how many leads / orders / revenue" question."""
+        return await _get(business, "/report", range=date_range, by=count_by,
+                          **{"from": date_from, "to": date_to})
 
     # --- customers, nudges, offers, payouts: each business's own -------------------------
     # (SMO India when no business is named, as before these took one.)

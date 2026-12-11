@@ -16,6 +16,7 @@ from app.api.routes import integration, integration_crm
 from app.core import tenants
 from app.core.config import settings_for
 from app.db.session import get_session
+from tests.admin.test_dashboard_range import admin  # noqa: F401  (signed-in client)
 
 TOKEN = "ana:" + "a1" * 16
 GOOD = {"Authorization": "Bearer " + "a1" * 16}
@@ -251,3 +252,34 @@ def test_claude_is_told_to_answer_in_the_chat_not_build_a_dashboard(mcp):
     told = " ".join(hello["instructions"].split())
     assert "reply in the chat itself" in told
     assert "Do not build a dashboard, artifact, page, file or chart unless the user explicitly asks" in told
+
+
+async def test_daily_report_gives_the_dashboard_s_figures(mcp, admin, session, outlet):  # noqa: F811
+    """The team's numbers come from one calculation (services/metrics.py):
+    the connector, the Dashboard and its Download report agree."""
+    from tests.admin.test_dashboard_range import stat
+    from tests.admin.test_report import _mix
+
+    await _mix(session, outlet)
+    got = call(mcp, "daily_report", business="smo_us", date_range="7")["data"]
+    page = admin.get("/admin/?range=7").text
+    assert str(got["leads"]) == stat(page, "Leads")
+    assert str(got["paid_orders"]) == stat(page, "Paid orders") == "2"
+    assert "$" + got["revenue"] == stat(page, "Revenue") == "$36.00"
+    assert "$" + got["refunded"] == stat(page, "Refunded")
+    assert str(got["converted"]) == stat(page, "Converted")
+    assert (got["converted_new_leads"], got["converted_earlier_leads"]) == (1, 1)
+    assert f"{got['lead_conversion']['percent']}%" == stat(page, "Lead conversion")
+    assert got["counted_by"] == "converted" and got["timezone"] and got["currency"] == "USD"
+    # Day by day adds up to the same totals.
+    assert len(got["daily"]) == 7
+    assert sum(d["paid_orders"] for d in got["daily"]) == got["paid_orders"]
+    assert sum(float(d["revenue"]) for d in got["daily"]) == float(got["revenue"])
+    assert sum(d["leads"] for d in got["daily"]) == got["leads"]
+    # Yesterday by default: one whole day.
+    default = call(mcp, "daily_report", business="smo_us")["data"]
+    assert default["range"] == "yesterday" and default["from"] == default["to"]
+    assert call(mcp, "daily_report", business="smo_india", date_range="30")["data"]["currency"]
+    # It holds ad spend: no API key alone opens it.
+    api = TestClient(connector.target_app)
+    assert api.get("/api/v1/report", headers={"X-Api-Key": "shk_us_key"}).status_code == 404

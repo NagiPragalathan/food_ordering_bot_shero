@@ -446,3 +446,77 @@ async def system_errors(include_read: bool = False,
 
     rows = await notify.system_errors(session, include_read=include_read, limit=limit)
     return {"data": rows, "total": len(rows)}
+
+
+# --- the daily report: the Dashboard's figures --------------------------------------------
+@router.get("/report", dependencies=[Depends(require_api_key), Depends(require_connector)])
+async def report(date_range: str | None = Query(None, alias="range"),
+                 start: str | None = Query(None, alias="from"),
+                 end: str | None = Query(None, alias="to"), by: str = "converted",
+                 session: AsyncSession = Depends(get_session)) -> dict:
+    """The Dashboard's figures for a date range, from the same calculation
+    (services/metrics.py) as the Dashboard and its "Download report", so the
+    three always agree. `range`: today, yesterday (default), 7, 30, 90, month,
+    last_month, all, or custom with from/to (YYYY-MM-DD, the business's own
+    days). `by`: converted (each sale on the day it happened) or lead (the
+    leads who came in during the range). Connector only: it holds ad spend."""
+    from app.core import locale
+    from app.services import metrics
+    from app.sft import periods
+
+    rng = periods.resolve(date_range, start, end, tz=settings.report_timezone, default="yesterday")
+    basis = periods.basis(by)
+    s = await metrics.summary(session, rng, basis, with_spend=True)
+    st = s.stats
+    days = await metrics.daily(session, rng)
+    capped = bool(days) and rng.first is not None and days[0]["day"] > rng.first
+    spend = None
+    if s.ads is not None:
+        spend = ({"error": s.ads.error} if s.ads.error else {
+            "ad_spend": _money(s.ads.total),
+            "cost_per_meta_lead": _money(s.costs and s.costs["per_lead"]),
+            "cost_per_paid_order": _money(s.costs and s.costs["per_order"]),
+            "ads_plus_discounts": _money(s.costs and s.costs["marketing"]),
+        })
+    return {"data": {
+        "business": tenants.current().name, "currency": locale.currency(),
+        "range": rng.key, "label": rng.label,
+        "from": rng.first.isoformat() if rng.first else None,
+        "to": rng.last.isoformat() if rng.last else None,
+        "timezone": settings.report_timezone,
+        "counted_by": "converted" if s.by_event else "lead",
+        "leads": st["leads"], "meta_ad_leads": st["meta_leads"],
+        "food_leads": st["customers"], "sft_enquiries": st["sft_leads"],
+        "paid_orders": st["paid_orders"], "revenue": _money(st["revenue"]),
+        "average_order": _money(st["revenue"] / st["paid_orders"]) if st["paid_orders"] else None,
+        "discounts": _money(st["discount"]),
+        "refunded": _money(st["refunded"]), "refunded_orders": st["refunded_orders"],
+        "converted": st["converted"],
+        "converted_new_leads": s.new_buyers if s.by_event else None,
+        "converted_earlier_leads": (st["converted"] - s.new_buyers) if s.by_event else None,
+        "lead_conversion": {"paid": st["cohort_paid"], "of_food_leads": st["customers"],
+                            "percent": st["conversion_rate"]},
+        "repeat_customers": st["repeat"],
+        "revenue_last_30_days": _money(st["revenue_30d"]),
+        "marketing": spend,
+        "funnel": [{"stage": r["stage"], "customers": r["count"]} for r in s.funnel],
+        "buyers_by_came_in": [{"came_in": r["label"], "buyers": r["buyers"],
+                               "paid_in_range": _money(r["revenue"])} for r in s.came_in],
+        "cuisines_chosen": [{"cuisine": r["name"], "leads": r["count"], "paid": r["paid"]}
+                            for r in s.cuisines_chosen],
+        "daily": [{"day": d["day"].isoformat(), "leads": d["leads"], "food_leads": d["food_leads"],
+                   "paid_orders": d["paid_orders"], "revenue": _money(d["revenue"])} for d in days],
+        "daily_note": (f"daily lists the last {len(days)} days only" if capped else None),
+        "meanings": {
+            "leads": "Everyone who first messaged the bot in the range, SFT enquiries included",
+            "food_leads": "Leads for the food business; conversion, funnel and cuisines are over these",
+            "sft_enquiries": "Shero Food Training leads on the shared US number who never ordered food",
+            "paid_orders": "Real paid orders on the day paid; test-page payments are not counted",
+            "revenue": "What the paid orders kept: total minus any part refund",
+            "refunded": "Money given back on real payments, on the day it went back",
+            "converted": "Customers with a real paid order: by converted, those who paid in the "
+                         "range whenever they came in; by lead, the range's leads who have paid",
+            "lead_conversion": "Of the range's food leads, the share that has paid so far",
+            "repeat_customers": "Customers who paid in the range with 2 or more paid orders in all",
+        },
+    }}
