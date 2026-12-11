@@ -133,6 +133,29 @@ async def dashboard(
     # The card and the funnel's last step are one number. (Not is_converted:
     # a Zoho sync sets that too.)
     converted = next(r["count"] for r in funnel if r["stage"] == str(LeadStage.CONVERTED))
+    # This range's buyers by when they first messaged: a lead from November
+    # who pays in December is December's sale and November's lead. One row per
+    # month they came in (these dates first), with what they paid in the range.
+    came_in = []
+    if by_event:
+        buyer_rows = (await session.execute(
+            select(Customer.created_at, func.sum(Order.total - func.coalesce(Order.refund_amount, 0)))
+            .join(Order, Order.customer_id == Customer.id).where(*paid)
+            .group_by(Customer.id, Customer.created_at))).all()
+        zone = ZoneInfo(settings.report_timezone)
+        months: dict = {}
+        for created, spent in buyer_rows:
+            if rng.has(created):
+                key, label = (9999, 12), "These dates"
+            else:
+                local = (created if created.tzinfo else created.replace(tzinfo=timezone.utc)).astimezone(zone)
+                key, label = (local.year, local.month), local.strftime("%b %Y")
+            row = months.setdefault(key, {"label": label, "buyers": 0, "revenue": Decimal(0),
+                                          "new": key == (9999, 12)})
+            row["buyers"] += 1
+            row["revenue"] += Decimal(spent or 0)
+        came_in = [months[k] for k in sorted(months, reverse=True)]
+    new_buyers = sum(r["buyers"] for r in came_in if r["new"])
     # Repeat customers: of those who paid in the range, the ones with two or
     # more real paid orders (whenever the others were).
     regulars = (select(Order.customer_id).where(*real_paid)
@@ -203,6 +226,8 @@ async def dashboard(
             "categories": int(category_count or 0),
         },
         "funnel": funnel,
+        "came_in": came_in,
+        "new_buyers": new_buyers,
         "cuisines_chosen": cuisines_chosen,
         "active_orders": list(active.scalars()),
         "recent_orders": list(recent.scalars()),

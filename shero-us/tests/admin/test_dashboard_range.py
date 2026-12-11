@@ -370,11 +370,11 @@ async def test_leads_meta_leads_conversion_rate_and_repeat_customers(admin, sess
 
     page = admin.get("/admin/?range=7").text
     assert stat(page, "Leads") == "4" and "2 from Meta ads" in page
-    assert stat(page, "Conversion rate") == "50%" and "2 of 4 lead(s) have paid" in page
+    assert stat(page, "Lead conversion") == "50%" and "2 of 4 lead(s) from these dates have paid so far" in page
     assert stat(page, "Repeat customers") == "1"
 
     everything = admin.get("/admin/").text
-    assert stat(everything, "Leads") == "5" and stat(everything, "Conversion rate") == "60%"
+    assert stat(everything, "Leads") == "5" and stat(everything, "Lead conversion") == "60%"
     assert stat(everything, "Repeat customers") == "1"
 
 
@@ -403,3 +403,32 @@ async def test_refunded_counts_money_given_back_and_revenue_is_what_was_kept(adm
     assert stat(page, "Refunded") == "$14.00" and "2 order(s), Last 7 days" in page
     everything = admin.get("/admin/").text
     assert stat(everything, "Refunded") == "$24.00" and stat(everything, "Revenue") == "$6.00"
+
+
+async def test_this_period_s_buyers_split_by_when_they_came_in(admin, session, outlet):
+    """A lead from two months ago who pays today is today's sale and that
+    month's lead: the Converted card and the Came in card say so."""
+    from zoneinfo import ZoneInfo
+
+    from app.core.config import settings
+
+    late = await _person(session, outlet, 1, created=OLD, status=None)
+    session.add(Order(order_number="LATE-1", customer_id=late.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("30"), total=Decimal("30"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      stripe_session_id="cs_late", stripe_payment_intent_id="pi_late",
+                      paid_at=NOW, created_at=NOW))                                       # pays today
+    await _person(session, outlet, 2, created=NOW, status=PaymentStatus.PAID)           # new, pays today
+    await _person(session, outlet, 3, created=NOW, status=None, stamps=("New Enquiry",))
+    await session.flush()
+
+    page = admin.get("/admin/?range=7").text
+    assert stat(page, "Converted") == "2" and "1 new + 1 earlier lead(s)" in page
+    assert stat(page, "Lead conversion") == "50%"                 # 1 of the 2 new leads
+    card = page.split("data-came-in", 1)[1].split("</section>", 1)[0]
+    rows = re.findall(r"<td[^>]*>\s*([^<]+?)\s*(?:<span[^>]*>[^<]*</span>)?\s*</td>\s*"
+                      r"<td[^>]*>\s*(\d+)\s*</td>\s*<td[^>]*>\s*([^<]+?)\s*</td>", card)
+    month = OLD.astimezone(ZoneInfo(settings.report_timezone)).strftime("%b %Y")
+    assert rows == [("These dates", "1", "$10.00"), (month, "1", "$30.00")]
+    assert "by=lead" in card                                      # the cohort view, one click away
+    assert "data-came-in" not in admin.get("/admin/").text         # all time: nothing to split
