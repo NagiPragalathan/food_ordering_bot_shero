@@ -6,6 +6,7 @@ See services/customer_admin.py for what each action touches.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -19,7 +20,7 @@ from app.core.logging import get_logger
 from app.db.models import AdminUser, LeadStage
 from app.db.session import get_session
 from app.core.config import settings
-from app.services import crm_sync, customer_admin, customer_import
+from app.services import crm_sync, customer_admin, customer_detail, customer_import
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -188,6 +189,28 @@ async def push_all(
             f"{', '.join(failed)} - push them one by one to see why.",
         ))
     return redirect(url, flash=("success", f"Pushed {len(pending)} customer(s) to Zoho."))
+
+
+@router.get("/{customer_id}/details", name="admin_customer_details")
+async def details(
+    request: Request,
+    customer_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: AdminUser = Depends(require_admin),
+):
+    """The detail popup's body (a fragment the page loads into its dialog)."""
+    try:
+        cid = uuid.UUID(customer_id)
+    except ValueError:
+        cid = None
+    detail = await customer_detail.load(session, cid) if cid else None
+    if detail is None:
+        return Response("That customer no longer exists.", status_code=404)
+    return render(request, "admin/_customer_detail.html", {
+        "current_user": current_user, "d": detail, "c": detail.customer,
+        "kinds": customer_detail.KINDS, "ago": listing.ago, "local": _local,
+        "zoho_connected": customer_admin.zoho_connected(),
+    })
 
 
 @router.post("/{customer_id}/push", name="admin_customer_push")

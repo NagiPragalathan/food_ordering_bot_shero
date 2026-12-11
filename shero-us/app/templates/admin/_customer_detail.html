@@ -1,0 +1,238 @@
+{# The Customers page's detail popup: loaded into its <dialog> by the page
+   (routes/customers.py details). Everything about one customer, read-only. #}
+{% import "admin/_macros.html" as ui %}
+{% set money = locale.money %}
+
+{% macro fact(label, value, mono=False) %}
+<div class="min-w-0">
+  <dt class="text-[11px] font-medium uppercase tracking-wide text-stone-500">{{ label }}</dt>
+  <dd class="mt-0.5 break-words text-sm text-stone-800 {{ 'font-mono text-xs' if mono }}">{{ value if value not in (none, '') else '—' }}</dd>
+</div>
+{% endmacro %}
+
+{% macro block(title) %}
+<section class="rounded-xl border border-stone-200 bg-white p-4">
+  <h3 class="mb-3 text-xs font-semibold uppercase tracking-wider text-stone-500">{{ title }}</h3>
+  <dl class="grid grid-cols-2 gap-x-4 gap-y-3">{{ caller() }}</dl>
+</section>
+{% endmacro %}
+
+<div class="flex h-full min-h-0 flex-col" data-customer-detail="{{ c.id }}">
+
+  {# --- Header --------------------------------------------------------------- #}
+  <header class="flex items-start gap-3 border-b border-stone-200 px-5 py-4 sm:px-6">
+    {{ ui.avatar(c.shown_name, c.whatsapp_number) }}
+    <div class="min-w-0 flex-1">
+      <h2 id="customer-dialog-title" class="truncate text-lg font-semibold text-stone-900">{{ c.shown_name or 'No name yet' }}</h2>
+      {% if c.name_from_whatsapp %}<p class="text-[11px] text-stone-500">Name from their WhatsApp profile</p>{% endif %}
+      <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">
+        <a href="https://wa.me/{{ c.whatsapp_number }}" target="_blank" rel="noopener"
+           class="font-mono font-medium text-brand-700 hover:text-brand-800 focus-visible:underline">+{{ c.whatsapp_number }}</a>
+        {% if c.email %}<span class="truncate" title="{{ c.email }}">{{ c.email }}</span>{% endif %}
+      </div>
+      <div class="mt-2 flex flex-wrap gap-1.5">
+        {{ ui.badge(c.lead_stage, 'good' if c.is_converted else ('bad' if c.lead_stage == 'Not Serviceable' else 'default')) }}
+        {{ ui.badge(c.lead_source or 'WhatsApp', 'info' if c.lead_source == 'Meta Ad' else 'default') }}
+        {% if c.zoho_contact_id %}{{ ui.badge('Zoho Contact', 'good') }}{% elif c.zoho_lead_id %}{{ ui.badge('Zoho Lead', 'good') }}{% else %}{{ ui.badge('Not in Zoho', 'warn') }}{% endif %}
+        {% if c.nudges_opted_out_at %}{{ ui.badge('Opted out of nudges', 'bad') }}{% endif %}
+      </div>
+    </div>
+    <button type="button" data-dialog-close aria-label="Close"
+            class="-mr-2 -mt-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-stone-500 transition hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+      <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </header>
+
+  {# --- Key numbers ---------------------------------------------------------- #}
+  <div class="grid grid-cols-2 gap-px border-b border-stone-200 bg-stone-200 sm:grid-cols-4" data-detail-numbers>
+    {% for label, value, sub in [
+         ('Paid in all', money(d.paid_total), ('%s refunded' | format(money(d.refunded_total))) if d.refunded_total else 'after refunds'),
+         ('Paid orders', d.paid_orders, ('%d repeat' | format(d.repeat_orders)) if d.repeat_orders else '%d order(s) in all' | format(d.orders | length)),
+         ('Average order', money(d.average_order) if d.average_order is not none else '—', 'per paid order'),
+         ('Loyalty points', d.loyalty_balance if d.loyalty_balance is not none else '—', 'balance now')] %}
+    <div class="bg-white px-5 py-3">
+      <div class="text-[11px] font-medium uppercase tracking-wide text-stone-500">{{ label }}</div>
+      <div class="mt-0.5 text-lg font-semibold tabular-nums text-stone-900">{{ value }}</div>
+      <div class="text-[11px] text-stone-500">{{ sub }}</div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {# --- Tabs ------------------------------------------------------------------ #}
+  <div class="flex gap-1 overflow-x-auto border-b border-stone-200 px-3 no-scrollbar sm:px-4" role="tablist" aria-label="Customer details">
+    {% for key, label in [('overview', 'Overview'), ('activity', 'Activity (%d)' | format(d.events | length)),
+                          ('orders', 'Orders (%d)' | format(d.orders | length)), ('addresses', 'Addresses (%d)' | format(d.addresses | length))] %}
+    <button type="button" role="tab" id="tab-{{ key }}" aria-controls="panel-{{ key }}" data-tab="{{ key }}"
+            aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}"
+            class="whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500
+                   aria-selected:border-brand-600 aria-selected:text-brand-700 border-transparent text-stone-500 hover:text-stone-800">{{ label }}</button>
+    {% endfor %}
+  </div>
+
+  <div class="min-h-0 flex-1 overflow-y-auto bg-stone-50 px-5 py-5 sm:px-6">
+
+    {# Overview #}
+    <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" data-panel="overview">
+    <div class="grid gap-4 lg:grid-cols-2">
+      {% call block('Where they came from') %}
+        {% set rel = ago(c.created_at) %}
+        {{ fact('Came in', (local(c.created_at) ~ ' · ' ~ rel) if ('ago' in rel or rel == 'just now') else rel) }}
+        {{ fact('Source', c.lead_source) }}
+        <div class="col-span-2">{{ fact('Ad they clicked first', d.ad.headline) }}</div>
+        {% if d.ad.latest_headline and d.ad.latest_headline != d.ad.headline %}
+        <div class="col-span-2">{{ fact('Ad they clicked last', d.ad.latest_headline) }}</div>
+        {% endif %}
+        {{ fact('Ad id', d.ad.ad_id, mono=True) }}
+        {{ fact('Campaign id', d.ad.campaign_id, mono=True) }}
+      {% endcall %}
+
+      {% call block('Where they are now') %}
+        {% set entered = (c.stage_timestamps or {}).get(c.lead_stage) %}
+        {{ fact('Stage', c.lead_stage) }}
+        {{ fact('Last active', ago(c.last_seen_at or c.created_at)) }}
+        {{ fact('In the chat at', (d.step or '') | replace('_', ' ')) }}
+        {{ fact('Cuisine chosen', d.context.get('cuisine') or c.cuisine_preference) }}
+        {{ fact('Kitchen', d.kitchen) }}
+        {{ fact('Cart now', ('%d item(s)' | format(d.context.get('cart') | length)) if d.context.get('cart') else None) }}
+        <div class="col-span-2">{{ fact('Slot chosen', d.context.get('slot_label')) }}</div>
+      {% endcall %}
+
+      {% call block('Location') %}
+        {{ fact('State', d.state) }}
+        {{ fact('ZIP / PIN', c.postal_code) }}
+        <div class="col-span-2">{{ fact('Address', ((c.address_line1 or '') ~ (', ' ~ c.apartment_unit if c.apartment_unit else '')) or None) }}</div>
+        {{ fact('Distance', ('%.1f km' | format(c.distance_km)) if c.distance_km is not none else None) }}
+        {% if c.latitude is not none and c.longitude is not none %}
+        <div class="min-w-0">
+          <dt class="text-[11px] font-medium uppercase tracking-wide text-stone-500">Map pin</dt>
+          <dd class="mt-0.5 text-sm"><a target="_blank" rel="noopener" class="font-semibold text-brand-700 hover:text-brand-800 focus-visible:underline"
+               href="https://www.google.com/maps?q={{ c.latitude }},{{ c.longitude }}">Open in Maps</a></dd>
+        </div>
+        {% endif %}
+      {% endcall %}
+
+      {% call block('Follow-ups and Zoho') %}
+        {% set nl = d.nudge_lead %}
+        {{ fact('Nudge sequence', (nl.bucket or nl.stage) if nl else None) }}
+        {{ fact('Nudges sent here', nl.attempts if nl else None) }}
+        {{ fact('Last nudge', ago(nl.last_sent_at) if nl and nl.last_sent_at else None) }}
+        {{ fact('Next nudge', local(nl.next_due_at) if nl and nl.next_due_at else None) }}
+        {{ fact('Zoho Lead', c.zoho_lead_id, mono=True) }}
+        {{ fact('Zoho Contact', c.zoho_contact_id, mono=True) }}
+      {% endcall %}
+    </div>
+    </div>
+
+    {# Activity #}
+    <div role="tabpanel" id="panel-activity" aria-labelledby="tab-activity" data-panel="activity" hidden>
+      {% if d.events %}
+      <div class="mb-4 flex flex-wrap gap-1.5" role="group" aria-label="Show">
+        <button type="button" data-kind-filter="" aria-pressed="true"
+                class="rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ring-stone-200 transition aria-pressed:bg-stone-900 aria-pressed:text-white aria-pressed:ring-stone-900 bg-white text-stone-600 hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">All</button>
+        {% for key, label in kinds.items() if d.events | selectattr('kind', 'equalto', key) | list %}
+        <button type="button" data-kind-filter="{{ key }}" aria-pressed="false"
+                class="rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ring-stone-200 transition aria-pressed:bg-stone-900 aria-pressed:text-white aria-pressed:ring-stone-900 bg-white text-stone-600 hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <ol class="relative space-y-3 border-l border-stone-200 pl-5" data-timeline>
+        {% for e in d.events %}
+        <li class="relative" data-kind="{{ e.kind }}">
+          <span class="absolute -left-[26px] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-stone-50
+            {% if e.tone == 'good' %}bg-emerald-500{% elif e.tone == 'bad' %}bg-red-500{% elif e.tone == 'info' %}bg-brand-500{% else %}bg-stone-400{% endif %}" aria-hidden="true"></span>
+          <div class="rounded-lg border border-stone-200 bg-white px-3 py-2">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+              <p class="text-sm font-medium text-stone-900">{{ e.title }}</p>
+              <time class="whitespace-nowrap text-[11px] text-stone-500" datetime="{{ e.at.isoformat() }}">{{ local(e.at) }}</time>
+            </div>
+            {% if e.detail %}<p class="mt-0.5 break-words text-xs text-stone-600">{{ e.detail }}</p>{% endif %}
+            <p class="mt-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">{{ kinds[e.kind] }}</p>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% if d.older_events %}<p class="mt-4 text-xs text-stone-500">{{ d.older_events }} older event(s) not shown.</p>{% endif %}
+      <p class="mt-4 text-[11px] text-stone-500">What they wrote and the nudges sent are kept; the bot's own replies in the chat are not.</p>
+      {% else %}
+      <p class="py-10 text-center text-sm text-stone-500">Nothing recorded for this customer yet.</p>
+      {% endif %}
+    </div>
+
+    {# Orders #}
+    <div role="tabpanel" id="panel-orders" aria-labelledby="tab-orders" data-panel="orders" hidden>
+      {% if d.orders %}
+      <div class="overflow-x-auto rounded-xl border border-stone-200 bg-white">
+        <table class="w-full text-sm">
+          <thead class="border-b border-stone-200 bg-stone-50 text-left text-[11px] uppercase tracking-wide text-stone-500">
+            <tr><th class="px-4 py-2.5 font-semibold">Order</th><th class="px-4 py-2.5 font-semibold">Stage</th>
+                <th class="px-4 py-2.5 font-semibold">Payment</th><th class="px-4 py-2.5 text-right font-semibold">Total</th></tr>
+          </thead>
+          <tbody class="divide-y divide-stone-100">
+            {% for o in d.orders %}
+            <tr>
+              <td class="px-4 py-2.5">
+                <div class="whitespace-nowrap font-mono text-xs font-semibold text-stone-800">{{ o.order_number }}</div>
+                <div class="whitespace-nowrap text-[11px] text-stone-500">{{ local(o.created_at) }}{% if o.kitchen_name %} · {{ o.kitchen_name }}{% endif %}</div>
+                {% if o.slot_label %}<div class="text-[11px] text-stone-500">Slot: {{ o.slot_label }}</div>{% endif %}
+              </td>
+              <td class="px-4 py-2.5">{{ ui.stage_badge(o.stage) }}</td>
+              <td class="px-4 py-2.5">{{ ui.payment_badge(o.payment_status) }}
+                {% if o.promo_code %}<div class="mt-1 text-[11px] text-stone-500">Code {{ o.promo_code }}</div>{% endif %}</td>
+              <td class="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
+                <div class="font-semibold text-stone-900">{{ money(o.total) }}</div>
+                {% if o.discount %}<div class="text-[11px] text-stone-500">−{{ money(o.discount) }} off</div>{% endif %}
+                {% if o.refund_amount %}<div class="text-[11px] font-medium text-red-700">{{ money(o.refund_amount) }} refunded</div>{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="py-10 text-center text-sm text-stone-500">No orders yet.</p>
+      {% endif %}
+    </div>
+
+    {# Addresses #}
+    <div role="tabpanel" id="panel-addresses" aria-labelledby="tab-addresses" data-panel="addresses" hidden>
+      {% if d.addresses %}
+      <ul class="grid gap-3 sm:grid-cols-2">
+        {% for a in d.addresses %}
+        <li class="rounded-xl border border-stone-200 bg-white p-4">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-semibold text-stone-900">{{ a.label }}</span>
+            {% if a.is_default %}{{ ui.badge('Default', 'info') }}{% endif %}
+          </div>
+          <p class="mt-1 break-words text-sm text-stone-700">{{ a.address_line1 }}{% if a.apartment_unit %}, {{ a.apartment_unit }}{% endif %}</p>
+          <p class="text-xs text-stone-500">{{ a.postal_code }}</p>
+          {% if a.delivery_instructions %}<p class="mt-1 text-xs text-stone-500">Note: {{ a.delivery_instructions }}</p>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="py-10 text-center text-sm text-stone-500">No saved addresses.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  {# --- Actions: the same forms as the list row (which hides them on narrower
+     screens). Destructive ones on the left, away from Push. #}
+  {% set who = c.name or ('+' ~ c.whatsapp_number) %}
+  <footer class="flex shrink-0 flex-wrap items-center gap-2 border-t border-stone-200 bg-stone-50 px-5 py-3 sm:px-6" data-detail-actions>
+    <form method="post" action="{{ url_for('admin_customer_delete', customer_id=c.id) }}" data-busy="Deleting…"
+          data-confirm-title="Delete this customer?" data-confirm-ok="Delete"
+          data-confirm="Delete {{ who }} and all their chats, addresses and orders here? Zoho is not changed. This cannot be undone.">
+      <button class="min-h-[44px] rounded-lg px-3 text-sm font-semibold text-stone-600 ring-1 ring-inset ring-stone-200 hover:bg-red-50 hover:text-red-700 hover:ring-red-200">Delete</button>
+    </form>
+    {% if zoho_connected %}
+    <form method="post" action="{{ url_for('admin_customer_forget', customer_id=c.id) }}" data-busy="Forgetting…"
+          data-confirm-title="Forget this customer?" data-confirm-ok="Forget completely"
+          data-confirm="Forget {{ who }} completely? This deletes all their chats, addresses and orders here AND their Lead/Contact in Zoho (kept in Zoho's Recycle Bin for 60 days). The bot will treat their next message as a brand-new customer.">
+      <button class="min-h-[44px] rounded-lg px-3 text-sm font-semibold text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-50">Forget</button>
+    </form>
+    <form method="post" action="{{ url_for('admin_customer_push', customer_id=c.id) }}" data-busy="Pushing…" class="ml-auto">
+      <button class="min-h-[44px] rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">
+        {{ 'Push again to Zoho' if (c.zoho_contact_id or c.zoho_lead_id) else 'Push to Zoho' }}</button>
+    </form>
+    {% endif %}
+  </footer>
+</div>

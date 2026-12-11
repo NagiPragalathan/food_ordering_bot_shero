@@ -167,28 +167,32 @@
   {# --- List -------------------------------------------------------------- #}
   <div class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">
   {% if rows %}
-    <div class="overflow-x-auto">
+    <div class="no-scrollbar relative overflow-x-auto">
       <table class="w-full text-sm">
         <thead class="border-b border-stone-200 bg-stone-50/80 text-left text-[11px] uppercase tracking-wide text-stone-500">
           <tr>
             <th class="px-4 py-3 font-semibold">Customer</th>
             <th class="px-4 py-3 font-semibold">Stage</th>
+            <th class="whitespace-nowrap px-4 py-3 font-semibold">Came in</th>
+            <th class="px-4 py-3 font-semibold">Location</th>
             <th class="px-4 py-3 font-semibold">Orders</th>
-            <th class="whitespace-nowrap px-4 py-3 font-semibold">Repeat orders</th>
-            <th class="px-4 py-3 font-semibold">Zoho</th>
-            <th class="px-4 py-3 font-semibold">Last active</th>
-            <th class="px-4 py-3"><span class="sr-only">Actions</span></th>
+            <th class="px-4 py-3 font-semibold">Repeat orders</th>
+            <th class="px-4 py-3 font-semibold">Paid</th>
+            <th class="hidden px-4 py-3 font-semibold min-[1360px]:table-cell">Zoho</th>
+            <th class="hidden px-4 py-3 font-semibold 2xl:table-cell">Last active</th>
+            <th class="hidden px-4 py-3 2xl:table-cell"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody class="divide-y divide-stone-100">
           {% for row in rows %}
           {% set c = row.customer %}
-          <tr class="group transition hover:bg-brand-50/30">
+          <tr class="group cursor-pointer transition hover:bg-brand-50/30" data-customer-row="{{ c.id }}">
             <td class="px-4 py-3">
               <div class="flex items-center gap-3">
                 {{ ui.avatar(c.shown_name, c.whatsapp_number) }}
-                <div class="min-w-0">
-                  <div class="truncate font-semibold text-stone-900">{{ c.shown_name or 'No name yet' }}</div>
+                <div class="min-w-0 max-w-[13rem]">
+                  <button type="button" data-open-customer="{{ c.id }}"
+                          class="block max-w-full truncate text-left font-semibold text-stone-900 hover:text-brand-700 focus-visible:underline focus-visible:outline-none">{{ c.shown_name or 'No name yet' }}</button>
                   {% if c.name_from_whatsapp %}
                   <div class="text-[11px] text-stone-400" data-whatsapp-name
                        title="They have not typed a name yet. This is the name on their WhatsApp profile.">WhatsApp name</div>
@@ -200,7 +204,7 @@
                       <svg class="h-3 w-3 opacity-0 transition group-hover:opacity-100" viewBox="0 0 24 24" fill="none"
                            stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
                     </a>
-                    {% if c.email %}<span class="truncate">{{ c.email }}</span>{% endif %}
+                    {% if c.email %}<span class="max-w-full truncate" title="{{ c.email }}">{{ c.email }}</span>{% endif %}
                   </div>
                 </div>
               </div>
@@ -209,19 +213,35 @@
               {{ ui.badge(c.lead_stage, 'good' if c.is_converted else ('bad' if c.lead_stage == 'Not Serviceable' else 'default')) }}
               {% if row.step %}<div class="mt-1 text-[11px] text-stone-400">chat: {{ row.step | replace('_', ' ') }}</div>{% endif %}
             </td>
+            <td class="px-4 py-3" data-came-in>
+              <div class="whitespace-nowrap text-xs font-medium text-stone-700">{{ local(c.created_at) }}</div>
+              {% set headline = (c.referral_payload or {}).get('headline') %}
+              <div class="mt-0.5 max-w-[9rem] truncate text-[11px] {{ 'text-brand-700' if c.lead_source == 'Meta Ad' else 'text-stone-400' }}"
+                   {% if headline %}title="Ad: {{ headline }}"{% endif %}>{{ c.lead_source or 'WhatsApp' }}{% if headline %} · {{ headline }}{% endif %}</div>
+            </td>
+            <td class="whitespace-nowrap px-4 py-3" data-location>
+              <div class="text-xs font-medium text-stone-700">{{ row.state or '—' }}</div>
+              {% if c.postal_code %}<div class="text-[11px] text-stone-400">{{ c.postal_code }}</div>{% endif %}
+            </td>
             <td class="px-4 py-3">
               <div class="text-sm font-semibold tabular-nums text-stone-800">{{ row.orders }}
                 {% if row.paid_orders %}<span class="text-xs font-medium text-emerald-700">· {{ row.paid_orders }} paid</span>{% endif %}
               </div>
-              <div class="text-[11px] text-stone-400">{{ row.addresses }} address{{ '' if row.addresses == 1 else 'es' }}</div>
+              <div class="whitespace-nowrap text-[11px] text-stone-400">{{ row.addresses }} address{{ '' if row.addresses == 1 else 'es' }}</div>
             </td>
             <td class="px-4 py-3" data-repeat="{{ row.repeat_orders }}">
               {% if row.repeat_orders %}
               <div class="text-sm font-semibold tabular-nums text-emerald-700">{{ row.repeat_orders }}</div>
-              <div class="whitespace-nowrap text-[11px] text-stone-400">after the first order</div>
+              <div class="text-[11px] text-stone-400">after the first order</div>
               {% else %}<span class="text-sm text-stone-400">—</span>{% endif %}
             </td>
-            <td class="px-4 py-3">
+            <td class="whitespace-nowrap px-4 py-3" data-paid-total>
+              {% if row.paid_total %}
+              <div class="text-sm font-semibold tabular-nums text-stone-800">{{ locale.money(row.paid_total) }}</div>
+              <div class="text-[11px] text-stone-400">last {{ ago(row.last_paid_at) }}</div>
+              {% else %}<span class="text-sm text-stone-400">—</span>{% endif %}
+            </td>
+            <td class="hidden px-4 py-3 min-[1360px]:table-cell">
               {# Checked against Zoho on every load - never just the saved id. #}
               {% if row.zoho_state == 'offline' %}{{ ui.badge('Not connected') }}
               {% elif row.in_zoho %}{{ ui.badge(row.zoho_label, 'good') }}
@@ -230,12 +250,12 @@
               {% elif row.zoho_state == 'unverified' %}{{ ui.badge(row.zoho_label ~ ' (unchecked)') }}
               {% else %}{{ ui.badge('Not in Zoho', 'warn') }}{% endif %}
             </td>
-            <td class="whitespace-nowrap px-4 py-3">
+            <td class="hidden whitespace-nowrap px-4 py-3 2xl:table-cell">
               {% set seen = c.last_seen_at or c.created_at %}
               <div class="text-xs font-medium text-stone-700">{{ ago(seen) }}</div>
               <div class="text-[11px] text-stone-400">{{ local(seen) }}</div>
             </td>
-            <td class="px-4 py-3">
+            <td class="hidden px-4 py-3 2xl:table-cell">
               <div class="flex justify-end gap-1.5">
                 {% if zoho_connected %}
                 <form method="post" action="{{ url_for('admin_customer_push', customer_id=c.id) }}" data-busy="Pushing…">
@@ -244,6 +264,7 @@
                   </button>
                 </form>
                 <form method="post" action="{{ url_for('admin_customer_forget', customer_id=c.id) }}" data-busy="Forgetting…"
+                      data-confirm-title="Forget this customer?" data-confirm-ok="Forget completely"
                       data-confirm="Forget {{ c.name or ('+' ~ c.whatsapp_number) }} completely? This deletes all their chats, addresses and orders here AND their Lead/Contact in Zoho (kept in Zoho's Recycle Bin for 60 days). The bot will treat their next message as a brand-new customer.">
                   <button title="Forget completely (here and in Zoho)"
                           class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-50">
@@ -252,6 +273,7 @@
                 </form>
                 {% endif %}
                 <form method="post" action="{{ url_for('admin_customer_delete', customer_id=c.id) }}" data-busy="Deleting…"
+                      data-confirm-title="Delete this customer?" data-confirm-ok="Delete"
                       data-confirm="Delete {{ c.name or ('+' ~ c.whatsapp_number) }} and all their chats, addresses and orders here? Zoho is not changed. This cannot be undone.">
                   <button title="Delete" aria-label="Delete {{ c.name or c.whatsapp_number }}"
                           class="rounded-lg p-1.5 text-stone-400 ring-1 ring-inset ring-stone-200 hover:bg-red-50 hover:text-red-600 hover:ring-red-200">
@@ -300,25 +322,174 @@
     </div>
   </details>
 </div>
+
+{# One customer's details (routes/customers.py details), opened from a row.
+   Full screen on a phone, a centred panel from sm up; Esc or the backdrop closes it. #}
+<dialog id="customer-dialog" aria-labelledby="customer-dialog-title"
+        class="m-0 h-[100dvh] max-h-none w-full max-w-none overflow-hidden border-0 bg-transparent p-0 backdrop:bg-stone-900/50
+               sm:m-auto sm:h-[min(90vh,52rem)] sm:w-[calc(100%-3rem)] sm:max-w-4xl sm:rounded-2xl">
+  <div class="flex h-full flex-col overflow-hidden bg-white shadow-xl sm:rounded-2xl" data-dialog-body>
+    {# Loading: the same shape as the panel, so nothing jumps when it arrives. #}
+    <div class="animate-pulse" data-dialog-skeleton aria-busy="true" aria-label="Loading customer">
+      <div class="flex items-center gap-3 border-b border-stone-200 px-6 py-5">
+        <div class="h-9 w-9 rounded-full bg-stone-200"></div>
+        <div class="flex-1 space-y-2"><div class="h-4 w-48 rounded bg-stone-200"></div><div class="h-3 w-32 rounded bg-stone-100"></div></div>
+      </div>
+      <div class="grid grid-cols-2 gap-4 border-b border-stone-200 px-6 py-4 sm:grid-cols-4">
+        <div class="h-10 rounded bg-stone-100"></div><div class="h-10 rounded bg-stone-100"></div>
+        <div class="h-10 rounded bg-stone-100"></div><div class="h-10 rounded bg-stone-100"></div>
+      </div>
+      <div class="grid gap-4 p-6 lg:grid-cols-2">
+        <div class="h-40 rounded-xl bg-stone-100"></div><div class="h-40 rounded-xl bg-stone-100"></div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+{# Confirms Delete and Forget in the page's own style, naming what happens. #}
+<dialog id="confirm-dialog" aria-labelledby="confirm-dialog-title"
+        class="w-[calc(100%-2rem)] max-w-md rounded-2xl border-0 p-0 shadow-xl backdrop:bg-stone-900/50">
+  <div class="p-5">
+    <h2 id="confirm-dialog-title" class="text-base font-semibold text-stone-900" data-confirm-title>Are you sure?</h2>
+    <p class="mt-2 text-sm text-stone-600" data-confirm-message></p>
+  </div>
+  <div class="flex justify-end gap-2 border-t border-stone-100 bg-stone-50 px-5 py-3">
+    <button type="button" data-confirm-cancel
+            class="min-h-[44px] rounded-lg bg-white px-4 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+    <button type="button" data-confirm-ok
+            class="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2">Confirm</button>
+  </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // Confirm deletes, and show a spinner on the pressed button: a Zoho push
-  // can take a few seconds and a button that does nothing reads as broken.
-  document.querySelectorAll('form[data-busy]').forEach(form => {
-    form.addEventListener('submit', event => {
-      if (form.dataset.confirm && !confirm(form.dataset.confirm)) {
-        event.preventDefault();
-        return;
-      }
-      const button = form.querySelector('button');
-      button.disabled = true;
-      button.classList.add('opacity-70', 'cursor-wait');
-      button.innerHTML = '<span class="inline-flex items-center gap-1.5">' +
-        '<span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 ' +
-        'border-current border-t-transparent"></span>' + form.dataset.busy + '</span>';
+(() => {
+  // --- Confirm (Delete, Forget) in the page's own dialog, then a spinner on
+  // the pressed button: a Zoho push can take a few seconds.
+  const confirmBox = document.getElementById('confirm-dialog');
+  let pending = null;
+  confirmBox.querySelector('[data-confirm-cancel]').addEventListener('click', () => confirmBox.close());
+  confirmBox.querySelector('[data-confirm-ok]').addEventListener('click', () => {
+    const form = pending;
+    confirmBox.close();
+    if (form) { form.dataset.confirmed = '1'; form.requestSubmit(); }
+  });
+  confirmBox.addEventListener('close', () => {
+    if (pending && !pending.dataset.confirmed) pending.querySelector('button').focus();
+  });
+  // One listener for the page, so the forms in the details popup (loaded
+  // later) get the same confirm and spinner as the row's.
+  document.addEventListener('submit', event => {
+    const form = event.target.closest('form[data-busy]');
+    if (!form) return;
+    if (form.dataset.confirm && !form.dataset.confirmed) {
+      event.preventDefault();
+      pending = form;
+      confirmBox.querySelector('[data-confirm-title]').textContent = form.dataset.confirmTitle || 'Are you sure?';
+      confirmBox.querySelector('[data-confirm-message]').textContent = form.dataset.confirm;
+      confirmBox.querySelector('[data-confirm-ok]').textContent = form.dataset.confirmOk || 'Confirm';
+      confirmBox.showModal();
+      confirmBox.querySelector('[data-confirm-cancel]').focus();
+      return;
+    }
+    const button = form.querySelector('button');
+    button.disabled = true;
+    button.classList.add('opacity-70', 'cursor-wait');
+    button.innerHTML = '<span class="inline-flex items-center gap-1.5">' +
+      '<span class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 ' +
+      'border-current border-t-transparent"></span>' + form.dataset.busy + '</span>';
+  });
+
+  // --- Customer details: a row (or its name) opens the popup; ?customer=<id>
+  // in the address opens it on load, so a link to a customer can be shared.
+  const dialog = document.getElementById('customer-dialog');
+  const body = dialog.querySelector('[data-dialog-body]');
+  const skeleton = body.innerHTML;
+  const base = {{ (url_for('admin_customers') ~ '/') | tojson }};
+  let opener = null;
+
+  const setParam = id => {
+    const url = new URL(location.href);
+    if (id) url.searchParams.set('customer', id); else url.searchParams.delete('customer');
+    history.replaceState(null, '', url);
+  };
+
+  const failed = (message, id) => {
+    body.innerHTML = '<div class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">' +
+      '<p class="text-sm font-semibold text-stone-900">Could not open this customer</p>' +
+      '<p class="max-w-sm text-sm text-stone-600" data-error></p>' +
+      '<div class="flex gap-2"><button type="button" data-retry class="min-h-[44px] rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">Try again</button>' +
+      '<button type="button" data-dialog-close class="min-h-[44px] rounded-lg bg-white px-4 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">Close</button></div></div>';
+    body.querySelector('[data-error]').textContent = message;
+    body.querySelector('[data-retry]').addEventListener('click', () => openCustomer(id));
+    body.querySelector('[data-retry]').focus();
+  };
+
+  const wire = () => {
+    const tabs = [...body.querySelectorAll('[role="tab"]')];
+    const select = tab => {
+      tabs.forEach(t => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        body.querySelector('#' + t.getAttribute('aria-controls')).hidden = !on;
+      });
+    };
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', e => {
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = tabs[(i + step + tabs.length) % tabs.length];
+        select(next);
+        next.focus();
+      });
+    });
+    const chips = [...body.querySelectorAll('[data-kind-filter]')];
+    chips.forEach(chip => chip.addEventListener('click', () => {
+      const kind = chip.dataset.kindFilter;
+      chips.forEach(c => c.setAttribute('aria-pressed', c === chip ? 'true' : 'false'));
+      body.querySelectorAll('[data-timeline] > li').forEach(li => { li.hidden = !!kind && li.dataset.kind !== kind; });
+    }));
+  };
+
+  async function openCustomer(id) {
+    if (!dialog.open) {
+      opener = document.activeElement;
+      dialog.showModal();
+      document.documentElement.classList.add('overflow-hidden');
+    }
+    body.innerHTML = skeleton;
+    setParam(id);
+    try {
+      const res = await fetch(base + encodeURIComponent(id) + '/details', {headers: {'Accept': 'text/html'}});
+      if (!res.ok) throw new Error(res.status === 404 ? 'That customer no longer exists.' : 'The server answered ' + res.status + '.');
+      body.innerHTML = await res.text();
+      wire();
+      body.querySelector('[data-dialog-close]').focus();
+    } catch (err) {
+      failed(err.message === 'Failed to fetch' ? 'No connection. Check the network and try again.' : err.message, id);
+    }
+  }
+
+  body.addEventListener('click', e => { if (e.target.closest('[data-dialog-close]')) dialog.close(); });
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });   // the backdrop
+  dialog.addEventListener('close', () => {
+    document.documentElement.classList.remove('overflow-hidden');
+    setParam(null);
+    if (opener && document.contains(opener)) opener.focus();
+  });
+
+  document.querySelectorAll('[data-customer-row]').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('a, form, input, select, button:not([data-open-customer])')) return;
+      openCustomer(row.dataset.customerRow);
     });
   });
+  const linked = new URL(location.href).searchParams.get('customer');
+  if (linked) openCustomer(linked);
+})();
 </script>
 {% endblock %}

@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,7 +45,7 @@ from app.db.models import (
 )
 from app.integrations.zoho import crm
 from app.integrations.zoho import fields as f
-from app.services import addresses, crm_sync, payments, slots, zoho_connect
+from app.services import addresses, crm_sync, locations, payments, slots, zoho_connect
 from app.services import customers as customer_service
 
 log = get_logger(__name__)
@@ -67,6 +69,10 @@ class CustomerRow:
     unsynced_orders: int
     addresses: int
     zoho_state: str = ZOHO_UNVERIFIED
+    # What they have paid in all (real payments, less refunds) and when last.
+    paid_total: Decimal = Decimal(0)
+    last_paid_at: datetime | None = None
+    state: str | None = None          # their state, from the ZIP / PIN code
 
     @property
     def repeat_orders(self) -> int:
@@ -271,13 +277,24 @@ async def list_customers(session: AsyncSession, query: str | None = None,
                              Order.payment_status == str(PaymentStatus.PAID),
                              Order.zoho_order_id.is_(None))
     address_counts = await _counts(session, CustomerAddress.customer_id, ids)
+    money = {cid: (total, last) for cid, total, last in (await session.execute(
+        select(Order.customer_id,
+               func.coalesce(func.sum(Order.total - func.coalesce(Order.refund_amount, 0)), 0),
+               func.max(func.coalesce(Order.paid_at, Order.created_at)))
+        .where(Order.customer_id.in_(ids), Order.payment_status == str(PaymentStatus.PAID),
+               payments.real_payment())
+        .group_by(Order.customer_id))).all()}
+    country = locations.country_code()
 
     return [CustomerRow(customer=c, step=steps.get(c.id),
                         orders=order_counts.get(c.id, 0),
                         paid_orders=paid.get(c.id, 0),
                         unsynced_orders=unsynced.get(c.id, 0),
                         addresses=address_counts.get(c.id, 0),
-                        zoho_state=states[c.id])
+                        zoho_state=states[c.id],
+                        paid_total=Decimal(money.get(c.id, (0, None))[0] or 0),
+                        last_paid_at=money.get(c.id, (0, None))[1],
+                        state=locations.state_of(c.postal_code, country))
             for c in customers]
 
 
