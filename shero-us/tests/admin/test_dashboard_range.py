@@ -376,3 +376,30 @@ async def test_leads_meta_leads_conversion_rate_and_repeat_customers(admin, sess
     everything = admin.get("/admin/").text
     assert stat(everything, "Leads") == "5" and stat(everything, "Conversion rate") == "60%"
     assert stat(everything, "Repeat customers") == "1"
+
+
+async def test_refunded_counts_money_given_back_and_revenue_is_what_was_kept(admin, session, outlet):
+    """Refunded: real refunds on the day they went back. Revenue loses a part
+    refund; a full refund leaves the order out of revenue altogether."""
+    from sqlalchemy import select
+
+    async def refund(person, amount, when):
+        order = await session.scalar(select(Order).where(Order.customer_id == person.id))
+        order.refund_amount, order.refunded_at = Decimal(amount), when
+        return order
+
+    await refund(await _person(session, outlet, 1, created=NOW, status=PaymentStatus.PAID),
+                 "4", NOW)                                                        # part refund
+    await refund(await _person(session, outlet, 2, created=NOW, status=PaymentStatus.REFUNDED),
+                 "10", NOW)                                                       # full refund
+    await refund(await _person(session, outlet, 3, created=NOW, status=PaymentStatus.REFUNDED,
+                               session_id="mock_cs", intent=None), "10", NOW)     # test payment
+    await refund(await _person(session, outlet, 4, created=OLD, status=PaymentStatus.REFUNDED),
+                 "10", OLD)                                                       # long ago
+    await session.flush()
+
+    page = admin.get("/admin/?range=7").text
+    assert stat(page, "Revenue") == "$6.00"
+    assert stat(page, "Refunded") == "$14.00" and "2 order(s), Last 7 days" in page
+    everything = admin.get("/admin/").text
+    assert stat(everything, "Refunded") == "$24.00" and stat(everything, "Revenue") == "$6.00"

@@ -144,7 +144,7 @@
 </div>
 {% endif %}
 
-{# Three groups, each row full: sales (4), customers & marketing (leads and
+{# Three groups, each row full: sales (5), customers & marketing (leads and
    how many paid, the spend, what a lead and an order cost, repeat customers), menu (3). Ad spend and the cost tiles are for admins only
    (ads is None for an executive, and where Meta ad spend is not set up). #}
 {% set ranged = rng.key != 'all' %}
@@ -152,7 +152,7 @@
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
 
 <h3 class="{{ group_label }}" data-tile-group="sales">Sales</h3>
-<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+<div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
   {{ ui.stat('Paid orders', stats.paid_orders, rng.label if ranged else None, icon='M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z') }}
   {{ ui.stat('Revenue', locale.money(stats.revenue), rng.label if ranged else 'all time', 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
   {% if ranged %}
@@ -160,7 +160,13 @@
   {% else %}
   {{ ui.stat('Last 30 days', locale.money(stats.revenue_30d), icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
   {% endif %}
+  <div data-refunded>
+    {{ ui.stat('Refunded', locale.money(stats.refunded), '%d order(s)' | format(stats.refunded_orders) ~ (', ' ~ rng.label if ranged else ''), 'warn' if stats.refunded else 'default', icon='M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3') }}
+  </div>
+  {# Fifth: on its own row below the widest screens, so full width there. #}
+  <div class="col-span-2 xl:col-span-1">
   {{ ui.stat('In progress', active_orders | length, 'paid, not yet delivered', 'warn' if active_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+  </div>
 </div>
 
 {% set full_ads = ads is not none and not ads.error %}

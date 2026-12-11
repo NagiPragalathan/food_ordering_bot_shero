@@ -77,9 +77,17 @@ async def dashboard(
     joined = [food_customer(), *rng.where(Customer.created_at)]
 
     paid_orders = await session.scalar(select(func.count(Order.id)).where(*paid))
-    revenue = await session.scalar(
-        select(func.coalesce(func.sum(Order.total), 0)).where(*paid)
-    )
+    # Revenue is what was kept: a part refund comes off its order (a full
+    # refund leaves the order Refunded, so it is not counted at all).
+    kept = func.coalesce(func.sum(Order.total - func.coalesce(Order.refund_amount, 0)), 0)
+    revenue = await session.scalar(select(kept).where(*paid))
+    # Refunded: the money given back on real payments, on the day it went back
+    # (a refund mirrored from Stripe before 11 Dec has no date: its paid day).
+    refunded_on = func.coalesce(Order.refunded_at, paid_on)
+    refunded, refunded_orders = (await session.execute(
+        select(func.coalesce(func.sum(Order.refund_amount), 0), func.count(Order.id))
+        .where(Order.refund_amount > 0, payments.real_payment(), *rng.where(refunded_on))
+    )).one()
     # What the paid orders were given off: coupons (SHERO30, SHEROFD...) and
     # loyalty, as each order recorded it.
     discount = await session.scalar(
@@ -88,7 +96,7 @@ async def dashboard(
     # The same 30 local days, counted the same way, as the "Last 30 days" range.
     last_30 = periods.resolve("30", tz=settings.report_timezone)
     revenue_30d = await session.scalar(
-        select(func.coalesce(func.sum(Order.total), 0)).where(
+        select(kept).where(
             Order.payment_status == PaymentStatus.PAID, payments.real_payment(),
             *last_30.where(paid_on)
         )
@@ -179,6 +187,8 @@ async def dashboard(
             "revenue": Decimal(revenue or 0),
             "discount": Decimal(discount or 0),
             "revenue_30d": Decimal(revenue_30d or 0),
+            "refunded": Decimal(refunded or 0),
+            "refunded_orders": int(refunded_orders or 0),
             "customers": int(customers or 0),
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,

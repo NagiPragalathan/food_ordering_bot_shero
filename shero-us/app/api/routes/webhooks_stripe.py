@@ -146,6 +146,9 @@ async def _record_dashboard_refund(session: AsyncSession, order: Order,
     if cumulative <= Decimal(order.refund_amount or 0):
         return
     order.refund_amount = cumulative
+    # When: the dashboard's Refunded card counts a refund on this day.
+    from datetime import datetime, timezone
+    order.refunded_at = datetime.now(timezone.utc)
     from app.services import loyalty
     if order.stage == OrderStage.DELIVERED and cumulative < Decimal(order.total or 0):
         # Part of a delivered order (the Ops API's /refund, or by hand): the
