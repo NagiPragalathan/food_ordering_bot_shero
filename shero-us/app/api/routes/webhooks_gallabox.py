@@ -24,6 +24,7 @@ from app.services import allowlist, reply_triggers, welcome_menu
 from app.services.conversation.engine import claim_message, handle_event, remember_ad_click
 from app.party import router as party_router
 from app.services.nudges import delivery
+from app.services.nudges import party as party_nudge
 from app.sft import ad_clicks
 from app.sft import router as sft
 
@@ -179,6 +180,16 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     if delivery.is_status_event(event_name, body):
         updated = await delivery.record(session, body)
         return {"status": "ok" if updated else "ignored", "reason": "delivery status"}
+
+    # Any message after a party-order invitation is its answer: no reminder
+    # follows, whoever answers it - Party Orders, the bot or the team
+    # (nudges/party.py). Never in the way of the message itself.
+    if event.is_actionable:
+        try:
+            async with session.begin_nested():
+                await party_nudge.note_reply(session, event.whatsapp_number)
+        except Exception:  # noqa: BLE001 - the message must still be handled
+            log.exception("party_nudge_reply_not_noted")
 
     # Party Orders (app/party/) first: a chat that asks for it, or is part-way
     # through it. Off, or not Party Orders': it changes nothing here. SMO US

@@ -204,3 +204,29 @@ async def test_the_zoho_strip_and_try_now(admin, session, monkeypatch):
     monkeypatch.setattr(crm, "ensure", upgraded)
     monkeypatch.setattr(crm, "setup_status", upgraded)
     assert "Nudge Messages module ready" in admin.get("/admin/nudges").text
+
+
+async def test_the_party_order_nudge_card(admin, session):
+    page = admin.get("/admin/nudges?tab=rules").text
+    assert "Party order" in page and "Save party order nudge" in page
+
+    refused = admin.post("/admin/nudges/party", data={"party_active": "on", "party_wait": "24"})
+    assert refused.status_code == 303 and not (await config.load(session)).party.active
+
+    add_message(admin)
+    admin.post("/admin/nudges/party", data={
+        "party_active": "on", "party_wait": "36", "party_message": "shero_nudge_cart_reminder",
+        "party_reminder_hours": "48", "party_reminder": ""})
+    party = (await config.load(session)).party
+    assert (party.active, party.wait_hours, party.message, party.reminder_hours, party.reminder) == (
+        True, 36, "shero_nudge_cart_reminder", 48, None)
+    page = admin.get("/admin/nudges?tab=rules").text
+    assert 'name="party_wait" type="number" min="1" value="36"' in page
+
+    # A message the party nudge uses can't be removed.
+    cfg = await config.load(session)
+    assert "Party order" in cfg.uses("shero_nudge_cart_reminder")
+
+    admin.post("/admin/nudges/party", data={"party_wait": "24",
+                                            "party_message": "shero_nudge_cart_reminder"})
+    assert not (await config.load(session)).party.active
