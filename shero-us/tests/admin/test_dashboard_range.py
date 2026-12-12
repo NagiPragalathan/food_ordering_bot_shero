@@ -235,6 +235,26 @@ async def test_a_test_payment_is_no_order_revenue_or_conversion(admin, session, 
     assert funnel(page)["Converted"] == 2
 
 
+async def test_an_order_marked_test_is_no_order_revenue_or_conversion(admin, session, outlet):
+    """Production, December 2026: a team member's real-card test orders on
+    SMO US counted as sales. Marked test, they leave every figure."""
+    for n, marked in enumerate((False, True)):
+        person = Customer(whatsapp_number=f"1732555080{n}", name=f"Marked {n}", created_at=OLD,
+                          stage_timestamps={"New Enquiry": OLD.isoformat()})
+        session.add(person)
+        await session.flush()
+        session.add(Order(order_number=f"MARK-{n}", customer_id=person.id, outlet_id=outlet.id,
+                          items=[], item_count=1, dish_total=Decimal("10"), total=Decimal("10"),
+                          payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                          stripe_session_id=f"cs_live_m{n}", stripe_payment_intent_id=f"pi_m{n}",
+                          paid_at=NOW, created_at=NOW, marked_test=marked))
+    await session.flush()
+    page = admin.get("/admin/?range=7").text
+    assert stat(page, "Paid orders") == "1"
+    assert stat(page, "Revenue") == "$10.00"
+    assert stat(page, "Converted") == "1"
+
+
 async def _person(session, outlet, n, *, created, status, session_id="cs_live", intent="pi",
                   stamps=("New Enquiry", "Converted")):
     person = Customer(whatsapp_number=f"1732555070{n}", name=f"Rule {n}", created_at=created,

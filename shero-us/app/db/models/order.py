@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -103,6 +103,10 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refunds: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
+    # The team's own test order paid with a real card: left out of every
+    # figure like a test-page payment, but refunds still go through Stripe.
+    marked_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(),
+                                              nullable=False)
 
     # --- Fulfilment ----------------------------------------------------------
     stage: Mapped[str] = mapped_column(

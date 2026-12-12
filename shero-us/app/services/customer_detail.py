@@ -86,7 +86,7 @@ def _stamp(text) -> datetime | None:
 
 
 def _is_real(order: Order) -> bool:
-    return not payments.is_test_payment(order)
+    return not payments.is_test_payment(order) and not order.marked_test
 
 
 async def load(session: AsyncSession, customer_id: uuid.UUID) -> CustomerDetail | None:

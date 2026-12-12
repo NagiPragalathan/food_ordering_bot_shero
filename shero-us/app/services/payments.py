@@ -501,8 +501,9 @@ def real_payment():
     # coalesce: an order with no Stripe session (Razorpay, SMO India) is a real
     # payment; without it SQL's NULL would leave such orders out of every figure.
     session_id = func.coalesce(Order.stripe_session_id, "")
-    return not_(and_(session_id.like(r"mock\_%", escape="\\"),
-                     Order.stripe_payment_intent_id.is_(None)))
+    return and_(not_(and_(session_id.like(r"mock\_%", escape="\\"),
+                          Order.stripe_payment_intent_id.is_(None))),
+                Order.marked_test.is_not(True))
 
 
 async def _refund_at_gateway(order: Order, amount: Decimal | None) -> dict:
