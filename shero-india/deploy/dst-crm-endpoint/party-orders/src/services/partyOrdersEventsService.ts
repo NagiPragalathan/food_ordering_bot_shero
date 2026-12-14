@@ -29,10 +29,10 @@
 import { Lead, Prisma } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { normalizePhone } from "../utils/normalizePhone";
+import { generateLeadCode, generateVerticalTagCode } from "./leadService";
 
-export const PARTY_ORDERS_INTEGRATION_VERSION = "2026-12-04.1";
+export const PARTY_ORDERS_INTEGRATION_VERSION = "2026-12-14.1";
 const VERTICAL_KEY = "partyOrders";
-const TAG_PREFIX = "DST-POD-";
 const EXTERNAL_SOURCE = "SHERO_PARTY_ORDERS";
 const SOURCE_LABEL = "WhatsApp Party Orders";
 const SYSTEM_USER_EMAIL = "ordering-bot-system@shero.in";
@@ -147,13 +147,15 @@ async function activityOnce(tx: Tx, leadId: string, customerId: string | null, t
   applied.push(`activity ${type}: ${title}`);
 }
 
-async function newLeadCode(tx: Tx): Promise<string> {
-  return `DSTIND${String((await tx.lead.count()) + 1).padStart(3, "0")}`;
+// The CRM's own codes (leadService.ts): DSTIND### from the highest in use,
+// DST-POD-### for Party Orders. A clash with a lead made at the same moment
+// is retried by processPartyOrderEvent.
+async function newLeadCode(): Promise<string> {
+  return generateLeadCode();
 }
 
-async function newTagCode(tx: Tx): Promise<string> {
-  const used = await tx.lead.count({ where: { verticalTagCode: { startsWith: TAG_PREFIX } } });
-  return `${TAG_PREFIX}${String(used + 1).padStart(3, "0")}`;
+async function newTagCode(): Promise<string | null> {
+  return generateVerticalTagCode(VERTICAL_KEY);
 }
 
 /** Is this lead already another party order's? (its link note names another number) */
@@ -203,14 +205,14 @@ async function leadFor(tx: Tx, ev: PartyOrderEvent, verticalId: string, at: Date
     applied.push(`took the Welcome lead ${welcome.code} (vertical set to Party Orders)`);
     return tx.lead.update({
       where: { id: welcome.id },
-      data: { verticalId, verticalTagCode: welcome.verticalTagCode ?? await newTagCode(tx) },
+      data: { verticalId, verticalTagCode: welcome.verticalTagCode ?? await newTagCode() },
     });
   }
 
   const created = await tx.lead.create({
     data: {
-      code: await newLeadCode(tx),
-      verticalTagCode: await newTagCode(tx),
+      code: await newLeadCode(),
+      verticalTagCode: await newTagCode(),
       name: text(ev.customer.name) ?? String(ev.customer.phone),
       phone: String(ev.customer.phone),
       email: text(ev.customer.email),

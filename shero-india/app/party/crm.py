@@ -43,7 +43,7 @@ log = get_logger(__name__)
 EVENTS_PATH = "/api/integrations/party-orders/events"
 HEALTH_PATH = "/api/integrations/party-orders/health"
 # What the CRM side was written for (deploy/dst-crm-endpoint/party-orders).
-VERSION = "2026-12-04.1"
+VERSION = "2026-12-14.1"
 EVENT = "party.sync"
 TIMEOUT = httpx.Timeout(15.0, connect=10.0)
 BATCH = 25
