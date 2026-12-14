@@ -276,6 +276,19 @@ async def track_party_deliveries() -> int:
             return 0
 
 
+async def sync_party_crm() -> int:
+    """Party Orders into DST India's CRM, each order under its Party Orders
+    vertical (app/party/crm.py). Nothing until the CRM's address and key are set."""
+    from app.party import crm as party_crm
+
+    async with session_scope() as session:
+        try:
+            return (await party_crm.sync(session))["sent"]
+        except Exception as exc:  # noqa: BLE001 - never kill the scheduler
+            log.error("party_crm_job_failed", error=str(exc))
+            return 0
+
+
 async def refresh_settings() -> int:
     """Pick up settings saved through the admin dashboard elsewhere.
 
@@ -361,5 +374,6 @@ ALL_JOBS = {
     "sft_platform": make_sft_accounts,
     "party_nudges": send_party_nudges,
     "party_delivery": track_party_deliveries,
+    "party_crm": sync_party_crm,
     "settings_refresh": refresh_settings,
 }

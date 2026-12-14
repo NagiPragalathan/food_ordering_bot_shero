@@ -43,6 +43,7 @@ from app.party import shadowfax as party_shadowfax
 from app.party import tracking as party_tracking
 from app.party import content as c
 from app.party import wa_templates
+from app.party import crm as party_crm
 from app.party.config import MODES, PartyConfigError
 from app.services import promotions
 
@@ -203,7 +204,9 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             # Ready for Shadowfax, the second partner on the same `courier`
             # (app/party/shadowfax.py).
             sfx_on=party_shadowfax.enabled(), sfx_can_book=party_shadowfax.can_book(found),
-            sfx_owns=party_shadowfax.owns(found))
+            sfx_owns=party_shadowfax.owns(found),
+            # DST India's own CRM (app/party/crm.py): is this order there yet.
+            crm_line=party_crm.status(found) if party_crm.connected() else None)
         return render(request, "admin/party.html", context)
 
     if tab == "orders":

@@ -155,6 +155,17 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     # ids, the courier, AWB, tracking link, status, rider, and any error.
     courier: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
 
+    # --- DST India's CRM (app/party/crm.py) -------------------------------------
+    # The CRM lead this order is (its id, from the CRM's first answer), and
+    # what was last sent: a fingerprint of the order as the CRM has it, so an
+    # unchanged order is not sent again. A failed send waits next_attempt_at.
+    crm_lead_id: Mapped[str | None] = mapped_column(String(64))
+    crm_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    crm_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    crm_next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    crm_error: Mapped[str | None] = mapped_column(String(500))
+
     def __repr__(self) -> str:  # pragma: no cover
         return f"<PartyOrder {self.number} {self.stage}>"
 

@@ -142,6 +142,13 @@ def start_scheduler() -> AsyncIOScheduler:
         id="party_delivery", max_instances=1, coalesce=True,
         misfire_grace_time=300,
     )
+    # Party Orders into DST India's CRM, under its Party Orders vertical
+    # (app/party/crm.py): each order sent again whenever it changed.
+    add(
+        jobs.sync_party_crm, IntervalTrigger(minutes=1),
+        id="party_crm", only={"dst"}, max_instances=1, coalesce=True,
+        misfire_grace_time=120,
+    )
     # Slots only need topping up occasionally; 03:00 UTC is outside service
     # hours for the US east-coast outlets in the spec.
     add(

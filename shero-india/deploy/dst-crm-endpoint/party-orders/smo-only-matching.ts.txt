@@ -1,0 +1,85 @@
+// SMO-only lead matching for the DST CRM (two small changes in its source).
+//
+// SMO India's WhatsApp number runs two Shero bots: SMO everyday ordering
+// (smo.shero.us/dst) and Party Orders (india.shero.in). Today the SMO code
+// finds a lead by phone in ANY vertical, so a customer with a Party Orders
+// (or Subscription, Order Now...) lead who also orders food gets that lead's
+// name, source and funnel stage overwritten with SMO's. With these changes
+// SMO only ever matches an SMO lead, or the Welcome lead that has no vertical
+// yet (which then becomes SMO's). A customer in both gets one lead per
+// vertical.
+//
+// Note: when the "spo" vertical is missing, `verticalId: vertical?.id` would be
+// `undefined`, and Prisma reads `{ verticalId: undefined }` as "any vertical".
+// The helper below leaves that branch out instead.
+
+// ---------------------------------------------------------------------------
+// Shared helper (put it in both files, or in a small shared module)
+// ---------------------------------------------------------------------------
+function smoLeadsWithPhone(phone: string, smoVerticalId: string | undefined): Prisma.LeadWhereInput {
+  return {
+    phone: { endsWith: phone },
+    OR: [
+      ...(smoVerticalId ? [{ verticalId: smoVerticalId }] : []),
+      // The Welcome lead the CRM makes on a first message, before a vertical
+      // is picked (no vertical, not from another integration).
+      { verticalId: null, externalSource: null },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. src/services/orderingBotEventsService.ts -> findOrCreateLeadByPhone()
+// ---------------------------------------------------------------------------
+async function findOrCreateLeadByPhone(customer /* parameter type unchanged */) {
+  const rawPhone = customer?.phone ?? "";
+  const phone = normalizePhone(rawPhone);
+  if (!phone) return null;
+
+  // Moved up from below: the lookup needs it.
+  const vertical = await prisma.vertical.findUnique({ where: { key: SMO_VERTICAL_KEY } });
+  const smoOnly = smoLeadsWithPhone(phone, vertical?.id);
+
+  const matchCount = await prisma.lead.count({ where: smoOnly });                 // was: { phone: { endsWith: phone } }
+  if (matchCount > 1) {
+    console.warn(`[ordering-bot-events] Ambiguous phone match: ${matchCount} SMO leads end with this number — using the most recently updated.`);
+  }
+  if (matchCount > 0) {
+    const existing = await prisma.lead.findFirst({ where: smoOnly, orderBy: { updatedAt: "desc" } });   // was: { phone: { endsWith: phone } }
+    if (existing) {
+      // A Welcome lead (no vertical yet) becomes SMO's.
+      if (!existing.verticalId && vertical) {
+        return prisma.lead.update({ where: { id: existing.id }, data: { verticalId: vertical.id } });
+      }
+      return existing;
+    }
+  }
+
+  // (the second `const vertical = await prisma.vertical.findUnique(...)` that
+  // was here is removed: it is fetched above)
+  const code = await generateLeadCode();
+  return prisma.lead.create({
+    data: {
+      code,
+      name: customer?.name?.trim() || rawPhone,
+      phone: rawPhone,
+      email: isNonEmptyString(customer?.email) ? customer.email.trim() : null,
+      location: isNonEmptyString(customer?.address) ? customer.address.trim() : null,
+      source: SMO_SOURCE_LABEL,
+      verticalId: vertical?.id,
+      stageHistory: { create: { stageType: "CRM_STAGE", toStage: "NEW" } },
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 2. src/services/smo/smoCustomerSyncService.ts -> syncSmoCustomer()
+//    (used by the backfill AND the new runSmoDeltaSync every few minutes)
+// ---------------------------------------------------------------------------
+  const vertical = await prisma.vertical.findUnique({ where: { key: SMO_VERTICAL_KEY } });   // already there
+  const existing = await prisma.lead.findFirst({
+    where: smoLeadsWithPhone(normalized, vertical?.id),                           // was: { phone: { endsWith: normalized } }
+    orderBy: { updatedAt: "desc" },
+  });
+  // ...the rest unchanged. `verticalId: existing.verticalId ?? vertical?.id`
+  // already turns a Welcome lead into SMO's.

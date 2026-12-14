@@ -111,6 +111,10 @@
             {% if order.serviceable is sameas true %}<span class="block text-xs font-normal text-emerald-700">Served by {{ order.outlet_name }}</span>{% elif order.serviceable is sameas false %}<span class="block text-xs font-normal text-amber-700">Outside the delivery areas: needs review</span>{% endif %}</dd></div>
         <div><dt class="text-xs uppercase tracking-wide text-stone-500">Order type</dt><dd class="mt-0.5 font-medium">{{ (order.order_type or 'not sent yet') | capitalize }}{% if order.executive_name %} · {{ order.executive_name }}{% endif %}</dd></div>
         <div><dt class="text-xs uppercase tracking-wide text-stone-500">Next, by itself</dt><dd class="mt-0.5 font-medium">{{ next_nudge or 'Nothing scheduled' }}</dd></div>
+        {% if crm_line %}
+        <div class="sm:col-span-2"><dt class="text-xs uppercase tracking-wide text-stone-500">DST CRM</dt>
+          <dd class="mt-0.5 font-medium {{ 'text-amber-800' if order.crm_error else '' }}" data-party-crm>{{ crm_line }}</dd></div>
+        {% endif %}
       </dl>
       {% if reasons and not order.is_paid %}
       <p class="mt-3 text-xs text-stone-500">Bulk rules met: {{ reasons | join('; ') }}</p>
