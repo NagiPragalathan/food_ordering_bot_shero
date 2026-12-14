@@ -29,8 +29,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.db.models import Category, Cuisine, Customer, LeadStage, MenuItem, Order, PaymentStatus
-from app.services import ad_spend, payments
+from app.core import tenants
+from app.db.models import (Category, Cuisine, Customer, LeadStage, MenuItem, Order,
+                           PaymentStatus, SftLead)
+from app.services import ad_report, ad_spend, payments
 from app.services.customers import food_customer
 from app.sft import periods
 
@@ -59,6 +61,7 @@ class Summary:
     cuisines_chosen: list[dict] = field(default_factory=list)
     ads: object | None = None          # ad_spend result, admins only
     costs: dict | None = None
+    campaigns: object | None = None    # ad_report.Table: Meta ads by campaign, admins only
 
 
 def paid_on():
@@ -102,9 +105,9 @@ def counts_by_event(rng: periods.Range, by: str) -> bool:
 
 
 async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
-                  with_spend: bool = False) -> Summary:
+                  with_spend: bool = False, fresh: bool = False) -> Summary:
     """Every figure for the range. `with_spend` reads ad spend live from Meta
-    (admins only: spend stays internal)."""
+    (admins only: spend stays internal); `fresh` asks Meta again now."""
     by_event = counts_by_event(rng, by)
     paid = paid_in(rng)
     joined = joined_in(rng)
@@ -126,6 +129,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     # spend bought, so cost per lead divides by these, not by every lead.
     meta_leads = await session.scalar(
         select(func.count(Customer.id)).where(*messaged_in(rng), Customer.lead_source == "Meta Ad"))
+    sft_all = await sft_leads_in(session, rng)
     items_live = await session.scalar(
         select(func.count(MenuItem.id)).where(MenuItem.is_available.is_(True)))
     cuisine_count = await session.scalar(
@@ -153,10 +157,13 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
         select(func.count(func.distinct(Order.customer_id)))
         .where(*paid, Order.customer_id.in_(regulars()))) or 0)
 
-    ads = costs = None
+    ads = costs = campaigns = None
     if with_spend:
-        ads = await ad_spend.spend(await spend_from(session, rng), rng.last)
+        ads = await ad_spend.spend(await spend_from(session, rng), rng.last, fresh=fresh)
         if ads is not None and ads.error is None:
+            campaigns = ad_report.build(ads, await ad_spend.ad_campaigns(fresh=fresh),
+                                        await campaign_leads(session, rng))
+            meta_leads = campaigns.ad_total.leads     # the table's own count, so the two agree
             costs = {
                 "per_lead": ads.total / meta_leads if meta_leads else None,
                 "per_order": ads.total / paid_orders if paid_orders else None,
@@ -167,6 +174,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     return Summary(
         rng=rng, by=by, by_event=by_event, funnel=funnel, came_in=came_in,
         new_buyers=new_buyers, cuisines_chosen=cuisines_chosen, ads=ads, costs=costs,
+        campaigns=campaigns,
         stats={
             "paid_orders": int(paid_orders or 0),
             "revenue": Decimal(revenue or 0),
@@ -177,6 +185,9 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "leads": int(leads or 0),
             "customers": int(customers or 0),
             "sft_leads": int(leads or 0) - int(customers or 0),
+            # Every Shero Food Training lead in the range, as the SFT page
+            # counts them (None outside SMO US, which SFT does not run in).
+            "sft_all": sft_all,
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),
@@ -213,6 +224,30 @@ async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
             row["paid_orders"] += 1
             row["revenue"] += Decimal(total or 0) - Decimal(refund or 0)
     return list(days.values())
+
+
+async def sft_leads_in(session: AsyncSession, rng: periods.Range) -> int | None:
+    """Shero Food Training's leads in the range, as its own page counts them:
+    most write to SFT's bot only and never reach the customers list."""
+    if tenants.current().key != tenants.US.key:
+        return None
+    from app.sft.analytics import TEST_SOURCE
+    return int(await session.scalar(select(func.count(SftLead.id)).where(
+        SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at))) or 0)
+
+
+async def campaign_leads(session: AsyncSession, rng: periods.Range) -> list[ad_report.Lead]:
+    """Everyone who first messaged in the range (the Leads card), with the ad
+    they came from and what they have paid so far (real payments, whenever)."""
+    paid = (select(Order.customer_id.label("cid"), kept().label("kept"))
+            .where(*real_paid()).group_by(Order.customer_id).subquery())
+    rows = (await session.execute(
+        select(Customer.ad_id, Customer.lead_source, paid.c.kept)
+        .outerjoin(paid, paid.c.cid == Customer.id)
+        .where(*messaged_in(rng)))).all()
+    return [ad_report.Lead(ad_id=(ad_id or "").strip() or None, from_ad=source == "Meta Ad",
+                           paid=revenue is not None, revenue=Decimal(revenue or 0))
+            for ad_id, source, revenue in rows]
 
 
 def regulars():

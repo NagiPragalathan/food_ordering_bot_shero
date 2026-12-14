@@ -37,6 +37,7 @@ from app.core.logging import get_logger
 from app.db.models import (
     Conversation,
     Customer,
+    LeadStage,
     CustomerAddress,
     Order,
     Outlet,
@@ -167,7 +168,7 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
                               Customer.whatsapp_profile_name.ilike(term),
                               Customer.email.ilike(term)))
     if stage:
-        stmt = stmt.where(Customer.lead_stage == stage)
+        stmt = stmt.where(stage_condition(stage))
     has_order = select(Order.id).where(Order.customer_id == Customer.id)
     if activity == "ordered":
         stmt = stmt.where(has_order.exists())
@@ -184,6 +185,52 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
     elif zoho == "unlinked":
         stmt = stmt.where(~linked)
     return stmt
+
+
+# The Stage filter: a stage alone lists everyone who REACHED it, as the
+# Dashboard's funnel counts them (a key in stage_timestamps), so a funnel
+# figure and the list it opens always agree. "now:<stage>" lists those
+# sitting at it now (their current stage): the bot moves a customer on from
+# some stages at once (Cuisine Selected goes straight to Cart Created), so
+# "now" is often empty while hundreds reached it.
+NOW_PREFIX = "now:"
+
+
+def stage_choices() -> set[str]:
+    stages = [str(s) for s in LeadStage]
+    return {*stages, *(NOW_PREFIX + s for s in stages)}
+
+
+def stage_filter(stage: str | None, at: str | None) -> str | None:
+    """The page's Stage (?stage=) and Count as (?at=reached|now) as one filter
+    value; an old "now:<stage>" link still works."""
+    stage = (stage or "").strip()
+    if stage.startswith(NOW_PREFIX):
+        stage, at = stage.removeprefix(NOW_PREFIX), "now"
+    if stage not in {str(s) for s in LeadStage}:
+        return None
+    return NOW_PREFIX + stage if at == "now" else stage
+
+
+def stage_condition(stage: str):
+    if stage.startswith(NOW_PREFIX):
+        return Customer.lead_stage == stage.removeprefix(NOW_PREFIX)
+    # Sitting at it counts as having reached it, even without a stamp.
+    return or_(Customer.stage_timestamps[stage].as_string().is_not(None),
+               Customer.lead_stage == stage)
+
+
+async def stage_counts(session: AsyncSession, *, start=None, end=None,
+                       date: str | None = None) -> dict[str, tuple[int, int]]:
+    """Per stage: (reached it, sitting at it now), for the page's dates."""
+    rows = (await session.execute(_filtered(
+        select(Customer.stage_timestamps, Customer.lead_stage),
+        start=start, end=end, date=date))).all()
+    out = {}
+    for stage in (str(s) for s in LeadStage):
+        out[stage] = (sum(1 for times, now in rows if stage in (times or {}) or now == stage),
+                      sum(1 for _, now in rows if now == stage))
+    return out
 
 
 def _ordering(sort: str):

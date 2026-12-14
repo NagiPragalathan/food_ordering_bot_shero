@@ -58,7 +58,7 @@ def test_the_dashboard_counts_every_lead_and_names_the_sft_ones(admin, people): 
     the food figures stay over the food leads."""
     page = admin.get("/admin/").text
     assert stat(page, "Leads") == "3"
-    assert "2 food + 1 Shero Food Training" in page
+    assert "2 food + 1 SFT who messaged this bot" in page
     assert "1 of 2 food lead(s) have paid" in page               # BOTH paid; SFT_ONLY left out
 
 

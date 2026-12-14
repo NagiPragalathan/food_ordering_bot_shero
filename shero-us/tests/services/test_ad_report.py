@@ -1,0 +1,219 @@
+"""Meta ads by campaign: Meta's figures next to the leads each campaign
+brought, on the SMO dashboards, the SFT Overview and the Download report."""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from app.admin import router
+from app.admin.deps import require_admin
+from app.core import tenants
+from app.core.config import settings
+from app.db.models import AdminUser, Customer, Order, OrderStage, PaymentStatus, SftLead
+from app.db.session import get_session
+from app.services import ad_report, ad_spend, report
+from app.sft import periods
+
+NOW = datetime.now(timezone.utc)
+
+
+def spend(*campaigns) -> ad_spend.Spend:
+    rows = [ad_spend.Campaign(name, Decimal(amount), chats, forms)
+            for name, amount, chats, forms in campaigns]
+    return ad_spend.Spend(total=sum((r.spend for r in rows), Decimal(0)),
+                          campaigns=[(r.name, r.spend) for r in rows], rows=rows, as_of=NOW)
+
+
+def test_every_lead_lands_in_one_row_and_the_rows_add_up():
+    ads = spend(("SMO_Chennai", "100", 12, 0), ("SMO_Sweets", "50", 4, 0), ("SMO_Idle", "10", 0, 0))
+    ad_map = {"a1": "SMO_Chennai", "a2": "SMO_Sweets", "k1": "IN_KOB_Locations"}
+    L = ad_report.Lead
+    leads = [L("a1", True, paid=True, revenue=Decimal("30")), L("a1", True), L("a1", True),
+             L("a2", True, paid=True, revenue=Decimal("20")),
+             L("k1", True),                 # another business's campaign
+             L("zz", True),                 # an ad Meta no longer knows
+             L(None, True),                 # Meta Ad without an ad id
+             L(None, False), L(None, False, paid=True, revenue=Decimal("5"))]
+    t = ad_report.build(ads, ad_map, leads)
+    rows = {r.name: r for r in t.rows}
+    assert [r.name for r in t.rows][:3] == ["SMO_Chennai", "SMO_Sweets", "SMO_Idle"]
+    assert (rows["SMO_Chennai"].leads, rows["SMO_Chennai"].paid) == (3, 1)
+    assert rows["SMO_Chennai"].per_lead == Decimal("100") / 3
+    assert rows["SMO_Chennai"].per_paid == Decimal("100")
+    assert rows["SMO_Idle"].leads == 0 and rows["SMO_Idle"].per_lead is None
+    assert rows[ad_report.OTHER_CAMPAIGN].leads == 1 and rows[ad_report.OTHER_CAMPAIGN].spend is None
+    assert rows[ad_report.AD_NOT_FOUND].leads == 1
+    assert rows[ad_report.NO_AD_ID].leads == 1
+    assert rows[ad_report.NO_AD].leads == 2 and rows[ad_report.NO_AD].paid == 1
+    assert sum(r.leads for r in t.rows) == t.total.leads == len(leads)
+    # Every lead an ad brought (all rows but "not from an ad"), so the cost
+    # per lead card divides by the same number as the table's ad total.
+    assert (t.ad_total.leads, t.ad_total.paid, t.ad_total.spend) == (7, 2, Decimal("160"))
+    assert t.ad_total.revenue == Decimal("50")
+    assert t.ad_total.conversations == 16 and t.gap == 9
+
+
+def test_uploaded_lead_form_leads_have_their_own_row():
+    t = ad_report.build(spend(("SFT_Forms", "40", 0, 7)), {},
+                        [ad_report.Lead(None, False, uploaded=True)] * 3)
+    assert t.has_forms
+    assert {r.name: r.leads for r in t.rows}[ad_report.UPLOADED] == 3
+
+
+# --- On the pages ------------------------------------------------------------------
+def client(session, role: str | None = "admin") -> TestClient:
+    app = FastAPI()
+    app.include_router(router)
+    app.add_middleware(tenants.TenantPathMiddleware)
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[require_admin] = lambda: AdminUser(
+        email="ops@shero.test", name="Ops", password_hash="x", is_active=True, role=role)
+    return TestClient(app, follow_redirects=False)
+
+
+@pytest.fixture
+def meta(monkeypatch):
+    """SMO's two campaigns and SFT's one in the account, with Meta's
+    conversations; the ad-level answer maps each ad to its campaign."""
+    monkeypatch.setattr(settings, "meta_ads_account_id", "act_111222333")
+    monkeypatch.setattr(settings, "meta_ads_token", "test-token-000000")
+    monkeypatch.setattr(settings, "meta_ads_campaign_match", "SMO")
+    monkeypatch.setattr(settings, "meta_ads_sft_campaign_match", "SFT")
+    calls = []
+
+    def chats(n):
+        return [{"action_type": ad_spend.CONVERSATIONS, "value": str(n)},
+                {"action_type": "link_click", "value": "999"}]
+
+    async def fake_fetch(account, params):
+        calls.append(params)
+        if params["level"] == "ad":
+            return [{"ad_id": "111", "campaign_name": "US_SMO_NJ"},
+                    {"ad_id": "222", "campaign_name": "US_SMO_NY"},
+                    {"ad_id": "333", "campaign_name": "US_SFT_Leads"}]
+        return [{"campaign_name": "US_SMO_NJ", "spend": "60.00", "account_currency": "USD",
+                 "actions": chats(5)},
+                {"campaign_name": "US_SMO_NY", "spend": "40.00", "actions": chats(3)},
+                {"campaign_name": "US_SFT_Leads", "spend": "30.00", "actions": chats(4)}]
+
+    monkeypatch.setattr(ad_spend, "_fetch", fake_fetch)
+    ad_spend._cache.clear()
+    return calls
+
+
+@pytest.fixture
+async def smo_leads(session, outlet):
+    """Three leads from ad 111 (one paid 90), one from 222, one typed in."""
+    for n, (ad, paid) in enumerate((("111", True), ("111", False), ("111", False),
+                                     ("222", False), (None, False))):
+        person = Customer(whatsapp_number=f"1732555{n}400", name=f"Ad {n}", created_at=NOW,
+                          lead_source="Meta Ad" if ad else "WhatsApp", ad_id=ad,
+                          stage_timestamps={"New Enquiry": NOW.isoformat()})
+        session.add(person)
+        await session.flush()
+        if paid:
+            session.add(Order(order_number=f"ADR-{n}", customer_id=person.id, outlet_id=outlet.id,
+                              items=[], item_count=1, dish_total=Decimal("90"), total=Decimal("90"),
+                              payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                              paid_at=NOW, created_at=NOW))
+    await session.flush()
+
+
+def campaign_row(html: str, name: str) -> list[str]:
+    import re
+    block = html.split(name, 1)[1].split("</tr>", 1)[0]
+    return [c.strip() for c in re.findall(r"tabular-nums[^>]*>\s*([^<]*?)\s*</td>", block)]
+
+
+def test_dashboard_shows_meta_campaigns_next_to_our_leads(session, smo_leads, meta):
+    page = client(session).get("/admin/?range=30").text
+    assert "data-meta-campaigns" in page and "Meta as of" in page
+    nj = campaign_row(page, "US_SMO_NJ</div>")
+    # spend, conversations, new leads, paid, revenue, cost / lead, cost / paid
+    assert nj[0].endswith("60.00") and nj[1:4] == ["5", "3", "1"]
+    assert nj[4].endswith("90.00") and nj[5].endswith("20.00") and nj[6].endswith("60.00")
+    assert campaign_row(page, "US_SMO_NY</div>")[1:4] == ["3", "1", "0"]
+    assert "US_SFT_Leads" not in page                          # SFT's campaign is not SMO's
+    assert campaign_row(page, ad_report.NO_AD)[2] == "1"
+    assert "Meta counts <b>8</b> conversations; <b>4</b> new leads" in page
+
+
+def test_an_executive_never_sees_the_campaign_table(session, smo_leads, meta):
+    page = client(session, "executive").get("/admin/?range=30").text
+    assert "data-meta-campaigns" not in page and meta == []
+
+
+def test_refresh_asks_meta_again(session, smo_leads, meta):
+    client(session).get("/admin/?range=30")
+    asked = len(meta)
+    client(session).get("/admin/?range=30")
+    assert len(meta) == asked                                  # the 10-minute copy
+    client(session).get("/admin/?range=30&refresh=1")
+    assert len(meta) > asked
+
+
+async def test_download_report_has_the_campaigns_sheet(session, smo_leads, meta):
+    rng = periods.resolve("30", tz=settings.report_timezone)
+    wb = load_workbook(io.BytesIO(await report.workbook(session, rng, "converted", with_spend=True)))
+    rows = [[c.value for c in r] for r in wb["Meta campaigns"].iter_rows(min_row=2)]
+    nj = next(r for r in rows if r[0] == "US_SMO_NJ")
+    assert nj[1:6] == [60.0, 5, 0, 3, 1]
+    total = next(r for r in rows if r[0] == "All leads")
+    assert total[4] == 5
+
+
+@pytest.fixture
+async def sft_leads(session):
+    for n, (source, ad, paid) in enumerate((("Meta Ad", "333", True), ("Meta Ad", "333", False),
+                                            ("Upload: Facebook ad", None, False),
+                                            ("WhatsApp", None, False))):
+        session.add(SftLead(whatsapp_number=f"1555777{n}000", source=source, ad_id=ad,
+                            pay_token=f"tok{n}adreport",
+                            stage="enrolled" if paid else "new", created_at=NOW,
+                            stage_times={"new": NOW.isoformat()},
+                            paid_at=NOW if paid else None, amount_paid=99 if paid else None))
+    await session.flush()
+
+
+def test_sft_overview_campaigns_and_cost_per_ad_lead(session, sft_leads, meta):
+    page = client(session).get("/admin/sft?tab=overview&range=30").text
+    row = campaign_row(page, "US_SFT_Leads</div>")
+    assert row[0].endswith("30") and row[1:4] == ["4", "2", "1"]
+    assert "US_SMO_NJ" not in page
+    # 30 spend over the 3 leads an ad brought (2 clicked + 1 lead form), not all 4.
+    assert "spend ÷ 3 lead(s) from Meta ads" in page
+
+
+def test_main_dashboard_names_every_sft_lead(session, sft_leads, smo_leads):
+    page = client(session, "executive").get("/admin/?range=30").text
+    assert "Shero Food Training: 4 lead(s)" in page and "data-sft-leads-note" in page
+    india = client(session, "executive").get("/dst/admin/?range=30").text
+    assert "data-sft-leads-note" not in india
+
+
+async def test_customers_stage_filter_lists_who_reached_it_as_the_funnel_counts(session):
+    """The bot moves a customer from Cuisine Selected to Cart Created at once:
+    'Cuisine Selected' lists everyone who passed it, 'now:' only who sits there."""
+    for n, (times, now) in enumerate(((["New Enquiry", "Cuisine Selected", "Cart Created"], "Cart Created"),
+                                      (["New Enquiry"], "New Enquiry"))):
+        session.add(Customer(whatsapp_number=f"1732555{n}777", name=f"Stage {n}", created_at=NOW,
+                             lead_source="WhatsApp", lead_stage=now,
+                             stage_timestamps={t: NOW.isoformat() for t in times}))
+    await session.flush()
+    reached = client(session).get("/admin/customers?stage=Cuisine+Selected").text
+    assert "Stage 0" in reached and "Stage 1" not in reached
+    assert "Cuisine Selected · 1" in reached and "data-stage-at" in reached
+    assert "reached <b" in reached and "(as the Dashboard funnel counts)" in reached
+    now = client(session).get("/admin/customers?stage=Cart+Created&at=now").text
+    assert "Stage 0" in now and "Stage 1" not in now and "sitting at <b" in now
+    empty = client(session).get("/admin/customers?stage=Cuisine+Selected&at=now").text
+    assert "Stage 0" not in empty and "Cuisine Selected · 0" in empty
+    old_link = client(session).get("/admin/customers?stage=now%3ACart+Created").text
+    assert "Stage 0" in old_link and "Stage 1" not in old_link     # links already shared still work

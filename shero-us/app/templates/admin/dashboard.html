@@ -1,5 +1,6 @@
 {% extends "admin/base.html" %}
 {% import "admin/_macros.html" as ui %}
+{% import "admin/_meta_campaigns.html" as meta %}
 {% block title %}Dashboard{% endblock %}
 {% block heading %}Dashboard{% endblock %}
 
@@ -187,7 +188,7 @@
      (conversion, funnel, cuisines) are over the food leads. #}
   {{ ui.stat('Leads', stats.leads,
              ('%d from Meta ads' | format(stats.meta_leads))
-             ~ ((' · %d food + %d Shero Food Training' | format(stats.customers, stats.sft_leads)) if stats.sft_leads else ''),
+             ~ ((' · %d food + %d SFT who messaged this bot' | format(stats.customers, stats.sft_leads)) if stats.sft_leads else ''),
              'accent', icon=people) }}
   {# By conversion date the buyers include leads from before these dates
      (the "Came in" card below splits them); by lead date they are these leads. #}
@@ -226,6 +227,19 @@
     {{ ui.stat('Repeat customers', stats.repeat, '2+ paid orders, paid in the range' if ranged else '2+ paid orders', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
   </div>
 </div>
+
+{% if stats.sft_all is not none %}
+{# Shero Food Training's own leads: most write to SFT's bot only, so the Leads
+   card above holds just the few who also messaged the menu bot. #}
+<p class="mt-3 rounded-2xl border border-stone-200/70 bg-white px-5 py-3 text-sm text-stone-600 shadow-card" data-sft-leads-note>
+  <b class="text-stone-900">Shero Food Training: {{ stats.sft_all }} lead(s)</b> in these dates, counted on its own page{% if stats.sft_leads %}; {{ stats.sft_leads }} of them also messaged this bot and are in Leads above{% endif %}.
+  <a href="{{ url_for('admin_sft') }}?{{ rng_query }}" class="ml-1 font-semibold text-brand-700 underline hover:text-brand-800">Open SFT</a>
+</p>
+{% endif %}
+
+{% if campaigns %}
+{{ meta.table(campaigns, locale.money, refresh_url, 'Paid') }}
+{% endif %}
 
 {% if came_in %}
 {# This range's buyers by the month they first messaged: December's sales

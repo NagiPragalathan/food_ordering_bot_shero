@@ -66,7 +66,7 @@ async def test_a_returning_customer_keeps_their_source(session):
 async def test_all_time_spend_starts_with_the_first_customer(session, monkeypatch):
     asked = []
 
-    async def spend(first, last, rules=None):
+    async def spend(first, last, rules=None, **_):
         asked.append((first, last))
         return ad_spend.Spend()
 

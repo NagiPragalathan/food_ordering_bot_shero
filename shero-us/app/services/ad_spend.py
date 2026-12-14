@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -39,16 +39,48 @@ MAX_PAGES = 20
 _cache: dict[tuple, tuple[float, "Spend"]] = {}
 
 
+# What Ads Manager shows as a WhatsApp campaign's results, and a lead form's.
+CONVERSATIONS = "onsite_conversion.messaging_conversation_started_7d"
+FORM_LEADS = ("lead", "onsite_conversion.lead_grouped")
+AD_MAP_SECONDS = 3600
+
+
+@dataclass
+class Campaign:
+    """One campaign as Meta reports it for the dates."""
+    name: str
+    spend: Decimal = Decimal("0")
+    # Chats started with the ad (Meta counts within 7 days of the click; one
+    # person can start several), and lead-form leads.
+    conversations: int = 0
+    form_leads: int = 0
+
+
 @dataclass
 class Spend:
     total: Decimal = Decimal("0")
     currency: str = ""
     # (campaign name, spend), largest first: the campaigns counted.
     campaigns: list[tuple[str, Decimal]] = field(default_factory=list)
+    # The same campaigns with Meta's results, largest spend first.
+    rows: list[Campaign] = field(default_factory=list)
     # Spend in the account that no rule claimed, so nobody wonders where it went.
     other: Decimal = Decimal("0")
     settling: bool = False
     error: str | None = None
+    # When Meta was asked (UTC): the figure is Meta's as of then.
+    as_of: datetime | None = None
+
+
+def _action(row: dict, *kinds: str) -> int:
+    total = 0
+    for action in row.get("actions") or []:
+        if action.get("action_type") in kinds:
+            try:
+                total += int(float(action.get("value") or 0))
+            except (TypeError, ValueError):
+                pass
+    return total
 
 
 def configured() -> bool:
@@ -73,10 +105,12 @@ def settling(last: date | None, today: date) -> bool:
     return last is None or last >= today - timedelta(days=SETTLING_DAYS - 1)
 
 
-async def spend(first: date | None, last: date | None, rules: str | None = None) -> Spend | None:
+async def spend(first: date | None, last: date | None, rules: str | None = None, *,
+                fresh: bool = False) -> Spend | None:
     """This business's spend for the local dates first..last (both included;
     None: all time). None when not set up. `rules` picks the campaigns in
-    place of META_ADS_CAMPAIGN_MATCH (SFT's own words, in SMO US's account)."""
+    place of META_ADS_CAMPAIGN_MATCH (SFT's own words, in SMO US's account).
+    `fresh` asks Meta again instead of using the 10-minute copy."""
     if not configured():
         return None
     account = _account()
@@ -84,10 +118,11 @@ async def spend(first: date | None, last: date | None, rules: str | None = None)
     rules = rules if rules is not None else settings.meta_ads_campaign_match
     key = (tenants.current().key, account, rules, first, last)
     hit = _cache.get(key)
-    if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+    if hit and not fresh and time.monotonic() - hit[0] < CACHE_SECONDS:
         return hit[1]
 
-    params: dict[str, str] = {"level": "campaign", "fields": "campaign_name,spend,account_currency",
+    params: dict[str, str] = {"level": "campaign",
+                              "fields": "campaign_name,spend,account_currency,actions",
                               "limit": "500"}
     if first is None and last is None:
         params["date_preset"] = "maximum"
@@ -96,7 +131,7 @@ async def spend(first: date | None, last: date | None, rules: str | None = None)
             "since": (first or date(2015, 1, 1)).isoformat(),
             "until": min(last or today, today).isoformat()})
 
-    result = Spend(settling=settling(last, today))
+    result = Spend(settling=settling(last, today), as_of=datetime.now(timezone.utc))
     try:
         rows = await _fetch(account, params)
     except Exception as exc:  # the card shows it; the page still loads
@@ -110,14 +145,43 @@ async def spend(first: date | None, last: date | None, rules: str | None = None)
         name = row.get("campaign_name") or ""
         if matches(name, rules):
             result.campaigns.append((name, amount))
+            result.rows.append(Campaign(name=name, spend=amount,
+                                        conversations=_action(row, CONVERSATIONS),
+                                        form_leads=_action(row, *FORM_LEADS)))
             result.total += amount
         else:
             result.other += amount
     result.campaigns.sort(key=lambda c: -c[1])
+    result.rows.sort(key=lambda c: -c.spend)
     _cache[key] = (time.monotonic(), result)
     if len(_cache) > 500:
         _cache.clear()
     return result
+
+
+async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
+    """Every ad that ever ran in the account, as its campaign's name, so a
+    lead's ad (the ad id its first message carried) finds its campaign. Read
+    from Meta's all-time ad-level insights, kept for an hour. Empty when not
+    set up or Meta cannot be read (the leads then show as "ad not found")."""
+    if not configured():
+        return {}
+    account = _account()
+    # Kept in the same cache as the spend, so clearing one clears both.
+    key = ("ad_map", tenants.current().key, account)
+    hit = _cache.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < AD_MAP_SECONDS:
+        return hit[1]
+    params = {"level": "ad", "fields": "ad_id,campaign_name", "date_preset": "maximum",
+              "limit": "500"}
+    try:
+        rows = await _fetch(account, params)
+    except Exception as exc:
+        log.warning("ad_map_failed", account=account, error=str(exc)[:300])
+        return hit[1] if hit else {}
+    found = {str(r["ad_id"]): r.get("campaign_name") or "" for r in rows if r.get("ad_id")}
+    _cache[key] = (time.monotonic(), found)  # type: ignore[assignment]
+    return found
 
 
 async def _fetch(account: str, params: dict[str, str]) -> list[dict]:

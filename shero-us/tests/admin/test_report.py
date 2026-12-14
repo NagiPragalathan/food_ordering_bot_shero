@@ -116,7 +116,7 @@ async def test_a_shero_food_training_enquiry_is_a_lead_and_named(admin, session,
     s = _summary(_book(admin))
     assert str(s["Leads"]) == stat(page, "Leads") == "4"
     assert s["  Shero Food Training enquiries"] == 1 and s["  food leads"] == 3
-    assert "3 food + 1 Shero Food Training" in page
+    assert "3 food + 1 SFT who messaged this bot" in page
     lead = next(r for r in _rows(_book(admin)["Leads"]) if r["Customer"] == "SFT asker")
     assert lead["For"] == "Shero Food Training"
     assert f"{round(s['Lead conversion'] * 100)}%" == stat(page, "Lead conversion") == "33%"

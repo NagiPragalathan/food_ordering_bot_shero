@@ -6,6 +6,8 @@ The figures come from services/metrics.py, the same calculation the
 
 from __future__ import annotations
 
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -47,7 +49,9 @@ async def dashboard(
     # customers who first messaged in the range. All time is the same either way.
     by = periods.basis(request.query_params.get("by"))
     # Ad spend and its costs: admins only (spend stays internal).
-    s = await metrics.summary(session, rng, by, with_spend=current_user.is_admin)
+    # ?refresh=1 (the campaign table's "Refresh now") asks Meta again now.
+    s = await metrics.summary(session, rng, by, with_spend=current_user.is_admin,
+                              fresh=request.query_params.get("refresh") == "1")
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -65,6 +69,9 @@ async def dashboard(
         "current_user": current_user,
         "ads": s.ads,
         "costs": s.costs,
+        "campaigns": s.campaigns,
+        "refresh_url": str(request.url.include_query_params(refresh="1")),
+        "rng_query": urlencode({**rng.query(), "by": by}),
         "stats": s.stats,
         "funnel": s.funnel,
         "came_in": s.came_in,

@@ -116,6 +116,8 @@ async def workbook(session: AsyncSession, rng: periods.Range, by: str, *,
     if s.came_in:
         _came_in(wb, s)
     _cuisines(wb, s)
+    if s.campaigns is not None:
+        _campaigns(wb, s.campaigns)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -164,6 +166,10 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
         ("  Shero Food Training enquiries", st["sft_leads"], "int",
          "Shero Food Training leads who messaged the shared US number and have not ordered food "
          "(Leads sheet, For = Shero Food Training)"),
+        *([("Shero Food Training, all leads", st["sft_all"], "int",
+            "Every SFT lead who came in during these dates, as the SFT page counts them; most "
+            "write to SFT's bot only, so they are not in Leads above")]
+          if st.get("sft_all") is not None else []),
         ("Paid orders", st["paid_orders"], "int",
          "Real paid orders, on the day paid (Orders sheet). Test payments are not counted."),
         ("Revenue", _num(st["revenue"]), "money",
@@ -341,6 +347,23 @@ def _funnel(wb: Workbook, s: metrics.Summary) -> None:
         sheet.add([])
         sheet.add(["Each step counts the customers who reached it in these dates, whenever "
                    "they came in, so no step is a share of another."], font=MUTED)
+
+
+def _campaigns(wb: Workbook, t) -> None:
+    """Meta ads by campaign, as the Dashboard's table shows it."""
+    sheet = _Sheet(wb, "Meta campaigns", [
+        ("Campaign", "text", 40), ("Spend", "money", 12), ("Meta conversations", "int", 13),
+        ("Form leads", "int", 10), ("New leads", "int", 10), ("Paid", "int", 8),
+        ("Revenue", "money", 12), ("Cost / lead", "money", 12), ("Cost / paid", "money", 12)])
+    for r in [*t.rows, t.ad_total, t.total]:
+        sheet.add([r.name, _num(r.spend), r.conversations, r.form_leads, r.leads, r.paid,
+                   _num(r.revenue), _num(r.per_lead), _num(r.per_paid)],
+                  font=BOLD if r is t.ad_total or r is t.total else None)
+    sheet.add([])
+    sheet.add(["Spend and conversations are Meta's (as of the download); leads, paid and revenue "
+               "are ours, each lead matched to the ad it came from. Meta counts a chat its ad "
+               "started within 7 days of a click, also from someone who messaged before; a lead "
+               "is counted once, on the day they first wrote. The rows add up to Leads."], font=MUTED)
 
 
 def _came_in(wb: Workbook, s: metrics.Summary) -> None:

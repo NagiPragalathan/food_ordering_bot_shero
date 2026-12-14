@@ -24,7 +24,7 @@
   </summary>
   <div class="absolute left-0 z-20 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200 sm:left-auto sm:right-0">
   <form method="get" action="{{ request.url.path }}">
-    {% for key in ('q', 'stage', 'activity', 'zoho', 'sort') if request.query_params.get(key) %}
+    {% for key in ('q', 'stage', 'at', 'activity', 'zoho', 'sort') if request.query_params.get(key) %}
     <input type="hidden" name="{{ key }}" value="{{ request.query_params.get(key) }}">
     {% endfor %}
     <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">The dates are when they</p>
@@ -151,9 +151,22 @@
         <select name="stage" onchange="this.form.requestSubmit()" aria-label="Stage"
                 class="rounded-lg border border-stone-300 bg-white py-2 pl-3 pr-8 text-sm text-stone-700 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
           <option value="">All stages</option>
-          {% for s in stages %}<option value="{{ s }}" {% if s == filters.stage %}selected{% endif %}>{{ s }}</option>{% endfor %}
+          {% for s in stages %}<option value="{{ s }}" {% if s == stage_name %}selected{% endif %}>{{ s }} · {{ stage_counts[s][0] if stage_at == 'reached' else stage_counts[s][1] }}</option>{% endfor %}
         </select>
       </label>
+      {# How a stage counts, a separate choice: reached it (the Dashboard
+         funnel's count) or sitting at it now (their current stage). #}
+      <div class="flex items-center gap-2 text-xs text-stone-500">
+        <span class="hidden font-medium sm:inline">Count as</span>
+        <div class="flex rounded-lg bg-stone-100 p-1" role="radiogroup" aria-label="How a stage counts" data-stage-at>
+          {% for key, label in (('reached', 'Reached'), ('now', 'Sitting at now')) %}
+          <label class="flex cursor-pointer items-center whitespace-nowrap rounded-md px-2.5 py-1 text-sm font-semibold transition
+                        {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if stage_at == key else 'text-stone-600 hover:text-stone-900' }}">
+            <input type="radio" name="at" value="{{ key }}" {% if stage_at == key %}checked{% endif %}
+                   onchange="this.form.requestSubmit()" class="sr-only">{{ label }}</label>
+          {% endfor %}
+        </div>
+      </div>
       {{ ui.select('activity', filters.activity or '', [('', 'Any orders')] + activity_options.items() | list, 'Orders') }}
       {{ ui.select('zoho', filters.zoho or '', [('', 'Zoho: any')] + zoho_options.items() | list, 'Zoho') }}
       {{ ui.select('sort', sort, sort_options.items() | list, 'Sort') }}
@@ -163,6 +176,17 @@
       {% endif %}
     </div>
   </form>
+
+  {# --- What the list shows, in words, so nobody has to guess. --------- #}
+  <p class="px-1 text-xs text-stone-500" data-showing>
+    Showing <b class="text-stone-800">{{ page.total }}</b> customer(s)
+    {%- if stage_name %} who {{ 'reached <b class="text-stone-800">%s</b> (as the Dashboard funnel counts)' | format(stage_name | e) | safe if stage_at == 'reached' else 'are sitting at <b class="text-stone-800">%s</b> now' | format(stage_name | e) | safe }}{% endif %}
+    {%- if filters.activity %} · {{ activity_options[filters.activity] | lower }}{% endif %}
+    {%- if filters.zoho %} · {{ zoho_options[filters.zoho] }}{% endif %}
+    {%- if query %} · matching “{{ query }}”{% endif %}
+    · {{ 'first messaged' if date_by == 'came' else ('paid' if date_by == 'paid' else 'active') }} {{ rng.label | lower if rng.key != 'all' else 'any time' }}.
+    Shero Food Training leads are not in this list.
+  </p>
 
   {# --- List -------------------------------------------------------------- #}
   <div class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">

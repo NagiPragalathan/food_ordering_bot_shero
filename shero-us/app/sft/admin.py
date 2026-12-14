@@ -44,7 +44,7 @@ from app.db.models import AdminUser, SftEvent, SftLead, SftOffer
 from app.db.session import get_session
 from app.integrations.gallabox.client import use_channel
 from app.integrations.gallabox.sender import use_sender
-from app.services import ad_spend, settings_store
+from app.services import ad_report, ad_spend, settings_store
 from app.schemas.inbound import InboundEvent, InboundKind
 from app.sft import ad_clicks, analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
 from app.sft import nudge_report, payments, platform, receipt
@@ -164,26 +164,45 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
     if build is not None:
         context.update(await build(request, session, cfg, rng, page, url))
     if tab == "overview":
-        context.update(await _ad_cards(current_user, rng, context["report"]))
+        context.update(await _ad_cards(request, session, current_user, rng, context["report"]))
     return render(request, "admin/sft/page.html", context)
 
 
-async def _ad_cards(current_user: AdminUser, rng: periods.Range, report) -> dict:
+async def _ad_cards(request, session, current_user: AdminUser, rng: periods.Range,
+                    report) -> dict:
     """Ad spend on SFT's own campaigns, and what a lead and an enrolment cost:
     admins only (spend stays internal; Meta is not even asked for an
     executive). SFT's campaigns sit in SMO US's ad account, so only its own
     words (META_ADS_SFT_CAMPAIGN_MATCH) pick them: without them, no spend."""
+    none = {"ads": None, "costs": None, "campaigns": None, "ads_unset": False}
     if not current_user.is_admin or not ad_spend.configured():
-        return {"ads": None, "costs": None, "ads_unset": False}
+        return none
     rules = (settings.meta_ads_sft_campaign_match or "").strip()
     if not rules:
-        return {"ads": None, "costs": None, "ads_unset": True}
-    ads = await ad_spend.spend(rng.first, rng.last, rules=rules)
-    costs = None
+        return {**none, "ads_unset": True}
+    fresh = request.query_params.get("refresh") == "1"
+    ads = await ad_spend.spend(rng.first, rng.last, rules=rules, fresh=fresh)
+    costs = campaigns = None
     if ads is not None and ads.error is None:
-        costs = {"per_lead": ads.total / report.leads if report.leads else None,
+        # Cost per lead over the leads an ad brought (clicked or a lead form),
+        # as SMO's dashboards count it: the spend did not buy the others.
+        costs = {"per_lead": ads.total / report.ad_leads if report.ad_leads else None,
                  "per_enrolment": ads.total / report.paid if report.paid else None}
-    return {"ads": ads, "costs": costs, "ads_unset": False}
+        rows = (await session.execute(
+            select(SftLead.ad_id, SftLead.source, SftLead.paid_at, SftLead.test_payment,
+                   SftLead.amount_paid)
+            .where(SftLead.source != analytics.TEST_SOURCE, *rng.where(SftLead.created_at)))).all()
+        facts = [ad_report.Lead(
+            ad_id=(ad_id or "").strip() or None, from_ad=source == "Meta Ad",
+            uploaded=(source or "").startswith("Upload"),
+            paid=bool(paid_at) and not test, revenue=Decimal(amount or 0))
+            for ad_id, source, paid_at, test, amount in rows]
+        campaigns = ad_report.build(ads, await ad_spend.ad_campaigns(fresh=fresh), facts)
+        # The card and the table's "From Meta ads" row divide by one number.
+        report.ad_leads = campaigns.ad_total.leads
+        costs["per_lead"] = ads.total / report.ad_leads if report.ad_leads else None
+    return {"ads": ads, "costs": costs, "campaigns": campaigns, "ads_unset": False,
+            "refresh_url": str(request.url.include_query_params(refresh="1"))}
 
 
 # --- Overview ----------------------------------------------------------------------
@@ -315,7 +334,7 @@ async def _payment_figures(session, cfg, rng) -> dict:
     discounts = sum((max(Decimal(0), fee - Decimal(r.amount_paid or 0)) for r in real
                      if r.offer_id), Decimal(0))
     refunds = await _count(session, SftLead.source != TEST_SOURCE, SftLead.refunded_at.is_not(None),
-                           *rng.where(SftLead.refunded_at))
+                           SftLead.test_payment.is_(False), *rng.where(SftLead.refunded_at))
     links = await _count(session, SftLead.source != TEST_SOURCE,
                          SftLead.link_sent_at.is_not(None), *rng.where(SftLead.link_sent_at))
     waiting = (await session.execute(
@@ -1256,8 +1275,10 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
                               session.bind.dialect.name if session.bind is not None else "sqlite")
         order = SftLead.created_at.desc()
     else:
+        # Real payments only, as the Enrolled card and revenue count them: a
+        # test payment charged nobody.
         where = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),
-                 *rng.where(SftLead.paid_at)]
+                 SftLead.test_payment.is_(False), *rng.where(SftLead.paid_at)]
         order = SftLead.paid_at.desc()
     rows = (await session.execute(select(SftLead).where(*where).order_by(order)
                                   .limit(20000))).scalars().all()

@@ -80,7 +80,8 @@ def test_admin_sees_spend_and_costs(session, enrolments, meta):
     page = client(session, "admin").get("/admin/sft?tab=overview").text
     assert stat(page, "Enrolled") == "2"                      # the test payment is not counted
     assert stat(page, "Ad spend") == "$60"                    # SMO US's 1000 is not SFT's
-    assert stat(page, "Cost per lead") == "$20"               # 60 / 3 leads who came in
+    # Over the leads an ad brought (none: these three typed the keyword).
+    assert "spend ÷ 0 lead(s) from Meta ads" in page
     assert stat(page, "Cost per enrolment") == "$30"          # 60 / 2 real enrolments
     assert "still settling" in page                           # the range reaches today
     account, params = meta[0]

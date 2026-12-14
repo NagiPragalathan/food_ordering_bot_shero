@@ -57,6 +57,7 @@ async def customers_index(
     request: Request,
     q: str | None = None,
     stage: str | None = None,
+    at: str | None = None,
     activity: str | None = None,
     zoho: str | None = None,
     sort: str | None = None,
@@ -65,7 +66,7 @@ async def customers_index(
     current_user: AdminUser = Depends(require_admin),
 ):
     filters = {
-        "stage": listing.choice(stage, {str(s) for s in LeadStage}, "") or None,
+        "stage": customer_admin.stage_filter(stage, at),
         "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
     }
@@ -92,6 +93,12 @@ async def customers_index(
         "rng": rng, "date_by": date_by, "date_bases": customer_admin.DATE_BASES,
         "presets": periods.PRESETS,
         "stages": [str(s) for s in LeadStage],
+        # The Stage filter as two separate choices: which stage, and how it
+        # counts (reached it, as the Dashboard funnel; or sitting at it now).
+        "stage_name": (filters["stage"] or "").removeprefix(customer_admin.NOW_PREFIX),
+        "stage_at": "now" if (filters["stage"] or "").startswith(customer_admin.NOW_PREFIX) else "reached",
+        # (reached, sitting at now) per stage, for the Stage filter's labels.
+        "stage_counts": await customer_admin.stage_counts(session, **_dates(rng, date_by)),
         "activity_options": customer_admin.ACTIVITY,
         "zoho_options": customer_admin.ZOHO_FILTERS,
         "sort_options": customer_admin.SORTS,
@@ -111,6 +118,7 @@ async def customers_export(
     request: Request,
     q: str | None = None,
     stage: str | None = None,
+    at: str | None = None,
     activity: str | None = None,
     zoho: str | None = None,
     sort: str | None = None,
@@ -121,7 +129,7 @@ async def customers_export(
     from app.services import customer_export
 
     filters = {
-        "stage": listing.choice(stage, {str(s) for s in LeadStage}, "") or None,
+        "stage": customer_admin.stage_filter(stage, at),
         "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
     }

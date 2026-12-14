@@ -25,6 +25,13 @@ from app.sft.periods import CONVERTED, LEAD, Range, when
 TEST_SOURCE = "Test chat"
 
 
+def from_ad(lead: SftLead) -> bool:
+    """A lead a Meta ad brought: clicked through (Meta Ad) or filled an ad's
+    lead form and was uploaded ("Upload: Facebook ad")."""
+    source = lead.source or ""
+    return source == "Meta Ad" or (source.startswith("Upload") and "ad" in source.lower())
+
+
 def passed_through(stage: str) -> tuple[str, ...]:
     """The stages whose stamp means a lead got to `stage`: itself and every
     later funnel step. A lead can go past a step without stopping at it (from
@@ -75,6 +82,10 @@ class Report:
     # (day, leads who came in, enrollments paid) for the chart.
     daily: list[tuple[date, int, int]] = field(default_factory=list)
     offers_used: int = 0
+    goals_paid: dict = field(default_factory=dict)
+    # Leads from a Meta ad, clicked or from an ad's lead form (uploaded): what
+    # the ad spend bought, so cost per lead divides by these.
+    ad_leads: int = 0
 
 
 async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) -> Report:
@@ -86,6 +97,7 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     query = select(SftLead).where(SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at))
     rows = (await session.execute(query)).scalars().all()
     out = Report(leads=len(rows))
+    out.ad_leads = sum(1 for r in rows if from_ad(r))
     paid_query = select(SftLead).where(SftLead.source != TEST_SOURCE,
                                        SftLead.paid_at.is_not(None), *rng.where(SftLead.paid_at))
     paid_in_range = (await session.execute(paid_query)).scalars().all()
@@ -107,11 +119,15 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     def got(stage: str) -> int:
         return sum(1 for r in rows if reached_at(r, stage))
 
-    contacted = sum(1 for r in rows if set(r.stage_times or {}) - {c.NEW})
-    interested = sum(1 for r in rows if r.goal)
-    brochure = sum(1 for r in rows if c.BROCHURE_SENT in (r.stage_times or {}))   # sent it
-    after_brochure = sum(1 for r in rows if c.BROCHURE_SENT in (r.stage_times or {}) and (
-        set(r.stage_times or {}) & {c.PAYMENT_PENDING, c.ENROLLED, c.NURTURE, c.LOST}
+    # The top rates count a step as the funnel does (reached_at): a lead who
+    # went past it without stopping got there too, so a rate's figures are
+    # the funnel's own and the two never disagree.
+    contacted = got(c.CONTACTED)
+    interested = got(c.INTERESTED)
+    had_brochure = [r for r in rows if reached_at(r, c.BROCHURE_SENT)]
+    brochure = len(had_brochure)
+    after_brochure = sum(1 for r in had_brochure if (
+        reached_at(r, c.QUESTIONS) or set(r.stage_times or {}) & {c.NURTURE, c.LOST}
         or r.with_team or r.question))
     links = sum(1 for r in rows if r.link_sent_at)
     clicked = sum(1 for r in rows if r.link_clicked_at)
@@ -120,9 +136,9 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
 
     out.rates = [
         Rate("Lead to contact", contacted, len(rows), "answered the welcome"),
-        Rate("Interest captured", interested, len(rows), "chose a goal"),
+        Rate("Interest captured", interested, len(rows), "chose a goal or went past it"),
         Rate("Brochure engagement", after_brochure, brochure,
-             "answered after the brochure (yes, not now, a question)"),
+             "of those who got the brochure (or went past it), answered after it"),
         Rate("Payment link opened", clicked, links, "of the links sent"),
         Rate("Link to paid", len(paid_all), links, "of the links sent"),
         Rate("Overall conversion", len(paid_all), len(rows), "leads who enrolled"),
@@ -132,6 +148,8 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     counts = Counter(r.stage for r in rows)
     out.now_at = [(c.STAGES[s], counts.get(s, 0)) for s in c.STAGES]
     out.goals = [(c.GOALS[g], sum(1 for r in rows if r.goal == g)) for g in c.GOALS]
+    # Of each goal's leads, how many have paid (whenever).
+    out.goals_paid = {c.GOALS[g]: sum(1 for r in paid_all if r.goal == g) for g in c.GOALS}
     out.lost_reasons = Counter(r.lost_reason for r in rows if r.lost_reason).most_common(6)
     out.with_team = sum(1 for r in rows if r.with_team)
     out.needs_attention = sum(1 for r in rows if r.needs_attention)
@@ -208,7 +226,6 @@ async def _count_by_event(session: AsyncSession, rng: Range, out: Report, real: 
                               "of those who paid in these dates"),
     }
     out.rates = [swap.get(rate.label, rate) for rate in out.rates] or list(swap.values())
-    out.goals = [(c.GOALS[g], sum(1 for r in real if r.goal == g)) for g in c.GOALS]
     by_source = {row["source"]: row for row in out.sources}
     for row in by_source.values():
         # Conversion: of this source's leads who came in, how many paid.
