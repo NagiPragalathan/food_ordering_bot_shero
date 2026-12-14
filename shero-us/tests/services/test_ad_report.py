@@ -92,20 +92,45 @@ def meta(monkeypatch):
         return [{"action_type": ad_spend.CONVERSATIONS, "value": str(n)},
                 {"action_type": "link_click", "value": "999"}]
 
+    async def fake_ads(account):
+        calls.append({"edge": "ads"})
+        return [{"id": "111", "campaign": {"name": "US_SMO_NJ"}},
+                {"id": "222", "campaign": {"name": "US_SMO_NY"}},
+                {"id": "333", "campaign": {"name": "US_SFT_Leads"}}]
+
     async def fake_fetch(account, params):
         calls.append(params)
-        if params["level"] == "ad":
-            return [{"ad_id": "111", "campaign_name": "US_SMO_NJ"},
-                    {"ad_id": "222", "campaign_name": "US_SMO_NY"},
-                    {"ad_id": "333", "campaign_name": "US_SFT_Leads"}]
         return [{"campaign_name": "US_SMO_NJ", "spend": "60.00", "account_currency": "USD",
                  "actions": chats(5)},
                 {"campaign_name": "US_SMO_NY", "spend": "40.00", "actions": chats(3)},
                 {"campaign_name": "US_SFT_Leads", "spend": "30.00", "actions": chats(4)}]
 
     monkeypatch.setattr(ad_spend, "_fetch", fake_fetch)
+    monkeypatch.setattr(ad_spend, "_fetch_ads", fake_ads)
     ad_spend._cache.clear()
     return calls
+
+
+async def test_a_failed_ad_list_is_not_asked_again_for_a_while(monkeypatch):
+    monkeypatch.setattr(settings, "meta_ads_account_id", "act_111222333")
+    monkeypatch.setattr(settings, "meta_ads_token", "test-token-000000")
+    asked = []
+
+    async def slow(account):
+        asked.append(1)
+        raise TimeoutError()
+
+    monkeypatch.setattr(ad_spend, "_fetch_ads", slow)
+    ad_spend._cache.clear()
+    assert await ad_spend.ad_campaigns() == {} and await ad_spend.ad_campaigns() == {}
+    assert len(asked) == 1                          # the second page did not wait on Meta
+
+
+def test_whatsapp_chats_are_not_form_leads():
+    row = {"actions": [{"action_type": "lead", "value": "466"},
+                       {"action_type": ad_spend.CONVERSATIONS, "value": "243"}]}
+    assert ad_spend._action(row, *ad_spend.FORM_LEADS) == 0
+    assert ad_spend._action(row, ad_spend.CONVERSATIONS) == 243
 
 
 @pytest.fixture

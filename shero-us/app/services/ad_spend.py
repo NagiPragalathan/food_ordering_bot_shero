@@ -41,7 +41,13 @@ _cache: dict[tuple, tuple[float, "Spend"]] = {}
 
 # What Ads Manager shows as a WhatsApp campaign's results, and a lead form's.
 CONVERSATIONS = "onsite_conversion.messaging_conversation_started_7d"
-FORM_LEADS = ("lead", "onsite_conversion.lead_grouped")
+# Lead-form leads only ("lead" alone also counts WhatsApp chats as leads).
+FORM_LEADS = ("onsite_conversion.lead_grouped",)
+# A failed ad list is tried again after this long, so no page waits on it twice.
+AD_MAP_RETRY_SECONDS = 600
+AD_STATUSES = ["ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "CAMPAIGN_PAUSED", "ADSET_PAUSED",
+               "DISAPPROVED", "WITH_ISSUES", "IN_PROCESS", "PENDING_REVIEW", "PREAPPROVED",
+               "PENDING_BILLING_INFO"]
 AD_MAP_SECONDS = 3600
 
 
@@ -162,8 +168,9 @@ async def spend(first: date | None, last: date | None, rules: str | None = None,
 async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
     """Every ad that ever ran in the account, as its campaign's name, so a
     lead's ad (the ad id its first message carried) finds its campaign. Read
-    from Meta's all-time ad-level insights, kept for an hour. Empty when not
-    set up or Meta cannot be read (the leads then show as "ad not found")."""
+    from the account's ads list (every status), kept for an hour. Empty when
+    not set up or Meta cannot be read (the leads then show as "ad not found");
+    a failure is remembered for 10 minutes, so a page never waits on it again."""
     if not configured():
         return {}
     account = _account()
@@ -172,27 +179,40 @@ async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
     hit = _cache.get(key)
     if hit and not fresh and time.monotonic() - hit[0] < AD_MAP_SECONDS:
         return hit[1]
-    params = {"level": "ad", "fields": "ad_id,campaign_name", "date_preset": "maximum",
-              "limit": "500"}
     try:
-        rows = await _fetch(account, params)
+        rows = await _fetch_ads(account)
     except Exception as exc:
-        log.warning("ad_map_failed", account=account, error=str(exc)[:300])
-        return hit[1] if hit else {}
-    found = {str(r["ad_id"]): r.get("campaign_name") or "" for r in rows if r.get("ad_id")}
+        log.warning("ad_map_failed", account=account, error=repr(exc)[:300])
+        kept = hit[1] if hit else {}
+        _cache[key] = (time.monotonic() - AD_MAP_SECONDS + AD_MAP_RETRY_SECONDS, kept)  # type: ignore[assignment]
+        return kept
+    found = {str(r["id"]): (r.get("campaign") or {}).get("name") or ""
+             for r in rows if r.get("id")}
     _cache[key] = (time.monotonic(), found)  # type: ignore[assignment]
     return found
 
 
 async def _fetch(account: str, params: dict[str, str]) -> list[dict]:
+    return await _get(account, "insights", params)
+
+
+async def _fetch_ads(account: str) -> list[dict]:
+    """Every ad in the account with its campaign's name (any status)."""
+    return await _get(account, "ads", {
+        "fields": "id,campaign{name}", "limit": "500",
+        "filtering": json.dumps([{"field": "effective_status", "operator": "IN",
+                                  "value": AD_STATUSES}])}, pages=60)
+
+
+async def _get(account: str, edge: str, params: dict[str, str], pages: int = MAX_PAGES) -> list[dict]:
     # The token goes in a header, never the URL, so it cannot land in a log line.
     headers = {"Authorization": f"Bearer {settings.meta_ads_token}"}
     rows: list[dict] = []
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         after = None
-        for _ in range(MAX_PAGES):
+        for _ in range(pages):
             page = {**params, **({"after": after} if after else {})}
-            res = await client.get(f"{GRAPH}/act_{account}/insights", params=page, headers=headers)
+            res = await client.get(f"{GRAPH}/act_{account}/{edge}", params=page, headers=headers)
             body = res.json() if res.content else {}
             if res.status_code != 200 or "error" in body:
                 message = (body.get("error") or {}).get("message") or f"HTTP {res.status_code}"
