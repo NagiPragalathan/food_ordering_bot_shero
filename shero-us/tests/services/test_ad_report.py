@@ -216,9 +216,9 @@ def test_sft_overview_campaigns_and_cost_per_ad_lead(session, sft_leads, meta):
     assert "spend ÷ 3 lead(s) from Meta ads" in page
 
 
-def test_main_dashboard_names_every_sft_lead(session, sft_leads, smo_leads):
+def test_main_dashboard_leaves_sft_to_its_own_page(session, sft_leads, smo_leads):
     page = client(session, "executive").get("/admin/?range=30").text
-    assert "Shero Food Training: 4 lead(s)" in page and "data-sft-leads-note" in page
+    assert "Shero Food Training: " not in page and "data-sft-leads-note" not in page
     india = client(session, "executive").get("/dst/admin/?range=30").text
     assert "data-sft-leads-note" not in india
 

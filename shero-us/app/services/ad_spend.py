@@ -76,6 +76,9 @@ class Spend:
     error: str | None = None
     # When Meta was asked (UTC): the figure is Meta's as of then.
     as_of: datetime | None = None
+    # The first day counted (None: Meta's whole lifetime), so "All time" can
+    # say where it starts.
+    since: date | None = None
 
 
 def _action(row: dict, *kinds: str) -> int:
@@ -137,7 +140,7 @@ async def spend(first: date | None, last: date | None, rules: str | None = None,
             "since": (first or date(2015, 1, 1)).isoformat(),
             "until": min(last or today, today).isoformat()})
 
-    result = Spend(settling=settling(last, today), as_of=datetime.now(timezone.utc))
+    result = Spend(settling=settling(last, today), as_of=datetime.now(timezone.utc), since=first)
     try:
         rows = await _fetch(account, params)
     except Exception as exc:  # the card shows it; the page still loads

@@ -4,11 +4,11 @@ The Dashboard shows them, the "Download report" spreadsheet lists them (with
 the rows behind them, services/report.py), so the two can never disagree.
 
 The meanings, once:
-- Leads: everyone who first messaged in the range, as the team counts them.
-  Some are Shero Food Training enquiries that reached the shared US number
-  (an SFT lead who never ordered food: services/customers.food_customer):
-  they are counted and named apart ("sft_leads"), and the food figures
-  (conversion, funnel, cuisines) are over the food leads ("customers").
+- Leads: the food business's leads who first messaged in the range. Shero
+  Food Training enquiries that reached the shared US number (an SFT lead who
+  never ordered food: services/customers.food_customer) are left out: SFT
+  has its own dashboard. Conversion, funnel and cuisines are over the same
+  leads ("customers").
 - Paid orders and revenue: real payments (no test-page payments), on the day
   paid; revenue is what was kept after part refunds.
 - Converted: customers with a real paid order. By conversion date, those who
@@ -123,13 +123,14 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     last_30 = periods.resolve("30", tz=settings.report_timezone)
     revenue_30d = await session.scalar(select(kept()).where(*paid_in(last_30)))
     customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
-    # Everyone who messaged, SFT enquiries on the shared number included.
-    leads = await session.scalar(select(func.count(Customer.id)).where(*messaged_in(rng)))
-    # The leads a Meta ad brought (whatever they asked about): what the ad
-    # spend bought, so cost per lead divides by these, not by every lead.
+    # Leads are the food business's own: Shero Food Training enquiries on the
+    # shared US number are counted on SFT's dashboard, never here.
+    leads = customers
+    messaged = await session.scalar(select(func.count(Customer.id)).where(*messaged_in(rng)))
+    # The food leads a Meta ad brought: what the ad spend bought, so cost per
+    # lead divides by these, not by every lead.
     meta_leads = await session.scalar(
-        select(func.count(Customer.id)).where(*messaged_in(rng), Customer.lead_source == "Meta Ad"))
-    sft_all = await sft_leads_in(session, rng)
+        select(func.count(Customer.id)).where(*joined, Customer.lead_source == "Meta Ad"))
     items_live = await session.scalar(
         select(func.count(MenuItem.id)).where(MenuItem.is_available.is_(True)))
     cuisine_count = await session.scalar(
@@ -184,10 +185,8 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "refunded_orders": int(refunded_orders or 0),
             "leads": int(leads or 0),
             "customers": int(customers or 0),
-            "sft_leads": int(leads or 0) - int(customers or 0),
-            # Every Shero Food Training lead in the range, as the SFT page
-            # counts them (None outside SMO US, which SFT does not run in).
-            "sft_all": sft_all,
+            # SFT enquiries on the shared number (not in Leads; the API names them).
+            "sft_leads": int(messaged or 0) - int(customers or 0),
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),
@@ -202,21 +201,19 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
 
 
 async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
-    """Day by day in the range (the business's own days): leads (everyone who
-    messaged), food leads, paid orders and revenue, counted as summary() counts
-    them. Days with nothing still appear, so the list reads as a calendar.
-    Empty for "all time" (no first day to start from)."""
+    """Day by day in the range (the business's own days): leads (the food
+    business's; SFT enquiries are on SFT's dashboard), paid orders and revenue,
+    counted as summary() counts them. Days with nothing still appear, so the
+    list reads as a calendar. Empty for "all time" (no first day to start from)."""
     if rng.first is None:
         return []
     days = {d: {"day": d, "leads": 0, "food_leads": 0, "paid_orders": 0, "revenue": Decimal(0)}
             for d in rng.days()}
-    food = set((await session.execute(select(Customer.id).where(*joined_in(rng)))).scalars())
-    for cid, created in await session.execute(
-            select(Customer.id, Customer.created_at).where(*messaged_in(rng))):
+    for (created,) in await session.execute(select(Customer.created_at).where(*joined_in(rng))):
         row = days.get(rng.day_of(created))
         if row is not None:
             row["leads"] += 1
-            row["food_leads"] += cid in food
+            row["food_leads"] += 1
     for when, total, refund in await session.execute(
             select(paid_on(), Order.total, Order.refund_amount).where(*paid_in(rng))):
         row = days.get(rng.day_of(when))
@@ -237,14 +234,14 @@ async def sft_leads_in(session: AsyncSession, rng: periods.Range) -> int | None:
 
 
 async def campaign_leads(session: AsyncSession, rng: periods.Range) -> list[ad_report.Lead]:
-    """Everyone who first messaged in the range (the Leads card), with the ad
-    they came from and what they have paid so far (real payments, whenever)."""
+    """The food leads who first messaged in the range (the Leads card), with the
+    ad they came from and what they have paid so far (real payments, whenever)."""
     paid = (select(Order.customer_id.label("cid"), kept().label("kept"))
             .where(*real_paid()).group_by(Order.customer_id).subquery())
     rows = (await session.execute(
         select(Customer.ad_id, Customer.lead_source, paid.c.kept)
         .outerjoin(paid, paid.c.cid == Customer.id)
-        .where(*messaged_in(rng)))).all()
+        .where(*joined_in(rng)))).all()
     return [ad_report.Lead(ad_id=(ad_id or "").strip() or None, from_ad=source == "Meta Ad",
                            paid=revenue is not None, revenue=Decimal(revenue or 0))
             for ad_id, source, revenue in rows]

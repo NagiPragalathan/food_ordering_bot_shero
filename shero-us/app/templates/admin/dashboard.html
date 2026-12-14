@@ -183,12 +183,9 @@
 {% set full_ads = ads is not none and not ads.error %}
 <h3 class="mt-6 {{ group_label }}" data-tile-group="marketing">Customers &amp; marketing</h3>
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3" data-marketing-cards>
-  {# Everyone who messaged, as the team counts them. Shero Food Training
-     enquiries on the shared US number are named, and the food figures
-     (conversion, funnel, cuisines) are over the food leads. #}
-  {{ ui.stat('Leads', stats.leads,
-             ('%d from Meta ads' | format(stats.meta_leads))
-             ~ ((' · %d food + %d SFT who messaged this bot' | format(stats.customers, stats.sft_leads)) if stats.sft_leads else ''),
+  {# The food business's leads only: Shero Food Training enquiries on the
+     shared US number are on SFT's own dashboard. #}
+  {{ ui.stat('Leads', stats.leads, '%d from Meta ads' | format(stats.meta_leads),
              'accent', icon=people) }}
   {# By conversion date the buyers include leads from before these dates
      (the "Came in" card below splits them); by lead date they are these leads. #}
@@ -197,7 +194,7 @@
              else 'of these leads have paid', icon='M5 13l4 4L19 7') }}
   {{ ui.stat('Lead conversion', '%d%%' | format(stats.conversion_rate) if stats.conversion_rate is not none else '—',
              ('%d of %d %s from these dates have paid so far' if ranged else '%d of %d %s have paid')
-             | format(stats.cohort_paid, stats.customers, 'food lead(s)' if stats.sft_leads else 'lead(s)'), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+             | format(stats.cohort_paid, stats.customers, 'lead(s)'), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
   {% if ads is not none and ads.error %}
   <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-ad-spend-error>
     <div class="font-semibold">Ad spend could not be read from Meta</div>
@@ -206,7 +203,10 @@
   </div>
   {% endif %}
   {% if full_ads %}
+  {# "All time" is since the bot's first customer, not Meta's whole lifetime: say so. #}
+  {% set since = ('since %s, when the bot went live' | format(ads.since.strftime('%d %b %Y'))) if (not ranged and ads.since) else None %}
   {% set settle = 'still settling: Meta revises the last 2 days' if ads.settling else (rng.label if ranged else 'all time') %}
+  {% set settle = (since ~ ' · ' ~ settle) if since else settle %}
   <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ locale.money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ locale.money(ads.other) }}{% endif %}" data-ad-spend>
     {{ ui.stat('Ad spend', locale.money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
   </div>
@@ -227,15 +227,6 @@
     {{ ui.stat('Repeat customers', stats.repeat, '2+ paid orders, paid in the range' if ranged else '2+ paid orders', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
   </div>
 </div>
-
-{% if stats.sft_all is not none %}
-{# Shero Food Training's own leads: most write to SFT's bot only, so the Leads
-   card above holds just the few who also messaged the menu bot. #}
-<p class="mt-3 rounded-2xl border border-stone-200/70 bg-white px-5 py-3 text-sm text-stone-600 shadow-card" data-sft-leads-note>
-  <b class="text-stone-900">Shero Food Training: {{ stats.sft_all }} lead(s)</b> in these dates, counted on its own page{% if stats.sft_leads %}; {{ stats.sft_leads }} of them also messaged this bot and are in Leads above{% endif %}.
-  <a href="{{ url_for('admin_sft') }}?{{ rng_query }}" class="ml-1 font-semibold text-brand-700 underline hover:text-brand-800">Open SFT</a>
-</p>
-{% endif %}
 
 {% if campaigns %}
 {{ meta.table(campaigns, locale.money, refresh_url, 'Paid') }}
@@ -307,7 +298,7 @@
         {% if by_event %}
         <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-funnel-note>
           Each step is counted on the day it happened, by any customer, so the steps are not one group of people.
-          Of the <b>{{ stats.customers }}</b> new {{ 'food lead(s)' if stats.sft_leads else 'customer(s)' }} in these dates, <b>{{ stats.cohort_paid }}</b> have paid so far.
+          Of the <b>{{ stats.customers }}</b> new lead(s) in these dates, <b>{{ stats.cohort_paid }}</b> have paid so far.
           For how far that group got, switch to <b>Lead came in</b>.</p>
         {% endif %}
       {% else %}

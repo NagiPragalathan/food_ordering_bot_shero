@@ -158,18 +158,10 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
         "Of these dates' leads, those with a real paid order (whenever)"
     rows = [
         ("Leads", st["leads"], "int",
-         "Everyone who first messaged the bot in these dates (Leads sheet), as the team counts them"),
+         "The food business's leads who first messaged the bot in these dates (Leads sheet). "
+         "Conversion, the funnel and cuisines are over these. Shero Food Training leads are on "
+         "SFT's own dashboard."),
         ("  from a Meta ad", st["meta_leads"], "int", "Leads who came from a Meta ad (Came from = Meta Ad)"),
-        ("  food leads", st["customers"], "int",
-         "Leads for the food business (Leads sheet, For = Food). Conversion, the funnel and "
-         "cuisines are over these."),
-        ("  Shero Food Training enquiries", st["sft_leads"], "int",
-         "Shero Food Training leads who messaged the shared US number and have not ordered food "
-         "(Leads sheet, For = Shero Food Training)"),
-        *([("Shero Food Training, all leads", st["sft_all"], "int",
-            "Every SFT lead who came in during these dates, as the SFT page counts them; most "
-            "write to SFT's bot only, so they are not in Leads above")]
-          if st.get("sft_all") is not None else []),
         ("Paid orders", st["paid_orders"], "int",
          "Real paid orders, on the day paid (Orders sheet). Test payments are not counted."),
         ("Revenue", _num(st["revenue"]), "money",
@@ -286,16 +278,14 @@ async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone:
 async def _leads(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo) -> None:
     sheet = _Sheet(wb, "Leads", [
         ("Customer", "text", 22), ("WhatsApp", "text", 16), ("Email", "text", 24),
-        ("Came in", "when", 17), ("For", "text", 12), ("Came from", "text", 12), ("Ad", "text", 26),
+        ("Came in", "when", 17), ("Came from", "text", 12), ("Ad", "text", 26),
         ("Ad id", "text", 18), ("Campaign id", "text", 18), ("State", "text", 14),
         ("ZIP / PIN", "text", 10), ("Stage now", "text", 18), ("Cuisine", "text", 14),
         ("Paid", "text", 6), ("Paid orders", "int", 8), ("Paid in all", "money", 11),
         ("First paid", "when", 17), ("Last active", "when", 17),
     ])
     customers = (await session.execute(
-        select(Customer).where(*metrics.messaged_in(rng)).order_by(Customer.created_at))).scalars().all()
-    food = set((await session.execute(
-        select(Customer.id).where(*metrics.joined_in(rng)))).scalars())
+        select(Customer).where(*metrics.joined_in(rng)).order_by(Customer.created_at))).scalars().all()
     money: dict = {}
     ids = [c.id for c in customers]
     for start in range(0, len(ids), 500):
@@ -313,7 +303,7 @@ async def _leads(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: 
         ref = c.referral_payload or {}
         sheet.add([
             c.shown_name or "", f"+{c.whatsapp_number}", c.email or "", _local(c.created_at, zone),
-            "Food" if c.id in food else "Shero Food Training", c.lead_source or "", ref.get("headline") or "", c.ad_id or "", c.campaign_id or "",
+            c.lead_source or "", ref.get("headline") or "", c.ad_id or "", c.campaign_id or "",
             locations.state_of(c.postal_code, country) or "", c.postal_code or "",
             c.lead_stage or "", c.cuisine_preference or "", "Yes" if n else "No",
             n, _num(total) if n else None, _local(first, zone), _local(c.last_seen_at, zone),

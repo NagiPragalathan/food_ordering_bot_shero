@@ -311,7 +311,7 @@ async def test_by_conversion_date_the_funnel_shows_counts_not_a_rate(admin, sess
     assert funnel(page)["New Enquiry"] == 2 and funnel(page)["Converted"] == 1
     assert "%</span>" not in block                                   # no "50%"
     note = " ".join(block.split("data-funnel-note>", 1)[1].split("</p>", 1)[0].split())
-    assert "Of the <b>2</b> new customer(s) in these dates, <b>0</b> have paid so far." in note
+    assert "Of the <b>2</b> new lead(s) in these dates, <b>0</b> have paid so far." in note
     # By lead it is one group of people, so the percentages are a real rate.
     lead = admin.get("/admin/?range=7&by=lead").text
     lead_block = lead.split(">Drop-off funnel<", 1)[1].split("</section>", 1)[0]

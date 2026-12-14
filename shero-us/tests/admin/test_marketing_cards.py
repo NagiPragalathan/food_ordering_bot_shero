@@ -96,6 +96,13 @@ def test_admin_sees_spend_and_costs(session, orders, meta):
     assert "test-token-000000" not in str(params)             # the token is never in the URL
 
 
+def test_all_time_spend_says_where_it_starts(session, orders, meta):
+    """"All time" is since the bot's first customer, not Meta's lifetime: the
+    card says the date, so nobody compares it with Ads Manager's lifetime."""
+    page = client(session, "admin").get("/admin/?range=all").text
+    assert "when the bot went live" in page and "since " in page
+
+
 def test_an_unsaved_login_counts_as_admin(session, orders, meta):
     page = client(session, None).get("/admin/").text
     assert "data-ad-spend" in page
