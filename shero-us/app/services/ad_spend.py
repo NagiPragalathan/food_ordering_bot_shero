@@ -41,8 +41,10 @@ _cache: dict[tuple, tuple[float, "Spend"]] = {}
 
 # What Ads Manager shows as a WhatsApp campaign's results, and a lead form's.
 CONVERSATIONS = "onsite_conversion.messaging_conversation_started_7d"
-# Lead-form leads only ("lead" alone also counts WhatsApp chats as leads).
-FORM_LEADS = ("onsite_conversion.lead_grouped",)
+# Instant-form leads only. "lead", "onsite_conversion.lead_grouped" and the
+# "*_add_meta_leads" counts also hold the Lead events our own bot sends Meta for
+# WhatsApp chats (SMO -03 WA, Nov-Dec 2026: 680 of them, with no form at all).
+FORM_LEADS = ("leadgen_grouped",)
 # A failed ad list is tried again after this long, so no page waits on it twice.
 AD_MAP_RETRY_SECONDS = 600
 AD_STATUSES = ["ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "CAMPAIGN_PAUSED", "ADSET_PAUSED",

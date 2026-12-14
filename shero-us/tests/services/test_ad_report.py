@@ -127,10 +127,16 @@ async def test_a_failed_ad_list_is_not_asked_again_for_a_while(monkeypatch):
 
 
 def test_whatsapp_chats_are_not_form_leads():
-    row = {"actions": [{"action_type": "lead", "value": "466"},
-                       {"action_type": ad_spend.CONVERSATIONS, "value": "243"}]}
+    """SMO -03 WA's real answer (1 Nov - 13 Dec 2026): 680 "leads" that are the
+    bot's own Lead events for WhatsApp chats, and no lead form at all."""
+    row = {"actions": [{"action_type": "lead", "value": "687"},
+                       {"action_type": "onsite_conversion.lead_grouped", "value": "680"},
+                       {"action_type": "offsite_complete_registration_add_meta_leads", "value": "680"},
+                       {"action_type": ad_spend.CONVERSATIONS, "value": "621"}]}
     assert ad_spend._action(row, *ad_spend.FORM_LEADS) == 0
-    assert ad_spend._action(row, ad_spend.CONVERSATIONS) == 243
+    assert ad_spend._action(row, ad_spend.CONVERSATIONS) == 621
+    form = {"actions": [{"action_type": "leadgen_grouped", "value": "12"}]}
+    assert ad_spend._action(form, *ad_spend.FORM_LEADS) == 12
 
 
 @pytest.fixture
