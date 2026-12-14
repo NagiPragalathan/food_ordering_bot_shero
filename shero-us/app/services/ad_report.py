@@ -126,10 +126,12 @@ def build(ads: ad_spend.Spend, ad_map: dict[str, str], leads: list[Lead]) -> Tab
     ad_total = table.ad_total
     ad_total.spend, ad_total.conversations, ad_total.form_leads = (
         ads.total, sum(c.conversations for c in ads.rows), sum(c.form_leads for c in ads.rows))
-    # Every lead an ad brought, whatever row it sits in (only "not from an ad"
-    # is left out): the cost-per-lead cards divide by this same number.
+    # The leads this business's ads brought: the cost-per-lead cards divide by
+    # this same number. Left out: "not from an ad", and a campaign whose spend
+    # is another business's (owner, 14 Dec 2026: each dashboard counts only its
+    # own campaigns, so their leads cannot share this spend).
     for row in table.rows:
-        if row.name == NO_AD:
+        if row.name in (NO_AD, OTHER_CAMPAIGN):
             continue
         ad_total.leads += row.leads
         ad_total.paid += row.paid

@@ -53,11 +53,12 @@ def test_every_lead_lands_in_one_row_and_the_rows_add_up():
     assert rows[ad_report.NO_AD_ID].leads == 1
     assert rows[ad_report.NO_AD].leads == 2 and rows[ad_report.NO_AD].paid == 1
     assert sum(r.leads for r in t.rows) == t.total.leads == len(leads)
-    # Every lead an ad brought (all rows but "not from an ad"), so the cost
-    # per lead card divides by the same number as the table's ad total.
-    assert (t.ad_total.leads, t.ad_total.paid, t.ad_total.spend) == (7, 2, Decimal("160"))
+    # The leads this business's ads brought: all rows but "not from an ad" and
+    # another business's campaign (its spend is not here), so the cost per
+    # lead card divides by the same number as the table's ad total.
+    assert (t.ad_total.leads, t.ad_total.paid, t.ad_total.spend) == (6, 2, Decimal("160"))
     assert t.ad_total.revenue == Decimal("50")
-    assert t.ad_total.conversations == 16 and t.gap == 9
+    assert t.ad_total.conversations == 16 and t.gap == 10
 
 
 def test_uploaded_lead_form_leads_have_their_own_row():
