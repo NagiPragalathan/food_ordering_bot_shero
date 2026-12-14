@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import csv_safe
+from app.core import alerts, csv_safe
 from app.admin import listing, uploads
 from app.admin.deps import redirect, render, require_admin, whatsapp_channel
 from app.core import locale
@@ -184,7 +184,9 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                "modes": MODES, "c": c, "show": rules.show, "url": lambda **kw: _url(request, **kw),
                "local": lambda when: _local(cfg, when), "ready": readiness(cfg),
                # "Party Orders India" and the WhatsApp number it runs on.
-               "party_name": c.title(), "channel": whatsapp_channel()}
+               "party_name": c.title(), "channel": whatsapp_channel(),
+               # The header bell (admin/base.html) is Party Orders' own.
+               "bell_area": alerts.PARTY}
 
     if order:
         found = await orders.by_number(session, order)
@@ -532,7 +534,8 @@ async def track_rider(number: str, request: Request, session: AsyncSession = Dep
     cfg = await config.load(session, fresh=True)
     context = await _tracking_context(request, session, order, cfg)
     return render(request, "admin/party_tracking.html", {
-        **context, "current_user": current_user, "back": _url(request, order=order.number)})
+        **context, "current_user": current_user, "bell_area": alerts.PARTY,
+        "back": _url(request, order=order.number)})
 
 
 @router.get("/order/{number}/tracking/live", name="admin_party_tracking_live")

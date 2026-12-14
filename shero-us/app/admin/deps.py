@@ -112,6 +112,7 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     on_sft = inner == "/admin/sft" or (inner == "/admin/notifications" and area == "sft")
     # Party Orders (app/party/admin.py, Shero US's party bot at /admin/party)
     # is a tab of its own too (the owner's ask, 11 Dec 2026), with its alerts.
+    # Its pages show SMO US's whole sidebar, as SMO India's do (14 Dec 2026).
     on_party = tenants.current().is_default and (
         inner == "/admin/party" or (inner == "/admin/notifications" and area == "party"))
     if on_sft or on_party:
