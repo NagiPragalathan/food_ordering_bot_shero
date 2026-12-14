@@ -231,6 +231,25 @@ async def test_a_failing_send_is_retried_then_given_up(session, customer, phone)
     assert lead.stage_sent_at is not None and lead.waiting.startswith("Gave up after 3")
 
 
+async def test_turned_off_marketing_stops_nudges_after_one_try(session, customer, phone):
+    """WhatsApp refuses every marketing nudge to someone who turned them off:
+    one refusal and the bot stops, as for STOP, instead of retrying daily."""
+    await switch_on(session)
+    at_stage(customer, CART, hours_ago=5)
+    phone.fail = "POST /messages/whatsapp returned 421: User opted out of marketing template message"
+    for minutes in (0, 5, 10, 60 * 24):
+        await runner.run(session, NOW + timedelta(minutes=minutes))
+    rows = await sends(session)
+    lead = await lead_of(session, customer)
+    assert [r.status for r in rows] == ["failed"]
+    assert customer.nudges_opted_out_at is not None
+    assert lead.next_due_at is None and lead.waiting == runner.MARKETING_OFF
+
+    phone.fail = None                                   # nothing goes out later either
+    await runner.run(session, NOW + timedelta(days=2))
+    assert phone.nudges() == []
+
+
 # --- the customer's answer ---------------------------------------------------------------
 def tap(title: str) -> InboundEvent:
     return InboundEvent(whatsapp_number="17325550142", message_id=f"tap-{title}-{datetime.now().timestamp()}",

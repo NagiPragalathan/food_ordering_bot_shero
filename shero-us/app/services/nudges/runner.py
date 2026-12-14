@@ -52,6 +52,13 @@ MAX_FAILURES = 3        # a message that fails this often in a row is given up
 MAX_SENDS_PER_RUN = 300
 # What a send step came to (Run._send); empty means it waits.
 SENT, SKIPPED, GAVE_UP, WAITS = "sent", "skipped", "gave_up", ""
+MARKETING_OFF = "Turned off marketing messages in WhatsApp"
+
+
+def turned_off_marketing(exc: Exception) -> bool:
+    """Gallabox's 421 for a customer who turned off this business's marketing
+    messages in WhatsApp (\"User opted out of marketing template message\")."""
+    return "opted out of marketing" in str(exc).lower()
 
 
 def aware(value: datetime | None) -> datetime | None:
@@ -118,7 +125,9 @@ class Run:
                 lines.append("Ordered: nudges stopped.")
         elif customer.nudges_opted_out_at is not None:
             if lead is not None:
-                lead.next_due_at, lead.waiting = None, "Replied STOP"
+                lead.next_due_at = None
+                if lead.waiting != MARKETING_OFF:
+                    lead.waiting = "Replied STOP"
         elif lead is not None and lead.bucket:
             template = await self._bucket(customer, lead, conversation, lines)
         else:
@@ -274,6 +283,15 @@ class Run:
             if self.file_messages:
                 await crm.file_message(customer, send)
             self.counts["failed"] += 1
+            if turned_off_marketing(exc):
+                # They turned off our marketing messages in WhatsApp: WhatsApp
+                # refuses every nudge, so stop now, as for a STOP reply, rather
+                # than retrying them every day.
+                customer.nudges_opted_out_at = self.now
+                lead.failures, lead.next_due_at, lead.waiting = 0, None, MARKETING_OFF
+                log.info("nudge_marketing_turned_off", customer_id=str(customer.id),
+                         template=message.name)
+                return WAITS
             lead.failures += 1
             log.warning("nudge_send_failed", customer_id=str(customer.id), template=message.name,
                         error=str(exc))
