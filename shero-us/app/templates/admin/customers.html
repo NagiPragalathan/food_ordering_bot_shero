@@ -139,13 +139,15 @@
 
   {# --- Search and filters ---------------------------------------------- #}
   <form method="get" action="{{ url_for('admin_customers') }}"
-        class="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-card 2xl:flex-row 2xl:items-center">
+        class="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-card">
     {# The dates stay as the header's control set them. #}
     {% for key in ('range', 'from', 'to', 'date') if request.query_params.get(key) %}
     <input type="hidden" name="{{ key }}" value="{{ request.query_params.get(key) }}">
     {% endfor %}
+    {# Search on its own line at every width: side by side with the filters,
+       the filters filled the row on wide screens and squeezed the box to its icon. #}
     {{ ui.search('q', query, 'Search name, number or email') }}
-    <div class="flex flex-wrap items-center gap-2 2xl:ml-auto">
+    <div class="flex flex-wrap items-center gap-2">
       <label class="flex items-center gap-2 text-xs text-stone-500">
         <span class="hidden font-medium sm:inline">Stage</span>
         <select name="stage" onchange="this.form.requestSubmit()" aria-label="Stage"
