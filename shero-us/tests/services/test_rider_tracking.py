@@ -222,3 +222,95 @@ def test_fresh_means_twenty_seconds():
     assert not rider_tracking.stale(order, now)
     order.courier = {"checked_at": (now - timedelta(seconds=25)).isoformat()}
     assert rider_tracking.stale(order, now)
+
+
+def delivered(shipment_id="7001"):
+    answer = on_the_way(shipment_id)
+    track = answer[shipment_id]["tracking_data"]["shipment_track"][0]
+    track.update(current_status="DELIVERED", current_status_id=7, delivered_date="2026-12-04 13:12:00")
+    return answer
+
+
+async def test_shiprocket_delivered_moves_the_order_to_delivered(session, customer, kitchen,
+                                                                connected, monkeypatch):
+    """The dashboard showed Shiprocket's Delivered on the Track rider page while
+    the order sat at Sent to Kitchen: a delivered answer now moves it on."""
+    order = await _booked(session, customer, kitchen, monkeypatch)
+    sent = []
+
+    async def told(session_, order_):
+        sent.append(order_.order_number)
+        return True
+    monkeypatch.setattr("app.services.order_updates.notify_delivered", told)
+
+    async def on_way(shipment_id):
+        return on_the_way(str(shipment_id))
+    monkeypatch.setattr(sr, "track_shipment", on_way)
+    await rider_tracking.refresh(session, order, force=True)
+    assert order.stage != str(OrderStage.DELIVERED)            # on the way: not yet
+
+    async def done(shipment_id):
+        return delivered(str(shipment_id))
+    monkeypatch.setattr(sr, "track_shipment", done)
+    await rider_tracking.refresh(session, order, force=True)
+    assert order.stage == str(OrderStage.DELIVERED) and order.delivered_at is not None
+    assert sent == [order.order_number]                        # the customer's message, once
+    assert await rider_tracking.refresh(session, order, force=True) is None   # nothing left to watch
+
+
+async def test_an_old_delivered_order_moves_without_a_late_message(session, customer, kitchen,
+                                                                  connected, monkeypatch):
+    """An order delivered days before this check existed moves to Delivered
+    quietly: no "delivered" WhatsApp days late, but Zoho is still told."""
+    order = await _booked(session, customer, kitchen, monkeypatch)
+    order.ready_at = datetime.now(timezone.utc) - timedelta(days=2)
+    sent, zoho = [], []
+
+    async def told(session_, order_):
+        sent.append(order_.order_number)
+        return True
+    monkeypatch.setattr("app.services.order_updates.notify_delivered", told)
+
+    async def pushed(order_, stage, **_):
+        zoho.append(stage)
+    monkeypatch.setattr("app.services.crm_sync.push_order_stage", pushed)
+
+    async def done(shipment_id):
+        return delivered(str(shipment_id))
+    monkeypatch.setattr(sr, "track_shipment", done)
+    await rider_tracking.refresh(session, order, force=True)
+    assert order.stage == str(OrderStage.DELIVERED) and order.delivered_at is not None
+    assert sent == []
+    assert zoho == [OrderStage.DELIVERED]
+
+
+def test_undelivered_is_not_delivered():
+    assert not shiprocket_booking.is_delivered({"status": "UNDELIVERED", "status_code": 21})
+    assert shiprocket_booking.is_delivered({"status": "Delivered", "status_code": None})
+    assert not shiprocket_booking.is_delivered({"status": "DELIVERED", "cancelled": True})
+
+
+async def test_the_job_checks_booked_orders_without_anyone_opening_the_page(
+        session, customer, kitchen, connected, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from app.workers import jobs
+
+    order = await _booked(session, customer, kitchen, monkeypatch)
+
+    @asynccontextmanager
+    async def same_session():
+        yield session
+    monkeypatch.setattr(jobs, "session_scope", same_session)
+    monkeypatch.setattr("app.services.order_updates.notify_delivered",
+                        lambda *a, **k: _true())
+
+    async def done(shipment_id):
+        return delivered(str(shipment_id))
+    monkeypatch.setattr(sr, "track_shipment", done)
+    assert await jobs.track_rider_partners() == 1
+    assert order.stage == str(OrderStage.DELIVERED)
+
+
+async def _true():
+    return True

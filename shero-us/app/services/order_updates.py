@@ -123,6 +123,47 @@ async def advance(session: AsyncSession, order: Order, stage: OrderStage) -> boo
     return True
 
 
+# A courier's Delivered tells the customer only for food made ready this recently.
+COURIER_MESSAGE_HOURS = 6
+
+
+async def courier_delivered(session: AsyncSession, order: Order, by: str) -> bool:
+    """A rider partner (Shiprocket, Shadowfax) says the food is delivered: the
+    order moves to Delivered as an Uber delivery does (dispatch.track), with
+    the customer's Order Delivered message and Zoho. Only from a live order:
+    a cancelled, refunded or delivered one is left as it is. Safe to repeat.
+
+    The customer is told only for food made ready in the last
+    COURIER_MESSAGE_HOURS: an older order (delivered before this check
+    existed) moves quietly, so nobody gets "delivered" days late."""
+    from app.services import crm_sync, orders
+
+    if order.stage in {str(OrderStage.DELIVERED), str(OrderStage.CANCELLED),
+                       str(OrderStage.REFUNDED)}:
+        return False
+    now = datetime.now(timezone.utc)
+    # Straight to Delivered, one message; a pickup we never saw still gets its
+    # time on the timeline.
+    order.out_for_delivery_at = order.out_for_delivery_at or now
+    since = order.ready_at or order.created_at
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    if since is not None and now - since <= timedelta(hours=COURIER_MESSAGE_HOURS):
+        moved = await advance(session, order, OrderStage.DELIVERED)
+        told = True
+    else:
+        moved = orders.set_stage(order, OrderStage.DELIVERED)
+        if moved:
+            await session.flush()
+            await crm_sync.push_order_stage(order, OrderStage.DELIVERED,
+                                            delivered_at=order.delivered_at)
+        told = False
+    if moved:
+        log.info("order_delivered_by_courier", order_number=order.order_number, courier=by,
+                 customer_told=told)
+    return moved
+
+
 def delivered_caption(order: Order) -> str:
     return (f"Your order #{order.order_number} has been delivered. Enjoy your meal! "
             "Your invoice is attached.")

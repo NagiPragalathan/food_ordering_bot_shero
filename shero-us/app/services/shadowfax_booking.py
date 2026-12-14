@@ -296,6 +296,9 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
         _settle(order, found["status_id"])
     _save(order, checked_at=datetime.now(timezone.utc).isoformat(), **extra)
     await session.flush()
+    if current and (found["status_id"] or "").strip().lower() == "delivered":
+        from app.services import order_updates
+        await order_updates.courier_delivered(session, order, PROVIDER)
     return Result(True, f"{order.order_number}: {details(order).get('status') or 'no update yet'}"
                         + (f" · {found['location']}" if found["location"] else ""))
 
@@ -380,6 +383,9 @@ async def apply_push(session: AsyncSession, payload: dict) -> str:
         _settle(order, field("status_id"))
     _save(order, pushed_at=datetime.now(timezone.utc).isoformat())
     await session.flush()
+    if current and field("status_id").lower() == "delivered":
+        from app.services import order_updates
+        await order_updates.courier_delivered(session, order, PROVIDER)
     log.info("shadowfax_push_applied", order_number=order.order_number,
              status_id=field("status_id"))
     return "updated"

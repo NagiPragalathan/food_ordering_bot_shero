@@ -133,6 +133,13 @@ def start_scheduler() -> AsyncIOScheduler:
         id="courier_tracking", only={"us"}, max_instances=1, coalesce=True,
         misfire_grace_time=120,
     )
+    # Shiprocket / Shadowfax (SMO India's own riders): a delivered order moves
+    # to Delivered without anyone opening Track rider (jobs.track_rider_partners).
+    add(
+        jobs.track_rider_partners, IntervalTrigger(minutes=5),
+        id="rider_partner_tracking", only={"dst"}, max_instances=1, coalesce=True,
+        misfire_grace_time=300,
+    )
     # Shero Food Training (app/sft/): its follow-ups and team tasks, and its
     # leads to Zoho. Shero US only; both do nothing while SFT is off.
     add(

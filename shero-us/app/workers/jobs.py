@@ -16,7 +16,7 @@ twenty from being processed.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -237,6 +237,40 @@ async def track_couriers() -> int:
             except Exception as exc:  # noqa: BLE001 - one bad order must not stop the rest
                 log.error("courier_tracking_failed", order_number=order.order_number,
                           error=str(exc))
+    return moved
+
+
+async def track_rider_partners() -> int:
+    """Ask Shiprocket / Shadowfax about each booked order not yet delivered
+    (SMO India's own riders): a delivered one moves to Delivered, as Uber's do
+    (services/rider_tracking.refresh); the customer is told only for food made
+    ready in the last few hours (order_updates.courier_delivered). The last 7
+    days' orders, 40 a pass; nothing where no partner is connected."""
+    from sqlalchemy import select
+
+    from app.db.models import Order, OrderStage
+    from app.services import rider_tracking, shadowfax_booking, shiprocket_booking
+
+    if not (shiprocket_booking.enabled() or shadowfax_booking.enabled()):
+        return 0
+    since = datetime.now(timezone.utc) - timedelta(days=7)
+    done ={str(OrderStage.DELIVERED), str(OrderStage.CANCELLED), str(OrderStage.REFUNDED)}
+    moved = 0
+    async with session_scope() as session:
+        orders = (await session.execute(
+            select(Order).where(Order.created_at >= since, Order.stage.not_in(done),
+                                Order.courier.is_not(None))
+            .order_by(Order.created_at.desc()).limit(200))).scalars().all()
+        booked = [o for o in orders if (o.courier or {}).get("assigned")][:40]
+        for order in booked:
+            try:
+                async with session.begin_nested():
+                    await rider_tracking.refresh(session, order)
+                if order.stage == str(OrderStage.DELIVERED):
+                    moved += 1
+            except Exception as exc:  # noqa: BLE001 - one bad order must not stop the rest
+                log.error("rider_partner_tracking_failed", order_number=order.order_number,
+                          error=str(exc)[:300])
     return moved
 
 

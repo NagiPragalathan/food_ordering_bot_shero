@@ -473,9 +473,20 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
         return Result(True, f"{order.order_number}: Shiprocket cancelled this booking"
                             f" ({found['error'] or found['status']}). Mark ready books again.")
     await session.flush()
+    if is_delivered(found):
+        from app.services import order_updates
+        await order_updates.courier_delivered(session, order, "shiprocket")
     status = found["status"] or found["error"] or "no update yet"
     return Result(True, f"{order.order_number}: {status}"
                         + (f" · rider {found['rider']}" if found["rider"] else ""))
+
+
+def is_delivered(found: dict) -> bool:
+    """Shiprocket's answer says the food reached the customer (status 7, a
+    delivered date, or the words; "Undelivered" is not)."""
+    return not found.get("cancelled") and (
+        found.get("status_code") == 7 or bool(found.get("delivered_at"))
+        or (found.get("status") or "").strip().upper() == "DELIVERED")
 
 
 async def _settle_cancelled(session: AsyncSession, order: Order, reason: str) -> None:
