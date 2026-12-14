@@ -97,3 +97,50 @@ async def test_an_admin_or_an_unsaved_login_sees_spend(session, cfg, client, rol
     login(client, role)
     page = client.get(PAGE).text
     assert "data-party-ad-spend" in page and "none entered for these dates" in page
+
+
+@pytest.fixture
+def meta(monkeypatch):
+    """Meta set up for this business, with Meta's answer faked: 40 + 60 on
+    Party campaigns, the rest on SMO's and SFT's (never counted here)."""
+    from app.core.config import settings
+    from app.services import ad_spend
+    monkeypatch.setattr(settings, "meta_ads_account_id", "act_111222333")
+    monkeypatch.setattr(settings, "meta_ads_token", "test-token-000000")
+    monkeypatch.setattr(settings, "meta_ads_campaign_match", "SMO")
+
+    async def fake_fetch(account, params):
+        return [{"campaign_name": "Party Order WA-02", "spend": "40.00", "account_currency": "USD"},
+                {"campaign_name": "Party Whatsapp -01", "spend": "60.00"},
+                {"campaign_name": "SMO -03 WA", "spend": "1000.00"},
+                {"campaign_name": "US_SFT_Leads", "spend": "25.00"}]
+
+    monkeypatch.setattr(ad_spend, "_fetch", fake_fetch)
+    ad_spend._cache.clear()
+    yield ad_spend
+    ad_spend._cache.clear()
+
+
+async def test_admin_sees_meta_spend_on_party_campaigns_only(session, cfg, client, meta):
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{DAYS}").text
+    assert "data-party-meta-spend" in page
+    assert _card(page, "Ad spend (Meta, Party campaigns)") == rules.show(Decimal("100.00"))
+    assert "Party Order WA-02" in page and "SMO -03 WA" not in page
+
+
+async def test_an_executive_never_sees_meta_spend(session, cfg, client, meta):
+    login(client, "executive")
+    page = client.get(f"{PAGE}?{DAYS}").text
+    assert "data-party-meta-spend" not in page and "Party Order WA-02" not in page
+
+
+async def test_meta_down_shows_a_dash_not_a_wrong_number(session, cfg, client, meta, monkeypatch):
+    async def broken(account, params):
+        raise RuntimeError("Meta is down")
+
+    monkeypatch.setattr(meta, "_fetch", broken)
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{DAYS}").text
+    assert _card(page, "Ad spend (Meta, Party campaigns)") == "—"
+    assert "Meta could not be read just now" in page

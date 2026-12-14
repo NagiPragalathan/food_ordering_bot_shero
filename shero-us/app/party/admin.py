@@ -45,6 +45,7 @@ from app.party import content as c
 from app.party import wa_templates
 from app.party.config import MODES, PartyConfigError
 from app.services import promotions
+from app.services import ad_spend as meta_ads
 
 log = get_logger(__name__)
 def _served_here() -> None:
@@ -165,6 +166,18 @@ def ad_spend(cfg, first: date | None, last: date | None) -> dict:
             "entered": sorted(cfg.ad_spend.items(), reverse=True)}
 
 
+# Party Orders' own Meta campaigns: those with this word in their name, in
+# this business's ad account (SMO's and SFT's campaigns never count here).
+PARTY_CAMPAIGNS = "Party"
+
+
+async def meta_spend(first: date | None, last: date | None, *, fresh: bool = False):
+    """Meta spend on the Party campaigns for these dates (None: not set up)."""
+    if not meta_ads.configured():
+        return None
+    return await meta_ads.spend(first, last, rules=PARTY_CAMPAIGNS, fresh=fresh)
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -266,7 +279,11 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                 "discount": rules.show(discount),
             },
             # Google Ads spend typed in by hand: admins only, never an executive.
-            ads=ad_spend(cfg, first, last) if current_user.is_admin else None)
+            ads=ad_spend(cfg, first, last) if current_user.is_admin else None,
+            # Meta spend on Party campaigns, read from Meta: admins only too.
+            meta_ads=(await meta_spend(first, last,
+                                       fresh=request.query_params.get("refresh") == "1")
+                      if current_user.is_admin else None))
     elif tab == "nudges":
         live = await wa_templates.live(fresh=True)
         context.update(
