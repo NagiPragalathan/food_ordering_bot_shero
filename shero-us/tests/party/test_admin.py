@@ -38,7 +38,7 @@ def _settings_form(cfg, **changes) -> dict:
 def test_every_tab_opens(client, tab):
     page = client.get(f"{PAGE}?tab={tab}")
     assert page.status_code == 200, page.text[:400]
-    assert "Party orders" in page.text and "data-party-tabs" in page.text
+    assert c.title() in page.text and "data-party-tabs" in page.text
     assert "Party Orders is <b>off</b>" in page.text or tab == "settings"
 
 

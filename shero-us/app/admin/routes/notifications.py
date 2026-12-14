@@ -40,15 +40,6 @@ def _page(request: Request, area: str, kind: str = "", show: str = "") -> str:
     return f"{request.url_for('admin_notifications')}?{urlencode(query)}"
 
 
-def _switchable(area: str) -> dict[str, str]:
-    """The bells this page may switch between: Party Orders' page only its
-    own, the dashboard's never Party Orders' (a dashboard of its own)."""
-    mine = notify.areas()
-    if area == alerts.PARTY:
-        return {alerts.PARTY: mine[alerts.PARTY]}
-    return {key: name for key, name in mine.items() if key != alerts.PARTY}
-
-
 @router.get("", name="admin_notifications")
 async def page(request: Request, area: str = "", kind: str = "", show: str = "unread",
                session: AsyncSession = Depends(get_session),
@@ -64,18 +55,11 @@ async def page(request: Request, area: str = "", kind: str = "", show: str = "un
         from app.sft import config as sft_config
 
         extra = {"cfg": await sft_config.load(session), "tab": "notifications"}
-    if area == alerts.PARTY:
-        # Its own layout (admin/party/base.html), which shows its mode.
-        from app.admin.deps import whatsapp_channel
-        from app.party import config as party_config
-        from app.party import content as party_content
-        extra = {"cfg": await party_config.load(session), "tab": "notifications",
-                 "party_name": party_content.title(), "channel": whatsapp_channel()}
-    template = {alerts.SFT: "admin/sft/notifications.html",
-                alerts.PARTY: "admin/party/notifications.html"}.get(area, "admin/notifications.html")
+    # Party Orders' bell opens in SMO US's dashboard, like its pages.
+    template = "admin/sft/notifications.html" if area == alerts.SFT else "admin/notifications.html"
     return render(request, template, {
         **extra,
-        "current_user": current_user, "area": area, "areas": _switchable(area),
+        "current_user": current_user, "area": area, "areas": notify.areas(),
         "area_name": alerts.AREAS[area], "kind": kind, "show": show, "kinds": alerts.SHOWN_KINDS,
         "rows": rows, "by_kind": by_kind, "unread_total": sum(by_kind.values()),
         "root": root, "page_size": notify.PAGE,
