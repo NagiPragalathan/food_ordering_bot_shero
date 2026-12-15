@@ -314,6 +314,28 @@ async def test_a_receipt_marks_the_message_read(session, customer, phone):
     assert (await sends(session))[0].delivery_status == "read"
 
 
+async def test_gallabox_s_failed_receipt_keeps_whatsapp_s_reason(session, customer, phone):
+    """Gallabox's Message.WA.Status.Failed shape (15 Dec 2026): id and status
+    at the top, WhatsApp's errors beside them."""
+    await nudged(session, customer, phone)
+    assert await delivery.record(session, {
+        "id": "wamid.1", "status": "failed", "timestamp": "1797343220",
+        "recipient_id": "17325550142", "message": {"recipient_id": "17325550142"},
+        "localMessageId": "x", "errors": [{"code": 131049, "title": "This message was not "
+                                           "delivered to maintain healthy ecosystem engagement."}]})
+    send = (await sends(session))[0]
+    assert send.delivery_status == "failed"
+    assert send.error.startswith("131049 This message was not delivered")
+
+
+async def test_gallabox_s_delivered_receipt(session, customer, phone):
+    await nudged(session, customer, phone)
+    assert await delivery.record(session, {"id": "wamid.1", "status": "delivered", "errors": [],
+                                           "message": {"recipient_id": "17325550142"}})
+    send = (await sends(session))[0]
+    assert send.delivery_status == "delivered" and send.error is None
+
+
 async def test_zoho_gets_the_bucket_and_a_note(session, customer, phone, monkeypatch):
     customer.zoho_lead_id = "L1"
     written, notes = [], []

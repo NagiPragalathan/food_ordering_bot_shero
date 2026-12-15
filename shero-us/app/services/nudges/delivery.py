@@ -61,6 +61,22 @@ def read(body: dict) -> tuple[str | None, str | None]:
     return message_id, status
 
 
+def error_of(body: dict) -> str | None:
+    """Why WhatsApp did not deliver, from a failed receipt: its first error's
+    code and title (WhatsApp's own words, e.g. "131049 This message was not
+    delivered to maintain healthy ecosystem engagement"). None if it names none."""
+    for place in _places(body):
+        errors = place.get("errors")
+        if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+            e = errors[0]
+            code = e.get("code") or ""
+            words = (e.get("title") or e.get("message")
+                     or (e.get("error_data") or {}).get("details") or "")
+            text = " ".join(str(p) for p in (code, words) if p).strip()
+            return text[:500] or None
+    return None
+
+
 def is_status_event(event_name: str, body: dict) -> bool:
     name = (event_name or "").lower()
     if "status" in name:
@@ -71,7 +87,15 @@ def is_status_event(event_name: str, body: dict) -> bool:
 async def record(session: AsyncSession, body: dict) -> bool:
     message_id, status = read(body)
     if not message_id or not status:
-        log.info("delivery_status_unreadable", body_keys=sorted(body.keys()))
+        # The status word and the id's shape (never the id, number or text),
+        # so an unknown word can be added to STATUSES (15 Dec 2026: the
+        # Message.WA.Status.* events were switched on and 55 in 3 minutes
+        # were unreadable).
+        raw = body.get("status")
+        log.info("delivery_status_unreadable", body_keys=sorted(body.keys()),
+                 status_value=(str(raw)[:30] if not isinstance(raw, (dict, list))
+                               else f"<{type(raw).__name__}: {sorted(raw)[:6] if isinstance(raw, dict) else len(raw)}>"),
+                 has_id=bool(message_id))
         return False
     send = (await session.execute(select(NudgeSend).where(
         NudgeSend.provider_message_id == message_id))).scalar_one_or_none()
@@ -82,6 +106,9 @@ async def record(session: AsyncSession, body: dict) -> bool:
         return True
     send.delivery_status = status
     send.delivery_at = datetime.now(timezone.utc)
+    if status == "failed":
+        # Shown on Nudges > Sent messages under "Not delivered".
+        send.error = error_of(body) or send.error
     await session.flush()
     log.info("nudge_delivery_status", send_id=str(send.id), status=status)
     await crm.message_delivered(send)          # its Nudge Messages record, if filed
