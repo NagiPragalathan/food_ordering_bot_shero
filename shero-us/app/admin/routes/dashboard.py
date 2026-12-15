@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage
 from app.db.session import get_session
-from app.services import metrics
+from app.services import metrics, website_orders
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -52,6 +52,10 @@ async def dashboard(
     # ?refresh=1 (the campaign table's "Refresh now") asks Meta again now.
     s = await metrics.summary(session, rng, by, with_spend=current_user.is_admin,
                               fresh=request.query_params.get("refresh") == "1")
+
+    # The shero.us website's own orders for the same dates (SMO US only, once
+    # its Orders API key is set): beside the bot's figures, never added in.
+    website = await website_orders.summary(rng, fresh=request.query_params.get("refresh") == "1")
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -89,6 +93,7 @@ async def dashboard(
         "bases": periods.BASES,
         "missing_credentials": settings.missing_credentials(),
         "channel": _channel(),
+        "website": website,
     })
 
 

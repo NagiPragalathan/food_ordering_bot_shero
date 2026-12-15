@@ -155,6 +155,13 @@ class Settings(BaseSettings):
     # only; empty: the kob_* tools answer that KOB is not connected.
     kob_connector_url: str = "https://kob.shero.website"
     kob_connector_key: str = ""
+    # The shero.us website's read-only Orders API (Supabase edge function
+    # orders-api): website, SMO and party orders as its Order Management
+    # counts them (services/website_orders.py). Key shk_... with scope
+    # orders:read, issued by Shero tech. Shero US's .env only; empty: no
+    # website card, and the connector's website tools say it is not set.
+    shero_orders_api_url: str = "https://usnoqrmjmsdtvdrftgyl.supabase.co/functions/v1/orders-api"
+    shero_orders_api_key: str = ""
 
     # --- Browser push for the team's notifications (app/services/push.py) ---
     # The VAPID key pair (base64url, as push.generate_keys() prints them) and
