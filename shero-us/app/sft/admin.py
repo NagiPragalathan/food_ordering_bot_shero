@@ -705,6 +705,18 @@ async def lead_action(lead_id: str, request: Request,
         message = "Email saved." + (" Now make their course account below."
                                     if email and platform.wanted(lead, await config.load(session))
                                     else "")
+    elif action == "details":
+        name = " ".join(str(form.get("name") or "").split())[:120] or None
+        goal = str(form.get("goal") or "") or None
+        if goal is not None and goal not in c.GOALS:
+            return redirect(here, flash=("error", "Pick a goal from the list."))
+        changed = [label for label, old, new in (("name", lead.name, name), ("goal", lead.goal, goal))
+                   if old != new]
+        if not changed:
+            return redirect(here, flash=("warning", "Nothing changed."))
+        lead.name, lead.goal = name, goal
+        await leads.event(session, lead, "team", f"{who} changed the {' and '.join(changed)}")
+        message = "Details saved: Zoho gets them within a minute."
     elif action in ("platform", "send_login"):
         return await _platform_action(session, lead, action, here)
     else:

@@ -63,7 +63,8 @@
   {# --- Tabs ------------------------------------------------------------------ #}
   <div class="flex gap-1 overflow-x-auto border-b border-stone-200 px-3 no-scrollbar sm:px-4" role="tablist" aria-label="Customer details">
     {% for key, label in [('overview', 'Overview'), ('activity', 'Activity (%d)' | format(d.events | length)),
-                          ('orders', 'Orders (%d)' | format(d.orders | length)), ('addresses', 'Addresses (%d)' | format(d.addresses | length))] %}
+                          ('orders', 'Orders (%d)' | format(d.orders | length)), ('addresses', 'Addresses (%d)' | format(d.addresses | length)),
+                          ('edit', 'Edit')] %}
     <button type="button" role="tab" id="tab-{{ key }}" aria-controls="panel-{{ key }}" data-tab="{{ key }}"
             aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}"
             class="whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500
@@ -213,6 +214,34 @@
       {% else %}
       <p class="py-10 text-center text-sm text-stone-500">No saved addresses.</p>
       {% endif %}
+    </div>
+
+    {# Edit: name and email (customer_admin.edit_changes). #}
+    <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" data-panel="edit" hidden>
+      <form method="post" action="{{ url_for('admin_customer_edit', customer_id=c.id) }}" data-busy="Saving…" data-customer-edit
+            class="max-w-md space-y-4 rounded-xl border border-stone-200 bg-white p-4">
+        <div>
+          <label for="edit-name-{{ c.id }}" class="text-xs font-semibold text-stone-700">Name</label>
+          <input id="edit-name-{{ c.id }}" name="name" value="{{ c.name or '' }}" maxlength="160" autocomplete="off"
+                 placeholder="{{ c.whatsapp_profile_name or 'Their name' }}"
+                 class="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30">
+          {% if c.whatsapp_profile_name %}<p class="mt-1 text-[11px] text-stone-500">WhatsApp profile: {{ c.whatsapp_profile_name }}</p>{% endif %}
+        </div>
+        <div>
+          <label for="edit-email-{{ c.id }}" class="text-xs font-semibold text-stone-700">Email</label>
+          <input id="edit-email-{{ c.id }}" type="email" name="email" value="{{ c.email or '' }}" maxlength="255" autocomplete="off"
+                 placeholder="name@example.com"
+                 class="mt-1 block w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30">
+        </div>
+        <div>
+          <span class="text-xs font-semibold text-stone-700">WhatsApp number</span>
+          <p class="mt-1 font-mono text-sm text-stone-600">+{{ c.whatsapp_number }}</p>
+        </div>
+        <p class="text-[11px] leading-relaxed text-stone-500">The bot greets them by this name and stops asking for what is filled in; a box left empty is asked for again.
+          {% if zoho_connected and (c.zoho_contact_id or c.zoho_lead_id) %}Their Zoho record is updated too.{% endif %}
+          Addresses keep their map pin, so the customer changes them in the chat or on the order page.</p>
+        <button class="min-h-[44px] rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700">Save details</button>
+      </form>
     </div>
   </div>
 

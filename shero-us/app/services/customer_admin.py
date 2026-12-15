@@ -417,6 +417,38 @@ async def forget_zoho_links(session: AsyncSession) -> int:
     return count
 
 
+NAME_MAX = 160
+
+
+def edit_changes(customer: Customer, form) -> tuple[dict, str | None]:
+    """What the popup's Edit form changes: ({field: new value}, problem).
+
+    Name and email only. A blank box clears the field (the bot then asks for
+    it again). Addresses are not here: each carries its map pin, which typed
+    text cannot move, so the customer changes them in the chat or order page.
+    """
+    from app.services.conversation.validators import clean_email
+
+    changes: dict = {}
+    if "name" in form:
+        name = " ".join(str(form.get("name") or "").split())[:NAME_MAX] or None
+        if name != customer.name:
+            changes["name"] = name
+    if "email" in form:
+        raw = str(form.get("email") or "").strip()
+        email = clean_email(raw) if raw else None
+        if raw and email is None:
+            return {}, f"“{raw[:80]}” is not an email address."
+        if email != customer.email:
+            changes["email"] = email
+    return changes, None
+
+
+def apply_edit(customer: Customer, changes: dict) -> None:
+    for field, value in changes.items():
+        setattr(customer, field, value)
+
+
 async def get(session: AsyncSession, customer_id: str) -> Customer | None:
     try:
         return await session.get(Customer, uuid.UUID(str(customer_id)))

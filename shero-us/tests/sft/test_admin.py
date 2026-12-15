@@ -201,3 +201,23 @@ async def test_nudges_are_saved_and_checked(admin, session):
     assert (await config.load(session, fresh=True)).followup_hours == [24, 72, 144]
     none = admin.post("/admin/sft/nudges", data={"nudges_on": "on"})
     assert "at least one follow-up" in none.cookies.get("shero_flash", "")
+
+
+async def test_the_team_edits_the_name_and_goal(admin, session, cfg, rec):
+    await say(session, cfg, "SFT")
+    await say(session, cfg, "priya k")
+    lead = await leads.get(session, NUMBER)
+    page = admin.get(f"/admin/sft/leads/{lead.id}").text
+    assert "data-sft-edit" in page and 'name="goal"' in page
+
+    saved = admin.post(f"/admin/sft/leads/{lead.id}/action",
+                       data={"action": "details", "name": "  Priya   Kumar ", "goal": "business"})
+    assert saved.status_code == 303
+    assert lead.name == "Priya Kumar" and lead.goal == "business" and lead.crm_dirty
+
+    admin.post(f"/admin/sft/leads/{lead.id}/action",
+               data={"action": "details", "name": "Priya Kumar", "goal": "nonsense"})
+    assert lead.goal == "business"                                        # refused, unchanged
+    admin.post(f"/admin/sft/leads/{lead.id}/action",
+               data={"action": "details", "name": "Priya Kumar", "goal": ""})
+    assert lead.goal is None                                              # cleared

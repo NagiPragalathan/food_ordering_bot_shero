@@ -72,6 +72,28 @@
           {% if value not in (None, '') %}<div class="flex justify-between gap-3"><dt class="text-stone-500">{{ label }}</dt><dd class="text-right text-stone-800">{{ value }}</dd></div>{% endif %}
         {% endfor %}
       </dl>
+      <details class="mt-3 border-t border-stone-100 pt-3" data-sft-edit>
+        <summary class="cursor-pointer list-none text-xs font-semibold text-brand-700 hover:text-brand-800">Edit name and goal</summary>
+        <form method="post" action="{{ url_for('admin_sft_action', lead_id=lead.id) }}" class="mt-3 space-y-3">
+          <input type="hidden" name="action" value="details">
+          <div>
+            <label for="sft-edit-name" class="text-xs font-semibold text-stone-700">Name</label>
+            <input id="sft-edit-name" name="name" value="{{ lead.name or '' }}" maxlength="120" autocomplete="off"
+                   placeholder="{{ lead.profile_name or 'Their name' }}"
+                   class="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm outline-none focus:border-brand-500">
+          </div>
+          <div>
+            <label for="sft-edit-goal" class="text-xs font-semibold text-stone-700">Goal</label>
+            <select id="sft-edit-goal" name="goal"
+                    class="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm outline-none focus:border-brand-500">
+              <option value="" {{ 'selected' if not lead.goal }}>Not chosen yet</option>
+              {% for key, label in c.GOALS.items() %}<option value="{{ key }}" {{ 'selected' if lead.goal == key }}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <p class="text-[11px] text-stone-500">Email is under Shero Training course. Zoho gets the change within a minute.</p>
+          <button class="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white">Save</button>
+        </form>
+      </details>
     {% endcall %}
 
     {% call ui.card('Payment') %}

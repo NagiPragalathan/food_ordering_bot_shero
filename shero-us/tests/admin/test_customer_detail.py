@@ -108,3 +108,35 @@ def test_a_missing_or_malformed_customer_is_a_404(admin):
 ])
 def test_state_from_zip_or_pin(code, country, state):
     assert locations.state_of(code, country) == state
+
+
+def test_the_popup_edits_name_and_email(admin, asha):
+    page = admin.get(f"/admin/customers/{asha.id}/details").text
+    assert 'data-panel="edit"' in page and f"/admin/customers/{asha.id}/edit" in page
+    assert 'value="Asha Rao"' in page
+
+    res = admin.post(f"/admin/customers/{asha.id}/edit",
+                     data={"name": "  Asha   Ramesh ", "email": "Asha@Example.COM"},
+                     headers={"referer": "http://testserver/admin/customers?q=asha"},
+                     follow_redirects=False)
+    assert res.status_code == 303 and res.headers["location"].endswith("/admin/customers?q=asha")
+    assert asha.name == "Asha Ramesh" and asha.email == "asha@example.com"
+
+
+def test_a_bad_email_changes_nothing_and_a_blank_box_clears(admin, asha):
+    admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "email": "not-an-email"})
+    assert asha.email is None and asha.name == "Asha Rao"
+    admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "", "email": ""})
+    assert asha.name is None
+
+
+def test_editing_a_customer_that_is_gone_says_so(admin):
+    res = admin.post(f"/admin/customers/{uuid.uuid4()}/edit", data={"name": "X"},
+                     follow_redirects=False)
+    assert res.status_code == 303
+
+
+def test_smo_india_has_the_same_edit(admin):
+    res = admin.post(f"/dst/admin/customers/{uuid.uuid4()}/edit", data={"name": "X"},
+                     follow_redirects=False)
+    assert res.status_code == 303 and "/dst/admin/customers" in res.headers["location"]

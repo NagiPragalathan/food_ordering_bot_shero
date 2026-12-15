@@ -221,6 +221,50 @@ async def details(
     })
 
 
+def _back(request: Request) -> str:
+    """The Customers list the edit came from, with its filters; else the list."""
+    referer = request.headers.get("referer") or ""
+    base = str(request.url_for("admin_customers"))
+    return referer if referer.startswith(base) else base
+
+
+@router.post("/{customer_id}/edit", name="admin_customer_edit")
+async def edit_one(
+    request: Request,
+    customer_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: AdminUser = Depends(require_admin),
+):
+    """The popup's Edit tab: their name and email, typed in by the team. A
+    Zoho-linked customer is pushed again so Zoho shows the same."""
+    url = _back(request)
+    customer = await customer_admin.get(session, customer_id)
+    if customer is None:
+        return redirect(url, flash=("error", "That customer no longer exists."))
+    form = await request.form()
+    changes, problem = customer_admin.edit_changes(customer, form)
+    if problem:
+        return redirect(url, flash=("error", problem))
+    if not changes:
+        return redirect(url, flash=("warning", "Nothing changed."))
+    customer_admin.apply_edit(customer, changes)
+    await session.flush()
+    log.info("admin_customer_edit", customer_id=str(customer.id), by=current_user.email,
+             fields=sorted(changes))
+    who = customer.shown_name or ("+" + customer.whatsapp_number)
+    note = ""
+    if customer_admin.zoho_connected() and (customer.zoho_contact_id or customer.zoho_lead_id):
+        try:
+            problems = await customer_admin.push_to_zoho(session, customer)
+        except crm_sync.ZOHO_ERRORS as exc:
+            log.error("admin_customer_edit_zoho_failed", customer_id=customer_id, error=str(exc))
+            problems = ["Zoho could not be reached."]
+        note = (" Zoho was not updated: " + " ".join(problems) + " Use Push again to Zoho."
+                if problems else " Zoho updated too.")
+    return redirect(url, flash=("warning" if note.startswith(" Zoho was not") else "success",
+                                f"Saved {who}'s details.{note}"))
+
+
 @router.post("/{customer_id}/push", name="admin_customer_push")
 async def push_one(
     request: Request,
