@@ -50,6 +50,28 @@ class Report:
         return "; ".join(parts) + "."
 
 
+# The name columns every lead and customer upload reads. "Name in sheet" and
+# "Greeted as" are the WhatsApp blast report's (SFT-blast-report.csv, 15 Dec:
+# 837 leads went in nameless because no column matched).
+NAME_COLUMNS: dict[str, tuple[str, ...]] = {
+    "name": ("Name", "Full name", "Customer name", "Name in sheet", "Contact name", "Lead name",
+             "Profile name", "WhatsApp name"),
+    # Used only when there is no full name: joined as "First Last".
+    "first_name": ("First name", "Greeted as"),
+    "last_name": ("Last name", "Surname"),
+}
+NO_NAME = "no name found: name the column \"Name\" to keep the names"
+
+
+def row_name(row: dict, limit: int = 120) -> str | None:
+    """A row's name: the full name, else first and last name joined."""
+    name = (row.get("name") or "").strip()
+    if not name:
+        name = " ".join(p for p in ((row.get("first_name") or "").strip(),
+                                    (row.get("last_name") or "").strip()) if p)
+    return name[:limit] or None
+
+
 def key(name: str) -> str:
     """A column name as it is matched: lower case, letters and digits only."""
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())

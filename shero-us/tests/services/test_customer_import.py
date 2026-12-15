@@ -50,6 +50,32 @@ async def _customer(session, number: str) -> Customer | None:
         Customer.whatsapp_number == number))).scalar_one_or_none()
 
 
+# The WhatsApp blast report's own columns (15 Dec: SFT's copy went in nameless).
+BLAST = ("Name in sheet,Greeted as,WhatsApp number,Country,Gallabox,Error,Replied,Reply\n"
+         "Meena Krishnan,Meena,+17325550111,US/Canada (+1),Accepted,,,\n"
+         ",Ravi,+17325550112,US/Canada (+1),Accepted,,,\n")
+
+
+async def test_a_blast_report_keeps_its_names(admin, session):
+    _upload(admin, BLAST)
+    assert (await _customer(session, "17325550111")).name == "Meena Krishnan"
+    assert (await _customer(session, "17325550112")).name == "Ravi"      # greeted as
+
+
+async def test_a_file_without_names_says_so_and_a_later_one_fills_them_in(admin, session):
+    page = admin.get(_upload(admin, "WhatsApp number\n+17325550111\n+17325550112\n")
+                     .headers["location"]).text
+    assert "2 customers added" in page and "no name found" in page
+    named = await _customer(session, "17325550112")
+    named.name = "Ravi K."                          # named by the team meanwhile
+    await session.commit()
+
+    page = admin.get(_upload(admin, BLAST).headers["location"]).text
+    assert "1 of them had no name: name filled in" in page
+    assert (await _customer(session, "17325550111")).name == "Meena Krishnan"
+    assert (await _customer(session, "17325550112")).name == "Ravi K."   # kept
+
+
 @pytest.mark.parametrize("base", ["/admin", "/dst/admin"])
 async def test_uploaded_customers_are_added_once_and_reported(admin, session, base):
     done = _upload(admin, "﻿" + CSV, base)                  # Excel's BOM

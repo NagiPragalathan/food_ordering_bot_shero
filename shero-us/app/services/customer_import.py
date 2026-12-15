@@ -2,8 +2,10 @@
 India alike: leads the client has elsewhere, added without the tech team.
 
 Columns: WhatsApp (needed), Name, Email, Address, ZIP / PIN code, Source.
-A number already a customer is left exactly as it is (never overwritten or
-messaged again); a row without a usable number is reported by its line.
+A number already a customer is left as it is (never overwritten or messaged
+again), except that a missing name is filled in from the file; a row without
+a usable number is reported by its line. Names are read as SFT's upload
+reads them (uploads.NAME_COLUMNS: a blast report's "Name in sheet" too).
 
 Each new customer starts at New Enquiry, source "Upload". When the Nudges
 page's New Enquiry rule is on, they enter the stage as if its wait had just
@@ -32,7 +34,7 @@ log = get_logger(__name__)
 SOURCE = "Upload"
 COLUMNS: dict[str, tuple[str, ...]] = {
     "whatsapp": ("WhatsApp", "WhatsApp number", "Phone", "Mobile", "Number", "Contact"),
-    "name": ("Name", "Full name", "Customer name"),
+    **uploads.NAME_COLUMNS,
     "email": ("Email", "Email address", "E-mail"),
     "address": ("Address", "Delivery address", "Street"),
     "postal_code": ("ZIP", "ZIP code", "PIN", "PIN code", "Pincode", "Postal code"),
@@ -68,9 +70,11 @@ async def import_customers(session: AsyncSession, rows: list[tuple[int, dict]], 
             numbers[number] = (line, row)
     if not numbers:
         return report
-    existing = set((await session.execute(
-        select(Customer.whatsapp_number).where(Customer.whatsapp_number.in_(list(numbers))))
-    ).scalars())
+    existing = {customer.whatsapp_number: customer for customer in (await session.execute(
+        select(Customer).where(Customer.whatsapp_number.in_(list(numbers))))).scalars()}
+    if not any(uploads.row_name(row) for _, row in numbers.values()):
+        # Said on screen: the customers still go in, but nameless.
+        report.notes.append((1, uploads.NO_NAME))
     now = _now()
     on, wait = await first_message_on(session)
     # Due on the next run: entered the stage as long ago as the rule waits.
@@ -78,11 +82,17 @@ async def import_customers(session: AsyncSession, rows: list[tuple[int, dict]], 
     for number, (line, row) in numbers.items():
         if number in existing:
             report.existing += 1
+            # Only a missing name is filled in; nothing else on a known
+            # customer changes, and nothing is sent.
+            known, name = existing[number], uploads.row_name(row, 160)
+            if name and not (known.name or "").strip():
+                known.name = name
+                report.filled += 1
             continue
         source = (row.get("source") or "").strip()
         customer = Customer(
             whatsapp_number=number,
-            name=(row.get("name") or "").strip()[:160] or None,
+            name=uploads.row_name(row, 160),
             email=(row.get("email") or "").strip()[:255] or None,
             address_line1=(row.get("address") or "").strip()[:255] or None,
             postal_code=(row.get("postal_code") or "").strip()[:20] or None,
@@ -103,5 +113,6 @@ async def import_customers(session: AsyncSession, rows: list[tuple[int, dict]], 
         report.added += 1
     await session.flush()
     log.info("customers_uploaded", business=tenants.current().key, added=report.added,
-             existing=report.existing, skipped=len(report.skipped), by=by)
+             existing=report.existing, names_filled=report.filled, skipped=len(report.skipped),
+             by=by)
     return report

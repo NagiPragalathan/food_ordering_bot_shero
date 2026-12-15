@@ -43,13 +43,7 @@ log = get_logger(__name__)
 SOURCE = "Upload"
 COLUMNS: dict[str, tuple[str, ...]] = {
     "whatsapp": ("WhatsApp", "WhatsApp number", "Phone", "Mobile", "Number", "Contact"),
-    # "Name in sheet" is the blast report's (SFT-blast-report.csv, 15 Dec: 837
-    # leads went in nameless because no column here matched it).
-    "name": ("Name", "Full name", "Customer name", "Name in sheet", "Contact name", "Lead name",
-             "Profile name", "WhatsApp name"),
-    # Used only when there is no full name: joined as "First Last".
-    "first_name": ("First name", "Greeted as"),
-    "last_name": ("Last name", "Surname"),
+    **uploads.NAME_COLUMNS,
     "email": ("Email", "Email address", "E-mail"),
     "goal": ("Goal",),
     "source": ("Source",),
@@ -64,13 +58,7 @@ FORMATS = ("%Y-%m-%d %I:%M %p", "%Y-%m-%d %I:%M:%S %p", "%Y-%m-%d %H:%M", "%Y-%m
 DATES = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y")
 
 
-def row_name(row: dict) -> str | None:
-    """The lead's name from a row: the full name, else first and last name joined."""
-    name = (row.get("name") or "").strip()
-    if not name:
-        name = " ".join(p for p in ((row.get("first_name") or "").strip(),
-                                    (row.get("last_name") or "").strip()) if p)
-    return name[:120] or None
+row_name = uploads.row_name
 
 
 def lead_time(text: str, zone: str) -> datetime | None:
@@ -132,7 +120,7 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
         select(SftLead).where(SftLead.whatsapp_number.in_(list(numbers))))).scalars()}
     if not source and not any(row_name(row) for _, row in numbers.values()):
         # Said on screen: the leads still go in, but nameless.
-        report.notes.append((1, "no name found: name the column \"Name\" to keep the names"))
+        report.notes.append((1, uploads.NO_NAME))
     # Due now: the follow-up waits from the lead's last activity.
     due = leads.now() - timedelta(hours=(cfg.followup_hours or [0])[0])
     detail = f"{filename or 'CSV'}, by {by}"[:200]
