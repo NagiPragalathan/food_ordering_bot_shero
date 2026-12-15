@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Request
 
-from app.core import tenants
 from app.sft import periods
 
 
@@ -39,8 +38,7 @@ def url_with(request: Request, **changes) -> str:
 def day_range(request: Request, tz: str) -> periods.Range:
     """The page's From/To date filter (?from=&to=, both days included, local to `tz`).
 
-    Neither set means every date ("all"); a bad date is ignored. SMO India
-    only (the client's ask): elsewhere the range is always "all"."""
+    Neither set means every date ("all"); a bad date is ignored."""
     q = request.query_params if dates_on() else {}
     first, last = q.get("from"), q.get("to")
     return periods.resolve(periods.CUSTOM if (first or last) else "all", first, last,
@@ -48,8 +46,13 @@ def day_range(request: Request, tz: str) -> periods.Range:
 
 
 def dates_on() -> bool:
-    """Do this business's order pages have the delivery-date filter? SMO India only."""
-    return tenants.current().key == tenants.DST.key
+    """Do this business's order pages have the date filter? Every business
+    (SMO India first; SMO US since 15 Dec, the owner's ask)."""
+    return True
+
+
+# The Orders page's "Dates by": which day of an order the From/To filter reads.
+ORDER_DATE_BASES = {"delivery": "Delivery day", "ordered": "Ordered", "paid": "Paid"}
 
 
 def day_shortcuts(rng: periods.Range, url_with) -> list[tuple[str, str, bool]]:

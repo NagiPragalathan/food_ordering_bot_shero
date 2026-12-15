@@ -41,11 +41,13 @@
       {% for kitchen in kitchens %}<option value="{{ kitchen.id }}" {% if selected_kitchen == kitchen.id|string %}selected{% endif %}>{{ kitchen.name }}</option>{% endfor %}
     </select>
     {% if days_on %}<span class="flex items-center gap-1.5" data-order-dates>
-      <span class="text-xs font-medium text-stone-500">Delivery</span>
-      <input type="date" name="from" value="{{ days.first.isoformat() if days.first else '' }}" aria-label="Delivery from"
+      <select name="date" aria-label="Dates by" class="rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+        {% for key, label in date_bases.items() %}<option value="{{ key }}" {{ 'selected' if date_by == key }}>{{ label }}</option>{% endfor %}
+      </select>
+      <input type="date" name="from" value="{{ days.first.isoformat() if days.first else '' }}" aria-label="{{ date_bases[date_by] }} from"
              class="rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
       <span class="text-xs text-stone-400">to</span>
-      <input type="date" name="to" value="{{ days.last.isoformat() if days.last else '' }}" aria-label="Delivery to"
+      <input type="date" name="to" value="{{ days.last.isoformat() if days.last else '' }}" aria-label="{{ date_bases[date_by] }} to"
              class="rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
     </span>{% endif %}
     <input name="q" value="{{ query }}" placeholder="Order number..."
@@ -59,7 +61,7 @@
 
 {% if days_on %}
 <div class="mb-4 flex flex-wrap items-center gap-1.5 text-xs" data-order-day-shortcuts>
-  <span class="font-medium text-stone-500">Delivery day:</span>
+  <span class="font-medium text-stone-500">{{ date_bases[date_by] }}:</span>
   {% for label, link, on in day_shortcuts %}
   <a href="{{ link }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if on %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ label }}</a>
   {% endfor %}

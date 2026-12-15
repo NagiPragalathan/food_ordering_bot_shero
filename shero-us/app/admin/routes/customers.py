@@ -218,6 +218,7 @@ async def details(
         "current_user": current_user, "d": detail, "c": detail.customer,
         "kinds": customer_detail.KINDS, "ago": listing.ago, "local": _local,
         "zoho_connected": customer_admin.zoho_connected(),
+        "stages": customer_admin.EDITABLE_STAGES,
     })
 
 
@@ -248,12 +249,21 @@ async def edit_one(
     if not changes:
         return redirect(url, flash=("warning", "Nothing changed."))
     customer_admin.apply_edit(customer, changes)
+    note = ""
+    if "lead_stage" in changes:
+        # Stamped here first (record_stage), then Zoho / SMO India's CRM, as
+        # the bot's own moves; a CRM failure leaves the stage saved here.
+        try:
+            await crm_sync.advance_stage(customer, LeadStage(changes["lead_stage"]))
+        except crm_sync.ZOHO_ERRORS as exc:
+            log.error("admin_customer_stage_crm_failed", customer_id=customer_id, error=str(exc))
+            note = " Zoho was not updated: Zoho could not be reached. Use Push again to Zoho."
     await session.flush()
     log.info("admin_customer_edit", customer_id=str(customer.id), by=current_user.email,
              fields=sorted(changes))
     who = customer.shown_name or ("+" + customer.whatsapp_number)
-    note = ""
-    if customer_admin.zoho_connected() and (customer.zoho_contact_id or customer.zoho_lead_id):
+    if (not note and changes.keys() - {"lead_stage"} and customer_admin.zoho_connected()
+            and (customer.zoho_contact_id or customer.zoho_lead_id)):
         try:
             problems = await customer_admin.push_to_zoho(session, customer)
         except crm_sync.ZOHO_ERRORS as exc:
@@ -262,7 +272,9 @@ async def edit_one(
         note = (" Zoho was not updated: " + " ".join(problems) + " Use Push again to Zoho."
                 if problems else " Zoho updated too.")
     return redirect(url, flash=("warning" if note.startswith(" Zoho was not") else "success",
-                                f"Saved {who}'s details.{note}"))
+                                f"Saved {who}'s details"
+                                + (f" (stage now {customer.lead_stage})" if "lead_stage" in changes
+                                   else "") + f".{note}"))
 
 
 @router.post("/{customer_id}/push", name="admin_customer_push")

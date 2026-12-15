@@ -140,3 +140,28 @@ def test_smo_india_has_the_same_edit(admin):
     res = admin.post(f"/dst/admin/customers/{uuid.uuid4()}/edit", data={"name": "X"},
                      follow_redirects=False)
     assert res.status_code == 303 and "/dst/admin/customers" in res.headers["location"]
+
+
+async def test_the_team_sets_the_stage_but_never_converted(admin, session):
+    lead = Customer(whatsapp_number="12405550199", name="Ravi", lead_stage="New Enquiry",
+                    stage_timestamps={"New Enquiry": CAME.isoformat()})
+    session.add(lead)
+    await session.flush()
+    page = admin.get(f"/admin/customers/{lead.id}/details").text
+    assert 'name="lead_stage"' in page and '<option value="Converted"' not in page
+
+    admin.post(f"/admin/customers/{lead.id}/edit",
+               data={"name": "Ravi", "email": "", "lead_stage": "Payment Link Sent"})
+    assert lead.lead_stage == "Payment Link Sent"
+    assert "Payment Link Sent" in lead.stage_timestamps          # stamped: funnel + nudges see it
+    admin.post(f"/admin/customers/{lead.id}/edit",
+               data={"name": "Ravi", "email": "", "lead_stage": "Converted"})
+    assert lead.lead_stage == "Payment Link Sent" and not lead.is_converted
+
+
+def test_a_paid_customer_keeps_converted(admin, asha):
+    page = admin.get(f"/admin/customers/{asha.id}/details").text
+    assert 'name="lead_stage"' not in page and "they paid, so it stays" in page
+    admin.post(f"/admin/customers/{asha.id}/edit",
+               data={"name": "Asha Rao", "lead_stage": "New Enquiry"})
+    assert asha.lead_stage == "Converted"

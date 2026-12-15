@@ -156,15 +156,30 @@ async def _dated_order(session, customer, outlet, number: str, start: datetime) 
     return order
 
 
-@pytest.mark.parametrize("page", ["/admin/orders", "/admin/deliveries"])
-async def test_smo_us_has_no_date_filter(admin, session, customer, outlet, page):
+async def test_smo_us_orders_have_the_date_filter_too(admin, session, customer, outlet):
     later = datetime.now(timezone.utc) + timedelta(days=7)
     await _dated_order(session, customer, outlet, "SHO-LATER-1", later)
-    html = admin.get(f"{page}?from=2000-01-01&to=2000-01-02").text
-    assert 'name="from"' not in html and "data-order-day-shortcuts" not in html
-    assert "data-queue-day-shortcuts" not in html
-    if page.endswith("orders"):          # the US queue lists Uber rows only
-        assert "SHO-LATER-1" in html     # the dates in the URL are ignored
+    html = admin.get("/admin/orders").text
+    assert 'name="from"' in html and "data-order-day-shortcuts" in html and 'name="date"' in html
+    assert "SHO-LATER-1" in html
+    assert "SHO-LATER-1" not in admin.get("/admin/orders?from=2000-01-01&to=2000-01-02").text
+    assert 'name="from"' in admin.get("/admin/deliveries").text
+
+
+async def test_orders_filter_by_the_day_ordered_or_paid(admin, session, customer, outlet):
+    later = datetime.now(timezone.utc) + timedelta(days=7)
+    order = await _dated_order(session, customer, outlet, "SHO-DATES-1", later)
+    order.paid_at = datetime(2026, 11, 3, 18, tzinfo=timezone.utc)
+    await session.flush()
+    ordered = order.created_at.astimezone(ZoneInfo(outlet.timezone)).date().isoformat()
+    delivery = later.astimezone(ZoneInfo(outlet.timezone)).date().isoformat()
+    assert "SHO-DATES-1" in admin.get(f"/admin/orders?date=ordered&from={ordered}&to={ordered}").text
+    assert "SHO-DATES-1" not in admin.get(f"/admin/orders?from={ordered}&to={ordered}").text
+    assert "SHO-DATES-1" in admin.get(f"/admin/orders?from={delivery}&to={delivery}").text
+    assert "SHO-DATES-1" in admin.get("/admin/orders?date=paid&from=2026-11-03&to=2026-11-03").text
+    assert "SHO-DATES-1" not in admin.get(
+        f"/admin/orders?date=paid&from={ordered}&to={ordered}").text
+    assert admin.get("/admin/orders?date=junk").status_code == 200       # falls back to delivery
 
 
 @pytest.mark.parametrize("page", ["/dst/admin/orders", "/dst/admin/deliveries"])

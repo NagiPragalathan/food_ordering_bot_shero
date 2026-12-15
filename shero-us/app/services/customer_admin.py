@@ -418,18 +418,31 @@ async def forget_zoho_links(session: AsyncSession) -> int:
 
 
 NAME_MAX = 160
+# Stages the team may set by hand. Converted is not one: only a real paid
+# order makes it (the funnel's rule), so it cannot be typed in or taken away.
+EDITABLE_STAGES = [str(s) for s in LeadStage if s != LeadStage.CONVERTED]
 
 
 def edit_changes(customer: Customer, form) -> tuple[dict, str | None]:
     """What the popup's Edit form changes: ({field: new value}, problem).
 
-    Name and email only. A blank box clears the field (the bot then asks for
-    it again). Addresses are not here: each carries its map pin, which typed
-    text cannot move, so the customer changes them in the chat or order page.
+    Name, email and stage. A blank box clears the field (the bot then asks
+    for it again). Addresses are not here: each carries its map pin, which
+    typed text cannot move, so the customer changes them in the chat or
+    order page. The stage is applied by the caller (crm_sync.advance_stage,
+    so it is stamped and reaches Zoho as the bot's own moves do).
     """
     from app.services.conversation.validators import clean_email
 
     changes: dict = {}
+    if form.get("lead_stage"):
+        stage = str(form.get("lead_stage"))
+        if stage not in EDITABLE_STAGES:
+            return {}, "Pick a stage from the list."
+        if customer.is_converted:
+            return {}, "They have paid, so their stage stays Converted."
+        if stage != customer.lead_stage:
+            changes["lead_stage"] = stage
     if "name" in form:
         name = " ".join(str(form.get("name") or "").split())[:NAME_MAX] or None
         if name != customer.name:
@@ -445,8 +458,10 @@ def edit_changes(customer: Customer, form) -> tuple[dict, str | None]:
 
 
 def apply_edit(customer: Customer, changes: dict) -> None:
+    """Name and email; the stage goes through crm_sync.advance_stage."""
     for field, value in changes.items():
-        setattr(customer, field, value)
+        if field != "lead_stage":
+            setattr(customer, field, value)
 
 
 async def get(session: AsyncSession, customer_id: str) -> Customer | None:

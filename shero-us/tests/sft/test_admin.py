@@ -221,3 +221,23 @@ async def test_the_team_edits_the_name_and_goal(admin, session, cfg, rec):
     admin.post(f"/admin/sft/leads/{lead.id}/action",
                data={"action": "details", "name": "Priya Kumar", "goal": ""})
     assert lead.goal is None                                              # cleared
+
+
+async def test_the_team_sets_the_stage_by_hand(admin, session, cfg, rec):
+    await say(session, cfg, "SFT")
+    lead = await leads.get(session, NUMBER)
+    page = admin.get(f"/admin/sft/leads/{lead.id}").text
+    assert 'name="stage"' in page and f'value="{c.ENROLLED}"' not in page.split('name="stage"', 1)[1].split("</select>", 1)[0]
+
+    admin.post(f"/admin/sft/leads/{lead.id}/action",
+               data={"action": "details", "name": lead.name or "", "goal": lead.goal or "",
+                     "stage": c.PAYMENT_PENDING})
+    assert lead.stage == c.PAYMENT_PENDING and c.PAYMENT_PENDING in lead.stage_times
+    admin.post(f"/admin/sft/leads/{lead.id}/action",
+               data={"action": "details", "name": lead.name or "", "goal": lead.goal or "",
+                     "stage": c.ENROLLED})
+    assert lead.stage == c.PAYMENT_PENDING                                # paid needs a payment
+    admin.post(f"/admin/sft/leads/{lead.id}/action",
+               data={"action": "details", "name": lead.name or "", "goal": lead.goal or "",
+                     "stage": c.LOST})
+    assert lead.stage == c.LOST and lead.opted_out

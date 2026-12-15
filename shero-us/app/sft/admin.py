@@ -629,7 +629,7 @@ async def lead_page(lead_id: str, request: Request, session: AsyncSession = Depe
         "price": price, "price_text": offers.fee_text(cfg, price),
         "attention_count": await _count(session, SftLead.needs_attention.is_(True)),
         "platform_on": platform.ready(), "platform_wanted": platform.wanted(lead, cfg),
-        "in_window": sending.in_window(lead),
+        "in_window": sending.in_window(lead), "edit_stages": EDITABLE_STAGES,
     })
 
 
@@ -710,12 +710,20 @@ async def lead_action(lead_id: str, request: Request,
         goal = str(form.get("goal") or "") or None
         if goal is not None and goal not in c.GOALS:
             return redirect(here, flash=("error", "Pick a goal from the list."))
+        stage = str(form.get("stage") or lead.stage)
+        if stage != lead.stage and stage not in EDITABLE_STAGES:
+            return redirect(here, flash=("error", "Pick a stage from the list."))
+        if stage != lead.stage and lead.stage == c.ENROLLED:
+            return redirect(here, flash=("error", "They paid, so they stay Paid (Enrolled)."))
         changed = [label for label, old, new in (("name", lead.name, name), ("goal", lead.goal, goal))
                    if old != new]
-        if not changed:
+        if not changed and stage == lead.stage:
             return redirect(here, flash=("warning", "Nothing changed."))
         lead.name, lead.goal = name, goal
-        await leads.event(session, lead, "team", f"{who} changed the {' and '.join(changed)}")
+        if changed:
+            await leads.event(session, lead, "team", f"{who} changed the {' and '.join(changed)}")
+        if stage != lead.stage:
+            await _set_stage(session, lead, stage, who)
         message = "Details saved: Zoho gets them within a minute."
     elif action in ("platform", "send_login"):
         return await _platform_action(session, lead, action, here)
@@ -723,6 +731,25 @@ async def lead_action(lead_id: str, request: Request,
         return redirect(here, flash=("error", "Unknown action."))
     lead.crm_dirty = True
     return redirect(here, flash=("success", message))
+
+
+# Stages the team sets from the lead page. Paid (Enrolled) is not one: it is
+# a payment, recorded by "Enrolled outside the bot" (payments.mark_paid).
+EDITABLE_STAGES = [s for s in c.STAGES if s != c.ENROLLED]
+
+
+async def _set_stage(session, lead: SftLead, stage: str, who: str) -> None:
+    """Move the lead by hand, with what the task buttons do for Lost and
+    Nurture (follow-ups stop / a check-in in a week)."""
+    await leads.move(session, lead, stage, f"{who} set the stage by hand")
+    if stage == c.LOST:
+        lead.opted_out = True
+        lead.with_team = False
+        lead.step = c.IDLE
+    elif stage == c.NURTURE:
+        lead.nurture_until = leads.now() + timedelta(days=7)
+        lead.nurture_sent = 0
+        lead.step = c.IDLE
 
 
 async def _platform_action(session, lead: SftLead, action: str, here: str):

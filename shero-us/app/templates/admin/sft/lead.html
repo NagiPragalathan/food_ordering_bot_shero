@@ -73,7 +73,7 @@
         {% endfor %}
       </dl>
       <details class="mt-3 border-t border-stone-100 pt-3" data-sft-edit>
-        <summary class="cursor-pointer list-none text-xs font-semibold text-brand-700 hover:text-brand-800">Edit name and goal</summary>
+        <summary class="cursor-pointer list-none text-xs font-semibold text-brand-700 hover:text-brand-800">Edit name, goal and stage</summary>
         <form method="post" action="{{ url_for('admin_sft_action', lead_id=lead.id) }}" class="mt-3 space-y-3">
           <input type="hidden" name="action" value="details">
           <div>
@@ -89,6 +89,18 @@
               <option value="" {{ 'selected' if not lead.goal }}>Not chosen yet</option>
               {% for key, label in c.GOALS.items() %}<option value="{{ key }}" {{ 'selected' if lead.goal == key }}>{{ label }}</option>{% endfor %}
             </select>
+          </div>
+          <div>
+            <label for="sft-edit-stage" class="text-xs font-semibold text-stone-700">Stage</label>
+            {% if lead.stage == c.ENROLLED %}
+            <p class="mt-1 text-sm text-stone-700">{{ c.STAGES[c.ENROLLED] }} <span class="text-[11px] text-stone-500">· they paid, so it stays</span></p>
+            {% else %}
+            <select id="sft-edit-stage" name="stage"
+                    class="mt-1 block w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm outline-none focus:border-brand-500">
+              {% for key in edit_stages %}<option value="{{ key }}" {{ 'selected' if lead.stage == key }}>{{ c.STAGES[key] }}</option>{% endfor %}
+            </select>
+            <p class="mt-1 text-[11px] text-stone-500">Lost stops their follow-ups; Nurture checks in after a week. Paid comes from a payment ("Enrolled outside the bot").</p>
+            {% endif %}
           </div>
           <p class="text-[11px] text-stone-500">Email is under Shero Training course. Zoho gets the change within a minute.</p>
           <button class="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white">Save</button>

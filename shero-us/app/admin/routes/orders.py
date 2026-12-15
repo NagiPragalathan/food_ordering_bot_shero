@@ -95,11 +95,15 @@ async def orders_index(
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid kitchen partner")
     kitchens = list((await session.execute(select(Outlet).order_by(Outlet.name))).scalars())
-    # The delivery-date filter (?from=&to=), in the kitchens' timezone. An order
-    # without a slot counts on the day it was placed.
+    # The date filter (?from=&to=), in the kitchens' timezone, on the day
+    # ?date= names: delivery (an order without a slot counts on the day it
+    # was placed), ordered, or paid (an unpaid order has no paid day).
     days = listing.day_range(request, kitchens[0].timezone if kitchens
                              else settings.default_timezone)
-    delivery_day = func.coalesce(Order.slot_starts_at, Order.created_at)
+    date_by = listing.choice(request.query_params.get("date"), listing.ORDER_DATE_BASES,
+                             "delivery")
+    delivery_day = {"delivery": func.coalesce(Order.slot_starts_at, Order.created_at),
+                    "ordered": Order.created_at, "paid": Order.paid_at}[date_by]
     # ?repeat=1: only repeat orders, on the list and in the stage counts.
     only_repeat = _repeat_order() if repeat == "1" else []
     query = select(Order).where(*days.where(delivery_day), *only_repeat)
@@ -158,6 +162,7 @@ async def orders_index(
         "kitchens": kitchens,
         "days": days,
         "days_on": listing.dates_on(),
+        "date_by": date_by, "date_bases": listing.ORDER_DATE_BASES,
         "day_shortcuts": listing.day_shortcuts(days, partial(listing.url_with, request)),
         "url_with": partial(listing.url_with, request),
         "selected_kitchen": str(kitchen_id) if kitchen_id else "",
