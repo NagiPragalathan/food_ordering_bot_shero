@@ -159,12 +159,55 @@ async def test_the_team_sets_the_stage_but_never_converted(admin, session):
     assert lead.lead_stage == "Payment Link Sent" and not lead.is_converted
 
 
-def test_a_paid_customer_keeps_converted(admin, asha):
+def test_a_paid_customer_s_stage_can_be_set_and_never_back_to_converted(admin, asha):
     page = admin.get(f"/admin/customers/{asha.id}/details").text
-    assert 'name="lead_stage"' not in page and "they paid, so it stays" in page
-    admin.post(f"/admin/customers/{asha.id}/edit",
-               data={"name": "Asha Rao", "lead_stage": "New Enquiry"})
+    edit = page.split("data-edit-stage", 1)[1].split("</select>", 1)[0]
+    assert '<option value="Converted" selected>Converted (now)</option>' in edit
+    # Saving the form as it is changes nothing.
+    admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "lead_stage": "Converted"})
     assert asha.lead_stage == "Converted"
+
+    admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "lead_stage": "Cart Created"})
+    assert asha.lead_stage == "Cart Created" and asha.is_converted      # her payments still count
+    edit = admin.get(f"/admin/customers/{asha.id}/details").text.split("data-edit-stage", 1)[1]
+    assert '<option value="Converted"' not in edit.split("</select>", 1)[0]
+    admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "lead_stage": "Converted"})
+    assert asha.lead_stage == "Cart Created"                            # only a payment makes it
+
+
+async def test_stage_and_paid_status_read_the_same_on_the_list_and_the_popup(admin, session, asha,
+                                                                             outlet):
+    """15 Dec 2026: a paid customer back on a new order showed a green "Cart
+    Created" on the list and "Converted" in the popup. Now both say where
+    they are, and that they are a repeat customer."""
+    asha.lead_stage = "Cart Created"
+    once = Customer(whatsapp_number="12405550188", name="Shubha", lead_stage="Cart Created",
+                    is_converted=True)
+    never = Customer(whatsapp_number="12405550177", name="Neha", lead_stage="Cart Created")
+    session.add_all([once, never])
+    await session.flush()
+    session.add(Order(order_number="ONCE-1", customer_id=once.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("31.14"), total=Decimal("31.14"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      stripe_session_id="cs_once", stripe_payment_intent_id="pi_once",
+                      paid_at=NOW, created_at=NOW))
+    await session.flush()
+
+    page = admin.get("/admin/customers").text
+    def stage_cell(c):
+        return page.split(f'data-customer-row="{c.id}"', 1)[1].split("data-customer-stage", 1)[1] \
+                   .split("</div>", 1)[0]
+    for person, label in ((asha, "Repeat customer · 2 orders"), (once, "Returning customer"),
+                          (never, None)):
+        cell = stage_cell(person)
+        popup = admin.get(f"/admin/customers/{person.id}/details").text
+        header = popup.split("customer-dialog-title", 1)[1].split("</header>", 1)[0]
+        for shown in (cell, header):
+            assert "Cart Created" in shown and "Converted" not in shown
+            if label:
+                assert label in shown
+            else:
+                assert "customer ·" not in shown and "Returning customer" not in shown
 
 
 def test_customers_show_a_dates_bar_like_sft_leads(admin, asha):

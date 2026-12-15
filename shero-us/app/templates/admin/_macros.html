@@ -31,6 +31,21 @@
   {% else %}bg-stone-100 text-stone-600 ring-stone-500/15{% endif %}"><span class="h-1.5 w-1.5 rounded-full bg-current opacity-70"></span>{{ text }}</span>
 {% endmacro %}
 
+{# A customer's stage and whether they have paid, the same on every screen
+   (15 Dec 2026: a paid customer back on a new order showed a green "Cart
+   Created" here and "Converted" there). The stage is where they are now,
+   green only at Converted. Paid customers get a second badge: Repeat
+   customer at 2+ paid orders (the Customers "Repeat" filter's own rule),
+   Returning customer at 1 paid order and a new order under way. #}
+{% macro customer_stage(stage, paid_orders) %}
+{{ badge(stage, 'good' if stage == 'Converted' else ('bad' if stage == 'Not Serviceable' else 'default')) }}
+{%- if paid_orders >= 2 %}
+{{ badge('Repeat customer · %d orders' | format(paid_orders), 'good') }}
+{%- elif paid_orders == 1 and stage != 'Converted' %}
+{{ badge('Returning customer', 'info') }}
+{%- endif %}
+{% endmacro %}
+
 {% macro stage_badge(stage) %}
   {% if stage in ('Delivered',) %}{{ badge(stage, 'good') }}
   {% elif stage in ('Out for Delivery', 'Sent to Kitchen') %}{{ badge(stage, 'info') }}

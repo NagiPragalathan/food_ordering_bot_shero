@@ -319,8 +319,10 @@ async def list_customers(session: AsyncSession, query: str | None = None,
         .where(Conversation.customer_id.in_(ids))
     )).all()}
     order_counts = await _counts(session, Order.customer_id, ids)
+    # Real payments only, as the popup, the "Repeat" filter and the Paid total
+    # count them (a test payment made the list say 3 orders, the popup 2).
     paid = await _counts(session, Order.customer_id, ids,
-                         Order.payment_status == str(PaymentStatus.PAID))
+                         Order.payment_status == str(PaymentStatus.PAID), payments.real_payment())
     unsynced = await _counts(session, Order.customer_id, ids,
                              Order.payment_status == str(PaymentStatus.PAID),
                              Order.zoho_order_id.is_(None))
@@ -437,11 +439,14 @@ def edit_changes(customer: Customer, form) -> tuple[dict, str | None]:
     changes: dict = {}
     if form.get("lead_stage"):
         stage = str(form.get("lead_stage"))
-        if stage not in EDITABLE_STAGES:
+        # Their current stage (Converted included) is kept as it is; any
+        # other stage but Converted can be set, for a paid customer too (on a
+        # new order, 15 Dec 2026). Their paid orders and is_converted stay.
+        if stage == customer.lead_stage:
+            pass
+        elif stage not in EDITABLE_STAGES:
             return {}, "Pick a stage from the list."
-        if customer.is_converted:
-            return {}, "They have paid, so their stage stays Converted."
-        if stage != customer.lead_stage:
+        else:
             changes["lead_stage"] = stage
     if "name" in form:
         name = " ".join(str(form.get("name") or "").split())[:NAME_MAX] or None
