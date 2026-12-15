@@ -47,7 +47,9 @@ def show(amount) -> str:
 
 
 def lines(order: PartyOrder) -> list[dict]:
-    """The cart, well-formed lines only, with each line's total."""
+    """The cart, well-formed lines only, with each line's total. A dish from
+    the party menu (party/menu.py) also has its PPP: `unit_ppp` and
+    `line_ppp`, None when the line has none."""
     found = []
     for line in order.items or []:
         if not isinstance(line, dict):
@@ -55,18 +57,26 @@ def lines(order: PartyOrder) -> list[dict]:
         try:
             quantity = int(line.get("quantity") or 0)
             price = money(line.get("unit_price"))
+            ppp = money(line["unit_ppp"]) if line.get("unit_ppp") not in (None, "") else None
         except (TypeError, ValueError, ArithmeticError):
             continue
         if quantity <= 0 or not line.get("retailer_id"):
             continue
         found.append({"retailer_id": str(line["retailer_id"]), "name": str(line.get("name") or ""),
                       "quantity": quantity, "unit_price": price,
-                      "line_total": money(price * quantity)})
+                      "line_total": money(price * quantity), "unit_ppp": ppp,
+                      "line_ppp": money(ppp * quantity) if ppp is not None else None})
     return found
 
 
 def subtotal(order: PartyOrder) -> Decimal:
     return money(sum((line["line_total"] for line in lines(order)), Decimal("0")))
+
+
+def ppp_total(order: PartyOrder) -> Decimal | None:
+    """What the dishes cost Shero at the PPP; None when no line has a PPP."""
+    priced = [line["line_ppp"] for line in lines(order) if line["line_ppp"] is not None]
+    return money(sum(priced, Decimal("0"))) if priced else None
 
 
 @dataclass(frozen=True)

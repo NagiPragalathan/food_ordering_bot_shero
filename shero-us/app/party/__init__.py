@@ -19,6 +19,8 @@ and then given to an executive.
     content.py   stages, tags, buttons and every message
     orders.py    a party order's state: stage, timeline, the executive's tasks
     rules.py     the totals, and standard-or-bulk (the combined limits)
+    menu.py      the party menu: dishes by the tray (or the piece), each size's
+                 price and PPP, uploaded as a CSV (the everyday menu without one)
     router.py    is a WhatsApp message Party Orders'? (asked first by the webhook)
     flow.py      the WhatsApp conversation
     sending.py   sending, logged on the order's timeline
