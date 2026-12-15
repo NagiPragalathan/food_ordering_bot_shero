@@ -200,7 +200,7 @@ async def test_the_connector_reads_them_for_smo_us_too(mcp, session, customer):
 def test_every_business_tool_names_its_business(mcp):
     tools = {t["name"]: t for t in rpc(mcp, "tools/list").json()["result"]["tools"]}
     for name, tool in tools.items():
-        if name.startswith("sft_"):
+        if name.startswith(("sft_", "kob_")):           # one business each
             continue
         assert "business" in tool["inputSchema"]["properties"], name
 

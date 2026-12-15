@@ -31,7 +31,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from app import connector_oauth
+from app import connector_kob, connector_oauth
 from app.api.routes import integration
 from app.core import guards, tenants
 from app.core.config import settings
@@ -81,6 +81,7 @@ For leads, orders, revenue or conversion over a period use daily_report: it
 gives the admin Dashboard's own figures (its dates are the business's own days,
 not UTC), so never add them up from list_customers or list_orders.
 system_errors is for developers: use it only when asked about errors."""
+INSTRUCTIONS += "\n\n" + connector_kob.INSTRUCTIONS
 
 # The app the tools call: app.main.app, looked up on first use (it imports
 # this module). Tests point it at their own app.
@@ -362,6 +363,9 @@ def _tools() -> FastMCP:
         were sent or failed, and how many leads replied or paid afterwards."""
         return await _get(us, "/sft/nudges/report", range=date_range,
                           **{"from": date_from, "to": date_to})
+
+    # --- KOB CRM (kob.shero.website), through its read-only door ----------------------
+    connector_kob.register(mcp, READ_ONLY)
 
     return mcp
 

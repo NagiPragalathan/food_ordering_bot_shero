@@ -149,6 +149,12 @@ class Settings(BaseSettings):
     # pairs, comma separated, one per person (tokens 24+ characters). Shero
     # US's .env only; empty: /mcp is off.
     mcp_tokens: str = ""
+    # The connector's kob_* tools read KOB CRM through its read-only door
+    # (KOB backend: /api/connector, claudeConnector.middleware.ts) with this
+    # key, the same value as KOB's CLAUDE_CONNECTOR_API_KEY. Shero US's .env
+    # only; empty: the kob_* tools answer that KOB is not connected.
+    kob_connector_url: str = "https://kob.shero.website"
+    kob_connector_key: str = ""
 
     # --- Browser push for the team's notifications (app/services/push.py) ---
     # The VAPID key pair (base64url, as push.generate_keys() prints them) and
