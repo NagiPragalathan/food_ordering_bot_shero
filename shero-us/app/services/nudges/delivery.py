@@ -26,7 +26,9 @@ from app.services.nudges import crm
 log = get_logger(__name__)
 
 # Provider words -> ours, in the order a message moves through them.
-STATUSES = {"sent": "sent", "delivered": "delivered", "read": "read", "seen": "read",
+# "queued" / "accepted": Gallabox's word before WhatsApp's "sent" (15 Dec 2026).
+STATUSES = {"queued": "sent", "accepted": "sent", "enqueued": "sent",
+            "sent": "sent", "delivered": "delivered", "read": "read", "seen": "read",
             "failed": "failed", "undelivered": "failed", "rejected": "failed", "error": "failed"}
 RANK = {"sent": 1, "delivered": 2, "read": 3, "failed": 4}
 
