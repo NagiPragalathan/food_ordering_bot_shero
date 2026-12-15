@@ -1,0 +1,87 @@
+"""Nudges > Sent messages: every send in a date range, for everyone or only
+the customers uploaded from a CSV, with counts and a CSV of the same rows
+(asked for 15 Dec 2026, so the client can see that the uploaded leads were
+messaged)."""
+
+from datetime import datetime, timedelta, timezone
+
+from app.db.models import Customer, LeadStage, NudgeSend
+from tests.admin.test_nudges_admin import admin  # noqa: F401 - fixture
+
+URL = "/admin/nudges?tab=sent"
+
+
+async def _seed(session):
+    now = datetime.now(timezone.utc)
+    up_read = Customer(whatsapp_number="17325550201", name="Meena Krishnan", lead_source="Upload",
+                       lead_stage=LeadStage.NEW_ENQUIRY)
+    up_failed = Customer(whatsapp_number="17325550202", name="Ravi Iyer",
+                         lead_source="Upload: Facebook", lead_stage=LeadStage.NEW_ENQUIRY)
+    up_waiting = Customer(whatsapp_number="17325550203", name="Not Yet", lead_source="Upload",
+                          lead_stage=LeadStage.NEW_ENQUIRY)
+    ad = Customer(whatsapp_number="17325550204", name="From An Ad", lead_source="Meta Ad",
+                  lead_stage=LeadStage.CART_CREATED)
+    old = Customer(whatsapp_number="17325550205", name="Long Ago", lead_source="Upload",
+                   lead_stage=LeadStage.NEW_ENQUIRY)
+    session.add_all([up_read, up_failed, up_waiting, ad, old])
+    await session.flush()
+    session.add_all([
+        NudgeSend(customer_id=up_read.id, kind="stage", stage="New Enquiry", attempt=1,
+                  template="smo_new_enquiry", status="sent", sent_at=now, delivery_status="read",
+                  reply="Order Food"),
+        NudgeSend(customer_id=up_failed.id, kind="stage", stage="New Enquiry", attempt=1,
+                  template="smo_new_enquiry", status="failed", sent_at=now - timedelta(minutes=5),
+                  error="Number is not on WhatsApp"),
+        NudgeSend(customer_id=ad.id, kind="stage", stage="Cart Created", attempt=1,
+                  template="smo_cart", status="sent", sent_at=now - timedelta(minutes=9),
+                  delivery_status="delivered"),
+        NudgeSend(customer_id=old.id, kind="stage", stage="New Enquiry", attempt=1,
+                  template="smo_new_enquiry", status="sent", sent_at=now - timedelta(days=40)),
+    ])
+    await session.flush()
+
+
+async def test_everyone_sent_in_the_last_7_days(admin, session):
+    await _seed(session)
+    page = admin.get(URL)
+    assert page.status_code == 200
+    text = page.text
+    for word in ("Meena Krishnan", "Ravi Iyer", "From An Ad", "Number is not on WhatsApp",
+                 "Read", "Failed", "Delivered", "Order Food"):
+        assert word in text, word
+    assert "Long Ago" not in text                     # 40 days ago: outside the 7 days
+    assert "Leads uploaded from a CSV" in text
+
+
+async def test_only_the_uploaded_leads(admin, session):
+    await _seed(session)
+    text = admin.get(URL + "&who=uploaded").text
+    rows = text.split("Messages sent")[1]
+    assert "Meena Krishnan" in rows and "Ravi Iyer" in rows
+    assert "From An Ad" not in rows
+    assert "Uploaded" in rows
+
+
+async def test_the_status_filter(admin, session):
+    await _seed(session)
+    rows = admin.get(URL + "&who=uploaded&status=failed").text.split("Messages sent")[1]
+    assert "Ravi Iyer" in rows and "Meena Krishnan" not in rows
+    rows = admin.get(URL + "&status=delivered").text.split("Messages sent")[1]
+    # Read counts as delivered too.
+    assert "Meena Krishnan" in rows and "From An Ad" in rows and "Ravi Iyer" not in rows
+
+
+async def test_upload_progress_counts(admin, session):
+    await _seed(session)
+    from app.services.nudges import sent_log
+    assert await sent_log.uploaded_progress(session) == {"uploaded": 4, "messaged": 3, "waiting": 1}
+
+
+async def test_the_csv_has_every_row_of_the_filter(admin, session):
+    await _seed(session)
+    done = admin.get("/admin/nudges/sent.csv?who=uploaded&range=all")
+    assert done.status_code == 200 and "text/csv" in done.headers["content-type"]
+    body = done.text
+    assert "Meena Krishnan" in body and "Ravi Iyer" in body and "Long Ago" in body
+    assert "From An Ad" not in body
+    assert "Number is not on WhatsApp" in body and "+17325550201" in body

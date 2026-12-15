@@ -23,7 +23,7 @@ from app.core.exceptions import ConfigurationError, IntegrationError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Customer, NudgeBucket, NudgeLead, NudgeSend
 from app.db.session import get_session
-from app.services.nudges import config, crm, messages, report
+from app.services.nudges import config, crm, messages, report, sent_log
 from app.sft import periods
 from app.services.nudges.config import BUCKETS, BUTTONS, STAGES, Message, NudgeConfigError
 
@@ -31,7 +31,7 @@ log = get_logger(__name__)
 router = APIRouter(prefix="/nudges", tags=["admin"])
 
 TABS = {"rules": "Targeting Rules", "sequence": "Retargeting Sequence", "messages": "Messages",
-        "leads": "Leads", "report": "Report"}
+        "leads": "Leads", "sent": "Sent messages", "report": "Report"}
 BUCKET_NAMES = {**BUCKETS, NudgeBucket.DEAD: "Dead Lead"}
 PAGE_SIZE = 100
 
@@ -103,6 +103,9 @@ async def nudges_page(request: Request, tab: str = "rules", stage: str | None = 
     if tab == "leads":
         context.update(await _leads(session, cfg, stage=stage, bucket=bucket, page=page))
         context["url_with"] = partial(listing.url_with, request)
+    if tab == "sent":
+        context.update(await _sent(request, session, cfg, page))
+        context["url_with"] = partial(listing.url_with, request)
     if tab == "report":
         rng = _report_range(request, cfg)
         rows = await report.build(session, rng.start, rng.end)
@@ -137,6 +140,68 @@ async def report_csv(request: Request, session: AsyncSession = Depends(get_sessi
         writer.writerow(found.cells())
     name = f"nudges-report-{rng.first or 'all'}-to-{rng.last or 'now'}.csv"
     # The BOM lets Excel read the names and the "·" as they are.
+    return Response(content="﻿" + out.getvalue(), media_type="text/csv", headers={
+        "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _sent_range(request: Request, cfg: config.NudgeSettings) -> periods.Range:
+    """Sent messages' dates: as the Report tab's, last 7 days by default."""
+    q = request.query_params
+    custom = q.get("from") or q.get("to")
+    return periods.resolve(q.get("range") or (periods.CUSTOM if custom else None),
+                           q.get("from"), q.get("to"), tz=cfg.timezone, default="7")
+
+
+def _sent_for(send: NudgeSend) -> str:
+    """What a send was for, as the page's `about` macro says it."""
+    if send.kind == "stage":
+        return send.stage or ""
+    if send.kind == "party":
+        return "Party order"
+    if send.kind == "party_reminder":
+        return "Party order · reminder"
+    return f"{BUCKET_NAMES.get(send.kind, send.kind)} · message {send.attempt}"
+
+
+async def _sent(request: Request, session: AsyncSession, cfg, page) -> dict:
+    rng = _sent_range(request, cfg)
+    who, status = sent_log.clean(request.query_params.get("who"),
+                                 request.query_params.get("status"))
+    total = await sent_log.count(session, rng, who, status)
+    pager = listing.Page.of(page, PAGE_SIZE, total)
+    return {"rng": rng, "presets": periods.PRESETS, "who": who, "status": status,
+            "whos": sent_log.WHO, "status_names": sent_log.STATUSES,
+            "sent_summary": await sent_log.summary(session, rng, who),
+            "uploads": await sent_log.uploaded_progress(session),
+            "sent_rows": await sent_log.rows(session, rng, who, status,
+                                             offset=pager.offset, limit=PAGE_SIZE),
+            "pager": pager, "nudges_on": cfg.enabled,
+            "send_hours": f"{cfg.send_from}:00–{cfg.send_to}:00 "
+                          f"{cfg.timezone.split('/')[-1].replace('_', ' ')} time",
+            "sent_query": urlencode({**rng.query(), "who": who, "status": status})}
+
+
+@router.get("/sent.csv", name="admin_nudges_sent_csv")
+async def sent_csv(request: Request, session: AsyncSession = Depends(get_session),
+                   current_user: AdminUser = Depends(require_admin)):
+    """Sent messages, every row for the page's dates and filters."""
+    cfg = await config.load(session)
+    rng = _sent_range(request, cfg)
+    who, status = sent_log.clean(request.query_params.get("who"),
+                                 request.query_params.get("status"))
+    out = io.StringIO()
+    writer = csv_safe.writer(out)
+    writer.writerow([f"Nudges sent: {rng.label} · {sent_log.WHO[who]}"
+                     + (f" · {sent_log.STATUSES[status]}" if status else "")])
+    writer.writerow(sent_log.COLUMNS)
+    for send, customer in await sent_log.rows(session, rng, who, status):
+        writer.writerow([_local(cfg, send.sent_at), customer.shown_name or "",
+                         f"+{customer.whatsapp_number}", customer.lead_source or "",
+                         _sent_for(send), send.template,
+                         sent_log.STATUSES[sent_log.status_of(send)], send.reply or "",
+                         send.error or ""])
+    name = f"nudges-sent-{who}-{rng.first or 'all'}-to-{rng.last or 'now'}.csv"
+    log.info("nudges_sent_exported", who=who, status=status, by=current_user.email)
     return Response(content="﻿" + out.getvalue(), media_type="text/csv", headers={
         "Content-Disposition": f'attachment; filename="{name}"'})
 

@@ -354,6 +354,74 @@
   </section>
 </div>
 
+{% elif tab == 'sent' %}
+{# --- Sent messages: every send, by date, everyone or the uploaded leads -- #}
+{% import "admin/sft/_bits.html" as sft %}
+{{ sft.range_bar(rng, presets, 'sent', keep_fields={'who': who if who != 'all' else '', 'status': status}) }}
+{% set sent_base = url_for('admin_nudges') ~ '?tab=sent&' ~ (rng.query() | urlencode) %}
+
+<section class="mb-5 rounded-2xl border border-stone-200/70 bg-white px-5 py-4 shadow-card" data-uploaded-progress>
+  <h2 class="text-sm font-semibold text-stone-900">Leads uploaded from a CSV</h2>
+  <p class="mt-1 text-sm text-stone-700"><b class="tabular-nums">{{ uploads.uploaded }}</b> uploaded ·
+    <b class="tabular-nums">{{ uploads.messaged }}</b> messaged ·
+    <b class="tabular-nums">{{ uploads.waiting }}</b> not messaged yet</p>
+  <p class="mt-1 text-xs text-stone-500">{% if not nudges_on %}Nudges are off (top of the page), so nothing is sent.{% else %}Messages go out only between {{ send_hours }}, as the New Enquiry rule allows.{% endif %}
+    <a class="font-medium text-brand-700 underline" href="{{ sent_base }}&who=uploaded">See their messages</a></p>
+</section>
+
+<div class="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Whose messages">
+  {% for key, label in whos.items() %}
+  <a href="{{ sent_base }}&who={{ key }}{% if status %}&status={{ status }}{% endif %}" {% if who == key %}aria-current="true"{% endif %}
+     class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold {{ 'bg-brand-600 text-white' if who == key else 'bg-stone-100 text-stone-600 hover:bg-stone-200' }}">{{ label }}</a>
+  {% endfor %}
+</div>
+
+<div class="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" data-sent-summary>
+  {% for key, label, tone in [('', 'Sent', 'default'), ('delivered', 'Delivered', 'default'), ('read', 'Read', 'default'), ('replied', 'Replied', 'default'), ('not_delivered', 'Not delivered', 'warn'), ('failed', 'Failed', 'warn')] %}
+  {% set n = sent_summary.total if key == '' else sent_summary[key] %}
+  <a href="{{ sent_base }}&who={{ who }}{% if key %}&status={{ key }}{% endif %}" class="block {{ 'rounded-2xl ring-2 ring-brand-500' if status == key else '' }}">
+    {{ ui.stat(label, n, (sent_summary.customers ~ ' customers') if key == '' else ('of ' ~ sent_summary.total), tone) }}</a>
+  {% endfor %}
+</div>
+
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-sent-list>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-5 py-4">
+    <div><h2 class="text-sm font-semibold text-stone-900">Messages sent · {{ whos[who] }}{% if status %} · {{ status_names[status] }}{% endif %}</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Newest first. Delivered and Read show once WhatsApp reports them; a send without a report yet shows Sent.</p></div>
+    <a href="{{ url_for('admin_nudges_sent_csv') }}?{{ sent_query }}" data-sent-csv
+       class="whitespace-nowrap rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50">Download CSV</a>
+  </header>
+  {% if sent_rows %}
+  <div class="no-scrollbar overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-2.5">When</th><th class="px-4 py-2.5">Customer</th><th class="px-4 py-2.5">For</th><th class="px-4 py-2.5">Message</th><th class="px-4 py-2.5">Status</th><th class="px-4 py-2.5">Reply</th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+      {% for s, c in sent_rows %}
+      <tr class="align-top">
+        <td class="whitespace-nowrap px-4 py-2.5 text-xs text-stone-600">{{ local(s.sent_at) }}</td>
+        <td class="px-4 py-2.5"><div class="font-medium text-stone-900">{{ c.shown_name or 'No name' }}</div>
+          <div class="whitespace-nowrap font-mono text-xs text-stone-500">+{{ c.whatsapp_number }}</div>
+          {% if c.lead_source and c.lead_source.startswith('Upload') %}<div class="mt-0.5">{{ ui.badge('Uploaded', 'info') }}</div>{% endif %}</td>
+        <td class="px-4 py-2.5 text-xs">{% if s.kind == 'stage' %}{{ s.stage }}{% elif s.kind == 'party' %}Party order{% elif s.kind == 'party_reminder' %}Party order · reminder{% else %}{{ bucket_names.get(s.kind, s.kind) }} · message {{ s.attempt }}{% endif %}</td>
+        <td class="px-4 py-2.5 font-mono text-xs">{{ s.template }}</td>
+        <td class="px-4 py-2.5">
+          {%- if s.status == 'failed' -%}{{ ui.badge('Failed', 'bad') }}
+          {%- elif s.delivery_status == 'read' -%}{{ ui.badge('Read', 'good') }}
+          {%- elif s.delivery_status == 'delivered' -%}{{ ui.badge('Delivered', 'good') }}
+          {%- elif s.delivery_status == 'failed' -%}{{ ui.badge('Not delivered', 'bad') }}
+          {%- else -%}{{ ui.badge('Sent', 'info') }}{%- endif -%}
+          {% if s.error %}<div class="max-w-xs truncate text-xs text-red-600" title="{{ s.error }}">{{ s.error }}</div>{% endif %}</td>
+        <td class="px-4 py-2.5">{{ ui.badge(s.reply, 'info') if s.reply else '' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ ui.pager(pager, url_with) }}
+  {% else %}{{ ui.empty('No messages sent in these dates' ~ (' to uploaded leads' if who == 'uploaded' else '') ~ '.') }}{% endif %}
+</section>
+
 {% elif tab == 'report' %}
 {# --- Report: what each stage's messages did, in a date range ------------- #}
 {% import "admin/sft/_bits.html" as sft %}
