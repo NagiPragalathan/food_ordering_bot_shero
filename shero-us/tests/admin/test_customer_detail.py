@@ -165,3 +165,12 @@ def test_a_paid_customer_keeps_converted(admin, asha):
     admin.post(f"/admin/customers/{asha.id}/edit",
                data={"name": "Asha Rao", "lead_stage": "New Enquiry"})
     assert asha.lead_stage == "Converted"
+
+
+def test_customers_show_a_dates_bar_like_sft_leads(admin, asha):
+    page = admin.get("/admin/customers?q=asha&stage=Converted").text
+    bar = page.split("data-customers-dates", 1)[1].split("</form>", 1)[0]
+    assert 'name="range" value="7"' in bar and 'name="from"' in bar and "data-customers-date-by" in bar
+    assert 'name="q" value="asha"' in bar                         # keeps the search
+    assert "r.value = 'all';" in bar                              # the basis switch keeps the range
+    assert "Asha Rao" not in admin.get("/admin/customers?range=custom&from=2000-01-01&to=2000-01-02").text
