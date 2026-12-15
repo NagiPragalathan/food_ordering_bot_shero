@@ -33,20 +33,13 @@ from app.core import tenants
 from app.db.models import (Category, Cuisine, Customer, LeadStage, MenuItem, Order,
                            PaymentStatus, SftLead)
 from app.services import ad_report, ad_spend, payments
+from app.services import funnel as funnel_rule
 from app.services.customers import food_customer
 from app.sft import periods
 
-# Stages shown in the drop-off funnel, in flow order (spec section 2).
-FUNNEL = [
-    LeadStage.NEW_ENQUIRY,
-    LeadStage.DETAILS_CAPTURED,
-    LeadStage.CUISINE_SELECTED,
-    LeadStage.CART_CREATED,
-    LeadStage.OUTLET_SELECTED,
-    LeadStage.SLOT_SELECTED,
-    LeadStage.PAYMENT_LINK_SENT,
-    LeadStage.CONVERTED,
-]
+# Stages shown in the drop-off funnel, in flow order (spec section 2); the one
+# rule for reaching each is services/funnel's.
+FUNNEL = funnel_rule.FUNNEL
 
 
 @dataclass
@@ -336,34 +329,29 @@ async def funnel_counts(session: AsyncSession, joined: list | None = None,
     lead from last month who paid today is today's conversion. `converted`
     is then the Converted step's count, from the paid orders themselves.
 
-    `stage_timestamps` records every stage a customer passed through, so a key
-    check is more honest than comparing only their current stage.
-
-    The JSONB key operator is Postgres-only, so SQLite (used by the tests)
-    falls back to counting in Python.
+    "Reached" is services/funnel's rule: a stage's stamp, sitting at it, or
+    having gone past it (a later step, or a real paid order), so the funnel
+    never goes up and the Customers page's Stage filter lists the same people.
+    By date, a step skipped counts on the day they went past it.
     """
     joined = joined or []
+    paid = funnel_rule.has_real_paid_order()
     if happened is not None:
         result = await session.execute(select(Customer.stage_timestamps).where(food_customer()))
         histories = [row or {} for row in result.scalars()]
         counts = {
-            str(stage): sum(1 for h in histories if happened.has(periods.when(h.get(str(stage)))))
+            str(stage): sum(1 for h in histories
+                            if happened.has(periods.when(funnel_rule.reached_at(stage, h))))
             for stage in FUNNEL
         }
-    elif session.bind is not None and session.bind.dialect.name == "postgresql":
-        counts = {}
-        for stage in FUNNEL:
-            counts[str(stage)] = int(await session.scalar(
-                select(func.count(Customer.id)).where(
-                    Customer.stage_timestamps.has_key(str(stage)),  # noqa: W601
-                    *joined,
-                )
-            ) or 0)
     else:
-        result = await session.execute(select(Customer.stage_timestamps).where(*joined))
-        histories = [row or {} for row in result.scalars()]
+        # One pass in Python on every database (production is SQLite), with
+        # the rule the Customers page's Stage filter uses in SQL.
+        rows = (await session.execute(
+            select(Customer.stage_timestamps, Customer.lead_stage, paid).where(*joined))).all()
         counts = {
-            str(stage): sum(1 for h in histories if str(stage) in h)
+            str(stage): sum(1 for times, now, has_paid in rows
+                            if funnel_rule.reached(stage, times, now, bool(has_paid)))
             for stage in FUNNEL
         }
 

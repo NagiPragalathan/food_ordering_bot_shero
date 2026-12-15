@@ -46,7 +46,7 @@ from app.db.models import (
 )
 from app.integrations.zoho import crm
 from app.integrations.zoho import fields as f
-from app.services import addresses, crm_sync, locations, payments, slots, zoho_connect
+from app.services import addresses, crm_sync, funnel, locations, payments, slots, zoho_connect
 from app.services import customers as customer_service
 
 log = get_logger(__name__)
@@ -188,7 +188,7 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
 
 
 # The Stage filter: a stage alone lists everyone who REACHED it, as the
-# Dashboard's funnel counts them (a key in stage_timestamps), so a funnel
+# Dashboard's funnel counts them (services/funnel), so a funnel
 # figure and the list it opens always agree. "now:<stage>" lists those
 # sitting at it now (their current stage): the bot moves a customer on from
 # some stages at once (Cuisine Selected goes straight to Cart Created), so
@@ -215,21 +215,22 @@ def stage_filter(stage: str | None, at: str | None) -> str | None:
 def stage_condition(stage: str):
     if stage.startswith(NOW_PREFIX):
         return Customer.lead_stage == stage.removeprefix(NOW_PREFIX)
-    # Sitting at it counts as having reached it, even without a stamp.
-    return or_(Customer.stage_timestamps[stage].as_string().is_not(None),
-               Customer.lead_stage == stage)
+    # The Dashboard funnel's own rule (services/funnel): the stamp, sitting at
+    # it, or gone past it; Converted is a real paid order.
+    return funnel.reached_condition(stage)
 
 
 async def stage_counts(session: AsyncSession, *, start=None, end=None,
                        date: str | None = None) -> dict[str, tuple[int, int]]:
     """Per stage: (reached it, sitting at it now), for the page's dates."""
     rows = (await session.execute(_filtered(
-        select(Customer.stage_timestamps, Customer.lead_stage),
+        select(Customer.stage_timestamps, Customer.lead_stage, funnel.has_real_paid_order()),
         start=start, end=end, date=date))).all()
     out = {}
     for stage in (str(s) for s in LeadStage):
-        out[stage] = (sum(1 for times, now in rows if stage in (times or {}) or now == stage),
-                      sum(1 for _, now in rows if now == stage))
+        out[stage] = (sum(1 for times, now, paid in rows
+                          if funnel.reached(stage, times, now, bool(paid))),
+                      sum(1 for _, now, _paid in rows if now == stage))
     return out
 
 

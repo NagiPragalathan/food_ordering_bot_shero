@@ -70,7 +70,12 @@ async def test_customers_filter_by_orders_stage_zoho_and_search(session, outlet)
 
     assert names(await customer_admin.list_customers(session, activity="paid")) == {paid.whatsapp_number}
     assert quiet.whatsapp_number in names(await customer_admin.list_customers(session, activity="none"))
-    assert names(await customer_admin.list_customers(session, stage="Cart Created")) == {browsing.whatsapp_number}
+    # Reached Cart Created (the funnel's rule): the one sitting there and the
+    # one who went past it to a paid order; sitting at it now: only the first.
+    assert names(await customer_admin.list_customers(session, stage="Cart Created")) == {
+        browsing.whatsapp_number, paid.whatsapp_number}
+    assert names(await customer_admin.list_customers(session, stage="now:Cart Created")) == {
+        browsing.whatsapp_number}
     assert paid.whatsapp_number not in names(await customer_admin.list_customers(session, zoho="unlinked"))
     # A number searched with its leading +.
     assert names(await customer_admin.list_customers(session, "+14155550102")) == {browsing.whatsapp_number}

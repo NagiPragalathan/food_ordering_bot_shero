@@ -72,6 +72,9 @@ async def dashboard(
         "campaigns": s.campaigns,
         "refresh_url": str(request.url.include_query_params(refresh="1")),
         "rng_query": urlencode({**rng.query(), "by": by}),
+        # A funnel step opens the Customers who reached it: the same dates, by
+        # when they first messaged (the funnel's own group of people).
+        "funnel_query": urlencode({**rng.query(), "date": "came", "at": "reached"}),
         "stats": s.stats,
         "funnel": s.funnel,
         "came_in": s.came_in,

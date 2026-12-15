@@ -18,7 +18,7 @@
   <input type="hidden" name="layout" value="{{ layout }}">
   {% for k, v in range_q.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
   {% if by != by_default %}<input type="hidden" name="by" value="{{ by }}">{% endif %}
-  {% if reached %}<input type="hidden" name="reached" value="{{ reached }}">{% endif %}
+  {% if reached %}<input type="hidden" name="reached" value="{{ reached }}">{% elif at == 'reached' %}<input type="hidden" name="at" value="reached">{% endif %}
   {{ ui.search('q', search, 'Name, number, email or source') }}
   <select name="source" onchange="this.form.submit()" aria-label="Source"
           class="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm">
@@ -37,8 +37,30 @@
   </div>
 </form>
 
-{# The stages, with how many leads (in these dates) sit at each. #}
+{# How the stage chips count: sitting at each stage now (the work list), or
+   reached it - the Overview funnel's figure (got there or went past it). #}
+<div class="mb-2 flex items-center gap-2 text-xs text-stone-500">
+  <span class="font-medium">Count stages as</span>
+  <div class="inline-flex rounded-xl bg-stone-200/70 p-1" role="group" aria-label="How stages count" data-sft-stage-at>
+    {% for key, label in [('now', 'Sitting at now'), ('reached', 'Reached (as the funnel)')] %}
+    <a href="{{ url('leads', q=search, source=source, layout=layout, at=('reached' if key == 'reached' else '')) }}" {% if at == key %}aria-current="page"{% endif %}
+       class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold {{ 'bg-white text-stone-900 shadow-sm' if at == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
 <div class="no-scrollbar mb-4 flex gap-1.5 overflow-x-auto pb-1" data-sft-stage-chips>
+  {% if at == 'reached' %}
+  {# Each chip lists the leads who reached that stage: the same count, dates
+     and rule as the Overview funnel, so a chip and the funnel agree. #}
+  <a href="{{ url('leads', q=search, source=source, layout=layout, at='reached') }}"
+     class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold {{ 'bg-stone-900 text-white' if not reached else 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50' }}">
+    All <span class="tabular-nums opacity-70">{{ reached_counts.get('', 0) }}</span></a>
+  {% for key, name in c.STAGES.items() %}
+  <a href="{{ url('leads', reached=key, q=search, source=source, layout=layout) }}" data-reached-chip="{{ key }}"
+     class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold {{ 'bg-stone-900 text-white' if reached == key else 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50' }}">
+    {{ name }} <span class="tabular-nums opacity-70">{{ reached_counts.get(key, 0) }}</span></a>
+  {% endfor %}
+  {% else %}
   <a href="{{ url('leads', q=search, source=source, layout=layout) }}"
      class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold {{ 'bg-stone-900 text-white' if not view else 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50' }}">
     All <span class="tabular-nums opacity-70">{{ by_stage.values() | sum }}</span></a>
@@ -47,6 +69,7 @@
      class="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold {{ 'bg-stone-900 text-white' if view == key else 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50' }}">
     {{ name }} <span class="tabular-nums opacity-70">{{ by_stage.get(key, 0) }}</span></a>
   {% endfor %}
+  {% endif %}
 </div>
 
 {% if layout == 'board' %}

@@ -281,7 +281,12 @@
       {% if funnel | selectattr('count') | list %}
         <div class="space-y-3">
           {% for row in funnel %}
-          <div>
+          {# Counted by lead date, a step opens the customers it counted (same
+             rule, services/funnel); by conversion date the steps are not one
+             group of people, so there is no list to open. #}
+          {% if by_event %}<div>{% else %}
+          <a href="{{ url_for('admin_customers') }}?{{ funnel_query }}&amp;stage={{ row.stage | urlencode }}"
+             class="-mx-1 block rounded-lg px-1 py-0.5 hover:bg-stone-50" data-funnel-step>{% endif %}
             <div class="mb-1 flex items-baseline justify-between text-xs">
               <span class="font-medium text-stone-700">{{ row.stage }}</span>
               <span class="tabular-nums text-stone-500">
@@ -292,7 +297,7 @@
               <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
                    style="width: {{ row.bar }}%"></div>
             </div>
-          </div>
+          {% if by_event %}</div>{% else %}</a>{% endif %}
           {% endfor %}
         </div>
         {% if by_event %}

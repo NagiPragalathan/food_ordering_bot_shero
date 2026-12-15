@@ -291,11 +291,26 @@ async def _leads(request, session, cfg, rng, page, url) -> dict:
         select(SftLead.stage, func.count()).where(*_lead_filters(rng, "", q, source, by, reached, dialect)
                                                   if view not in c.STAGES else where)
         .group_by(SftLead.stage))).all())
+    # How the stage chips count (?at=): "now" - sitting at each stage (the
+    # work list) - or "reached", as the Overview funnel counts (got there or
+    # went past it), so a chip shows the funnel's own figure and opens its
+    # leads. A funnel drill (?reached=) is always counted as reached.
+    at = "reached" if reached or qp.get("at") == "reached" else "now"
+    reached_counts: dict[str, int] = {}
+    if at == "reached":
+        # "Needs the team" / "With the team" still narrow the chips; a
+        # sitting-at stage in Show does not (each chip is its own stage).
+        team_view = view if view not in c.STAGES else ""
+        for stage in ("", *c.STAGES):
+            reached_counts[stage] = await _count(
+                session, *_lead_filters(rng, team_view, q, source, by, stage, dialect))
     out = {"view": view, "views": VIEWS, "search": q, "source": source, "sources": sources,
-           "layout": layout, "by_stage": by_stage, "reached": reached}
+           "layout": layout, "by_stage": by_stage, "reached": reached, "at": at,
+           "reached_counts": reached_counts}
 
     def url_with(**kw):
-        return url("leads", view=view, q=q, source=source, layout=layout, reached=reached, **kw)
+        return url("leads", view=view, q=q, source=source, layout=layout, reached=reached,
+                   at="reached" if at == "reached" and not reached else "", **kw)
 
     out["url_with"] = url_with
     if layout == "board":
