@@ -74,7 +74,25 @@ async def test_the_status_filter(admin, session):
 async def test_upload_progress_counts(admin, session):
     await _seed(session)
     from app.services.nudges import sent_log
-    assert await sent_log.uploaded_progress(session) == {"uploaded": 4, "messaged": 3, "waiting": 1}
+    assert await sent_log.uploaded_progress(session) == {"uploaded": 4, "messaged": 3, "waiting": 1,
+                                                         "sft": 0}
+
+
+async def test_an_uploaded_sft_lead_is_counted_apart(admin, session):
+    """15 Dec 2026: 977 uploaded numbers were SFT leads, kept out of the food
+    nudges and the Customers page by the shared-number rule, but counted here
+    as 'not messaged'. Now counted apart, as the Customers page does."""
+    from app.db.models import SftLead
+    await _seed(session)
+    session.add(Customer(whatsapp_number="17325550206", name="Course Lead", lead_source="Upload",
+                         lead_stage=LeadStage.NEW_ENQUIRY))
+    session.add(SftLead(whatsapp_number="17325550206", name="Course Lead", source="Upload",
+                        stage="new", pay_token="sentlog01"))
+    await session.flush()
+    from app.services.nudges import sent_log
+    assert await sent_log.uploaded_progress(session) == {"uploaded": 4, "messaged": 3, "waiting": 1,
+                                                         "sft": 1}
+    assert "Shero Food Training lead" in admin.get(URL).text
 
 
 async def test_the_csv_has_every_row_of_the_filter(admin, session):

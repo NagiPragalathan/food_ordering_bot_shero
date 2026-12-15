@@ -15,6 +15,7 @@ from sqlalchemy import Select, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Customer, NudgeSend
+from app.services.customers import food_customer
 from app.sft.periods import Range
 
 # Customers > Upload CSV gives "Upload" or "Upload: <source>" (customer_import.SOURCE).
@@ -78,13 +79,20 @@ async def summary(session: AsyncSession, rng: Range, who: str) -> dict[str, int]
 
 
 async def uploaded_progress(session: AsyncSession) -> dict[str, int]:
-    """All uploaded customers, and how many have had a nudge sent (any date)."""
+    """Uploaded customers these nudges work on, and how many have had one sent
+    (any date). An uploaded number that is a Shero Food Training lead with no
+    food order is SFT's (services/customers.food_customer): kept out here as
+    on the Customers page and from the food nudges, and counted apart as
+    `sft` (15 Dec 2026: the page said 1,301 uploaded, 0 messaged, when 977
+    of them were SFT's and followed up by SFT)."""
     sent = exists().where(NudgeSend.customer_id == Customer.id)
     row = (await session.execute(select(
         func.count(Customer.id), func.count(case((sent, 1))),
-    ).where(UPLOADED))).one()
+    ).where(UPLOADED, food_customer()))).one()
+    every = (await session.execute(select(func.count(Customer.id)).where(UPLOADED))).scalar_one()
     return {"uploaded": int(row[0] or 0), "messaged": int(row[1] or 0),
-            "waiting": int((row[0] or 0) - (row[1] or 0))}
+            "waiting": int((row[0] or 0) - (row[1] or 0)),
+            "sft": int((every or 0) - (row[0] or 0))}
 
 
 async def count(session: AsyncSession, rng: Range, who: str, status: str) -> int:

@@ -367,6 +367,7 @@
     <b class="tabular-nums">{{ uploads.waiting }}</b> not messaged yet</p>
   <p class="mt-1 text-xs text-stone-500">{% if not nudges_on %}Nudges are off (top of the page), so nothing is sent.{% else %}Messages go out only between {{ send_hours }}, as the New Enquiry rule allows.{% endif %}
     <a class="font-medium text-brand-700 underline" href="{{ sent_base }}&who=uploaded">See their messages</a></p>
+  {% if uploads.sft %}<p class="mt-1 text-xs text-stone-500" data-uploaded-sft><b class="tabular-nums">{{ uploads.sft }}</b> more uploaded number{{ 's are' if uploads.sft != 1 else ' is' }} Shero Food Training lead{{ 's' if uploads.sft != 1 }}: SFT follows {{ 'them' if uploads.sft != 1 else 'it' }} up, not these messages (Shero Food Training › Leads).</p>{% endif %}
 </section>
 
 <div class="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Whose messages">
