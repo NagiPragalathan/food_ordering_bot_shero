@@ -26,6 +26,8 @@ class UploadError(ValueError):
 class Report:
     added: int = 0
     existing: int = 0
+    # Already there, and only their missing name was filled in from the file.
+    filled: int = 0
     # (line number in the file, why it was left out)
     skipped: list[tuple[int, str]] = field(default_factory=list)
     # (line number, what to check): added, but a value could not be used
@@ -35,6 +37,8 @@ class Report:
         parts = [f"{self.added} {noun}{'' if self.added == 1 else 's'} added"]
         if self.existing:
             parts.append(f"{self.existing} already there (left as they were)")
+        if self.filled:
+            parts.append(f"{self.filled} of them had no name: name filled in")
         if self.skipped:
             lines = ", ".join(f"line {n}: {why}" for n, why in self.skipped[:5])
             more = f" and {len(self.skipped) - 5} more" if len(self.skipped) > 5 else ""

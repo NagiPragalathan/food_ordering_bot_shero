@@ -3,8 +3,9 @@ client has elsewhere, added without the tech team.
 
 The file takes the Leads tab's own Download CSV columns - Name, WhatsApp,
 Email, Goal, Source, Source detail - and only WhatsApp is needed. A number
-already in SFT is left exactly as it is (it is never overwritten or messaged
-again); a row without a usable number is reported by its line.
+already in SFT is left as it is (never overwritten or messaged again), except
+that a missing name is filled in from the file; a row without a usable number
+is reported by its line.
 
 A "Lead date" column (also Date, Created, Created time, Event Time) is when
 the lead really came in: the reports count the lead on that day, not on the
@@ -42,7 +43,13 @@ log = get_logger(__name__)
 SOURCE = "Upload"
 COLUMNS: dict[str, tuple[str, ...]] = {
     "whatsapp": ("WhatsApp", "WhatsApp number", "Phone", "Mobile", "Number", "Contact"),
-    "name": ("Name", "Full name", "Customer name"),
+    # "Name in sheet" is the blast report's (SFT-blast-report.csv, 15 Dec: 837
+    # leads went in nameless because no column here matched it).
+    "name": ("Name", "Full name", "Customer name", "Name in sheet", "Contact name", "Lead name",
+             "Profile name", "WhatsApp name"),
+    # Used only when there is no full name: joined as "First Last".
+    "first_name": ("First name", "Greeted as"),
+    "last_name": ("Last name", "Surname"),
     "email": ("Email", "Email address", "E-mail"),
     "goal": ("Goal",),
     "source": ("Source",),
@@ -55,6 +62,15 @@ FORMATS = ("%Y-%m-%d %I:%M %p", "%Y-%m-%d %I:%M:%S %p", "%Y-%m-%d %H:%M", "%Y-%m
            "%d/%m/%Y %I:%M %p", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y %H:%M",
            "%m/%d/%Y %I:%M %p")
 DATES = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y")
+
+
+def row_name(row: dict) -> str | None:
+    """The lead's name from a row: the full name, else first and last name joined."""
+    name = (row.get("name") or "").strip()
+    if not name:
+        name = " ".join(p for p in ((row.get("first_name") or "").strip(),
+                                    (row.get("last_name") or "").strip()) if p)
+    return name[:120] or None
 
 
 def lead_time(text: str, zone: str) -> datetime | None:
@@ -112,8 +128,11 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
             numbers[number] = (line, row)
     if not numbers:
         return report
-    existing = set((await session.execute(
-        select(SftLead.whatsapp_number).where(SftLead.whatsapp_number.in_(list(numbers))))).scalars())
+    existing = {lead.whatsapp_number: lead for lead in (await session.execute(
+        select(SftLead).where(SftLead.whatsapp_number.in_(list(numbers))))).scalars()}
+    if not source and not any(row_name(row) for _, row in numbers.values()):
+        # Said on screen: the leads still go in, but nameless.
+        report.notes.append((1, "no name found: name the column \"Name\" to keep the names"))
     # Due now: the follow-up waits from the lead's last activity.
     due = leads.now() - timedelta(hours=(cfg.followup_hours or [0])[0])
     detail = f"{filename or 'CSV'}, by {by}"[:200]
@@ -121,6 +140,12 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
     for number, (line, row) in numbers.items():
         if number in existing:
             report.existing += 1
+            # Only a missing name is filled in (an earlier upload without a
+            # name column); anything else on a known lead stays as it is.
+            known, name = existing[number], row_name(row)
+            if name and not (known.name or "").strip():
+                known.name = name
+                report.filled += 1
             continue
         named = row.get("source", "").strip()
         lead_source = source or (
@@ -130,14 +155,14 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
             # (a WhatsApp message, another upload) is counted, not a failure.
             async with session.begin_nested():
                 lead = await leads.create(
-                    session, number, profile_name=row.get("name") or None,
+                    session, number, profile_name=row_name(row),
                     source=lead_source, ad_id=ad_id,
                     source_detail=row.get("source_detail") or detail)
                 await session.flush()
         except IntegrityError:
             report.existing += 1
             continue
-        lead.name = (row.get("name") or "").strip()[:120] or None
+        lead.name = row_name(row)
         lead.email = (row.get("email") or "").strip()[:255] or None
         lead.goal = GOALS.get((row.get("goal") or "").strip().lower())
         lead.last_activity_at = due
@@ -162,5 +187,5 @@ async def import_leads(session: AsyncSession, cfg: SftConfig, rows: list[tuple[i
         report.added += 1
     await session.flush()
     log.info("sft_leads_uploaded", added=report.added, existing=report.existing,
-             skipped=len(report.skipped), by=by)
+             names_filled=report.filled, skipped=len(report.skipped), by=by)
     return report

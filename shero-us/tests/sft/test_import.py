@@ -43,6 +43,40 @@ async def test_uploaded_leads_are_added_once_and_reported(admin, session, cfg, r
     assert (await leads.get(session, "17325550101")).name == "Priya R."
 
 
+# The blast report's own columns (15 Dec: its names went in empty).
+BLAST = ("Name in sheet,Greeted as,WhatsApp number,Country,Gallabox,Error,Replied,Reply\n"
+         "Meena Krishnan,Meena,+17325550111,US/Canada (+1),Accepted,,,\n"
+         ",Ravi,+17325550112,US/Canada (+1),Accepted,,,\n")
+
+
+async def test_a_blast_report_keeps_its_names(admin, session, cfg, rec, clock):
+    _upload(admin, BLAST)
+    assert (await leads.get(session, "17325550111")).name == "Meena Krishnan"
+    # No full name: the first name it was greeted by.
+    assert (await leads.get(session, "17325550112")).name == "Ravi"
+
+
+async def test_first_and_last_name_are_joined(admin, session, cfg, rec, clock):
+    _upload(admin, "First name,Last name,Phone\nAnita,Desai,+17325550113\n")
+    assert (await leads.get(session, "17325550113")).name == "Anita Desai"
+
+
+async def test_a_file_without_names_says_so_and_a_later_one_fills_them_in(
+        admin, session, cfg, rec, clock):
+    page = admin.get(_upload(admin, "WhatsApp number\n+17325550111\n+17325550112\n")
+                     .headers["location"]).text
+    assert "2 leads added" in page and "no name found" in page
+    assert (await leads.get(session, "17325550111")).name is None
+    named = await leads.get(session, "17325550112")
+    named.name = "Ravi K."                          # named by the team meanwhile
+    await session.commit()
+
+    page = admin.get(_upload(admin, BLAST).headers["location"]).text
+    assert "1 of them had no name: name filled in" in page
+    assert (await leads.get(session, "17325550111")).name == "Meena Krishnan"
+    assert (await leads.get(session, "17325550112")).name == "Ravi K."     # kept
+
+
 async def test_the_report_names_the_skipped_lines(admin, cfg, rec, clock):
     flash = _upload(admin, CSV).headers["location"]
     assert flash.startswith("http://testserver/admin/sft?tab=leads")
