@@ -268,6 +268,14 @@ class Ours:
     slot_starts_at: datetime | None
     phone_last4: str
     marked_test: bool = False
+    # Never paid (link sent, expired, failed): the website should not count it.
+    paid: bool = True
+    # Paid on the test payment page: nobody was charged.
+    test_payment: bool = False
+
+    @property
+    def test(self) -> bool:
+        return self.marked_test or self.test_payment
 
     @property
     def counted_on(self) -> date | None:
@@ -293,16 +301,19 @@ def compare(ours: list[Ours], theirs: list[dict], first: date, last: date) -> di
         if not (in_range(o.counted_on) or in_range(their_day)):
             continue
         if t is None:
-            if o.marked_test:
-                continue          # a test order: the website leaves those out too
+            if o.test or not o.paid:
+                continue          # test or never paid: the website rightly leaves it out
             only_ours.append({"order": o.order_number, "stage": o.stage, "total": str(o.total),
                               "counted_on": o.counted_on.isoformat() if o.counted_on else None})
             continue
         matched += 1
         problems = []
-        if o.marked_test:
-            problems.append("ours is marked test, the website counts it")
-        if bucket_of(o.stage) != t.get("bucket"):
+        if not o.paid:
+            problems.append(f"never paid (ours: {o.stage}), the website counts it as "
+                            f"{t.get('bucket')} {money(t.get('total')).quantize(CENT)}")
+        elif o.test:
+            problems.append("a test order (nobody charged), the website counts it")
+        if o.paid and bucket_of(o.stage) != t.get("bucket"):
             problems.append(f"status: ours {o.stage} ({bucket_of(o.stage)}), "
                             f"website {t.get('status')} ({t.get('bucket')})")
         their_total = money(t.get("total")).quantize(CENT)
@@ -330,19 +341,20 @@ def compare(ours: list[Ours], theirs: list[dict], first: date, last: date) -> di
 
 
 async def our_orders(session, first: date, last: date) -> list[Ours]:
-    """Our SMO US orders that could be counted on [first, last]: paid ones
-    (the website mirrors an order once it is paid), a week either side."""
+    """Our SMO US orders that could be counted on [first, last], a week
+    either side: paid or not, so an unpaid order the website counts is named
+    as such, not as one we lack."""
     from sqlalchemy import or_, select
 
     from app.db.models import Customer, Order
+    from app.services import payments
 
     start = datetime.combine(first - timedelta(days=MARGIN_DAYS), datetime.min.time(), API_TZ)
     end = datetime.combine(last + timedelta(days=MARGIN_DAYS + 1), datetime.min.time(), API_TZ)
     rows = (await session.execute(
         select(Order, Customer.whatsapp_number)
         .join(Customer, Customer.id == Order.customer_id)
-        .where(Order.paid_at.is_not(None),
-               or_(Order.created_at.between(start, end), Order.paid_at.between(start, end)))
+        .where(or_(Order.created_at.between(start, end), Order.paid_at.between(start, end)))
     )).all()
     out = []
     for order, phone in rows:
@@ -350,7 +362,9 @@ async def our_orders(session, first: date, last: date) -> list[Ours]:
         out.append(Ours(order_number=order.order_number, stage=str(order.stage),
                         total=Decimal(order.total or 0), paid_at=order.paid_at,
                         created_at=order.created_at, slot_starts_at=order.slot_starts_at,
-                        phone_last4=digits[-4:], marked_test=bool(order.marked_test)))
+                        phone_last4=digits[-4:], marked_test=bool(order.marked_test),
+                        paid=order.paid_at is not None,
+                        test_payment=payments.is_test_payment(order)))
     return out
 
 

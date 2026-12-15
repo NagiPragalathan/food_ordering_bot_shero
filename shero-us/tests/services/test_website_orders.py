@@ -123,6 +123,24 @@ def test_compare_pairs_orders_and_names_every_difference():
     assert problems["SMO-6"] == ["customer phone differs"]
 
 
+def test_test_payments_and_unpaid_orders_are_only_a_problem_if_the_website_counts_them():
+    # 15 Dec live run: two test-page orders (nobody charged) were listed as
+    # "only ours", and three expired-link orders the website counts as open or
+    # cancelled were listed as "only the website's".
+    sim = _ours("SMO-T")
+    sim.test_payment = True
+    unpaid_quiet = _ours("SMO-U1", stage="Pending Payment")
+    unpaid_quiet.paid = False
+    unpaid_counted = _ours("SMO-U2", stage="Cancelled", total="31.85")
+    unpaid_counted.paid = False
+    got = wo.compare([sim, unpaid_quiet, unpaid_counted],
+                     [_theirs("SMO-U2", bucket="cancelled", status="cancelled", total=31.85)],
+                     date(2026, 12, 1), date(2026, 12, 12))
+    assert got["only_ours"] == [] and got["only_website"] == []
+    assert got["differ"] == [{"order": "SMO-U2", "problems": [
+        "never paid (ours: Cancelled), the website counts it as cancelled 31.85"]}]
+
+
 def test_compare_counts_a_completed_order_on_its_eastern_delivery_day():
     # Delivered at 03:00 UTC on 11 Dec = 22:00 on 10 Dec in New York.
     late = _ours("SMO-9", slot=datetime(2026, 12, 11, 3, tzinfo=timezone.utc))
