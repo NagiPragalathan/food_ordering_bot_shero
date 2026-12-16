@@ -32,7 +32,7 @@ NOW = datetime(2026, 12, 16, 9, tzinfo=timezone.utc)
 
 def web(id, channel, bucket, day, total, *, kitchen="Shero Home Food - Andhra", tip=0, items=4,
         mrp=None, discount=0, fee=5, tax=2, status=None, payment="paid", phone=None,
-        name="Web Customer", address="1 Main Street, Columbia", placed=None, sub=None):
+        name="Web Customer", address="1 Main Street, Columbia", placed=None, sub=None, ppp=0):
     # Everyone their own phone unless told: a shared one would read as a repeat customer.
     phone = phone if phone is not None else "410555" + f"{sum(map(ord, id)) % 10000:04d}"
     raw = {"id": id, "channel": channel, "status": status or {"completed": "delivered",
@@ -41,24 +41,28 @@ def web(id, channel, bucket, day, total, *, kitchen="Shero Home Food - Andhra", 
            "customer": {"name": name, "phone": phone, "address": address},
            "kitchen": kitchen, "items": items, "mrp": mrp if mrp is not None else total,
            "discount": discount, "delivery_fee": fee, "packing": 0, "tax": tax, "tip": tip,
-           "total": total, "payment_status": payment, "payment_method": "Visa ending 0000"}
+           "total": total, "payment_status": payment, "payment_method": "Visa ending 0000",
+           "ppp": ppp}
     if sub:
         raw["sub_channel"] = sub
     return raw
 
 
 WEBSITE = [
-    web("SH-INS-MXICD0GM", "website", "completed", "2026-12-11", 87.86, kitchen="Shero Home Food - Kerala"),
-    web("SH-INS-MXD84RGR", "website", "completed", "2026-12-11", 100.45, kitchen="Shero Home Food - Chettinad", tip=5),
-    web("SH-INS-MXEWZQOL", "website", "completed", "2026-12-09", 36.46),
-    web("SH-INS-MXEUKWUU", "website", "completed", "2026-12-09", 111.02, tip=5),
-    web("SH-INS-MXDTNOQS", "website", "completed", "2026-12-09", 154.75, tip=20),
-    web("SH-INS-MX9D6V2S", "website", "completed", "2026-12-08", 126.85),
+    # The website's own half-cent discount: added up exactly, rounded once.
+    web("SH-INS-MXICD0GM", "website", "completed", "2026-12-11", 87.86, kitchen="Shero Home Food - Kerala",
+        discount=29.865, ppp=64.91),
+    web("SH-INS-MXD84RGR", "website", "completed", "2026-12-11", 100.45, kitchen="Shero Home Food - Chettinad",
+        tip=5, ppp=53.82),
+    web("SH-INS-MXEWZQOL", "website", "completed", "2026-12-09", 36.46, ppp=19.36),
+    web("SH-INS-MXEUKWUU", "website", "completed", "2026-12-09", 111.02, tip=5, ppp=65.21),
+    web("SH-INS-MXDTNOQS", "website", "completed", "2026-12-09", 154.75, tip=20, ppp=82.9),
+    web("SH-INS-MX9D6V2S", "website", "completed", "2026-12-08", 126.85000000000002, ppp=78.04),
     # The same person as the bot's SHO-261130-S8D5M: the website keeps no country code.
     web("SH-INS-MX6II7OB", "website", "completed", "2026-12-06", 51.50,
-        kitchen="Shero Home Food - Kerala", phone="3015550000"),
+        kitchen="Shero Home Food - Kerala", phone="3015550000", ppp=28.61),
     web("SH-INS-MX9RTT83", "website", "completed", "2026-12-05", 70.07,
-        kitchen="Shero Home Food - Chettinad", tip=5),
+        kitchen="Shero Home Food - Chettinad", tip=5, ppp=28.85),
     # Cancelled, paid, no refund recorded.
     web("SH-INS-MXDGX0CM", "website", "cancelled", "2026-12-07", 124.48, tip=10),
 ]
@@ -115,6 +119,10 @@ async def test_all_channels_add_up_as_the_website_does(session, everything):
     assert c.by_channel["party"].completed == 0 and c.by_channel["party"].open == 2
     assert c.total.open == 5 and c.total.open_paid == 3 and c.total.open_unpaid == 2
     assert c.orders == 26
+    # As the website shows them: its discount $29.865 is $29.87, its payout $421.70.
+    site = c.by_channel["website"]
+    assert site.discount == Decimal("29.87") and site.ppp == Decimal("421.70")
+    assert site.items == 32 and site.after_kitchens == site.revenue - site.ppp
     # Never the website's smo copy on top of our own orders.
     assert c.total.completed != 30 and c.total.revenue_with_tips != Decimal("1852.68")
 
@@ -135,6 +143,9 @@ async def test_kitchens_days_and_repeat_customers(session, everything):
     assert sum(r["revenue"] for r in c.by_cuisine) == c.total.revenue
     assert all_orders.cuisine_of("Shero Home Food-Andhra-SKID-US-1007 D") == "Andhra"
     assert all_orders.cuisine_of("Shero Home Food - Andhra") == "Andhra"
+    day_7 = next(d for d in c.by_day if d["day"] == date(2026, 12, 7))
+    assert (day_7["cancelled"], day_7["cancelled_total"]) == (1, Decimal("124.48"))
+    assert sum(r["ppp"] for r in c.by_cuisine) == c.total.ppp
     day_9 = next(d for d in c.by_day if d["day"] == date(2026, 12, 9))
     assert day_9["channels"]["smo"]["orders"] == 2 and day_9["channels"]["website"]["orders"] == 3
     assert sum(d["orders"] for d in c.by_day) == 19
@@ -275,3 +286,23 @@ def test_the_order_panel_script_parses():
 
 
 _ = wo
+
+
+async def test_our_kitchen_payout_is_each_dish_s_ppp(session, outlet, menu):
+    """Our orders' payout as our order export gives it to the website: the
+    line's unit_ppp, or the menu's cost price for an order from before it."""
+    from app.db.models import Customer, Order, OrderStage, PaymentStatus
+
+    dish = next(iter(menu.values()))
+    c = Customer(whatsapp_number="13015559999", name="Payout", created_at=NOW)
+    session.add(c)
+    await session.flush()
+    session.add(Order(order_number="SHO-PPP-1", customer_id=c.id, outlet_id=outlet.id,
+                      items=[{"retailer_id": "kept-ppp", "name": "A", "quantity": 2, "unit_ppp": "3.10"},
+                             {"retailer_id": dish.retailer_id, "name": "B", "quantity": 1}],
+                      item_count=3, dish_total=Decimal("20"), total=Decimal("20"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      paid_at=NOW, created_at=NOW, slot_starts_at=datetime(2026, 12, 10, 17, tzinfo=timezone.utc)))
+    await session.flush()
+    rows = await all_orders.our_rows(session, FIRST, LAST)
+    assert [r.ppp for r in rows] == [Decimal("6.20") + Decimal(dish.cost_price)]

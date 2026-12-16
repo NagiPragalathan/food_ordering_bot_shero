@@ -38,7 +38,7 @@
   {% set t = us.combined.total %}
   {% set split = us.combined.by_channel %}
   {% set dates = '%s – %s, US Eastern' | format(us.first.strftime('%d %b'), us.last.strftime('%d %b %Y')) %}
-  <div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-us-cards>
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-cards>
     <div data-us-completed>
     {{ ui.stat('Completed orders', t.completed,
                ('SMO %d · Website %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else dates,
@@ -65,6 +65,12 @@
     {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders in these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
     </div>
     {{ ui.stat('Orders listed', us.combined.orders, 'completed, cancelled and open', icon='M4 6h16M4 12h16M4 18h10') }}
+    <div data-us-dishes>
+    {{ ui.stat('Dishes sold', t.items, 'list price %s, before discounts' | format(locale.money(t.mrp)), icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
+    </div>
+    <div data-us-kitchen-payout>
+    {{ ui.stat('Kitchen payout', locale.money(t.ppp), 'revenue after kitchens %s' | format(locale.money(t.after_kitchens)), icon='M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6') }}
+    </div>
   </div>
 
   <div class="mt-3 grid gap-3 lg:grid-cols-2">
@@ -72,14 +78,21 @@
     <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
       <header class="border-b border-stone-100 px-5 py-3">
         <h2 class="text-sm font-semibold text-stone-900">Revenue by kitchen</h2>
-        <p class="mt-0.5 text-xs text-stone-500">Completed orders, no tips</p>
+        <p class="mt-0.5 text-xs text-stone-500">Completed orders, no tips; what the kitchens are paid, and what is left</p>
       </header>
       <table class="w-full text-sm">
+        <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+          <tr><th class="px-5 py-2 font-semibold">Kitchen</th><th class="px-3 py-2 text-right font-semibold">Orders</th>
+              <th class="px-3 py-2 text-right font-semibold">Revenue</th><th class="px-3 py-2 text-right font-semibold">Payout</th>
+              <th class="px-5 py-2 text-right font-semibold">Left</th></tr>
+        </thead>
         <tbody class="divide-y divide-stone-100">
           {% for row in us.combined.by_cuisine %}
           <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.cuisine }}</td>
-              <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.orders }} order(s)</td>
-              <td class="px-5 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.revenue) }}</td></tr>
+              <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ row.orders }}</td>
+              <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.revenue) }}</td>
+              <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ locale.money(row.ppp) }}</td>
+              <td class="px-5 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.after_kitchens) }}</td></tr>
           {% else %}
           <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
           {% endfor %}
@@ -112,23 +125,25 @@
   <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-days>
     <header class="border-b border-stone-100 px-5 py-3">
       <h2 class="text-sm font-semibold text-stone-900">Day by day</h2>
-      <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue (no tips) on their delivery day, US Eastern</p>
+      <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue (no tips) on their delivery day; cancelled on the day placed; US Eastern</p>
     </header>
     <div class="overflow-x-auto no-scrollbar">
     <table class="w-full text-sm">
       <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
         <tr><th class="px-5 py-2 font-semibold">Day</th>
           {% for key in us.day_channels %}<th class="px-3 py-2 text-right font-semibold">{{ us.channels[key] }}</th>{% endfor %}
-          <th class="px-5 py-2 text-right font-semibold">Total</th></tr>
+          <th class="px-3 py-2 text-right font-semibold">Total</th>
+          <th class="px-5 py-2 text-right font-semibold">Cancelled</th></tr>
       </thead>
       <tbody class="divide-y divide-stone-100">
-        {% for d in us.combined.by_day if d.orders %}
+        {% for d in us.combined.by_day if d.orders or d.cancelled %}
         <tr>
           <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ d.day.strftime('%a %d %b') }}</td>
           {% for key in us.day_channels %}{% set c = d.channels.get(key) %}
           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{% if c %}{{ c.orders }} · {{ locale.money(c.revenue) }}{% else %}—{% endif %}</td>
           {% endfor %}
-          <td class="whitespace-nowrap px-5 py-2 text-right font-semibold tabular-nums text-stone-900">{{ d.orders }} · {{ locale.money(d.revenue) }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums text-stone-900">{{ d.orders }} · {{ locale.money(d.revenue) }}</td>
+          <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-600">{% if d.cancelled %}{{ d.cancelled }} · {{ locale.money(d.cancelled_total) }}{% else %}—{% endif %}</td>
         </tr>
         {% else %}
         <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>

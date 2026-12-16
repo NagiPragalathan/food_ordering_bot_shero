@@ -463,6 +463,8 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
         ("Discounts", "money", 11), ("Delivery fees", "money", 11), ("Tax", "money", 10),
         ("Cancelled", "int", 9), ("Cancelled $", "money", 11), ("Open, paid", "int", 9),
         ("Open, paid $", "money", 11), ("Open, unpaid", "int", 9), ("Open, unpaid $", "money", 11),
+        ("Dishes sold", "int", 9), ("List price", "money", 11), ("Kitchen payout", "money", 12),
+        ("Revenue after kitchens", "money", 13),
     ])
     keys = ["smo", "website", "party"] if channel == "all" else [channel]
     for label, f in [(all_orders.CHANNELS[k], combined.by_channel[k]) for k in keys] + \
@@ -470,7 +472,8 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
         sheet.add([label, f.completed, _num(f.revenue), _num(f.tips), _num(f.revenue_with_tips),
                    _num(f.average), _num(f.discount), _num(f.delivery_fees), _num(f.tax),
                    f.cancelled, _num(f.cancelled_total), f.open_paid, _num(f.open_paid_total),
-                   f.open_unpaid, _num(f.open_unpaid_total)],
+                   f.open_unpaid, _num(f.open_unpaid_total), f.items, _num(f.mrp), _num(f.ppp),
+                   _num(f.after_kitchens)],
                   font=BOLD if label.startswith("Total") else None)
     sheet.ws.append([])
     sheet.ws.append([f"{first:%d %b %Y} to {last:%d %b %Y}, US Eastern. Completed = paid and "
@@ -483,7 +486,7 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     from app.admin.routes.all_orders import COLUMNS, csv_rows
     kinds = {"Items": "int", "List price": "money", "Discount": "money", "Delivery fee": "money",
              "Tax": "money", "Tip": "money", "Total": "money", "Refunded": "money",
-             "Revenue (no tip)": "money"}
+             "Revenue (no tip)": "money", "Kitchen payout": "money"}
     orders = _Sheet(wb, "All orders", [(c, kinds.get(c, "text"), 14) for c in COLUMNS])
     for values in csv_rows(sorted(rows, key=lambda r: (str(r.counted_on), r.id))):
         orders.add([float(v) if kinds.get(c) == "money" and v != "" else v

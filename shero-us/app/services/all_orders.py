@@ -15,6 +15,11 @@ and party channels), each counted the website's way, so one rule covers all.
 - Revenue: what completed orders kept (part refunds off), tips apart: tips
   go to the drivers, so Revenue is without them and "with tips" is shown
   beside it (owner, 16 Dec 2026).
+- Money is added up exactly and rounded once, half up, as the website
+  rounds (a $29.865 discount is not rounded on its own first).
+- Kitchen payout (PPP): what Shero pays the kitchens, the website's "ppp";
+  for our orders each dish's unit_ppp, or the menu's cost price for an
+  order from before it was kept (as our order export to the website does).
 - A customer is the last 10 digits of their phone: the bot stores the
   country code (12063698535), the website does not (2063698535).
 
@@ -27,12 +32,12 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import or_, select
 
 from app.core import tenants
-from app.db.models import Customer, Order, OrderStage, Outlet
+from app.db.models import Customer, MenuItem, Order, OrderStage, Outlet
 from app.services import payments, website_orders
 from app.services.conversation.validators import clean_name
 
@@ -64,6 +69,7 @@ class Row:
     tax: Decimal
     tip: Decimal
     total: Decimal
+    ppp: Decimal
     payment_status: str
     payment_method: str
     status: str
@@ -115,7 +121,13 @@ def cuisine_of(kitchen: str | None) -> str:
 
 
 def money(value) -> Decimal:
-    return website_orders.money(value).quantize(CENT)
+    """An amount from the website, exact (never rounded per order)."""
+    return website_orders.money(value)
+
+
+def cents(value: Decimal) -> Decimal:
+    """Rounded once, half up: $174.445 is $174.45, as the website shows it."""
+    return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
 def _eastern(moment: datetime | None) -> date | None:
@@ -148,6 +160,11 @@ async def our_rows(session, first: date, last: date) -> list[Row]:
             .outerjoin(Outlet, Outlet.id == Order.outlet_id)
             .where(or_(Order.created_at.between(start, end), Order.paid_at.between(start, end),
                        Order.slot_starts_at.between(start, end))))).all()
+    skus = {str(line.get("retailer_id")) for o, _, _ in found for line in (o.items or [])
+            if isinstance(line, dict) and line.get("retailer_id")}
+    cost = dict((await session.execute(
+        select(MenuItem.retailer_id, MenuItem.cost_price).where(MenuItem.retailer_id.in_(skus))
+    )).all()) if skus else {}
     rows = []
     for o, c, kitchen in found:
         if o.marked_test or payments.is_test_payment(o):
@@ -158,14 +175,21 @@ async def our_rows(session, first: date, last: date) -> list[Row]:
         if day is None or not first <= day <= last:
             continue
         lines = [i for i in (o.items or []) if isinstance(i, dict)]
+        ppp = ZERO
+        for line in lines:
+            unit = line.get("unit_ppp")
+            if unit in (None, ""):
+                unit = cost.get(str(line.get("retailer_id")))
+            if unit not in (None, ""):
+                ppp += website_orders.money(unit) * int(line.get("quantity") or 1)
         rows.append(Row(
             channel="smo", id=o.order_number, bucket=bucket, counted_on=day,
             placed_at=o.created_at, customer=c.shown_name or "",
             phone=o.contact_number or c.whatsapp_number or "", kitchen=kitchen or "",
             items=int(o.item_count or sum(int(i.get("quantity") or 1) for i in lines)),
             mrp=Decimal(o.dish_total or 0), discount=Decimal(o.discount or 0),
-            delivery_fee=Decimal(o.delivery_fee or 0), tax=Decimal(o.tax or 0), tip=ZERO,
-            total=Decimal(o.total or 0), payment_status=str(o.payment_status or ""),
+            delivery_fee=Decimal(o.delivery_fee or 0) + Decimal(o.extra_fees or 0),
+            tax=Decimal(o.tax or 0), tip=ZERO, total=Decimal(o.total or 0), ppp=ppp, payment_status=str(o.payment_status or ""),
             payment_method="WhatsApp payment link", status=str(o.stage),
             address=" ".join(x for x in (o.delivery_address, o.apartment_unit) if x),
             refunded=Decimal(o.refund_amount or 0), slot=o.slot_starts_at,
@@ -194,7 +218,7 @@ def website_row(raw: dict) -> Row | None:
         kitchen=str(raw.get("kitchen") or ""), items=int(raw.get("items") or 0),
         mrp=money(raw.get("mrp")), discount=money(raw.get("discount")),
         delivery_fee=money(raw.get("delivery_fee")), tax=money(raw.get("tax")),
-        tip=money(raw.get("tip")), total=money(raw.get("total")),
+        tip=money(raw.get("tip")), total=money(raw.get("total")), ppp=money(raw.get("ppp")),
         payment_status=str(raw.get("payment_status") or ""),
         payment_method=str(raw.get("payment_method") or ""), status=str(raw.get("status") or ""),
         sub_channel=str(raw.get("sub_channel") or ""), address=str(who.get("address") or ""))
@@ -256,6 +280,8 @@ class Figures:
     delivery_fees: Decimal = ZERO
     tax: Decimal = ZERO
     mrp: Decimal = ZERO
+    items: int = 0
+    ppp: Decimal = ZERO
     cancelled: int = 0
     cancelled_total: Decimal = ZERO
     open_paid: int = 0
@@ -275,6 +301,18 @@ class Figures:
     def open(self) -> int:
         return self.open_paid + self.open_unpaid
 
+    @property
+    def after_kitchens(self) -> Decimal:
+        """Revenue (no tips) left after paying the kitchens."""
+        return self.revenue - self.ppp
+
+    def rounded(self) -> "Figures":
+        """Every amount rounded once, half up (after adding up exactly)."""
+        for name, value in vars(self).items():
+            if isinstance(value, Decimal):
+                setattr(self, name, cents(value))
+        return self
+
     def add(self, r: Row) -> None:
         if r.bucket == "completed":
             self.completed += 1
@@ -284,6 +322,8 @@ class Figures:
             self.delivery_fees += r.delivery_fee
             self.tax += r.tax
             self.mrp += r.mrp
+            self.items += r.items
+            self.ppp += r.ppp
         elif r.bucket == "cancelled":
             self.cancelled += 1
             self.cancelled_total += r.total
@@ -314,39 +354,47 @@ def combine(rows: list[Row], channel: str, first: date, last: date) -> Combined:
     chosen = pick(rows, channel)
     total = Figures()
     by_channel = {key: Figures() for key in ("smo", "website", "party")}
-    cuisine: dict[str, list] = {}
+    cuisine: dict[str, Figures] = {}
     days = {first + timedelta(days=i): {} for i in range((last - first).days + 1)}
+    gone: dict[date, list] = {}
     buyers: dict[str, list[Row]] = {}
     for r in chosen:
         total.add(r)
         by_channel.setdefault(r.channel, Figures()).add(r)
+        if r.bucket == "cancelled":
+            g = gone.setdefault(r.counted_on, [0, ZERO])
+            g[0] += 1
+            g[1] += r.total
         if r.bucket != "completed":
             continue
-        c = cuisine.setdefault(r.cuisine, [0, ZERO])
-        c[0] += 1
-        c[1] += r.revenue
-        day = days.setdefault(r.counted_on, {})
-        d = day.setdefault(r.channel, [0, ZERO])
+        cuisine.setdefault(r.cuisine, Figures()).add(r)
+        d = days.setdefault(r.counted_on, {}).setdefault(r.channel, [0, ZERO])
         d[0] += 1
         d[1] += r.revenue
         if r.phone10:
             buyers.setdefault(r.phone10, []).append(r)
     order = {name: i for i, name in enumerate(CUISINES)}
-    by_cuisine = sorted(({"cuisine": k, "orders": v[0], "revenue": v[1]} for k, v in cuisine.items()),
+    by_cuisine = sorted(({"cuisine": k, "orders": f.completed, "revenue": cents(f.revenue),
+                          "ppp": cents(f.ppp), "after_kitchens": cents(f.after_kitchens)}
+                         for k, f in cuisine.items()),
                         key=lambda x: (order.get(x["cuisine"], 99), x["cuisine"]))
     by_day = []
-    for day in sorted(days):
-        per = days[day]
+    for day in sorted(set(days) | set(gone)):
+        per = days.get(day, {})
+        cancelled = gone.get(day, [0, ZERO])
         by_day.append({"day": day,
-                       "channels": {k: {"orders": v[0], "revenue": v[1]} for k, v in per.items()},
+                       "channels": {k: {"orders": v[0], "revenue": cents(v[1])} for k, v in per.items()},
                        "orders": sum(v[0] for v in per.values()),
-                       "revenue": sum((v[1] for v in per.values()), ZERO)})
+                       "revenue": cents(sum((v[1] for v in per.values()), ZERO)),
+                       "cancelled": cancelled[0], "cancelled_total": cents(cancelled[1])})
     repeat = [{"phone": key[-4:], "customer": rs[0].customer or rs[-1].customer,
                "orders": len(rs), "channels": sorted({r.channel for r in rs}),
                "order_ids": [r.id for r in rs]}
               for key, rs in buyers.items() if len(rs) >= 2]
-    return Combined(channel=channel, total=total, by_channel=by_channel, by_cuisine=by_cuisine,
-                    by_day=by_day, repeat_customers=repeat, orders=len(chosen))
+    return Combined(channel=channel, total=total.rounded(),
+                    by_channel={k: f.rounded() for k, f in by_channel.items()},
+                    by_cuisine=by_cuisine, by_day=by_day, repeat_customers=repeat,
+                    orders=len(chosen))
 
 
 # --- what needs a person -----------------------------------------------------------------

@@ -120,6 +120,8 @@ def register(mcp, read_only) -> None:
 
         def figures(f):
             return {"completed_orders": f.completed, "revenue": m(f.revenue), "tips": m(f.tips),
+                    "dishes_sold": f.items, "list_price": m(f.mrp), "kitchen_payout": m(f.ppp),
+                    "revenue_after_kitchens": m(f.after_kitchens),
                     "revenue_with_tips": m(f.revenue_with_tips), "average_order": m(f.average),
                     "discounts": m(f.discount), "delivery_fees": m(f.delivery_fees), "tax": m(f.tax),
                     "cancelled": {"orders": f.cancelled, "total": m(f.cancelled_total)},
@@ -136,17 +138,21 @@ def register(mcp, read_only) -> None:
             "by_channel": {k: figures(v) for k, v in c.by_channel.items()
                            if channel == "all" or k == channel},
             "orders_listed": c.orders,
-            "by_kitchen": [{"cuisine": r["cuisine"], "orders": r["orders"], "revenue": m(r["revenue"])}
+            "by_kitchen": [{"cuisine": r["cuisine"], "orders": r["orders"], "revenue": m(r["revenue"]),
+                            "kitchen_payout": m(r["ppp"]), "after_kitchens": m(r["after_kitchens"])}
                            for r in c.by_cuisine],
             "daily": [{"day": d["day"].isoformat(), "orders": d["orders"], "revenue": m(d["revenue"]),
+                       "cancelled": d["cancelled"], "cancelled_total": m(d["cancelled_total"]),
                        "channels": {k: {"orders": v["orders"], "revenue": m(v["revenue"])}
                                     for k, v in d["channels"].items()}}
-                      for d in c.by_day if d["orders"]],
+                      for d in c.by_day if d["orders"] or d["cancelled"]],
             "repeat_customers": c.repeat_customers,
             "needs_attention": attention,
             "meanings": {
                 "completed": "Paid and delivered, on its delivery day (US Eastern)",
                 "revenue": "What completed orders kept (part refunds off), without tips: tips go to the drivers",
+                "kitchen_payout": "What Shero pays the kitchens for the completed orders' dishes (the website's PPP)",
+                "money": "Added up exactly and rounded once, half up, as the website rounds",
                 "not_added": "The website's smo channel: its copy of the WhatsApp bot's orders",
                 "repeat_customers": "2+ completed orders in these dates, any channel, matched on the phone's last 10 digits",
             },

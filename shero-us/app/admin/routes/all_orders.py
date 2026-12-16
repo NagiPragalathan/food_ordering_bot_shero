@@ -95,7 +95,8 @@ async def all_orders_page(request: Request, session: AsyncSession = Depends(get_
 
 COLUMNS = ["Order ID", "Channel", "Delivery day / day counted", "Placed at (UTC)", "Customer",
            "Phone", "Kitchen", "Cuisine", "Items", "List price", "Discount", "Delivery fee", "Tax",
-           "Tip", "Total", "Refunded", "Revenue (no tip)", "Payment status", "Payment method",
+           "Tip", "Total", "Refunded", "Revenue (no tip)", "Kitchen payout", "Payment status",
+           "Payment method",
            "Status", "Bucket"]
 
 
@@ -104,9 +105,9 @@ def csv_rows(rows: list[all_orders.Row]) -> list[list]:
              + (f" ({r.sub_channel})" if r.sub_channel else ""),
              r.counted_on.isoformat() if r.counted_on else "",
              r.placed_at.isoformat() if r.placed_at else "", r.customer, r.phone, r.kitchen,
-             r.cuisine, r.items, f"{r.mrp:.2f}", f"{r.discount:.2f}", f"{r.delivery_fee:.2f}",
-             f"{r.tax:.2f}", f"{r.tip:.2f}", f"{r.total:.2f}", f"{r.refunded:.2f}",
-             f"{r.revenue:.2f}" if r.bucket == "completed" else "", r.payment_status,
+             r.cuisine, r.items, str(all_orders.cents(r.mrp)), str(all_orders.cents(r.discount)), str(all_orders.cents(r.delivery_fee)),
+             str(all_orders.cents(r.tax)), str(all_orders.cents(r.tip)), str(all_orders.cents(r.total)), str(all_orders.cents(r.refunded)),
+             str(all_orders.cents(r.revenue)) if r.bucket == "completed" else "", str(all_orders.cents(r.ppp)), r.payment_status,
              r.payment_method, r.status, r.bucket] for r in rows]
 
 
