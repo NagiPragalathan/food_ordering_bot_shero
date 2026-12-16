@@ -544,3 +544,14 @@ async def test_dishes_sold_shows_how_revenue_is_made_up(session, everything):
     assert t.unexplained == t.revenue - (t.mrp - t.discount + t.delivery_fees + t.tax + t.tips)
     block = _client(session).get(f"/admin/?{QUERY}").text.split("data-us-dishes", 1)[1].split("</a>", 1)[0]
     assert "list price" in block and "= revenue $1295.82" in block
+
+
+def test_every_admin_template_compiles():
+    """A quote inside a Jinja string (this business's) broke the whole
+    Dashboard in tests on 16 Dec 2026: compile every admin template."""
+    from pathlib import Path
+
+    from app.admin.deps import templates
+    root = Path(__file__).resolve().parents[2] / "app" / "templates"
+    for path in sorted((root / "admin").rglob("*.html")):
+        templates.env.get_template(path.relative_to(root).as_posix())

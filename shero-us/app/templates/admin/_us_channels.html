@@ -53,7 +53,7 @@
     {% endif %}
     {% if bot %}
     <a href="{{ url_for('admin_customers') }}?{{ us.leads_query }}" class="{{ card }}" data-us-card="leads">
-    {{ ui.stat('Leads', stats.leads, '%d from Meta ads · split by source below · uploaded not counted' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
+    {{ ui.stat('Leads', stats.leads, '%d from our Meta campaigns · split by source below · uploaded not counted' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
     {% endif %}
     {% if bot and costs %}
     <a href="#meta-campaigns" class="{{ card }}" data-us-card="cpl">
@@ -122,7 +122,10 @@
       </thead>
       <tbody class="divide-y divide-stone-100">
         {% for row in stats.lead_sources %}
-        <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.label }}</td>
+        <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.label }}
+            {% if row.source == 'Meta Ad' and ads is not none and not ads.error and row.leads != stats.meta_leads %}
+            <div class="text-xs font-normal text-stone-500" data-meta-split>{{ stats.meta_leads }} from this business's campaigns (the ad spend and CPL) · {{ row.leads - stats.meta_leads }} from other ads (another business's campaign, or an ad not found or not known)</div>
+            {% endif %}</td>
             <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ row.leads }}</td>
             <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ (100 * row.leads / stats.leads) | round(1) if stats.leads else 0 }}%</td>
             <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.paid }}</td></tr>
