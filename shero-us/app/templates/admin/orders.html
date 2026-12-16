@@ -76,7 +76,7 @@
     <table class="w-full text-sm">
       <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
         <tr>
-          <th class="px-4 py-2.5 font-medium">Order</th>
+          <th class="px-4 py-2.5 font-medium">Order <span class="font-normal normal-case text-stone-400" data-times-zone>· times {{ tenant_settings.default_timezone | zone_name }}</span></th>
           <th class="px-4 py-2.5 font-medium">Items</th>
           <th class="px-4 py-2.5 font-medium">Customer and address</th>
           <th class="px-4 py-2.5 font-medium">Slot</th>
@@ -90,9 +90,25 @@
           <td class="px-4 py-3">
             <div class="whitespace-nowrap font-medium">{{ row.order.order_number }}</div>
             <div class="whitespace-nowrap text-xs text-stone-500">
-              {{ row.order.created_at.strftime('%d %b, %H:%M') }} ·
+              {{ row.order.created_at | local(zone=False) }} ·
               {{ row.order.item_count }} item(s)
             </div>
+            {# When each step happened, in this business's own time zone:
+               the kitchen's time is the one the team asks about most. #}
+            {% set o = row.order %}
+            {% set steps = [('Paid', o.paid_at), ('Sent to kitchen', o.sent_to_kitchen_at), ('Ready', o.ready_at),
+                            ('Out for delivery', o.out_for_delivery_at), ('Delivered', o.delivered_at), ('Cancelled', o.cancelled_at)]
+                           | selectattr(1) | list %}
+            {% if steps %}
+            <ul class="mt-1.5 space-y-0.5 text-[11px] leading-4 text-stone-500" data-order-timeline>
+              {% for label, when in steps %}
+              <li class="flex flex-wrap gap-x-2 {{ 'font-semibold text-stone-700' if label == 'Sent to kitchen' else '' }}"
+                  {% if label == 'Sent to kitchen' %}data-sent-to-kitchen{% endif %}>
+                <span class="whitespace-nowrap">{{ label }}</span><span class="whitespace-nowrap tabular-nums">{{ when | local('%d %b %H:%M', zone=False) }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% endif %}
             {% if row.repeat is not none %}
             <div class="mt-1.5" data-repeat="{{ row.repeat }}">
               {% if row.repeat %}{{ ui.badge('Repeat · ' ~ row.nth ~ ' order', 'good') }}
@@ -135,9 +151,9 @@
             {% if row.outlet %}<div class="text-stone-500">{{ row.outlet.name }}</div>{% endif %}
             {# Kitchen notification: provider acceptance is not a read receipt. #}
             {% if row.order.kitchen_notified_at %}
-              <div class="mt-1 text-stone-500">WhatsApp alert accepted {{ row.order.kitchen_notified_at.strftime('%d %b %H:%M') }} UTC</div>
+              <div class="mt-1 text-stone-500">WhatsApp alert accepted {{ row.order.kitchen_notified_at | local('%d %b %H:%M') }}</div>
             {% elif row.order.kitchen_notify_at and row.order.stage == 'Paid & Slot Booked' %}
-              <div class="mt-1 text-stone-500">Alert pending / retrying since {{ row.order.kitchen_notify_at.strftime('%d %b %H:%M') }} UTC</div>
+              <div class="mt-1 text-stone-500">Alert pending / retrying since {{ row.order.kitchen_notify_at | local('%d %b %H:%M') }}</div>
             {% endif %}
             {% if row.outlet %}
               <div class="mt-1 text-stone-500">Kitchen WhatsApp: {{ row.outlet.kitchen_whatsapp or 'Not configured' }}</div>

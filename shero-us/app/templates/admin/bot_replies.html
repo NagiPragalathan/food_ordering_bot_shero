@@ -38,7 +38,7 @@
     </div>
     {% endif %}
     {% if last and last.updated_by %}
-      <p class="mt-2 text-[11px] text-stone-400">Last changed by {{ last.updated_by }} on {{ last.updated_at.strftime('%d %b %Y, %H:%M') }} UTC</p>
+      <p class="mt-2 text-[11px] text-stone-400">Last changed by {{ last.updated_by }} on {{ last.updated_at | local('%d %b %Y, %H:%M') }}</p>
     {% endif %}
   </section>
 

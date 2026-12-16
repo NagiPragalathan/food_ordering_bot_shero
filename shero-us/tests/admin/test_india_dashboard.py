@@ -1,0 +1,127 @@
+"""SMO India's Dashboard KPI row (services/business_orders.py) and the
+admin's times in each business's own time zone (owner, 16 Dec 2026: "SMO
+India: ad spend, leads split by source, CPL, orders booked, orders
+delivered ...; times are in UTC; we need when the order was sent to the
+kitchen")."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.admin import router
+from app.admin.deps import require_admin
+from app.core import tenants
+from app.db.models import AdminUser, Order, OrderStage, PaymentStatus
+from app.db.session import get_session
+from app.services import business_orders
+from app.sft import periods
+
+RANGE = "range=custom&from=2026-12-01&to=2026-12-15"
+
+
+@pytest.fixture
+def admin(session):
+    app = FastAPI()
+    app.include_router(router)
+    app.add_middleware(tenants.TenantPathMiddleware)
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[require_admin] = lambda: AdminUser(
+        email="ops@shero.test", name="Ops", password_hash="x", is_active=True)
+    return TestClient(app, follow_redirects=False)
+
+
+def utc(y, mo, d, h, mi=0):
+    return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+
+
+async def _order(session, customer, outlet, number, *, paid=None, stage=OrderStage.SENT_TO_KITCHEN,
+                 status=PaymentStatus.PAID, created=None, slot=None, sent=None, delivered=None,
+                 total="240", phone=None):
+    o = Order(order_number=number, customer_id=customer.id, outlet_id=outlet.id,
+              items=[], item_count=1, dish_total=Decimal("200"), total=Decimal(total),
+              discount=Decimal("10"), currency="INR", delivery_address="12 Anna Salai",
+              postal_code="600002", payment_status=status, stage=stage, paid_at=paid,
+              sent_to_kitchen_at=sent, delivered_at=delivered, slot_starts_at=slot,
+              slot_ends_at=slot + timedelta(hours=1) if slot else None,
+              contact_number=phone or customer.whatsapp_number)
+    session.add(o)
+    await session.flush()
+    if created:
+        o.created_at = created
+        await session.flush()
+    return o
+
+
+@pytest.fixture
+async def december(session, customer, outlet):
+    """1-15 Dec: two paid orders (one delivered, one stuck at the kitchen
+    long after its slot), one placed and never paid, one paid in November."""
+    await _order(session, customer, outlet, "DST-NOV-1", paid=utc(2026, 11, 20, 6),
+                 created=utc(2026, 11, 20, 6), stage=OrderStage.DELIVERED)
+    await _order(session, customer, outlet, "DST-DONE-1", paid=utc(2026, 12, 6, 3, 41),
+                 created=utc(2026, 12, 6, 3, 40), sent=utc(2026, 12, 6, 3, 44),
+                 slot=utc(2026, 12, 6, 5), delivered=utc(2026, 12, 6, 6), stage=OrderStage.DELIVERED)
+    await _order(session, customer, outlet, "DST-STUCK-1", paid=utc(2026, 12, 11, 5, 27),
+                 created=utc(2026, 12, 11, 5, 25), sent=utc(2026, 12, 11, 5, 33),
+                 slot=utc(2026, 12, 11, 6), phone="919840843905", total="262")
+    await _order(session, customer, outlet, "DST-UNPAID-1", status=PaymentStatus.EXPIRED,
+                 stage=OrderStage.PENDING_PAYMENT, created=utc(2026, 12, 8, 13), total="183")
+
+
+async def test_booked_delivered_and_the_rest_count_the_paid_days(session, december):
+    rng = periods.resolve("custom", "2026-12-01", "2026-12-15", tz="Asia/Kolkata")
+    with tenants.use(tenants.DST):
+        booked = await business_orders.load(session, rng, now=utc(2026, 12, 16, 12))
+    f = booked.figures
+    assert (f.booked, f.delivered, f.not_delivered) == (2, 1, 1)
+    assert f.revenue == Decimal("502")
+    assert (f.unpaid, f.unpaid_total) == (1, Decimal("183"))
+    # The customer paid in November, so DONE-1 is an existing customer's;
+    # STUCK-1 is another phone's first order.
+    assert (f.new_customers, f.existing_customers) == (1, 1)
+    assert sorted(f.kitchen_minutes) == [3, 6] and f.kitchen_median == 4
+    assert [(a["order"].order_number, a["kind"]) for a in booked.attention] == [("DST-STUCK-1", "overdue")]
+
+
+async def test_india_dashboard_shows_the_kpi_row_and_kitchen_times_in_ist(admin, december):
+    html = admin.get(f"/dst/admin/?{RANGE}").text
+    assert "data-biz-cards" in html and "data-us-channels" not in html
+
+    def card(key):
+        part = html.split(f'data-us-card="{key}"', 1)[1]
+        return re.search(r'text-2xl[^>]*>\s*([^<]+?)\s*<', part).group(1)
+
+    assert card("booked") == "2"
+    assert card("delivered") == "1"
+    assert card("unpaid") == "1"
+    assert card("kitchen") == "4 min"
+    # Each booked order with when it was sent to the kitchen, in India time:
+    # 05:33 UTC is 11:03 IST.
+    row = html.split('data-booked-order="DST-STUCK-1"', 1)[1].split("</tr>", 1)[0]
+    assert "11 Dec, 11:03" in row and "6 min" in row
+    assert 'data-attention="overdue"' in html
+    # The cards that moved into the row are not shown twice below it.
+    assert html.count('data-us-card="leads"') == 1 and "data-marketing-cards" not in html
+
+
+def test_us_dashboard_keeps_its_own_cards(admin):
+    html = admin.get(f"/admin/?{RANGE}").text
+    assert "data-biz-cards" not in html
+
+
+async def test_orders_page_shows_times_in_the_business_time_zone(admin, december):
+    dst = admin.get("/dst/admin/orders?q=DST-STUCK-1").text
+    line = dst.split("data-order-timeline", 1)[1].split("</dl>", 1)[0]
+    assert "Sent to kitchen" in line and "11 Dec 11:03" in line
+    assert "11 Dec, 10:55" in dst                # placed 05:25 UTC
+    assert re.search(r"data-times-zone>· times IST<", dst)
+    us = admin.get("/admin/orders?q=DST-STUCK-1").text
+    assert "11 Dec, 00:25" in us                 # the same moment, US Eastern
+    assert re.search(r"data-times-zone>· times E[SD]T<", us)
+    assert " UTC" not in dst.split("data-order-timeline", 1)[0].rsplit("<tr", 1)[1]

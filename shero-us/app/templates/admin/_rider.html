@@ -76,6 +76,6 @@
     </form>
   {% endif %}
   {% if o.ready_at and o.stage == 'Sent to Kitchen' and not c.assigned %}
-    <div class="mt-1 text-left text-[11px] text-emerald-700">Food ready {{ o.ready_at.strftime('%H:%M') }} UTC</div>
+    <div class="mt-1 text-left text-[11px] text-emerald-700">Food ready {{ o.ready_at | local('%H:%M') }}</div>
   {% endif %}
 {% endmacro %}

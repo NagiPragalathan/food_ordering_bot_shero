@@ -297,7 +297,7 @@
         <tr class="hover:bg-stone-50/70">
           <td class="px-4 py-3">
             <div class="font-medium">{{ row.order.order_number }}</div>
-            <div class="text-xs text-stone-500">{{ row.order.created_at.strftime('%d %b, %H:%M') }}</div>
+            <div class="text-xs text-stone-500">{{ row.order.created_at | local }}</div>
           </td>
           <td class="px-4 py-3">
             <div>{{ row.customer.shown_name or '—' }}</div>

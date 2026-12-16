@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage
 from app.db.session import get_session
-from app.services import all_orders, metrics, website_orders
+from app.services import all_orders, business_orders, metrics, website_orders
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -58,6 +58,9 @@ async def dashboard(
     # is set): the bot's orders with the website's own, one rule for all
     # (services/all_orders.py). ?channel= picks all, smo, website or party.
     us = await us_business(request, session, rng)
+    # Everywhere else (SMO India): the same KPI row over the bot's own
+    # orders, on this business's own rules (services/business_orders.py).
+    biz = None if us is not None else await business_block(request, session, rng)
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -96,6 +99,7 @@ async def dashboard(
         "missing_credentials": settings.missing_credentials(),
         "channel": _channel(),
         "us": us,
+        "biz": biz,
         # The bot's own sections (leads, funnel, Meta ads) are the WhatsApp
         # channel's: hidden when the switch shows only the website or party.
         "show_bot": us is None or us["channel"] in ("all", "smo"),
@@ -146,6 +150,28 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
             "alert_rows": attention[alerts_page.offset:alerts_page.offset + alerts_page.size],
             "alerts_page": alerts_page, "alerts_url": paged_url(request, "alerts_page"),
             "attention": attention, "error": loaded.website_error, "day_channels": day_channels}
+
+
+async def business_block(request: Request, session: AsyncSession, rng: periods.Range) -> dict | None:
+    """The KPI row for a business counted on the day paid (SMO India): its
+    booked orders, where they are now, and what needs a person. Each card
+    opens the Orders page on the same paid days."""
+    if tenants.current().key == tenants.US.key or settings.order_basis != "paid":
+        return None
+    booked = await business_orders.load(session, rng)
+    days = {"date": "paid"}
+    if rng.first:
+        days["from"] = rng.first.isoformat()
+    if rng.last:
+        days["to"] = rng.last.isoformat()
+    alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(booked.attention))
+    return {"figures": booked.figures, "orders": booked.orders, "now_at": business_orders.NOW_AT,
+            "orders_query": urlencode(days),
+            "placed_query": urlencode({**days, "date": "ordered"}),
+            "leads_query": urlencode({**rng.query(), "date": "came", "origin": "messaged"}),
+            "alert_rows": booked.attention[alerts_page.offset:alerts_page.offset + alerts_page.size],
+            "alerts_page": alerts_page, "alerts_url": paged_url(request, "alerts_page"),
+            "tz": settings.report_timezone}
 
 
 @router.get("/report.xlsx", name="admin_report")

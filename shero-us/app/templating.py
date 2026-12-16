@@ -54,3 +54,37 @@ ITALIC = re.compile(r"(?<![\w/])_([^_\n]+)_(?!\w)")
 
 
 templates.env.filters["whatsapp"] = whatsapp
+
+
+def local_time(moment, fmt: str = "%d %b, %H:%M", zone: bool = True) -> str:
+    """A stored time (UTC) in this business's own time zone, the zone named:
+    {{ order.paid_at | local }} is "16 Dec, 12:33 IST" on SMO India,
+    "16 Dec, 07:03 EST" on SMO US. Empty for no time."""
+    from datetime import datetime
+
+    from app.services.business_orders import local
+
+    if isinstance(moment, str):            # a stored ISO time (an order's edit history)
+        try:
+            moment = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+        except ValueError:
+            return moment
+    when = local(moment)
+    if when is None:
+        return ""
+    text = when.strftime(fmt)
+    return f"{text} {when.tzname()}" if zone else text
+
+
+templates.env.filters["local"] = local_time
+
+
+def zone_name(tz: str) -> str:
+    """A time zone's short name now: "IST" for Asia/Kolkata, "EST" for New York."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return datetime.now(ZoneInfo(tz)).tzname() or tz
+
+
+templates.env.filters["zone_name"] = zone_name

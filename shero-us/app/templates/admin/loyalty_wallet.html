@@ -8,6 +8,6 @@
 <input type="hidden" name="request_id" value="{{ request_id }}"><label>Points (+ grant / - remove)<input required type="number" step="1" min="-1000000" max="1000000" name="points" class="ml-2 rounded-lg border px-3 py-2"></label><label>Reason<input required maxlength="500" name="note" class="ml-2 rounded-lg border px-3 py-2"></label><button class="rounded-lg bg-brand-600 px-4 py-2 text-white">Record adjustment</button>
 </form>
 <h2 class="mb-3 text-lg font-semibold">Latest 30 transactions</h2><div class="overflow-x-auto rounded-xl border bg-white"><table class="w-full text-left text-sm"><thead><tr><th class="p-3">Date (UTC)</th><th>Type</th><th>Points</th><th>Balance after</th><th>Reason / administrator</th></tr></thead><tbody>
-{% for entry in info.entries %}<tr class="border-t"><td class="p-3">{{ entry.created_at.strftime('%d %b %Y %H:%M') }}</td><td>{{ entry.kind }}</td><td>{{ '%+d' | format(entry.points) }}</td><td>{{ entry.balance_after }}</td><td>{{ entry.note }}{% if entry.actor %}<div class="text-xs text-stone-500">{{ entry.actor }}</div>{% endif %}</td></tr>{% endfor %}
+{% for entry in info.entries %}<tr class="border-t"><td class="p-3">{{ entry.created_at | local('%d %b %Y %H:%M') }}</td><td>{{ entry.kind }}</td><td>{{ '%+d' | format(entry.points) }}</td><td>{{ entry.balance_after }}</td><td>{{ entry.note }}{% if entry.actor %}<div class="text-xs text-stone-500">{{ entry.actor }}</div>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endblock %}
