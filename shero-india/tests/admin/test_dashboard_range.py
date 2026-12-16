@@ -56,7 +56,7 @@ def stat(html: str, label: str) -> str:
 
 def test_the_range_control_sits_in_the_header_before_the_status_pills(admin):
     page = admin.get("/admin/").text
-    header = page.split('<header class="sticky', 1)[1].split("</header>", 1)[0]
+    header = page.split('<header data-page-header', 1)[1].split("</header>", 1)[0]
     assert "data-dashboard-range" in header
     for pill in ("data-comment-toggle", "Bot off", "Test mode", "Keywords only"):
         if pill in header:
