@@ -94,6 +94,11 @@ async def all_orders_page(request: Request, session: AsyncSession = Depends(get_
         "csv_url": str(request.url_for("admin_all_orders_csv")) + "?" + urlencode(query),
         "dashboard_query": urlencode({**rng.query(), "channel": channel}),
         "totals": all_orders.combine(rows, "all", first, last).total,
+        # The list's own footer: every listed order added up, rounded once.
+        "footer": {"items": sum(r.items for r in rows),
+                   "discount": all_orders.cents(sum((r.discount for r in rows), all_orders.ZERO)),
+                   "tip": all_orders.cents(sum((r.tip for r in rows), all_orders.ZERO)),
+                   "total": all_orders.cents(sum((r.total for r in rows), all_orders.ZERO))},
         "presets": periods.PRESETS,
     })
 

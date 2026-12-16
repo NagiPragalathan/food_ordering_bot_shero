@@ -465,3 +465,19 @@ async def test_revenue_by_cuisine_and_by_each_kitchen(session, everything):
     wb = load_workbook(io.BytesIO(_client(session).get(f"/admin/report.xlsx?{QUERY}").content))
     rows = [r for r in wb["By kitchen"].iter_rows(values_only=True)][1:]
     assert round(sum(r[3] for r in rows), 2) == float(c.total.revenue)
+
+
+async def test_every_table_ends_with_its_total(session, everything):
+    """Owner, 16 Dec 2026: "also total counts show at the end"."""
+    import re
+
+    client = _client(session)
+    page = client.get(f"/admin/?{QUERY}").text
+    assert page.count("data-total-row") == 3            # cuisine, kitchen, day by day
+    day_total = page.split("data-us-days", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
+    assert "19 · $1295.82" in day_total and "2 · $156.33" in day_total
+    listing = client.get(f"/admin/all-orders?{QUERY}").text
+    foot = listing.split("data-total-row", 1)[1].split("</tr>", 1)[0]
+    assert "26 order(s): 19 completed, 2 cancelled, 5 open" in foot
+    totals = re.findall(r"\$[\d.]+", foot)
+    assert "$35.00" in totals or "$45.00" in totals      # tips of every listed order

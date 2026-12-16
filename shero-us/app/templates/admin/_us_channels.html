@@ -126,6 +126,14 @@
           <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
           {% endfor %}
         </tbody>
+        {% if us.combined.by_cuisine %}
+        <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+          <td class="px-5 py-2">Total</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ t.completed }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.revenue) }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.ppp) }}</td>
+          <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ locale.money(t.after_kitchens) }}</td></tr></tfoot>
+        {% endif %}
       </table>
     </section>
 
@@ -176,6 +184,14 @@
         <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
         {% endfor %}
       </tbody>
+      {% if us.combined.by_kitchen %}
+      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+        <td class="px-5 py-2">Total ({{ us.combined.by_kitchen | length }} kitchens)</td><td></td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ t.completed }}</td>
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.revenue) }}</td>
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.ppp) }}</td>
+        <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ locale.money(t.after_kitchens) }}</td></tr></tfoot>
+      {% endif %}
     </table>
     </div>
   </section>
@@ -208,6 +224,15 @@
         <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
         {% endfor %}
       </tbody>
+      {% if t.completed or t.cancelled %}
+      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+        <td class="px-5 py-2">Total</td>
+        {% for key in us.day_channels %}{% set f = us.combined.by_channel[key] %}
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ f.completed }} · {{ locale.money(f.revenue) }}</td>
+        {% endfor %}
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ t.completed }} · {{ locale.money(t.revenue) }}</td>
+        <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ t.cancelled }} · {{ locale.money(t.cancelled_total) }}</td></tr></tfoot>
+      {% endif %}
     </table>
     </div>
   </section>

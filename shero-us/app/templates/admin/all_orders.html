@@ -120,6 +120,15 @@
       <tr><td colspan="10">{{ ui.empty('No orders match these filters.') }}</td></tr>
       {% endfor %}
     </tbody>
+    {% if rows %}
+    <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+      <td class="whitespace-nowrap px-4 py-2" colspan="5">Total · {{ rows | length }} order(s): {{ totals.completed }} completed, {{ totals.cancelled }} cancelled, {{ totals.open }} open</td>
+      <td class="px-3 py-2 text-right tabular-nums">{{ footer['items'] }}</td>
+      <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(footer.discount) }}</td>
+      <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(footer.tip) }}</td>
+      <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(footer.total) }}</td>
+      <td></td></tr></tfoot>
+    {% endif %}
   </table>
   </div>
 </div>
