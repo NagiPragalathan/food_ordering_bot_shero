@@ -29,8 +29,8 @@ Owner, 16 Dec 2026: "one dashboard shows the whole US business".
 
 from __future__ import annotations
 
-import re
 import time
+import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
@@ -350,6 +350,8 @@ class Figures:
     orders: int = 0                   # every order listed: completed, cancelled and open
     cancelled: int = 0
     cancelled_total: Decimal = ZERO
+    cancelled_unpaid: int = 0          # of the cancelled: never paid (an expired link), no money taken
+    cancelled_unpaid_total: Decimal = ZERO
     open_paid: int = 0
     open_paid_total: Decimal = ZERO
     open_unpaid: int = 0
@@ -398,6 +400,9 @@ class Figures:
         elif r.bucket == "cancelled":
             self.cancelled += 1
             self.cancelled_total += r.total
+            if not r.paid:
+                self.cancelled_unpaid += 1
+                self.cancelled_unpaid_total += r.total
         elif r.paid:
             self.open_paid += 1
             self.open_paid_total += r.total
@@ -470,14 +475,18 @@ def combine(rows: list[Row], channel: str, first: date, last: date) -> Combined:
 
 # --- what needs a person -----------------------------------------------------------------
 
-_NOT_LATIN = re.compile(r"[^\x00-ɏ]")
+def foreign_script(text: str) -> bool:
+    """Letters from another alphabet (an address in Tamil): punctuation such
+    as a curly apostrophe ("Scott’s crossing way") does not count."""
+    return any(unicodedata.category(ch).startswith("L") and not unicodedata.name(ch, "").startswith("LATIN")
+               for ch in text or "")
 
 
 def looks_like_a_test(r: Row) -> bool:
     """A small order of $1 items, or an address outside the US (written in
     another script, e.g. a Chennai address in Tamil)."""
     small = r.total < 15 and r.items > 0 and r.mrp > 0 and r.mrp / r.items <= 1
-    return small or bool(_NOT_LATIN.search(r.address or ""))
+    return small or foreign_script(r.address)
 
 
 def bad_name(name: str) -> bool:
@@ -504,7 +513,7 @@ def needs_attention(rows: list[Row], check: dict | None, now: datetime | None = 
             flag("expired_open", r, f"Open, payment link expired {r.total:.2f}: close or follow up")
         if looks_like_a_test(r):
             flag("likely_test", r, f"Likely a test order ({r.total:.2f}"
-                 + (", address outside the US" if _NOT_LATIN.search(r.address or "") else ", $1 items")
+                 + (", address outside the US" if foreign_script(r.address) else ", $1 items")
                  + ")")
         if r.channel == "smo" and bad_name(r.customer):
             flag("bad_name", r, f'Customer name "{r.customer}" is a chat reply: fix it on the Customers page')

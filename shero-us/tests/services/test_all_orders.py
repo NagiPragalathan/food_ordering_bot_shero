@@ -352,3 +352,18 @@ async def test_the_kpi_cards_come_in_the_owner_s_order_and_open_their_lists(sess
     assert "bucket=completed&amp;customer=new" in block or "bucket=completed&customer=new" in block
     listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=existing").text
     assert listing.count("data-order-row data-detail") == 2
+
+
+def test_a_curly_apostrophe_is_not_a_foreign_address():
+    """Live 16 Dec 2026: "1970 Scott’s crossing way" was flagged as an
+    address outside the US. Only letters of another alphabet count."""
+    assert not all_orders.foreign_script("1970 Scott\u2019s crossing way, 204")
+    assert not all_orders.foreign_script("Café Résidence, Apt 3 – rear")
+    assert all_orders.foreign_script("அண்ணாமலை அவென்யூ, Ambattur")
+
+
+async def test_cancelled_says_how_many_were_never_paid(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    t = all_orders.combine(loaded.rows, "all", FIRST, LAST).total
+    # SH-INS-MXDGX0CM (paid) and SHO-261211-ZWT32 (its link expired: never paid).
+    assert (t.cancelled, t.cancelled_unpaid, t.cancelled_unpaid_total) == (2, 1, Decimal("31.85"))

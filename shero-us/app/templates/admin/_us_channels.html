@@ -74,7 +74,9 @@
     <a href="{{ orders_url }}&bucket=completed&customer=existing" class="{{ card }}" data-us-card="existing">
     {{ ui.stat('Orders (existing customers)', t.existing_customers, 'ordered before, any channel', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}</a>
     <a href="{{ orders_url }}&bucket=cancelled" class="{{ card }}" data-us-card="cancelled" data-us-cancelled>
-    {{ ui.stat('Cancelled orders', t.cancelled, locale.money(t.cancelled_total), 'warn' if t.cancelled else 'default', icon='M6 18L18 6M6 6l12 12') }}</a>
+    {{ ui.stat('Cancelled orders', t.cancelled,
+               locale.money(t.cancelled_total) ~ ((' · %d never paid (%s, no money taken)' | format(t.cancelled_unpaid, locale.money(t.cancelled_unpaid_total))) if t.cancelled_unpaid else ''),
+               'warn' if t.cancelled else 'default', icon='M6 18L18 6M6 6l12 12') }}</a>
     <a href="{{ orders_url }}&bucket=open" class="{{ card }}" data-us-card="open" data-us-open>
     {{ ui.stat('Open orders', t.open,
                '%d paid, awaiting delivery %s · %d unpaid %s' | format(t.open_paid, locale.money(t.open_paid_total), t.open_unpaid, locale.money(t.open_unpaid_total)),
