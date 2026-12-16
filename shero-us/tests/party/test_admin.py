@@ -34,11 +34,15 @@ def _settings_form(cfg, **changes) -> dict:
     return {k: v for k, v in form.items() if v is not None}
 
 
-@pytest.mark.parametrize("tab", ["orders", "settings", "nudges", "messages"])
+@pytest.mark.parametrize("tab", ["dashboard", "orders", "menu", "settings", "nudges", "messages"])
 def test_every_tab_opens(client, tab):
     page = client.get(f"{PAGE}?tab={tab}")
     assert page.status_code == 200, page.text[:400]
-    assert c.title() in page.text and "data-party-tabs" in page.text
+    # Each is an item of Party Orders' own sidebar, picked.
+    assert c.title() in page.text and "data-side-nav" in page.text
+    link = "/admin/party" + (f"?tab={tab}" if tab != "dashboard" else "")
+    assert re.search(r'href="[^"]*' + re.escape(link) + r'"\s+class="[^"]*bg-white font-semibold',
+                     page.text)
     assert "Party Orders is <b>off</b>" in page.text or tab == "settings"
 
 
@@ -93,13 +97,13 @@ async def test_the_list_shows_each_order_with_its_stage_and_tags(
         session, cfg, rec, client, dishes, kitchen):
     order = await _planned(session, cfg, client, guests=150)
     client.post(f"/dst/party/{order.token}/confirm", json={})
-    page = client.get(PAGE).text
+    page = client.get(f"{PAGE}?tab=orders").text
     assert order.number in page and "Priya" in page and "Bulk review" in page
     assert "150 guests" in page and "Executive" in page
-    assert order.number in client.get(f"{PAGE}?view=executive").text
-    assert order.number not in client.get(f"{PAGE}?view=paid").text
-    assert order.number in client.get(f"{PAGE}?q=priya").text
-    assert order.number in client.get(f"{PAGE}?view={c.BULK_REVIEW}").text
+    assert order.number in client.get(f"{PAGE}?tab=orders&view=executive").text
+    assert order.number not in client.get(f"{PAGE}?tab=orders&view=paid").text
+    assert order.number in client.get(f"{PAGE}?tab=orders&q=priya").text
+    assert order.number in client.get(f"{PAGE}?tab=orders&view={c.BULK_REVIEW}").text
 
 
 async def test_the_list_and_csv_filter_by_event_date(session, cfg, rec, client):
@@ -109,12 +113,12 @@ async def test_the_list_and_csv_filter_by_event_date(session, cfg, rec, client):
     for query in ("from=2027-01-15&to=2027-01-15", "from=2027-01-10", "to=2027-01-20",
                   "from=2027-01-20&to=2027-01-10",       # reversed: swapped, still matches
                   "from=not-a-date"):                     # ignored, not an error
-        page = client.get(f"{PAGE}?{query}")
+        page = client.get(f"{PAGE}?tab=orders&{query}")
         assert page.status_code == 200 and order.number in page.text, query
     for query in ("from=2027-01-16", "to=2027-01-14", "from=2027-02-01&to=2027-02-28"):
-        assert order.number not in client.get(f"{PAGE}?{query}").text, query
+        assert order.number not in client.get(f"{PAGE}?tab=orders&{query}").text, query
 
-    page = client.get(f"{PAGE}?view=all&from=2027-01-01&to=2027-01-31").text
+    page = client.get(f"{PAGE}?tab=orders&view=all&from=2027-01-01&to=2027-01-31").text
     assert 'value="2027-01-01"' in page and 'value="2027-01-31"' in page
     assert "from=2027-01-01" in page and "data-party-day-shortcuts" in page   # kept on links
     assert ">Today<" in page and ">Tomorrow<" in page
@@ -133,8 +137,8 @@ async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, clien
     await session.flush()
     today = datetime.now(ZoneInfo(cfg.timezone)).date()
     day = f"from={today}&to={today}"
-    assert order.number not in client.get(f"{PAGE}?{day}").text            # event date: not today
-    paid = client.get(f"{PAGE}?{day}&by=paid").text
+    assert order.number not in client.get(f"{PAGE}?tab=orders&{day}").text            # event date: not today
+    paid = client.get(f"{PAGE}?tab=orders&{day}&by=paid").text
     assert order.number in paid
     # The Paid date choice is on, and the links and CSV keep it.
     assert re.search(r'name="by" value="paid"[^>]*checked', paid)
@@ -143,7 +147,7 @@ async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, clien
     assert order.number in client.get(f"{PAGE}/export.csv?{day}&by=paid").text
     yesterday = today - timedelta(days=1)
     assert order.number not in client.get(
-        f"{PAGE}?from={yesterday}&to={yesterday}&by=paid").text
+        f"{PAGE}?tab=orders&from={yesterday}&to={yesterday}&by=paid").text
 
 
 async def test_the_list_and_csv_can_filter_by_the_day_the_lead_came_in(session, cfg, rec, client):
@@ -154,13 +158,13 @@ async def test_the_list_and_csv_can_filter_by_the_day_the_lead_came_in(session, 
     order.event_date = date(2027, 1, 15)
     order.created_at = datetime(2026, 10, 5, 12, tzinfo=timezone.utc)   # the lead came in
     await session.flush()
-    came = client.get(f"{PAGE}?from=2026-10-05&to=2026-10-05&by=lead").text
+    came = client.get(f"{PAGE}?tab=orders&from=2026-10-05&to=2026-10-05&by=lead").text
     assert order.number in came and re.search(r'name="by" value="lead"[^>]*checked', came)
     assert "Lead came in day:" in came
     assert order.number in client.get(f"{PAGE}/export.csv?from=2026-10-05&to=2026-10-05&by=lead").text
-    assert order.number not in client.get(f"{PAGE}?from=2026-10-06&to=2026-10-30&by=lead").text
+    assert order.number not in client.get(f"{PAGE}?tab=orders&from=2026-10-06&to=2026-10-30&by=lead").text
     # Event date is the default and keeps the URL clean.
-    plain = client.get(PAGE).text
+    plain = client.get(f"{PAGE}?tab=orders").text
     assert re.search(r'name="by" value="event"[^>]*checked', plain) and "by=event" not in plain
 
 
