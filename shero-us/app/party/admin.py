@@ -22,6 +22,15 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
     Menu         the party menu (party/menu.py): dishes by the tray or by the
                  piece, each size's price and PPP; replaced by uploading a CSV.
                  The PPP is for admins only, as ad spend is
+    Offers       Party Orders' own coupon codes (party/offers.py): made, changed,
+                 paused here; their uses and what they gave
+    Loyalty      Party Orders' own points (party/loyalty.py): the rules (off
+                 until switched on), who has points, every change, a hand
+                 adjustment
+    Kitchens     the kitchens and the party orders each has had (party/reports.py)
+    Payouts      what each kitchen is owed for its paid party orders (PPP), by
+                 dates, and as a CSV - admins only, as the PPP is
+    Customers    everyone who started a party order, by WhatsApp number
 """
 
 from __future__ import annotations
@@ -47,7 +56,9 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyOrder
 from app.db.session import get_session
-from app.party import config, delivery, flow, imports, nudges, orders, payments, rules, sending
+from app.party import (config, coupons, delivery, flow, imports, loyalty, nudges, orders,
+                       payments, reports, rules, sending)
+from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import shadowfax as party_shadowfax
 from app.party import tracking as party_tracking
@@ -70,13 +81,20 @@ router = APIRouter(prefix="/party", tags=["admin"], dependencies=[Depends(_serve
 # Party Orders is a dashboard of its own (the owner's ask, 16 Dec 2026): these
 # are its sidebar, in this order, and nothing of SMO's - only the pages a
 # party order needs. "messages" is everything the bot says (Bot replies).
-TABS = {"dashboard": "Dashboard", "orders": "Orders", "menu": "Menu", "nudges": "Nudges",
-        "messages": "Bot replies", "settings": "Settings"}
+TABS = {"dashboard": "Dashboard", "menu": "Menu", "orders": "Orders", "offers": "Offers",
+        "loyalty": "Loyalty", "nudges": "Nudges", "kitchens": "Kitchens", "payouts": "Payouts",
+        "customers": "Customers", "messages": "Bot replies", "settings": "Settings"}
 # The sidebar's icons: the same drawings as SMO's pages of the same name.
 ICONS = {
     "dashboard": "M3 12l9-9 9 9M5 10v10h14V10",
     "orders": "M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z",
     "menu": "M4 6h16M4 12h16M4 18h10",
+    "offers": "M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L3 13V3h10l7.6 7.6a2 2 0 010 2.8zM7.5 7.5h.01",
+    "loyalty": "M12 3l3 6 6 1-4 5 1 6-6-3-6 3 1-6-4-5 6-1z",
+    "kitchens": "M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6",
+    "payouts": "M3 6h18v12H3zM12 15a3 3 0 100-6 3 3 0 000 6zM6.5 9.5h.01M17.5 14.5h.01",
+    "customers": "M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 "
+                 "000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8",
     "nudges": "M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.7V5a2 2 0 10-4 0v.3A6 6 0 006 "
               "11v3.2a2 2 0 01-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9",
     "messages": "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4",
@@ -232,7 +250,7 @@ async def _count(session, *conditions) -> int:
 async def party_page(request: Request, tab: str = "", order: str = "", view: str = "",
                      q: str = "", page: int = 1,
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
-                     by: str = "",
+                     by: str = "", edit: str = "", tests: str = "",
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
@@ -257,8 +275,7 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             return redirect(_url(request), flash=("error", f"No party order {order}."))
         # What the customer's coupon would take off the menu price: where the
         # quote's discount starts.
-        promotion = (await promotions.find_by_code(session, found.promo_code)
-                     if found.promo_code else None)
+        promotion = await coupons.find(session, found) if found.promo_code else None
         context.update(
             coupon_saving=rules.totals(found, cfg, promotion).discount,
             tab="orders", order=found, lines=rules.lines(found), ppp_total=rules.ppp_total(found),
@@ -377,7 +394,67 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                        menu_at=_local(cfg, saved_at) if saved_at else "",
                        thumb=media_thumbs.thumb_url,
                        with_pictures=sum(1 for dish in party.dishes if dish.picture))
+    elif tab == "offers":
+        found = await party_offers.load(session)
+        today = rules.today(cfg)
+        uses = await party_offers.usage(session, [o.code for o in found])
+        context.update(
+            offers=found, uses=uses, today=today,
+            statuses={o.id: party_offers.status(o, today, uses[o.code].used) for o in found},
+            status_labels=promotions.STATUS_LABELS, offer_types=party_offers.TYPES,
+            headline=promotions.headline, conditions=promotions.conditions,
+            editing=next((o for o in found if o.id == edit), None),
+            new_code=promotions.generate_code("PARTY"))
+    elif tab == "loyalty":
+        held = await loyalty.balances(session)
+        names = await _names(session, list(held))
+        context.update(
+            policy=await loyalty.policy(session), balances=sorted(
+                held.items(), key=lambda kv: (-kv[1]["balance"], kv[0]))[:200],
+            names=names, ledger=await loyalty.entries(session, limit=100),
+            worth=lambda points: rules.show(Decimal(points) * context["policy"].point_value))
+    elif tab == "customers":
+        total = await reports.customer_count(session, q)
+        paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
+        people = await reports.customers(session, q=q, offset=paged.offset, limit=paged.size)
+        points = await loyalty.balances(session)
+        context.update(people=people, total=total, query=q, pager=paged,
+                       pager_url=lambda **kw: _url(request, tab="customers", q=q, **kw),
+                       points={n: v["balance"] for n, v in points.items()},
+                       loyalty_on=(await loyalty.policy(session)).enabled)
+    elif tab == "kitchens":
+        context.update(kitchen_lines=await reports.kitchens(session),
+                       kitchens_url=str(request.url_for("admin_kitchens")))
+    elif tab == "payouts":
+        first, last = event_days(day_from, day_to)
+        if not (day_from or day_to):
+            # This month so far, on its own: what is owed now.
+            last = rules.today(cfg)
+            first = last.replace(day=1)
+        # Paid date unless the event date is asked for (`by` above defaults to the event).
+        asked = request.query_params.get("by", "")
+        pay_by = asked if asked in reports.PAYOUT_BY else "paid"
+        lines = (await reports.payouts(session, _between(first, last, pay_by, cfg.tz),
+                                       with_tests=tests == "1")
+                 if current_user.is_admin else [])
+        context.update(payout_lines=lines, payout_totals=reports.payout_totals(lines),
+                       payout_by=reports.PAYOUT_BY, by=pay_by, with_tests=tests == "1",
+                       days={"from": reports.day(first), "to": reports.day(last),
+                             "by": pay_by, **({"tests": "1"} if tests == "1" else {})})
     return render(request, "admin/party.html", context)
+
+
+async def _names(session, numbers: list[str]) -> dict[str, str]:
+    """The name on each number's latest party order."""
+    if not numbers:
+        return {}
+    found = {}
+    for number, name, profile in (await session.execute(
+            select(PartyOrder.whatsapp_number, PartyOrder.customer_name, PartyOrder.profile_name)
+            .where(PartyOrder.whatsapp_number.in_(numbers))
+            .order_by(PartyOrder.created_at))).all():
+        found[number] = name or profile or found.get(number, "")
+    return found
 
 
 def readiness(cfg) -> list[str]:
@@ -603,6 +680,141 @@ async def save_messages(request: Request, session: AsyncSession = Depends(get_se
     return redirect(_url(request, tab="messages"),
                     flash=("success", f"Saved. {len(texts)} of {len(c.TEXTS)} messages use "
                                       "your own wording."))
+
+
+def _offer_form(form) -> dict:
+    """An offer's fields from the Offers form (blank numbers are no limit)."""
+    def number(name):
+        raw = str(form.get(name) or "").strip()
+        return raw or None
+
+    def day(name):
+        raw = str(form.get(name) or "").strip()
+        return raw or None
+    return {"code": str(form.get("code") or ""), "title": str(form.get("title") or ""),
+            "tag": str(form.get("tag") or ""), "description": str(form.get("description") or ""),
+            "discount_type": str(form.get("discount_type") or "percent"),
+            "discount_value": number("discount_value") or "0",
+            "max_discount": number("max_discount"), "min_order": number("min_order") or "0",
+            "usage_limit": number("usage_limit"),
+            "per_customer_limit": number("per_customer_limit"),
+            "first_order_only": form.get("first_order_only") == "1",
+            "starts_on": day("starts_on"), "ends_on": day("ends_on"),
+            "listed": form.get("listed") == "1", "is_active": form.get("is_active") == "1"}
+
+
+@router.post("/offers", name="admin_party_offers")
+async def save_offer(request: Request, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """Add a party offer, or change one (`offer_id`)."""
+    _admins_only(current_user)
+    form = await request.form()
+    offer_id = str(form.get("offer_id") or "")
+    try:
+        offer = await party_offers.save(session, _offer_form(form), current_user.email,
+                                        offer_id=offer_id)
+    except party_offers.OfferError as exc:
+        return redirect(_url(request, tab="offers", edit=offer_id),
+                        flash=("error", f"Not saved: {exc}"))
+    return redirect(_url(request, tab="offers"),
+                    flash=("success", f"{offer.code} {'saved' if offer_id else 'added'}."))
+
+
+@router.post("/offers/{offer_id}/{action}", name="admin_party_offer_action")
+async def offer_action(offer_id: str, action: str, request: Request,
+                       session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """Pause, start again, or delete a party offer."""
+    _admins_only(current_user)
+    back = _url(request, tab="offers")
+    try:
+        if action in ("pause", "resume"):
+            offer = await party_offers.set_active(session, offer_id, action == "resume",
+                                                  current_user.email)
+            said = f"{offer.code} {'is live again' if offer.is_active else 'is paused'}."
+        elif action == "delete":
+            if (await request.form()).get("sure") != "1":
+                return redirect(back, flash=("error", "Tick the box to confirm the delete."))
+            offer = await party_offers.delete(session, offer_id, current_user.email)
+            said = (f"{offer.code} deleted. Orders that used it keep their discount.")
+        else:
+            raise HTTPException(404)
+    except party_offers.OfferError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    return redirect(back, flash=("success", said))
+
+
+@router.post("/loyalty", name="admin_party_loyalty")
+async def save_loyalty(request: Request, session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """The party points' rules, and their on/off switch."""
+    _admins_only(current_user)
+    form = await request.form()
+    fields = ("name", "points_per_currency", "minimum_earn_subtotal", "first_order_bonus",
+              "point_value", "minimum_redeem_points", "maximum_redeem_percent",
+              "maximum_redeem_amount")
+    data = {key: str(form.get(key) or "").strip() for key in fields}
+    data = {k: v for k, v in data.items() if v != ""}
+    data["enabled"] = form.get("enabled") == "1"
+    try:
+        saved = await loyalty.save_policy(session, data, current_user.email)
+    except loyalty.LoyaltyError as exc:
+        return redirect(_url(request, tab="loyalty"), flash=("error", f"Not saved: {exc}"))
+    return redirect(_url(request, tab="loyalty"), flash=(
+        "success", f"Saved. {saved.name} is {'ON' if saved.enabled else 'OFF'}."))
+
+
+@router.post("/loyalty/adjust", name="admin_party_loyalty_adjust")
+async def adjust_points(request: Request, session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """Add or take points by hand, with the reason on the customer's timeline."""
+    _admins_only(current_user)
+    form = await request.form()
+    try:
+        points = int(str(form.get("points") or "0").replace(",", "").strip() or 0)
+    except ValueError:
+        return redirect(_url(request, tab="loyalty"),
+                        flash=("error", "Points are a whole number, such as 100 or -50."))
+    try:
+        now_has = await loyalty.adjust(session, str(form.get("number") or ""), points,
+                                       str(form.get("note") or ""), current_user.email)
+    except loyalty.LoyaltyError as exc:
+        return redirect(_url(request, tab="loyalty"), flash=("error", str(exc)))
+    return redirect(_url(request, tab="loyalty"),
+                    flash=("success", f"Done: they now have {now_has:,} points."))
+
+
+@router.get("/payouts.csv", name="admin_party_payouts_csv")
+async def payouts_csv(day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
+                      by: str = "paid", tests: str = "",
+                      session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """Every paid party order in the dates with its kitchen and the PPP it is
+    owed: admins only, as the PPP is."""
+    _admins_only(current_user)
+    cfg = await config.load(session)
+    first, last = event_days(day_from, day_to)
+    pay_by = by if by in reports.PAYOUT_BY else "paid"
+    lines = await reports.payouts(session, _between(first, last, pay_by, cfg.tz),
+                                  with_tests=tests == "1")
+    out = io.StringIO()
+    writer = csv_safe.writer(out)
+    writer.writerow(("Kitchen", "Kitchen code", "Party Order ID", "Customer name", "Event date",
+                     "Paid on", "Dishes (menu price)", "Discount", "Paid", "PPP owed",
+                     "Every dish has a PPP", "Test payment"))
+    for line in lines:
+        for row in line.rows:
+            o = row["order"]
+            writer.writerow([line.name, line.code, o.number, o.customer_name or "",
+                             o.event_date.isoformat() if o.event_date else "",
+                             _local(cfg, o.paid_at), o.dish_total, o.discount or 0,
+                             o.amount_paid if o.amount_paid is not None else o.total,
+                             row["ppp"] if row["ppp"] is not None else "",
+                             "yes" if row["complete"] else "no",
+                             "yes" if o.test_payment else "no"])
+    name = f"party-payouts-{reports.day(first) or 'start'}-to-{reports.day(last) or 'now'}.csv"
+    return StreamingResponse(iter([out.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 def _admins_only(current_user: AdminUser) -> None:
@@ -848,9 +1060,9 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
                              "payment yourself and mark it paid.")
         rules.apply(order, bill)
         # A discount kept on a customer's coupon is a use of that code.
-        promotion = (await promotions.find_by_code(session, order.promo_code)
+        promotion = (await coupons.find(session, order)
                      if order.promo_code and bill.discount > 0 else None)
-        order.promotion_id = promotion.id if promotion else None
+        order.promotion_id = None
         order.promo_title = promotion.title if promotion else None
         if promotion is None:
             order.promo_code = None
@@ -879,12 +1091,12 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
         order.with_team = False
         order.submitted_at = order.submitted_at or orders.now()
         await orders.resolve(session, order, "Pay Now sent", by=who)
-        if order.promo_code and order.discount > 0 and order.promotion_id is None:
+        if order.promo_code and order.discount > 0 and not order.promo_title:
             # Approved at the customer's own total: their coupon's discount is
             # in it, so it is a use of that code (as it is on a quote).
-            promotion = await promotions.find_by_code(session, order.promo_code)
+            promotion = await coupons.find(session, order)
             if promotion is not None:
-                order.promotion_id, order.promo_title = promotion.id, promotion.title
+                order.promo_title = promotion.title
         sent = await payments.request(session, order, cfg, quote=order.quoted_at is not None)
         return (f"Pay Now for {rules.show(order.total)} was sent." if sent else
                 "WhatsApp did not accept the message. Share the pay link below with the customer.")

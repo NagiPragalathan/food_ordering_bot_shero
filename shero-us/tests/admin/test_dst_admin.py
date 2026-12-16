@@ -52,7 +52,11 @@ def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
                               ("/admin/party", "Party Orders", False)]
 
 
-PARTY_SIDEBAR = ["Dashboard", "Orders", "Menu", "Nudges", "Bot replies", "Settings"]
+# Party Orders' own pages, SMO's list without Party orders and the Uber queue
+# (the owner, 16 Dec 2026: Offers, Loyalty, Kitchens, Payouts and Customers are
+# needed too, with party orders' own data).
+PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Kitchens",
+                 "Payouts", "Customers", "Bot replies", "Settings"]
 
 
 def sidebar_labels(html: str) -> list[str]:
@@ -70,13 +74,14 @@ def test_party_orders_us_is_a_dashboard_of_its_own(admin):
     assert party.status_code == 200
     assert "data-side-nav" in party.text and "data-party-tabs" not in party.text
     assert sidebar_labels(party.text) == PARTY_SIDEBAR
-    for smo_only in ("Offers", "Loyalty", "Kitchens", "Payouts", "Customers", "Uber queue"):
-        assert smo_only not in sidebar_labels(party.text), smo_only
+    assert "Uber queue" not in sidebar_labels(party.text)
     assert "Party Orders US dashboard" in party.text
     # Its Dashboard is picked, and each item opens its own tab.
     assert re.search(r'href="http://testserver/admin/party"\s+class="[^"]*bg-white font-semibold', party.text)
-    for key in ("orders", "menu", "nudges", "messages", "settings"):
+    for key in ("orders", "menu", "offers", "loyalty", "nudges", "kitchens", "payouts",
+                "customers", "messages", "settings"):
         assert f'href="http://testserver/admin/party?tab={key}"' in party.text, key
+        assert admin.get(f"/admin/party?tab={key}").status_code == 200, key
     orders = admin.get("/admin/party?tab=orders").text
     assert re.search(r'href="http://testserver/admin/party\?tab=orders"\s+class="[^"]*bg-white font-semibold', orders)
     # SMO's bot badges are the ordering bot's: never on Party Orders' pages.

@@ -302,6 +302,14 @@ async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, 
                        f"Paid {order.currency} {order.amount_paid} ({how})",
                        data={"payment_id": order.payment_id, "test": test})
     await orders.resolve(session, order, "paid", by=by or "the customer")
+    # Party loyalty (app/party/loyalty.py): the points it used are taken and
+    # the points it earned are given. A slip there never undoes a payment.
+    try:
+        from app.party import loyalty
+        async with session.begin_nested():
+            await loyalty.on_paid(session, order)
+    except Exception as exc:  # noqa: BLE001
+        log.error("party_points_not_moved", number=order.number, error=str(exc))
     # A quote may be paid days after their last message: after WhatsApp's 24
     # hours the confirmation goes as the template chosen for it.
     told = await sending.update(session, order, cfg, "paid", c.say(

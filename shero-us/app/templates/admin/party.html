@@ -788,6 +788,10 @@
   </div>
   {% endfor %}
 </section>
+
+{# ====================================================================================== #}
+{% elif tab in ('offers', 'loyalty', 'kitchens', 'payouts', 'customers') %}
+{% include "admin/_party_more.html" %}
 {% endif %}
 
 {% endblock %}
