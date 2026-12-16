@@ -43,7 +43,7 @@ from app.db.models import (Category, Cuisine, Customer, LeadStage, MenuItem, Ord
                            OrderStage, PaymentStatus, SftLead)
 from app.services import ad_report, ad_spend, payments
 from app.services import funnel as funnel_rule
-from app.services.customers import food_customer
+from app.services.customers import food_customer, messaged_lead, uploaded_lead
 from app.sft import periods
 from app.core.logging import get_logger
 
@@ -150,8 +150,14 @@ def messaged_in(rng: periods.Range) -> list:
 
 
 def joined_in(rng: periods.Range) -> list:
-    """The ordering bot's leads who first messaged in the range."""
-    return [food_customer(), *rng.where(Customer.created_at)]
+    """The ordering bot's leads who first messaged in the range. People from
+    an uploaded list are not leads: they are counted apart (uploaded_in)."""
+    return [food_customer(), messaged_lead(), *rng.where(Customer.created_at)]
+
+
+def uploaded_in(rng: periods.Range) -> list:
+    """People added from an uploaded list in the range (food customers)."""
+    return [food_customer(), uploaded_lead(), *rng.where(Customer.created_at)]
 
 
 def kept():
@@ -203,6 +209,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
         if no_slot:
             log.info("delivered_orders_without_slot", count=int(no_slot), range=rng.key)
     customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
+    uploaded = await session.scalar(select(func.count(Customer.id)).where(*uploaded_in(rng)))
     # Leads are the food business's own: Shero Food Training enquiries on the
     # shared US number are counted on SFT's dashboard, never here.
     leads = customers
@@ -274,7 +281,9 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "leads": int(leads or 0),
             "customers": int(customers or 0),
             # SFT enquiries on the shared number (not in Leads; the API names them).
-            "sft_leads": int(messaged or 0) - int(customers or 0),
+            "sft_leads": int(messaged or 0) - int(customers or 0) - int(uploaded or 0),
+            # Added from an uploaded list in the range: not leads, shown apart.
+            "uploaded": int(uploaded or 0),
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),

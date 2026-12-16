@@ -391,3 +391,38 @@ async def test_repeat_customers_include_those_who_ordered_before_these_dates(ses
     assert len(c.repeat_customers) == 3 and c.total.existing_customers == 3
     listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=repeat").text
     assert listing.count("data-order-row data-detail") == 5      # 2 + 2 + 1
+
+
+def _unbalanced(html: str) -> list:
+    """Container tags closed by the wrong tag, or never closed."""
+    from html.parser import HTMLParser
+
+    void = {"br", "img", "input", "meta", "link", "hr", "path", "circle", "rect", "line",
+            "polyline", "source", "col", "area", "base", "wbr", "embed", "param", "track"}
+    problems: list = []
+    stack: list = []
+
+    class Check(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag not in void:
+                stack.append((tag, self.getpos()))
+
+        def handle_endtag(self, tag):
+            if tag in void:
+                return
+            if stack and stack[-1][0] == tag:
+                stack.pop()
+            else:
+                problems.append((tag, self.getpos(), stack[-1] if stack else None))
+
+    Check().feed(html)
+    return problems + [s for s in stack if s[0] not in ("html", "head", "body")]
+
+
+async def test_every_dashboard_view_closes_its_tags(session, everything):
+    """Live 16 Dec 2026: a card turned into a link kept its closing </div>,
+    and the open link swallowed the rest of the Dashboard."""
+    client = _client(session)
+    for url in ("/admin/", f"/admin/?{QUERY}", f"/admin/?{QUERY}&channel=website",
+                f"/admin/all-orders?{QUERY}", "/dst/admin/?range=30"):
+        assert _unbalanced(client.get(url).text) == [], url

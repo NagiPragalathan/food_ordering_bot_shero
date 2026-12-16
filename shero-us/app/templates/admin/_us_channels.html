@@ -53,7 +53,7 @@
     {% endif %}
     {% if bot %}
     <a href="{{ url_for('admin_customers') }}?{{ us.leads_query }}" class="{{ card }}" data-us-card="leads">
-    {{ ui.stat('Leads', stats.leads, '%d from Meta ads' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
+    {{ ui.stat('Leads', stats.leads, '%d from Meta ads · uploaded not counted' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
     {% endif %}
     {% if bot and costs %}
     <a href="#meta-campaigns" class="{{ card }}" data-us-card="cpl">
@@ -84,6 +84,10 @@
   </div>
   {# More figures for the same orders. #}
   <div class="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-more>
+    {% if bot %}
+    <a href="{{ url_for('admin_customers') }}?{{ us.uploaded_query }}" class="{{ card }}" data-us-card="uploaded">
+    {{ ui.stat('Uploaded (not leads)', stats.uploaded, 'added from an uploaded list in these dates; not in Leads or CPL', icon='M12 16V4m0 0l-4 4m4-4l4 4M4 20h16') }}</a>
+    {% endif %}
     {{ ui.stat('Average order', locale.money(t.average) if t.average is not none else '—', 'revenue ÷ completed orders', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
     {{ ui.stat('Discounts', locale.money(t.discount),
                'delivery fees %s · tax %s' | format(locale.money(t.delivery_fees), locale.money(t.tax)),

@@ -21,6 +21,20 @@ from app.services import ops_webhooks
 log = get_logger(__name__)
 
 
+def uploaded_lead():
+    """WHERE clause: a customer who came from a list uploaded on the
+    Customers page (lead source "Upload..."), not one who messaged the bot.
+    Uploaded people are shown apart and never counted as new leads (owner,
+    16 Dec 2026): the ads did not bring them, so they are not in the cost per
+    lead either."""
+    return Customer.lead_source.like("Upload%")
+
+
+def messaged_lead():
+    """WHERE clause: a customer who messaged the bot themselves (not uploaded)."""
+    return or_(Customer.lead_source.is_(None), Customer.lead_source.not_like("Upload%"))
+
+
 def food_customer():
     """WHERE clause: the ordering bot's own customers, not Shero Food Training's.
 

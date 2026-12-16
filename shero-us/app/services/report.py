@@ -174,6 +174,8 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
          "Conversion, the funnel and cuisines are over these. Shero Food Training leads are on "
          "SFT's own dashboard."),
         ("  from a Meta ad", st["meta_leads"], "int", "Leads who came from a Meta ad (Came from = Meta Ad)"),
+        ("Uploaded (not leads)", st["uploaded"], "int",
+         "People added from an uploaded list in these dates: not counted in Leads, conversion or cost per lead"),
         (orders_label, st["paid_orders"], "int", orders_how),
         ("Revenue", _num(st["revenue"]), "money",
          f"What the {orders_label.lower()} kept: total minus any part refund (Orders sheet, Kept column)"),

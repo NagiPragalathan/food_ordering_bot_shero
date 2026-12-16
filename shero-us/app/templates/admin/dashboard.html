@@ -206,7 +206,7 @@
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3" data-marketing-cards>
   {# The food business's leads only: Shero Food Training enquiries on the
      shared US number are on SFT's own dashboard. #}
-  {{ ui.stat('Leads', stats.leads, '%d from Meta ads' | format(stats.meta_leads),
+  {{ ui.stat('Leads', stats.leads, ('%d from Meta ads' | format(stats.meta_leads)) ~ ((' · %d uploaded, not counted' | format(stats.uploaded)) if stats.uploaded else ''),
              'accent', icon=people) }}
   {# By conversion date the buyers include leads from before these dates
      (the "Came in" card below splits them); by lead date they are these leads. #}
@@ -251,7 +251,7 @@
                       else (url_for('admin_customers') ~ '?activity=repeat') %}
   <a href="{{ repeat_url }}" class="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 {{ 'col-span-2 lg:col-span-2' if ads is none else 'col-span-1' if ads.error else 'col-span-2 lg:col-span-1' }}" data-repeat-customers>
     {{ ui.stat('Repeat customers', stats.repeat, (('2+ completed orders, one in the range' if ranged else '2+ completed orders') if stats.order_basis == 'delivered' else ('2+ paid orders, paid in the range' if ranged else '2+ paid orders')), icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
-  </div>
+  </a>
 </div>
 
 {% if campaigns %}

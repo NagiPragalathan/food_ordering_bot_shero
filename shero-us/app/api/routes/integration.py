@@ -487,7 +487,7 @@ async def report(date_range: str | None = Query(None, alias="range"),
         "to": rng.last.isoformat() if rng.last else None,
         "timezone": settings.report_timezone,
         "counted_by": "converted" if s.by_event else "lead",
-        "leads": st["leads"], "meta_ad_leads": st["meta_leads"],
+        "leads": st["leads"], "meta_ad_leads": st["meta_leads"], "uploaded": st["uploaded"],
         "food_leads": st["customers"], "sft_enquiries": st["sft_leads"],
         # paid_orders / paid_revenue keep their meaning for every reader: on
         # the day paid. completed_orders / revenue are the Dashboard's (SMO
@@ -524,6 +524,7 @@ async def report(date_range: str | None = Query(None, alias="range"),
         "meanings": {
             "leads": "The food business's leads who first messaged the bot in the range, as the Dashboard counts them; conversion, funnel and cuisines are over these",
             "food_leads": "The same as leads (kept for older readers)",
+            "uploaded": "People added from an uploaded list in the range: not leads (not in leads, conversion or cost per lead)",
             "sft_enquiries": "Shero Food Training leads on the shared US number who never ordered food: not in leads, counted on SFT's own dashboard (sft_overview)",
             "paid_orders": "Real paid orders on the day paid (the business's own days); "
                            "test payments are not counted. paid_revenue: what they kept",

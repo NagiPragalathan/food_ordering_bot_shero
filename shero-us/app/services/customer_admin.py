@@ -108,7 +108,8 @@ def zoho_connected() -> bool:
 
 
 # Filters and sorts the Customers page offers (the keys are the URL values).
-ACTIVITY = {"ordered": "Has ordered", "paid": "Has paid", "repeat": "Repeat orders",
+ACTIVITY = {"messaged": "Messaged the bot (leads)", "uploaded": "Uploaded (not leads)",
+            "ordered": "Has ordered", "paid": "Has paid", "repeat": "Repeat orders",
             "none": "No orders yet"}
 ZOHO_FILTERS = {"linked": "In Zoho", "unlinked": "Not in Zoho"}
 # What the page's dates mean (?date=): when they first messaged (the Dashboard's
@@ -177,6 +178,10 @@ def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
             Order.payment_status == str(PaymentStatus.PAID), payments.real_payment()).exists())
     elif activity == "repeat":
         stmt = stmt.where(_paid_orders() >= 2)
+    elif activity == "messaged":
+        stmt = stmt.where(customer_service.messaged_lead())
+    elif activity == "uploaded":
+        stmt = stmt.where(customer_service.uploaded_lead())
     elif activity == "none":
         stmt = stmt.where(~has_order.exists())
     linked = or_(Customer.zoho_contact_id.is_not(None), Customer.zoho_lead_id.is_not(None))
