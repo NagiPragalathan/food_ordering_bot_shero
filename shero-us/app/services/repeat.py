@@ -9,7 +9,9 @@ Dashboard's "Repeat customers" tile:
   payment page, not marked test), counted on the day it was paid.
 - Reorders = paid orders - 1 (the first order is not a reorder).
 - A repeat customer has 2 or more paid orders in all.
-- Days between orders: from one paid order to the next, in whole days.
+- Days between orders: calendar days from one paid order to the next, in
+  the business's own timezone (report_timezone: US Pacific, India IST), so
+  20 Nov -> 24 Nov is 4 whatever the hour (owner, 16 Dec 2026).
 
 Owner, 16 Dec 2026: "people unable to see the reorder dates and details".
 """
@@ -18,11 +20,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.models import Order
 from app.services import metrics
 
@@ -38,6 +42,8 @@ class PaidOrder:
 @dataclass
 class History:
     orders: list[PaidOrder] = field(default_factory=list)   # oldest first
+    # The business's own timezone, for counting calendar days.
+    zone: ZoneInfo = field(default_factory=lambda: ZoneInfo("UTC"))
 
     @property
     def paid_orders(self) -> int:
@@ -66,7 +72,8 @@ class History:
 
     @property
     def days_between(self) -> list[int]:
-        return [(b.paid_at - a.paid_at).days for a, b in zip(self.orders, self.orders[1:])]
+        days = [o.paid_at.astimezone(self.zone).date() for o in self.orders]
+        return [(b - a).days for a, b in zip(days, days[1:])]
 
     @property
     def average_days_between(self) -> float | None:
@@ -90,6 +97,7 @@ async def histories(session: AsyncSession, customer_ids) -> dict:
     """customer id -> History of their real paid orders. Customers without
     one are left out (use .get(id, History()))."""
     ids = list(dict.fromkeys(i for i in customer_ids if i))
+    zone = ZoneInfo(settings.report_timezone)
     out: dict = {}
     for start in range(0, len(ids), 500):
         part = ids[start:start + 500]
@@ -98,7 +106,7 @@ async def histories(session: AsyncSession, customer_ids) -> dict:
                    Order.refund_amount, Order.stage)
             .where(Order.customer_id.in_(part), *metrics.real_paid()))
         for cid, number, paid_at, total, refund, stage in rows:
-            out.setdefault(cid, History()).orders.append(PaidOrder(
+            out.setdefault(cid, History(zone=zone)).orders.append(PaidOrder(
                 number=number, paid_at=_aware(paid_at),
                 kept=Decimal(total or 0) - Decimal(refund or 0), stage=str(stage)))
     for h in out.values():

@@ -126,3 +126,20 @@ async def test_the_report_names_each_repeat_customer_with_their_orders(admin, se
     assert r["Paid order numbers"] == "SHO-R1, SHO-R2, SHO-R3"
     summary = {row[0]: row[1] for row in wb["Summary"].iter_rows(values_only=True) if row and row[0]}
     assert summary["Repeat customers"] == len(data)   # the sheet is the tile's people
+
+
+async def test_days_between_are_calendar_days_in_the_business_s_timezone(session, outlet):
+    """Venkat, live 16 Dec 2026: paid 20 Nov 15:29 UTC and 24 Nov 15:27 UTC,
+    3 days 23 hours apart, which read as "3". By the calendar it is 4."""
+    from app.core import tenants
+    c = await _customer(session, 7)
+    await _paid(session, c, outlet, "SHO-V1", datetime(2026, 11, 20, 15, 29, tzinfo=timezone.utc))
+    await _paid(session, c, outlet, "SHO-V2", datetime(2026, 11, 24, 15, 27, tzinfo=timezone.utc))
+    # Late evening Pacific and early morning Pacific: 1 calendar day apart, 2 hours.
+    d = await _customer(session, 8)
+    await _paid(session, d, outlet, "SHO-W1", datetime(2026, 12, 2, 7, 30, tzinfo=timezone.utc))  # 1 Dec 23:30 PT
+    await _paid(session, d, outlet, "SHO-W2", datetime(2026, 12, 2, 9, 30, tzinfo=timezone.utc))  # 2 Dec 01:30 PT
+    with tenants.use(tenants.US):                   # SMO US counts its days in US Pacific
+        found = await repeat.histories(session, [c.id, d.id])
+    assert found[c.id].days_between == [4]
+    assert found[d.id].days_between == [1]
