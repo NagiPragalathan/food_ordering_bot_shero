@@ -488,6 +488,8 @@ async def report(date_range: str | None = Query(None, alias="range"),
         "timezone": settings.report_timezone,
         "counted_by": "converted" if s.by_event else "lead",
         "leads": st["leads"], "meta_ad_leads": st["meta_leads"], "uploaded": st["uploaded"],
+        "lead_sources": [{"source": r["source"], "label": r["label"], "leads": r["leads"],
+                          "paid": r["paid"]} for r in st["lead_sources"]],
         "food_leads": st["customers"], "sft_enquiries": st["sft_leads"],
         # paid_orders / paid_revenue keep their meaning for every reader: on
         # the day paid. completed_orders / revenue are the Dashboard's (SMO

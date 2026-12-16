@@ -96,12 +96,7 @@
     <div>
       <p class="text-sm text-white/75" id="greeting">Welcome back</p>
       <h2 class="mt-1 text-2xl font-semibold sm:text-3xl">{{ current_user.name or 'Shero team' }}</h2>
-      <p class="mt-2 max-w-lg text-sm text-white/80">
-        {% if active_orders %}{{ active_orders | length }} paid order(s) waiting to be delivered.
-        {% else %}No paid orders waiting right now.{% endif %}
-        {% if rng.key != 'all' %}{{ stats.leads }} new lead(s) in these dates.
-        {% else %}{{ stats.leads }} people have messaged the bot.{% endif %}
-      </p>
+      {# No summary sentence here (owner, 16 Dec 2026): the cards below say it. #}
       <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm" data-channel>
         {% if channel.number %}
         <a href="{{ channel.chat_url }}" target="_blank" rel="noopener"
@@ -171,7 +166,36 @@
 {% set counted = 'Counted on delivery day (ET)' if delivered else None %}
 {% if us %}{{ usc.block(us, ui, locale, request) }}{% endif %}
 {% if show_bot %}
-{% if us %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>WhatsApp bot (SMO): its own figures</h3>{% endif %}
+{% if us %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>WhatsApp bot: conversion, funnel and ads</h3>{% endif %}
+{% if us %}
+{# With the whole-business block above, this section keeps only what is
+   the bot's own (owner, 16 Dec 2026: "remove duplicate cards"): how its
+   leads convert, what was refunded and what winning orders cost. Orders,
+   revenue, leads, ad spend and CPL are the block's cards (WhatsApp channel). #}
+{% set full_ads = ads is not none and not ads.error %}
+<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-bot-only-cards>
+  {{ ui.stat('Converted', stats.converted,
+             ('%d new + %d earlier lead(s)' | format(new_buyers, stats.converted - new_buyers)) if by_event
+             else 'of these leads have paid', icon='M5 13l4 4L19 7') }}
+  {{ ui.stat('Lead conversion', '%d%%' | format(stats.conversion_rate) if stats.conversion_rate is not none else '—',
+             ('%d of %d %s from these dates have paid so far' if ranged else '%d of %d %s have paid')
+             | format(stats.cohort_paid, stats.customers, 'lead(s)'), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  <div data-refunded>
+    {{ ui.stat('Refunded', locale.money(stats.refunded), '%d order(s)' | format(stats.refunded_orders) ~ (', ' ~ rng.label if ranged else ''), 'warn' if stats.refunded else 'default', icon='M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3') }}
+  </div>
+  {% if full_ads %}
+  <div data-marketing-total>
+    {{ ui.stat('Total marketing spend', locale.money(costs.marketing), 'ad spend + discount given', 'warn' if ads.settling else 'default', icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
+  </div>
+  {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d WhatsApp completed order(s)' | format(stats.paid_orders), icon='M3 3h2l2 12h11l2-8H6') }}
+  {% elif ads is not none and ads.error %}
+  <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-ad-spend-error>
+    <div class="font-semibold">Ad spend could not be read from Meta</div>
+    <div class="mt-1 break-words">{{ ads.error }}</div>
+  </div>
+  {% endif %}
+</div>
+{% else %}
 <h3 class="{{ group_label }}" data-tile-group="sales">Sales{% if delivered %} <span class="ml-1 font-medium normal-case tracking-normal text-stone-400" data-orders-basis>· orders and revenue counted on delivery day (US Eastern), as the shero.us website counts them</span>{% endif %}</h3>
 <div class="grid grid-cols-2 gap-3 sm:gap-4 {{ 'xl:grid-cols-3' if delivered else 'xl:grid-cols-5' }}">
   <div data-completed-orders>
@@ -253,6 +277,7 @@
     {{ ui.stat('Repeat customers', stats.repeat, (('2+ completed orders, one in the range' if ranged else '2+ completed orders') if stats.order_basis == 'delivered' else ('2+ paid orders, paid in the range' if ranged else '2+ paid orders')), icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
   </a>
 </div>
+{% endif %}
 
 {% if campaigns %}
 {{ meta.table(campaigns, locale.money, refresh_url, 'Paid') }}

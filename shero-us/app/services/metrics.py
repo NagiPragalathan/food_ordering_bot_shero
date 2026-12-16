@@ -69,6 +69,13 @@ class Summary:
     campaigns: object | None = None    # ad_report.Table: Meta ads by campaign, admins only
 
 
+# What each lead source means, said plainly.
+SOURCE_LABELS = {
+    "Meta Ad": "Meta ads (first message came from an ad)",
+    "WhatsApp": "WhatsApp directly (typed the number or a shared link)",
+}
+
+
 def paid_on():
     """The day a paid order counts on."""
     return func.coalesce(Order.paid_at, Order.created_at)
@@ -234,6 +241,14 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
         if by_event else cohort_paid
     funnel = await funnel_counts(session, joined, rng if by_event else None, converted=paying)
     cuisines_chosen = await _cuisines_chosen(session, joined, has_paid)
+    # The Leads card split by where each lead came from (the lead source):
+    # the rows add up to Leads.
+    lead_sources = [
+        {"source": source or "Not known", "label": SOURCE_LABELS.get(source or "", source or "Not known"),
+         "leads": int(n), "paid": int(p)}
+        for source, n, p in (await session.execute(
+            select(Customer.lead_source, func.count(Customer.id), func.count(Customer.id).filter(has_paid))
+            .where(*joined).group_by(Customer.lead_source).order_by(func.count(Customer.id).desc()))).all()]
     converted = next(r["count"] for r in funnel if r["stage"] == str(LeadStage.CONVERTED))
 
     # Buyers by when they came in: those with an order counted in the range.
@@ -288,6 +303,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),
             "repeat": repeat,
+            "lead_sources": lead_sources,
             "booked_orders": int(booked or 0),
             "booked_revenue": Decimal(booked_revenue or 0),
             # On the delivery basis only (None otherwise): count and money.

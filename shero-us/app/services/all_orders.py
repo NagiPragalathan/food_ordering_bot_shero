@@ -426,7 +426,6 @@ class Combined:
     by_day: list[dict]
     repeat_customers: list[dict]
     orders: int
-    by_kitchen: list[dict] = field(default_factory=list)   # each kitchen by its own name
 
 
 def pick(rows: list[Row], channel: str) -> list[Row]:
@@ -460,12 +459,14 @@ def combine(rows: list[Row], channel: str, first: date, last: date,
     total = Figures()
     by_channel = {key: Figures() for key in ("smo", "website", "party")}
     cuisine: dict[str, Figures] = {}
-    kitchens: dict[str, Figures] = {}
     days = {first + timedelta(days=i): {} for i in range((last - first).days + 1)}
     gone: dict[date, list] = {}
+    per_day: dict[date, Figures] = {}
     buyers: dict[str, list[Row]] = {}
     for r in chosen:
         total.add(r)
+        if r.counted_on:
+            per_day.setdefault(r.counted_on, Figures()).add(r)
         by_channel.setdefault(r.channel, Figures()).add(r)
         if r.bucket == "cancelled":
             g = gone.setdefault(r.counted_on, [0, ZERO])
@@ -474,7 +475,6 @@ def combine(rows: list[Row], channel: str, first: date, last: date,
         if r.bucket != "completed":
             continue
         cuisine.setdefault(r.cuisine, Figures()).add(r)
-        kitchens.setdefault(r.kitchen.strip() or "No kitchen", Figures()).add(r)
         d = days.setdefault(r.counted_on, {}).setdefault(r.channel, [0, ZERO])
         d[0] += 1
         d[1] += r.revenue
@@ -485,15 +485,12 @@ def combine(rows: list[Row], channel: str, first: date, last: date,
                           "ppp": cents(f.ppp), "after_kitchens": cents(f.after_kitchens)}
                          for k, f in cuisine.items()),
                         key=lambda x: (order.get(x["cuisine"], 99), x["cuisine"]))
-    by_kitchen = sorted(({"kitchen": k, "cuisine": cuisine_of(k), "orders": f.completed,
-                          "revenue": cents(f.revenue), "ppp": cents(f.ppp),
-                          "after_kitchens": cents(f.after_kitchens)} for k, f in kitchens.items()),
-                        key=lambda x: (-x["revenue"], x["kitchen"]))
     by_day = []
-    for day in sorted(set(days) | set(gone)):
+    for day in sorted(set(days) | set(gone) | set(per_day)):
         per = days.get(day, {})
         cancelled = gone.get(day, [0, ZERO])
-        by_day.append({"day": day,
+        f = per_day.get(day, Figures()).rounded()
+        by_day.append({"day": day, "figures": f,
                        "channels": {k: {"orders": v[0], "revenue": cents(v[1])} for k, v in per.items()},
                        "orders": sum(v[0] for v in per.values()),
                        "revenue": cents(sum((v[1] for v in per.values()), ZERO)),
@@ -505,7 +502,7 @@ def combine(rows: list[Row], channel: str, first: date, last: date,
               for key, rs in buyers.items() if key in again]
     return Combined(channel=channel, total=total.rounded(),
                     by_channel={k: f.rounded() for k, f in by_channel.items()},
-                    by_cuisine=by_cuisine, by_kitchen=by_kitchen, by_day=by_day, repeat_customers=repeat,
+                    by_cuisine=by_cuisine, by_day=by_day, repeat_customers=repeat,
                     orders=len(chosen))
 
 

@@ -13,6 +13,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin import listing
 from app.admin.deps import render, require_admin
 from app.core import locale, tenants
 from app.core.config import settings
@@ -101,6 +102,14 @@ async def dashboard(
     })
 
 
+def paged_url(request: Request, key: str):
+    """url_with for a second pager on one page: its `page` is `key`."""
+    def build(**changes):
+        renamed = {(key if k == "page" else k): v for k, v in changes.items() if k != "per"}
+        return listing.url_with(request, **renamed) + f"#{key}"
+    return build
+
+
 def channel_of(request: Request) -> str:
     key = (request.query_params.get("channel") or "all").strip()
     return key if key in all_orders.CHANNELS else "all"
@@ -126,7 +135,16 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     attention = all_orders.needs_attention(
         all_orders.pick(rows, channel), loaded.reconcile if channel in ("all", "smo") else None)
     day_channels = ["smo", "website", "party"] if channel == "all" else [channel]
+    # The day table and the Needs attention list page on their own (?days_page=,
+    # ?alerts_page=), so a long range stays readable; totals stay over all.
+    day_rows = [d for d in combined.by_day if d["orders"] or d["cancelled"]]
+    days_page = listing.Page.of(request.query_params.get("days_page"), 31, len(day_rows))
+    alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(attention))
     return {**base, "needs_range": False, "first": first, "last": last, "combined": combined,
+            "day_rows": day_rows[days_page.offset:days_page.offset + days_page.size],
+            "days_page": days_page, "days_url": paged_url(request, "days_page"),
+            "alert_rows": attention[alerts_page.offset:alerts_page.offset + alerts_page.size],
+            "alerts_page": alerts_page, "alerts_url": paged_url(request, "alerts_page"),
             "attention": attention, "error": loaded.website_error, "day_channels": day_channels}
 
 

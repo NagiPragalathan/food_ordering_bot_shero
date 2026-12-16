@@ -119,7 +119,7 @@ async def workbook(session: AsyncSession, rng: periods.Range, by: str, *,
     _cuisines(wb, s)
     if s.campaigns is not None:
         _campaigns(wb, s.campaigns)
-    await _whole_business(wb, session, rng, channel)
+    await _whole_business(wb, session, rng, channel, s)
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -445,7 +445,7 @@ def _cuisines(wb: Workbook, s: metrics.Summary) -> None:
 
 
 async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Range,
-                          channel: str) -> None:
+                          channel: str, s: metrics.Summary) -> None:
     """SMO US with the website's Orders API connected: the Dashboard's
     whole-business block as two sheets, for its channel switch's choice. "By
     channel" holds the same figures as the block's cards; "All orders" the
@@ -461,6 +461,96 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     loaded = await all_orders.load(session, first, last, with_check=False)
     rows = all_orders.pick(loaded.rows, channel)
     combined = all_orders.combine(loaded.rows, channel, first, last, loaded.prior)
+    # --- KPIs: the Dashboard's cards, in its order, with the same numbers ---
+    t, split = combined.total, combined.by_channel
+    bot = channel in ("all", "smo")
+    st = s.stats
+    kpis = _Sheet(wb, "KPIs", [("KPI", "text", 30), ("Value", "text", 16), ("Detail", "text", 70)])
+    money = lambda v: _num(v)  # noqa: E731
+    lines = []
+    if bot and s.ads is not None and s.ads.error is None:
+        lines.append(("Ad spend", money(s.ads.total), "money", "Meta ads, WhatsApp bot"))
+    if bot:
+        lines.append(("Leads", st["leads"], "int",
+                      f"{st['meta_leads']} from Meta ads; {st['uploaded']} uploaded people not counted"))
+    if bot:
+        for src in st.get("lead_sources", []):
+            lines.append((f"  from {src['label']}", src["leads"], "int",
+                          f"{src['paid']} of them have paid so far"))
+    if bot and s.costs:
+        lines.append(("CPL", money(s.costs.get("per_any_lead")), "money",
+                      f"ad spend / {st['leads']} leads; per Meta ad lead "
+                      f"{locale.money(s.costs['per_lead']) if s.costs.get('per_lead') is not None else '-'}"))
+    lines += [
+        ("Total orders booked", t.orders, "int", "every order: completed, cancelled and open"),
+        ("Revenue", money(t.revenue), "money",
+         f"what customers paid, tips included; tips {locale.money(t.tips)}, without tips {locale.money(t.revenue_without_tips)}"),
+        ("Completed orders", t.completed, "int",
+         f"SMO {split['smo'].completed} · Website {split['website'].completed} · Party {split['party'].completed}"
+         if channel == "all" else "paid and delivered, on the delivery day"),
+        ("Orders (new customers)", t.new_customers, "int", "the customer's first completed order ever, any channel"),
+        ("Orders (existing customers)", t.existing_customers, "int", "the customer had ordered before, any channel"),
+        ("Cancelled orders", t.cancelled, "int",
+         f"{locale.money(t.cancelled_total)}; {t.cancelled_unpaid} never paid ({locale.money(t.cancelled_unpaid_total)}, no money taken)"),
+        ("Open orders", t.open, "int",
+         f"{t.open_paid} paid, awaiting delivery {locale.money(t.open_paid_total)}; {t.open_unpaid} unpaid {locale.money(t.open_unpaid_total)}"),
+    ]
+    if bot:
+        lines.append(("Uploaded (not leads)", st["uploaded"], "int",
+                      "added from an uploaded list in these dates; not in Leads or CPL"))
+    lines += [
+        ("Average order", money(t.average), "money", "revenue / completed orders"),
+        ("Discounts", money(t.discount), "money",
+         f"delivery fees {locale.money(t.delivery_fees)}; tax {locale.money(t.tax)}"),
+        ("Repeat customers", len(combined.repeat_customers), "int",
+         "2+ completed orders up to the end of these dates, any channel (same phone)"),
+        ("Dishes sold", t.items, "int", f"list price {locale.money(t.mrp)}, before discounts"),
+        ("Kitchen payout", money(t.ppp), "money", f"revenue after kitchens {locale.money(t.after_kitchens)}"),
+    ]
+    for label, value, kind, how in lines:
+        kpis.add([label, value, how])
+        if kind == "money":
+            kpis.ws.cell(row=kpis.ws.max_row, column=2).number_format = money_format()
+    kpis.ws.append([])
+    kpis.ws.append([f"{first:%d %b %Y} to {last:%d %b %Y}. Orders and revenue: US Eastern, completed "
+                    f"orders on their delivery day. Leads: {settings.report_timezone}. Channel: "
+                    f"{all_orders.CHANNELS[channel]}. The same numbers as the Dashboard's cards."])
+    kpis.done()
+
+    # --- Day by day: every KPI per day, and a total row equal to the cards ---
+    leads_by_day = {}
+    if bot:
+        for d in await metrics.daily(session, rng):
+            leads_by_day[d["day"]] = d["leads"]
+    keys = ["smo", "website", "party"] if channel == "all" else [channel]
+    cols = [("Day", "text", 12)] + ([("Leads", "int", 8)] if bot else []) + [("Orders booked", "int", 9)]
+    cols += [(f"Completed {all_orders.CHANNELS[k]}", "int", 11) for k in keys] + [("Completed", "int", 10)]
+    cols += [(f"Revenue {all_orders.CHANNELS[k]}", "money", 13) for k in keys] + [("Revenue", "money", 13)]
+    cols += [("Tips", "money", 9), ("New customers' orders", "int", 10),
+             ("Existing customers' orders", "int", 10), ("Cancelled", "int", 9),
+             ("Cancelled $", "money", 11), ("Open", "int", 8), ("Discounts", "money", 11),
+             ("Kitchen payout", "money", 12)]
+    daily = _Sheet(wb, "Day by day", cols)
+    for d in combined.by_day:
+        f = d["figures"]
+        if not (f.orders or leads_by_day.get(d["day"])):
+            continue
+        per = d["channels"]
+        daily.add([d["day"].strftime("%a %d %b %Y")] + ([leads_by_day.get(d["day"], 0)] if bot else [])
+                  + [f.orders] + [per.get(k, {}).get("orders", 0) for k in keys] + [f.completed]
+                  + [_num(per.get(k, {}).get("revenue", 0)) for k in keys] + [_num(f.revenue)]
+                  + [_num(f.tips), f.new_customers, f.existing_customers, f.cancelled,
+                     _num(f.cancelled_total), f.open, _num(f.discount), _num(f.ppp)])
+    daily.add(["Total"] + ([st["leads"]] if bot else []) + [t.orders]
+              + [split[k].completed for k in keys] + [t.completed]
+              + [_num(split[k].revenue) for k in keys] + [_num(t.revenue)]
+              + [_num(t.tips), t.new_customers, t.existing_customers, t.cancelled,
+                 _num(t.cancelled_total), t.open, _num(t.discount), _num(t.ppp)], font=BOLD)
+    daily.done()
+    # Right after the Summary: the KPIs, then the days.
+    for title in ("Day by day", "KPIs"):
+        wb.move_sheet(title, offset=-(wb.sheetnames.index(title) - 1))
+
     sheet = _Sheet(wb, "By channel", [
         ("Channel", "text", 18), ("Orders booked", "int", 9), ("Completed orders", "int", 11),
         ("New customers' orders", "int", 10), ("Existing customers' orders", "int", 10),
@@ -489,8 +579,7 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
                         if loaded.website_error else "")])
     sheet.done()
 
-    for title, key, rows_of in (("By cuisine", "cuisine", combined.by_cuisine),
-                                ("By kitchen", "kitchen", combined.by_kitchen)):
+    for title, key, rows_of in (("By cuisine", "cuisine", combined.by_cuisine),):
         cols = [(key.title(), "text", 34)] + ([("Cuisine", "text", 16)] if key == "kitchen" else []) + [
             ("Completed orders", "int", 11), ("Revenue", "money", 13), ("Kitchen payout", "money", 13),
             ("Left after kitchens", "money", 13)]

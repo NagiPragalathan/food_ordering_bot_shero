@@ -446,25 +446,23 @@ def stat_of(html: str, label: str) -> str:
     return stat(html, label)
 
 
-async def test_revenue_by_cuisine_and_by_each_kitchen(session, everything):
-    """Owner, 16 Dec 2026: "is this kitchen or cuisine?". The cuisine table
-    groups kitchens; the kitchen table lists each by its own name. Both add
-    up to the completed revenue, on the page and in the report."""
+async def test_revenue_is_by_cuisine_not_by_kitchen(session, everything):
+    """Owner, 16 Dec 2026: "Not revenue as a Kitchen, should be Cuisine". One
+    table, by cuisine; it adds up to the completed revenue, on the page and
+    in the report."""
     import io
 
     from openpyxl import load_workbook
 
     loaded = await all_orders.load(session, FIRST, LAST)
     c = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior)
-    assert sum(r["revenue"] for r in c.by_kitchen) == c.total.revenue
-    assert sum(r["orders"] for r in c.by_kitchen) == c.total.completed
-    names = {r["kitchen"] for r in c.by_kitchen}
-    assert "Shero Home Food - Andhra" in names and "Shero Home Food - Chettinad" in names
+    assert sum(r["revenue"] for r in c.by_cuisine) == c.total.revenue
     page = _client(session).get(f"/admin/?{QUERY}").text
-    assert ">Revenue by cuisine<" in page and ">Revenue by kitchen<" in page
+    assert ">Revenue by cuisine<" in page and ">Revenue by kitchen<" not in page
     wb = load_workbook(io.BytesIO(_client(session).get(f"/admin/report.xlsx?{QUERY}").content))
-    rows = [r for r in wb["By kitchen"].iter_rows(values_only=True)][1:]
-    assert round(sum(r[3] for r in rows), 2) == float(c.total.revenue)
+    assert "By kitchen" not in wb.sheetnames
+    rows = [r for r in wb["By cuisine"].iter_rows(values_only=True)][1:]
+    assert round(sum(r[2] for r in rows), 2) == float(c.total.revenue)
 
 
 async def test_every_table_ends_with_its_total(session, everything):
@@ -473,7 +471,7 @@ async def test_every_table_ends_with_its_total(session, everything):
 
     client = _client(session)
     page = client.get(f"/admin/?{QUERY}").text
-    assert page.count("data-total-row") == 3            # cuisine, kitchen, day by day
+    assert page.count("data-total-row") >= 2            # cuisine, day by day (+ lead sources when there are leads)
     day_total = page.split("data-us-days", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
     assert "19 · $1295.82" in day_total and "2 · $156.33" in day_total
     listing = client.get(f"/admin/all-orders?{QUERY}").text
@@ -481,3 +479,58 @@ async def test_every_table_ends_with_its_total(session, everything):
     assert "26 order(s): 19 completed, 2 cancelled, 5 open" in foot
     totals = re.findall(r"\$[\d.]+", foot)
     assert "$35.00" in totals or "$45.00" in totals      # tips of every listed order
+
+
+async def test_the_report_has_the_kpis_and_every_day_matching_the_dashboard(session, everything):
+    """Owner, 16 Dec 2026: "Download report needs day wise ... same details as
+    in KPI ... everything should match"."""
+    import io
+
+    from openpyxl import load_workbook
+
+    from tests.admin.test_dashboard_range import stat
+
+    client = _client(session)
+    for query in (QUERY, f"{QUERY}&channel=website", "range=all"):
+        page = client.get(f"/admin/?{query}").text
+        block = page.split("data-us-cards", 1)[1].split("data-us-kitchens", 1)[0]
+        wb = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{query}").content))
+        assert wb.sheetnames[:3] == ["Summary", "KPIs", "Day by day"], query
+        kpis = {r[0]: r[1] for r in wb["KPIs"].iter_rows(values_only=True) if r and r[0] and r[1] is not None}
+        for label in ("Total orders booked", "Completed orders", "Orders (new customers)",
+                      "Orders (existing customers)", "Cancelled orders", "Open orders",
+                      "Repeat customers", "Dishes sold"):
+            assert str(kpis[label]) == stat(block, label), (query, label)
+        for label in ("Revenue", "Average order", "Discounts", "Kitchen payout"):
+            assert f"${kpis[label]:.2f}" == stat(block, label), (query, label)
+        rows = list(wb["Day by day"].iter_rows(values_only=True))
+        head, body, total = rows[0], rows[1:-1], rows[-1]
+        assert total[0] == "Total"
+        for i, name in enumerate(head):
+            if i and name != "Leads":
+                assert round(sum(r[i] or 0 for r in body), 2) == round(total[i] or 0, 2), (query, name)
+        assert total[head.index("Completed")] == kpis["Completed orders"]
+
+
+async def test_the_lists_are_paged(session, everything):
+    """Owner, 16 Dec 2026: "add proper paginations for everything"."""
+    client = _client(session)
+    first = client.get(f"/admin/all-orders?{QUERY}&per=25").text
+    second = client.get(f"/admin/all-orders?{QUERY}&per=25&page=2").text
+    assert first.count("data-order-row data-detail") == 25
+    assert second.count("data-order-row data-detail") == 1
+    assert "data-pager" in first and "of all pages" in first      # totals stay over every page
+    page = client.get(f"/admin/?{QUERY}").text
+    assert 'id="days_page"' in page and 'id="alerts_page"' in page
+    assert page.count("data-pager") >= 2
+
+
+async def test_the_bot_section_keeps_only_its_own_cards(session, everything):
+    """Owner, 16 Dec 2026: "remove duplicate cards". Below the whole-business
+    block the bot's section has no second Completed orders, Revenue or Leads."""
+    page = _client(session).get(f"/admin/?{QUERY}").text
+    bot = page.split("data-bot-heading", 1)[1]
+    for gone in (">Completed orders<", ">Revenue<", ">Leads<", ">Average order<",
+                 ">Paid, awaiting delivery<", ">Repeat customers<", ">Cost per lead<"):
+        assert gone not in bot.split("data-came-in", 1)[0], gone
+    assert ">Converted<" in bot and ">Lead conversion<" in bot and ">Refunded<" in bot

@@ -5,12 +5,14 @@ them (services/all_orders.py), with filters and a CSV of the same rows."""
 from __future__ import annotations
 
 import io
+from functools import partial
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.admin import listing
 from app.admin.deps import render, require_admin
 from app.admin.routes.dashboard import channel_of, dashboard_range
 from app.core import csv_safe, tenants
@@ -85,9 +87,13 @@ async def all_orders_page(request: Request, session: AsyncSession = Depends(get_
         return RedirectResponse(request.url_for("admin_orders"), status_code=303)
     rng, first, last, loaded, channel, rows = await _load(request, session)
     query = dict(request.query_params)
+    # 50 a page (the reader can choose more); totals and the CSV stay over all of them.
+    pager = listing.Page.of(request.query_params.get("page"), 50, len(rows), per=request)
     return render(request, "admin/all_orders.html", {
         "current_user": current_user, "rng": rng, "first": first, "last": last,
-        "rows": rows, "channel": channel, "channels": all_orders.CHANNELS,
+        "rows": rows, "page_rows": rows[pager.offset:pager.offset + pager.size], "page": pager,
+        "url_with": partial(listing.url_with, request),
+        "channel": channel, "channels": all_orders.CHANNELS,
         "buckets": BUCKETS, "payments": PAYMENTS, "customers": CUSTOMERS,
         "kitchens": [*all_orders.CUISINES, "Other"], "q": query,
         "website_on": loaded.website_on, "error": loaded.website_error,

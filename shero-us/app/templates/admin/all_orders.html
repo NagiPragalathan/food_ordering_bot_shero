@@ -44,9 +44,9 @@
     <select name="bucket" class="{{ field }}">
       {% for key, label in buckets.items() %}<option value="{{ key }}" {% if (q.bucket or '') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select></label>
-  <label class="grid gap-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Kitchen
+  <label class="grid gap-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Cuisine
     <select name="kitchen" class="{{ field }}">
-      <option value="">Every kitchen</option>
+      <option value="">Every cuisine</option>
       {% for k in kitchens %}<option value="{{ k }}" {% if q.kitchen == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
     </select></label>
   <label class="grid gap-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Payment
@@ -77,7 +77,7 @@
         <th class="px-3 py-2 font-semibold">Channel</th>
         <th class="px-3 py-2 font-semibold">Day</th>
         <th class="px-3 py-2 font-semibold">Customer</th>
-        <th class="px-3 py-2 font-semibold">Kitchen</th>
+        <th class="px-3 py-2 font-semibold">Cuisine</th>
         <th class="px-3 py-2 text-right font-semibold">Items</th>
         <th class="px-3 py-2 text-right font-semibold">Discount</th>
         <th class="px-3 py-2 text-right font-semibold">Tip</th>
@@ -86,7 +86,7 @@
       </tr>
     </thead>
     <tbody class="divide-y divide-stone-100">
-      {% for r in rows %}
+      {% for r in page_rows %}
       {% set detail = {
         'id': r.id, 'channel': channels.get(r.channel, r.channel) ~ ((' · ' ~ r.sub_channel) if r.sub_channel else ''),
         'day': r.counted_on.strftime('%a %d %b %Y') if r.counted_on else '',
@@ -122,7 +122,7 @@
     </tbody>
     {% if rows %}
     <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
-      <td class="whitespace-nowrap px-4 py-2" colspan="5">Total · {{ rows | length }} order(s): {{ totals.completed }} completed, {{ totals.cancelled }} cancelled, {{ totals.open }} open</td>
+      <td class="whitespace-nowrap px-4 py-2" colspan="5">Total{% if page.pages > 1 %} of all pages{% endif %} · {{ rows | length }} order(s): {{ totals.completed }} completed, {{ totals.cancelled }} cancelled, {{ totals.open }} open</td>
       <td class="px-3 py-2 text-right tabular-nums">{{ footer['items'] }}</td>
       <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(footer.discount) }}</td>
       <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(footer.tip) }}</td>
@@ -131,6 +131,7 @@
     {% endif %}
   </table>
   </div>
+  {{ ui.pager(page, url_with) }}
 </div>
 
 {# One order, opened from its row: an in-app panel, closed with Escape, the

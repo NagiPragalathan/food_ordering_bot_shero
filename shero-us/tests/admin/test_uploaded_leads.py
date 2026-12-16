@@ -47,3 +47,12 @@ async def test_the_customers_page_has_a_tab_for_each(admin, session):  # noqa: F
     assert "Person 0" in leads and "Person 1" in leads and "Person 2" not in leads
     csv = admin.get("/admin/customers/export.csv?range=7&date=came&origin=uploaded").text
     assert "Person 2" in csv and "Person 0" not in csv
+
+
+async def test_leads_are_split_by_source_and_the_split_adds_up(session):
+    """Owner, 16 Dec 2026: "need to show the split up of leads and their sources"."""
+    await _people(session)
+    s = await metrics.summary(session, periods.resolve("7"), periods.CONVERTED)
+    split = {r["source"]: r["leads"] for r in s.stats["lead_sources"]}
+    assert split == {"Direct": 1, "Meta Ad": 1}            # uploaded people are not leads
+    assert sum(split.values()) == s.stats["leads"]

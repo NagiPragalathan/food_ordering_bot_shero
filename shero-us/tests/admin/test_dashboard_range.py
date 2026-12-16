@@ -207,9 +207,13 @@ def test_converted_is_counted_from_paid_orders_so_it_does_not_move(admin, only_a
     assert stat(admin.get("/admin/?range=today").text, "Converted") == "0"
 
 
-def test_a_ranged_dashboard_says_new_customers_in_these_dates(admin, history):
-    assert "1 new lead(s) in these dates." in admin.get("/admin/?range=7").text
-    assert "people have messaged the bot." in admin.get("/admin/").text
+def test_the_welcome_banner_has_no_summary_sentence(admin, history):
+    """Owner, 16 Dec 2026: "this text not needed": the cards say it."""
+    for url in ("/admin/?range=7", "/admin/"):
+        page = admin.get(url).text
+        assert "new lead(s) in these dates." not in page
+        assert "people have messaged the bot." not in page
+        assert "waiting to be delivered." not in page.split("data-channel", 1)[0]
 
 
 async def test_a_test_payment_is_no_order_revenue_or_conversion(admin, session, outlet):

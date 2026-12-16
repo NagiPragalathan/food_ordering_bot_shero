@@ -53,7 +53,7 @@
     {% endif %}
     {% if bot %}
     <a href="{{ url_for('admin_customers') }}?{{ us.leads_query }}" class="{{ card }}" data-us-card="leads">
-    {{ ui.stat('Leads', stats.leads, '%d from Meta ads · uploaded not counted' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
+    {{ ui.stat('Leads', stats.leads, '%d from Meta ads · split by source below · uploaded not counted' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
     {% endif %}
     {% if bot and costs %}
     <a href="#meta-campaigns" class="{{ card }}" data-us-card="cpl">
@@ -102,8 +102,38 @@
     </div>
   </div>
 
+  {% if bot and stats.lead_sources %}
+  {# Where the leads came from: the rows add up to the Leads card. #}
+  <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-lead-sources>
+    <header class="border-b border-stone-100 px-5 py-3">
+      <h2 class="text-sm font-semibold text-stone-900">Leads by source</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Where each lead who messaged the bot in these dates came from; uploaded people are not leads</p>
+    </header>
+    <div class="overflow-x-auto no-scrollbar">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <tr><th class="px-5 py-2 font-semibold">Source</th><th class="px-3 py-2 text-right font-semibold">Leads</th>
+            <th class="px-3 py-2 text-right font-semibold">Share</th><th class="px-5 py-2 text-right font-semibold">Paid so far</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in stats.lead_sources %}
+        <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.label }}</td>
+            <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ row.leads }}</td>
+            <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ (100 * row.leads / stats.leads) | round(1) if stats.leads else 0 }}%</td>
+            <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.paid }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+        <td class="px-5 py-2">Total leads</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ stats.lead_sources | sum(attribute='leads') }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">100%</td>
+        <td class="px-5 py-2 text-right tabular-nums">{{ stats.lead_sources | sum(attribute='paid') }}</td></tr></tfoot>
+    </table>
+    </div>
+  </section>
+  {% endif %}
   <div class="mt-3 grid gap-3 lg:grid-cols-2">
-    {# Revenue by kitchen (cuisine), every channel's kitchens under one name. #}
+    {# Revenue by cuisine: every channel's kitchens under their cuisine. #}
     <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
       <header class="border-b border-stone-100 px-5 py-3">
         <h2 class="text-sm font-semibold text-stone-900">Revenue by cuisine</h2>
@@ -137,13 +167,13 @@
       </table>
     </section>
 
-    <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-attention>
+    <section id="alerts_page" class="scroll-mt-20 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-attention>
       <header class="border-b border-stone-100 px-5 py-3">
         <h2 class="text-sm font-semibold text-stone-900">Needs attention</h2>
         <p class="mt-0.5 text-xs text-stone-500">Found in these dates' orders{% if us.channel in ('all', 'smo') %}, and the website's copy of the bot's orders checked against ours{% endif %}</p>
       </header>
       <ul class="divide-y divide-stone-100 text-sm">
-        {% for a in us.attention %}
+        {% for a in us.alert_rows %}
         <li class="flex items-start justify-between gap-3 px-5 py-2.5" data-attention="{{ a.kind }}">
           <div class="min-w-0">
             <div class="font-medium text-stone-800">{{ a.order }} <span class="text-xs font-normal text-stone-500">· {{ us.channels.get(a.channel, a.channel) }}</span></div>
@@ -155,49 +185,12 @@
         <li class="px-5 py-3 text-xs text-stone-500">Nothing to look at.</li>
         {% endfor %}
       </ul>
+      {{ ui.pager(us.alerts_page, us.alerts_url) }}
     </section>
   </div>
 
-  {# Each kitchen by the name its orders carry: the WhatsApp bot's are the
-     real kitchens; the website names most of its own by cuisine only. #}
-  <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-kitchens>
-    <header class="border-b border-stone-100 px-5 py-3">
-      <h2 class="text-sm font-semibold text-stone-900">Revenue by kitchen</h2>
-      <p class="mt-0.5 text-xs text-stone-500">Each kitchen by its own name, most revenue first. Website orders mostly name only the cuisine ("Shero Home Food - Andhra"), not the kitchen that cooked them.</p>
-    </header>
-    <div class="overflow-x-auto no-scrollbar">
-    <table class="w-full text-sm">
-      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
-        <tr><th class="px-5 py-2 font-semibold">Kitchen</th><th class="px-3 py-2 font-semibold">Cuisine</th>
-            <th class="px-3 py-2 text-right font-semibold">Orders</th><th class="px-3 py-2 text-right font-semibold">Revenue</th>
-            <th class="px-3 py-2 text-right font-semibold">Payout</th><th class="px-5 py-2 text-right font-semibold">Left</th></tr>
-      </thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for row in us.combined.by_kitchen %}
-        <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.kitchen }}</td>
-            <td class="whitespace-nowrap px-3 py-2 text-stone-600">{{ row.cuisine }}</td>
-            <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ row.orders }}</td>
-            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.revenue) }}</td>
-            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ locale.money(row.ppp) }}</td>
-            <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.after_kitchens) }}</td></tr>
-        {% else %}
-        <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
-        {% endfor %}
-      </tbody>
-      {% if us.combined.by_kitchen %}
-      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
-        <td class="px-5 py-2">Total ({{ us.combined.by_kitchen | length }} kitchens)</td><td></td>
-        <td class="px-3 py-2 text-right tabular-nums">{{ t.completed }}</td>
-        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.revenue) }}</td>
-        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.ppp) }}</td>
-        <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ locale.money(t.after_kitchens) }}</td></tr></tfoot>
-      {% endif %}
-    </table>
-    </div>
-  </section>
-
   {# Day by day: each channel's completed orders and revenue on the delivery day. #}
-  <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-days>
+  <section id="days_page" class="mt-3 scroll-mt-20 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-days>
     <header class="border-b border-stone-100 px-5 py-3">
       <h2 class="text-sm font-semibold text-stone-900">Day by day</h2>
       <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue on their delivery day; cancelled on the day placed; US Eastern</p>
@@ -211,7 +204,7 @@
           <th class="px-5 py-2 text-right font-semibold">Cancelled</th></tr>
       </thead>
       <tbody class="divide-y divide-stone-100">
-        {% for d in us.combined.by_day if d.orders or d.cancelled %}
+        {% for d in us.day_rows %}
         <tr>
           <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ d.day.strftime('%a %d %b') }}</td>
           {% for key in us.day_channels %}{% set c = d.channels.get(key) %}
@@ -226,7 +219,7 @@
       </tbody>
       {% if t.completed or t.cancelled %}
       <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
-        <td class="px-5 py-2">Total</td>
+        <td class="px-5 py-2">Total{% if us.days_page.pages > 1 %} (all days){% endif %}</td>
         {% for key in us.day_channels %}{% set f = us.combined.by_channel[key] %}
         <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ f.completed }} · {{ locale.money(f.revenue) }}</td>
         {% endfor %}
@@ -235,6 +228,7 @@
       {% endif %}
     </table>
     </div>
+  {{ ui.pager(us.days_page, us.days_url) }}
   </section>
   {% endif %}
 </section>
