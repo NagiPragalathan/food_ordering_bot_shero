@@ -1,0 +1,228 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Edit {{ order.order_number }}{% endblock %}
+{% block heading %}Edit order {{ order.order_number }}{% endblock %}
+
+{% block subheading %}
+<p class="mt-0.5 text-xs text-stone-500" data-order-edit-sub>
+  {{ (customer.name if customer and customer.name else 'No name') }} · {{ order.slot_label or 'No slot' }}{% if outlet %} · {{ outlet.name }}{% endif %} · the customer is never messaged about an edit, except a refund or a payment link you confirm
+</p>
+{% endblock %}
+
+{% block actions %}
+<a href="{{ url_for('admin_orders') }}?q={{ order.order_number }}"
+   class="inline-flex items-center whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">Back to orders</a>
+{% endblock %}
+
+{% block content %}
+{% set field = 'w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20' %}
+{% set label = 'grid gap-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500' %}
+{% set primary = 'whitespace-nowrap rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50' %}
+{% set quiet = 'whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50' %}
+{% set edit_url = url_for('admin_order_edit', order_number=order.order_number) %}
+
+<div class="mb-4 flex flex-wrap items-center gap-2" data-order-edit-state>
+  {{ ui.payment_badge(order.payment_status) }}
+  {{ ui.stage_badge(order.stage) }}
+  {% if order.marked_test %}{{ ui.badge('Test order', 'warn') }}{% endif %}
+  <span class="text-sm font-semibold tabular-nums text-stone-800">{{ locale.money(order.total) }}</span>
+  {% if order.refund_amount and order.refund_amount > 0 %}
+    <span class="text-xs text-stone-500">refunded {{ locale.money(order.refund_amount) }} · kept {{ locale.money(left) }}</span>
+  {% endif %}
+</div>
+
+{{ ui.tabs([
+  ('Delivery details', '', edit_url ~ '?tab=details', tab == 'details', ''),
+  ('Status & slot', '', edit_url ~ '?tab=status', tab == 'status', ''),
+  ('Dishes & amounts', order.item_count or 0, edit_url ~ '?tab=dishes', tab == 'dishes', ''),
+  ('Test order', 'yes' if order.marked_test else 'no', edit_url ~ '?tab=test', tab == 'test', 'warn' if order.marked_test else ''),
+  ('History', edits|length, edit_url ~ '?tab=history', tab == 'history', ''),
+]) }}
+
+<div class="mt-4 max-w-3xl">
+{% if tab == 'details' %}
+  {% call ui.card('Delivery details', 'Saved on the order only. If a rider is already booked, book again after changing the address.') %}
+  <form method="post" action="{{ url_for('admin_order_edit_details', order_number=order.order_number) }}" class="grid gap-3 sm:grid-cols-2" data-edit-details>
+    {% if customer %}
+    <label class="{{ label }}">Customer name
+      <input name="customer_name" value="{{ customer.name or '' }}" maxlength="120" class="{{ field }}"></label>
+    {% endif %}
+    <label class="{{ label }}">Phone
+      <input name="contact_number" value="{{ order.contact_number or '' }}" maxlength="32" class="{{ field }}"></label>
+    <label class="{{ label }} sm:col-span-2">Address
+      <input name="delivery_address" value="{{ order.delivery_address or '' }}" maxlength="255" class="{{ field }}"></label>
+    <label class="{{ label }}">Apartment / unit
+      <input name="apartment_unit" value="{{ order.apartment_unit or '' }}" maxlength="120" class="{{ field }}"></label>
+    <label class="{{ label }}">ZIP
+      <input name="postal_code" value="{{ order.postal_code or '' }}" maxlength="20" class="{{ field }}"></label>
+    <label class="{{ label }} sm:col-span-2">Delivery instructions
+      <textarea name="delivery_instructions" rows="3" maxlength="500" class="{{ field }}">{{ order.delivery_instructions or '' }}</textarea></label>
+    <div class="sm:col-span-2"><button class="{{ primary }}">Save details</button></div>
+  </form>
+  {% endcall %}
+
+{% elif tab == 'status' %}
+  {% call ui.card('Status', 'Changes the status only: no message to the customer, no refund. Use Refund below to give money back.') %}
+  <form method="post" action="{{ url_for('admin_order_edit_status', order_number=order.order_number) }}" class="flex flex-wrap items-end gap-3" data-edit-status>
+    <label class="{{ label }} min-w-[14rem]">Status
+      <select name="stage" class="{{ field }}">
+        {% for s in stages %}<option value="{{ s }}" {% if s == order.stage %}selected{% endif %}
+          {% if not paid and s not in ('Pending Payment', 'Cancelled') %}disabled{% endif %}>{{ s }}</option>{% endfor %}
+        {% if order.stage not in stages %}<option value="{{ order.stage }}" selected disabled>{{ order.stage }}</option>{% endif %}
+      </select></label>
+    <button class="{{ primary }}">Save status</button>
+  </form>
+  {% if not paid %}<p class="mt-2 text-xs text-stone-500">Never paid: it can only be Pending Payment or Cancelled.</p>{% endif %}
+  {% endcall %}
+
+  <div class="mt-4">
+  {% call ui.card('Delivery slot', "This kitchen's coming slots. The kitchen alert and courier booking move with it.") %}
+  {% if slots %}
+  <form method="post" action="{{ url_for('admin_order_edit_slot', order_number=order.order_number) }}" class="grid gap-3" data-edit-slot>
+    <label class="{{ label }}">Slot
+      <select name="slot_id" class="{{ field }}">
+        {% for s in slots %}<option value="{{ s.id }}" {% if s.current %}selected{% endif %}>{{ s.label }} · {{ s.left }} left{% if s.current %} (current){% endif %}</option>{% endfor %}
+      </select></label>
+    <label class="flex items-center gap-2 text-sm text-stone-700">
+      <input type="checkbox" name="overbook" value="1" class="rounded border-stone-300"> Book it even though it is full</label>
+    {% if rider_booked %}<p class="text-xs text-amber-800">A rider is already booked: cancel and book again after moving.</p>{% endif %}
+    <div><button class="{{ primary }}">Move to this slot</button></div>
+  </form>
+  {% else %}
+  <p class="text-sm text-stone-500">No coming slots for this order's kitchen.</p>
+  {% endif %}
+  {% endcall %}
+  </div>
+
+  <div class="mt-4">
+  {% call ui.card('Refund', 'Gives money back through the payment gateway; the customer gets the usual refund message. All of what is left cancels the order (a delivered order stays Delivered).') %}
+  {% if confirm_refund %}
+  <div class="rounded-xl border border-red-200 bg-red-50 p-4" role="alertdialog" aria-labelledby="refund-confirm-title" data-confirm-refund>
+    <h3 id="refund-confirm-title" class="text-sm font-semibold text-red-900">Refund {{ locale.money(confirm_refund.amount) }} to {{ customer.name if customer and customer.name else 'the customer' }}?</h3>
+    <p class="mt-1 text-xs text-red-800">Reason: {{ confirm_refund.reason }}. The money goes back to their card and cannot be taken again.</p>
+    <form method="post" action="{{ url_for('admin_order_edit_refund', order_number=order.order_number) }}" class="mt-3 flex flex-wrap gap-2">
+      <input type="hidden" name="amount" value="{{ confirm_refund.amount }}">
+      <input type="hidden" name="reason" value="{{ confirm_refund.reason }}">
+      <input type="hidden" name="confirm" value="1">
+      <button class="whitespace-nowrap rounded-lg bg-red-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-red-700">Confirm refund of {{ locale.money(confirm_refund.amount) }}</button>
+      <a href="{{ edit_url }}?tab=status" class="{{ quiet }}">Cancel</a>
+    </form>
+  </div>
+  {% elif not paid %}
+  <p class="text-sm text-stone-500">This order was never paid: nothing to refund.</p>
+  {% elif left <= 0 %}
+  <p class="text-sm text-stone-500">Everything the customer paid has been refunded.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('admin_order_edit_refund', order_number=order.order_number) }}" class="grid gap-3 sm:grid-cols-[10rem_1fr]" data-edit-refund>
+    <label class="{{ label }}">Amount (up to {{ locale.money(left) }})
+      <input name="amount" inputmode="decimal" value="{{ left }}" class="{{ field }}" {% if not can_money %}disabled{% endif %}></label>
+    <label class="{{ label }}">Reason
+      <input name="reason" maxlength="300" class="{{ field }}" {% if not can_money %}disabled{% endif %}></label>
+    <div class="sm:col-span-2">
+      <button class="{{ primary }}" {% if not can_money %}disabled{% endif %}>Check refund</button>
+      {% if not can_money %}<span class="ml-2 text-xs text-stone-500">Only an admin can refund.</span>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+  {% endcall %}
+  </div>
+
+{% elif tab == 'dishes' %}
+  {% if quote %}
+  {% call ui.card('Check the new bill', 'Nothing is saved until you confirm.') %}
+  <div data-dishes-quote>
+    <ul class="mb-3 list-disc pl-5 text-sm text-stone-700">{% for c in quote.changes %}<li>{{ c }}</li>{% endfor %}</ul>
+    <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm tabular-nums sm:max-w-sm">
+      <dt class="text-stone-500">Dishes</dt><dd class="text-right">{{ locale.money(quote.dish_total) }}</dd>
+      <dt class="text-stone-500">Tax</dt><dd class="text-right">{{ locale.money(quote.tax) }}</dd>
+      <dt class="font-semibold text-stone-800">New bill</dt><dd class="text-right font-semibold">{{ locale.money(quote.total) }}</dd>
+      <dt class="text-stone-500">Bill now</dt><dd class="text-right">{{ locale.money(quote.charged) }}</dd>
+    </dl>
+    <div class="mt-3 rounded-xl border p-3 text-sm
+      {% if quote.paid and quote.difference > 0 %}border-amber-200 bg-amber-50 text-amber-900
+      {% elif quote.paid and quote.difference < 0 %}border-red-200 bg-red-50 text-red-900
+      {% else %}border-stone-200 bg-stone-50 text-stone-700{% endif %}" data-quote-effect>
+      {% if not quote.paid %}The order is not paid: its total becomes {{ locale.money(quote.total) }} and the old payment link is closed.
+      {% elif quote.difference > 0 %}The customer owes {{ locale.money(quote.difference) }} more. Confirm sends them a WhatsApp payment link for {{ locale.money(quote.difference) }}.
+      {% elif quote.difference < 0 %}The bill is {{ locale.money(-quote.difference) }} less. Confirm refunds {{ locale.money(-quote.difference) }} to the customer's card (they get the usual refund message).
+      {% else %}The bill is the same: nothing to pay or refund.{% endif %}
+    </div>
+    <form method="post" action="{{ url_for('admin_order_edit_dishes', order_number=order.order_number) }}" class="mt-3 flex flex-wrap gap-2">
+      {% for k, v in quote_fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <input type="hidden" name="expect" value="{{ quote.difference }}">
+      <input type="hidden" name="confirm" value="1">
+      <button class="{{ primary }}">{% if quote.paid and quote.difference > 0 %}Confirm and send link for {{ locale.money(quote.difference) }}{% elif quote.paid and quote.difference < 0 %}Confirm and refund {{ locale.money(-quote.difference) }}{% else %}Confirm and save{% endif %}</button>
+      <a href="{{ edit_url }}?tab=dishes" class="{{ quiet }}">Cancel</a>
+    </form>
+  </div>
+  {% endcall %}
+  {% else %}
+  {% call ui.card('Dishes & amounts', 'Dishes keep the price they were sold at; added dishes take the menu price. Set 0 to take a dish off. You see the new bill before anything is saved.') %}
+  <form method="post" action="{{ url_for('admin_order_edit_dishes', order_number=order.order_number) }}" data-edit-dishes>
+    <table class="w-full text-sm">
+      <thead><tr class="text-left text-[11px] uppercase tracking-wide text-stone-500"><th class="py-1">Dish</th><th class="py-1 text-right">Price</th><th class="w-24 py-1 text-right">Qty</th></tr></thead>
+      <tbody>
+      {% for line in order.items or [] %}{% if line.retailer_id %}
+        <tr class="border-t border-stone-100">
+          <td class="py-2 pr-2">{{ line.name or line.retailer_id }}</td>
+          <td class="py-2 text-right tabular-nums">{{ locale.money(line.unit_price) }}</td>
+          <td class="py-2 text-right"><input name="qty_{{ line.retailer_id }}" type="number" min="0" max="99" value="{{ line.quantity or 0 }}" class="{{ field }} w-20 text-right"></td>
+        </tr>
+      {% endif %}{% endfor %}
+      </tbody>
+    </table>
+    <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_6rem]">
+      <label class="{{ label }}">Add a dish
+        <select name="add_id" class="{{ field }}">
+          <option value="">None</option>
+          {% for rid, name, price in menu %}<option value="{{ rid }}">{{ name }} · {{ locale.money(price) }}</option>{% endfor %}
+        </select></label>
+      <label class="{{ label }}">Qty
+        <input name="add_qty" type="number" min="0" max="99" value="1" class="{{ field }} text-right"></label>
+    </div>
+    <div class="mt-4"><button class="{{ primary }}">Check new bill</button></div>
+  </form>
+  {% if top_ups %}
+  <div class="mt-5 border-t border-stone-100 pt-3" data-top-ups>
+    <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Payment links for added dishes</h3>
+    <ul class="mt-2 grid gap-1 text-sm">
+      {% for t in top_ups %}<li class="flex flex-wrap gap-2"><span class="tabular-nums">{{ t.number }}</span><span class="tabular-nums">{{ locale.money(t.amount) }}</span>{{ ui.badge(t.status, 'good' if t.status == 'paid' else ('warn' if t.status == 'sent' else 'default')) }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% endcall %}
+  {% endif %}
+
+{% elif tab == 'test' %}
+  {% call ui.card('Test order', "A test order is left out of every figure: Dashboard, report, All orders and the MCP.") %}
+  <form method="post" action="{{ url_for('admin_order_edit_test', order_number=order.order_number) }}" class="flex flex-wrap items-center gap-3" data-edit-test>
+    {% if order.marked_test %}
+      <input type="hidden" name="marked_test" value="0">
+      <p class="text-sm text-stone-700">This is marked as the team's test order.</p>
+      <button class="{{ quiet }}">Count it again</button>
+    {% else %}
+      <input type="hidden" name="marked_test" value="1">
+      <p class="text-sm text-stone-700">This order is counted in the figures.</p>
+      <button class="{{ primary }}">Mark as test order</button>
+    {% endif %}
+  </form>
+  {% endcall %}
+
+{% else %}
+  {% call ui.card('History', 'Every edit made on this page, newest first (UTC).') %}
+  {% if edits %}
+  <ol class="grid gap-2 text-sm" data-edit-history>
+    {% for e in edits %}
+    <li class="rounded-lg border border-stone-100 px-3 py-2">
+      <div class="text-[11px] text-stone-500">{{ (e.at or '')[:16]|replace('T', ' ') }} · {{ e.by }}</div>
+      <div class="text-stone-800">{{ e.what }}</div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  {{ ui.empty('No edits yet.') }}
+  {% endif %}
+  {% endcall %}
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,436 @@
+"""The team's corrections to an SMO order, from the admin (owner, 16 Dec 2026):
+delivery details, status, delivery slot, dishes and amounts, and the team's
+test mark. Each change is written to the order's history (`order.edits`).
+
+What it never does (owner's choice): message the customer about an edit.
+The two exceptions are money the customer must see: a refund (the usual
+"refund processed" message, as every refund sends) and the payment link for
+dishes added to a paid order, each sent only after the team confirms the
+amount on the page.
+
+Money on a paid order:
+- `total` stays what the customer was charged. Dishes taken off come back as
+  a part refund (refunds[] / refund_amount, as any part refund), so revenue
+  (total - refunded) is the new bill.
+- Dishes added make a top-up: a payment link for the difference, kept in
+  `top_ups`; when it is paid `total` grows by it (handle_top_up_paid).
+- Existing dishes keep the price they were sold at; added dishes take
+  today's menu price. The delivery fee stays as charged (no new courier
+  quote), and tax follows the same rule as checkout (pricing._settle).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.db.models import (Customer, DeliverySlot, MenuItem, Order, OrderStage, Outlet,
+                           PaymentStatus, SlotHold, SlotHoldStatus)
+from app.services import orders as order_service
+
+log = get_logger(__name__)
+
+CENT = Decimal("0.01")
+ZERO = Decimal("0.00")
+# Stages the team may set by hand. Refunded only comes from a refund.
+STAGES = [str(s) for s in (OrderStage.PENDING_PAYMENT, OrderStage.PAID_SLOT_BOOKED,
+                           OrderStage.SENT_TO_KITCHEN, OrderStage.OUT_FOR_DELIVERY,
+                           OrderStage.DELIVERED, OrderStage.CANCELLED)]
+DETAIL_FIELDS = {
+    "delivery_address": ("Address", 255), "apartment_unit": ("Apartment / unit", 120),
+    "postal_code": ("ZIP", 20), "contact_number": ("Phone", 32),
+    "delivery_instructions": ("Delivery instructions", 500),
+}
+
+
+class EditError(ValueError):
+    """Said to the team as it is; nothing was saved."""
+
+
+def money(value) -> Decimal:
+    return Decimal(str(value or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def record(order: Order, who: str, what: str) -> None:
+    """One line in the order's history."""
+    order.edits = [*(order.edits or []),
+                   {"at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "by": who or "admin", "what": what[:1000]}]
+    log.info("order_edited", order_number=order.order_number, by=who, what=what[:200])
+
+
+def is_paid(order: Order) -> bool:
+    return order.paid_at is not None and str(order.payment_status) in (
+        str(PaymentStatus.PAID), str(PaymentStatus.REFUNDED))
+
+
+def rider_booked(order: Order) -> bool:
+    return bool(order.uber_delivery_id or (order.courier or {}).get("awb")
+                or (order.courier or {}).get("status"))
+
+
+# --- delivery details -------------------------------------------------------------------
+
+async def edit_details(session: AsyncSession, order: Order, customer: Customer | None,
+                       form: dict, who: str) -> list[str]:
+    """Name, phone, address, apartment, ZIP and instructions. Returns notes
+    for the team (e.g. a rider already booked to the old address)."""
+    changes: list[str] = []
+    for key, (label, limit) in DETAIL_FIELDS.items():
+        if key not in form:
+            continue
+        new = " ".join(str(form.get(key) or "").split())[:limit] or None
+        if key == "delivery_instructions":
+            new = (str(form.get(key) or "").strip()[:limit]) or None
+        if new != getattr(order, key):
+            changes.append(f"{label}: {getattr(order, key) or '-'} -> {new or '-'}")
+            setattr(order, key, new)
+    if customer is not None and "customer_name" in form:
+        name = " ".join(str(form.get("customer_name") or "").split())[:120] or None
+        if name != customer.name:
+            changes.append(f"Customer name: {customer.name or '-'} -> {name or '-'}")
+            customer.name = name
+    if not changes:
+        return ["Nothing changed."]
+    record(order, who, "Details: " + "; ".join(changes))
+    notes = []
+    if rider_booked(order) and any(c.startswith(("Address", "Apartment", "ZIP")) for c in changes):
+        notes.append("A rider is already booked to the old address: cancel the booking and book again.")
+    return notes
+
+
+# --- status -------------------------------------------------------------------------------
+
+async def set_status(session: AsyncSession, order: Order, stage: str, who: str) -> list[str]:
+    """Any stage by hand, with no message to the customer. Cancelling a paid
+    order does not refund it: refund_and_cancel does, after a confirm."""
+    if stage not in STAGES:
+        raise EditError("Choose one of the listed statuses.")
+    if stage == order.stage:
+        return ["The order is already at that status."]
+    if stage != str(OrderStage.PENDING_PAYMENT) and stage != str(OrderStage.CANCELLED) \
+            and not is_paid(order):
+        raise EditError("This order was never paid: it can only be Pending Payment or Cancelled.")
+    before = order.stage
+    order_service.set_stage(order, OrderStage(stage))
+    record(order, who, f"Status: {before} -> {stage}")
+    await _push_stage(order, OrderStage(stage))
+    notes = []
+    if stage == str(OrderStage.CANCELLED) and is_paid(order) and \
+            Decimal(order.refund_amount or 0) < Decimal(order.total or 0):
+        notes.append("Cancelled without a refund: the customer was charged "
+                     f"{money(Decimal(order.total or 0) - Decimal(order.refund_amount or 0))}. "
+                     "Use Refund on this page if they should get it back.")
+    if stage == str(OrderStage.CANCELLED):
+        from app.services import slots
+        await slots.release_holds_for_order(session, order.id, reason="admin_cancelled",
+                                            include_booked=True)
+    return notes
+
+
+async def refund(session: AsyncSession, order: Order, customer: Customer, amount: Decimal,
+                 reason: str, who: str) -> Decimal:
+    """Give money back on a paid order (the team confirmed the amount).
+    The whole of what is left cancels the order, as every full refund does;
+    less is a part refund and the order keeps its status."""
+    from app.services import payments
+    left = money(Decimal(order.total or 0) - Decimal(order.refund_amount or 0))
+    amount = money(amount)
+    if not is_paid(order):
+        raise EditError("This order was never paid: there is nothing to refund.")
+    if amount <= 0 or amount > left:
+        raise EditError(f"The refund must be more than 0 and at most {left}.")
+    if order.stage == str(OrderStage.DELIVERED):
+        # As the Ops API's /refund: the order stays Delivered.
+        amount = await payments.refund_delivered(session, order, customer, amount, reason)
+    elif amount == left:
+        await payments.refund_order(session, order, customer, amount=None, reason=reason)
+    else:
+        amount = payments._record_refund(order, await payments._refund_at_gateway(order, amount),
+                                         reason)
+    record(order, who, f"Refunded {amount}: {reason}")
+    return amount
+
+
+async def _push_stage(order: Order, stage: OrderStage) -> None:
+    """Zoho follows the order's status (as the order queue's own buttons do).
+    Never fatal: the correction is saved whatever Zoho says."""
+    try:
+        from app.services import crm_sync
+        await crm_sync.push_order_stage(order, stage, delivered_at=order.delivered_at)
+    except Exception as exc:          # a CRM outage must not undo the edit
+        log.warning("order_edit_crm_failed", order_number=order.order_number, error=str(exc)[:200])
+
+
+# --- slot -----------------------------------------------------------------------------------
+
+async def slot_choices(session: AsyncSession, order: Order, limit: int = 60) -> list[dict]:
+    """The order's kitchen's coming slots, with places left."""
+    if order.outlet_id is None:
+        return []
+    outlet = await session.get(Outlet, order.outlet_id)
+    tz = ZoneInfo(getattr(outlet, "timezone", None) or settings.default_timezone)
+    rows = (await session.execute(
+        select(DeliverySlot).where(DeliverySlot.outlet_id == order.outlet_id,
+                                   DeliverySlot.is_active.is_(True),
+                                   DeliverySlot.starts_at >= datetime.now(timezone.utc))
+        .order_by(DeliverySlot.starts_at).limit(limit))).scalars().all()
+    return [{"id": str(s.id), "label": s.label(tz),
+             "left": max(0, int(s.capacity or 0) - int(s.reserved_count or 0)),
+             "current": s.id == order.slot_id} for s in rows]
+
+
+async def change_slot(session: AsyncSession, order: Order, slot_id: str, who: str,
+                      *, overbook: bool = False) -> list[str]:
+    """Move the order to another slot of its kitchen: the new place is taken,
+    the old one given back, and the kitchen and courier times move with it.
+    A full slot is refused unless the team chose to overbook it."""
+    from app.services import slots
+    try:
+        slot = await slots.get_slot(session, slot_id)
+    except ValueError:
+        slot = None
+    if slot is None or slot.outlet_id != order.outlet_id:
+        raise EditError("Choose one of this kitchen's slots.")
+    if slot.id == order.slot_id:
+        return ["The order is already in that slot."]
+    if not overbook and int(slot.reserved_count or 0) >= int(slot.capacity or 0):
+        raise EditError("That slot is full. Tick 'Book it even though it is full' to add it anyway.")
+    outlet = await session.get(Outlet, order.outlet_id)
+    tz = ZoneInfo(getattr(outlet, "timezone", None) or settings.default_timezone)
+    before = order.slot_label or "-"
+    await slots.release_holds_for_order(session, order.id, reason="admin_moved",
+                                        include_booked=True)
+    slot.reserved_count = int(slot.reserved_count or 0) + 1
+    session.add(SlotHold(slot_id=slot.id, order_id=order.id,
+                         status=SlotHoldStatus.BOOKED if is_paid(order) else SlotHoldStatus.HELD,
+                         expires_at=order.payment_link_expires_at or datetime.now(timezone.utc)))
+    order.slot_id = slot.id
+    order.slot_starts_at, order.slot_ends_at = slot.starts_at, slot.ends_at
+    order.slot_label = slot.label(tz)
+    # The kitchen and the courier are told relative to the slot.
+    try:
+        from app.services import dispatch, kitchen_alerts
+        order.uber_dispatch_due_at = dispatch.due_time(order.slot_starts_at)
+        if order.kitchen_notified_at is None:
+            order.kitchen_notify_at = kitchen_alerts.notify_time(order.slot_starts_at, outlet)
+    except Exception as exc:
+        log.warning("order_edit_reschedule_failed", order_number=order.order_number, error=str(exc)[:200])
+    record(order, who, f"Slot: {before} -> {order.slot_label}" + (" (overbooked)" if overbook else ""))
+    notes = []
+    if rider_booked(order):
+        notes.append("A rider is already booked for the old time: cancel the booking and book again.")
+    return notes
+
+
+# --- dishes -------------------------------------------------------------------------------
+
+@dataclass
+class Bill:
+    items: list[dict]
+    dish_total: Decimal
+    tax: Decimal
+    total: Decimal                  # the new bill
+    charged: Decimal                # the bill as it stands, before this change
+    difference: Decimal             # new bill - charged: > 0 owed, < 0 to refund
+    changes: list[str] = field(default_factory=list)
+    paid: bool = False
+
+
+async def quote_dishes(session: AsyncSession, order: Order, quantities: dict[str, int],
+                       adds: list[tuple[str, int]]) -> Bill:
+    """The order's bill with these quantities (0 takes a dish off) and these
+    added dishes, without saving anything."""
+    lines = [dict(line) for line in (order.items or []) if isinstance(line, dict)]
+    by_id = {str(line.get("retailer_id")): line for line in lines}
+    changes = []
+    for rid, qty in quantities.items():
+        line = by_id.get(rid)
+        if line is None:
+            continue
+        qty = max(0, int(qty))
+        old = int(line.get("quantity") or 0)
+        if qty != old:
+            changes.append(f"{line.get('name') or rid}: {old} -> {qty}")
+            line["quantity"] = qty
+    wanted = [(rid.strip(), int(q)) for rid, q in adds if rid and rid.strip() and int(q or 0) > 0]
+    if wanted:
+        dishes = {d.retailer_id: d for d in (await session.execute(
+            select(MenuItem).where(MenuItem.retailer_id.in_([r for r, _ in wanted])))).scalars()}
+        for rid, qty in wanted:
+            dish = dishes.get(rid)
+            if dish is None:
+                raise EditError(f"No dish {rid} on the menu.")
+            if rid in by_id:
+                line = by_id[rid]
+                old = int(line.get("quantity") or 0)
+                line["quantity"] = old + qty
+                changes.append(f"{dish.name}: {old} -> {old + qty}")
+                continue
+            line = {"retailer_id": rid, "name": dish.name, "quantity": qty,
+                    "unit_price": f"{money(dish.price)}"}
+            if dish.cost_price is not None:
+                line["unit_ppp"] = f"{money(dish.cost_price)}"
+            lines.append(line)
+            by_id[rid] = line
+            changes.append(f"{dish.name}: added {qty}")
+    kept = []
+    for line in lines:
+        qty = int(line.get("quantity") or 0)
+        if qty <= 0:
+            continue
+        line["line_total"] = f"{money(Decimal(str(line.get('unit_price') or 0)) * qty)}"
+        kept.append(line)
+    if not kept:
+        raise EditError("An order needs at least one dish: cancel it instead.")
+    # The bill as it stands, worked out the same way: it must give back the
+    # order's own dishes total and tax, or this order was priced some other
+    # way (Shero POS per-dish GST) and is not re-priced here.
+    current = [line for line in (order.items or []) if isinstance(line, dict)
+               and int(line.get("quantity") or 0) > 0]
+    off_dishes = _discount_rule(order, current)
+    if off_dishes is None:
+        raise EditError("This order's bill cannot be worked out again here (its tax does not "
+                        "follow the usual rule): change it in the kitchen's system instead.")
+    now_dishes, now_tax, now_total = _bill(order, current, off_dishes)
+    dish_total, tax, total = _bill(order, kept, off_dishes)
+    paid = is_paid(order)
+    # The difference is new bill - bill as it stands, so an earlier goodwill
+    # refund is never taken back by a dish change.
+    return Bill(items=kept, dish_total=dish_total, tax=tax, total=total, charged=now_total,
+                difference=money(total - now_total), changes=changes, paid=paid)
+
+
+def _bill(order: Order, lines: list[dict], off_dishes: bool) -> tuple[Decimal, Decimal, Decimal]:
+    """(dishes, tax, total) for these lines, as checkout works it out
+    (pricing._settle): a dish discount lowers what is taxed, free delivery
+    does not; the coupon discount stays what it was, at most the dishes."""
+    dish_total = money(sum((money(Decimal(str(line.get("unit_price") or 0))
+                                  * int(line.get("quantity") or 0)) for line in lines), ZERO))
+    discount = min(money(order.discount), dish_total)
+    loyalty = money(order.loyalty_discount)
+    taxable = max(ZERO, (dish_total - discount if off_dishes else dish_total) - loyalty)
+    tax = money(taxable * Decimal(str(settings.tax_percent)) / Decimal("100"))
+    total = money(dish_total + money(order.delivery_fee) + money(order.extra_fees) + tax
+                  - discount - loyalty)
+    return dish_total, tax, total
+
+
+def _discount_rule(order: Order, current: list[dict]) -> bool | None:
+    """Whether the order's discount came off the dishes (True) or the
+    delivery (False): the one that gives back its own tax. None: neither."""
+    if order.tax is None:
+        return True
+    for off_dishes in (True, False):
+        dishes, tax, _ = _bill(order, current, off_dishes)
+        if tax == money(order.tax) and (order.dish_total is None or dishes == money(order.dish_total)):
+            return off_dishes
+    return None
+
+
+def apply_bill(order: Order, bill: Bill, who: str) -> None:
+    """Save the new dishes and bill. On a paid order `total` stays what was
+    charged; the refund or top-up settles the difference."""
+    order.items = bill.items
+    order.item_count = sum(int(line.get("quantity") or 0) for line in bill.items)
+    order.dish_total, order.tax = bill.dish_total, bill.tax
+    if not bill.paid:
+        order.total = bill.total
+    record(order, who, "Dishes: " + "; ".join(bill.changes or ["re-priced"])
+           + f" (bill {bill.charged} -> {bill.total})")
+
+
+async def save_unpaid_dishes(session: AsyncSession, order: Order, bill: Bill, who: str) -> list[str]:
+    """An unpaid order: new bill, and its old payment link closed so the
+    customer cannot pay the old amount."""
+    from app.integrations import payment_gateway
+    apply_bill(order, bill, who)
+    if order.stripe_session_id and str(order.payment_status) in (
+            str(PaymentStatus.LINK_SENT), str(PaymentStatus.NOT_STARTED)):
+        try:
+            await payment_gateway.current().expire_session(order.stripe_session_id)
+        except Exception as exc:
+            log.warning("order_edit_link_expire_failed", order_number=order.order_number,
+                        error=str(exc)[:200])
+        order.payment_status = str(PaymentStatus.EXPIRED)
+        order.checkout_url = None
+        return ["The old payment link is closed. The customer gets a new one when they pay from WhatsApp."]
+    return []
+
+
+async def send_top_up(session: AsyncSession, order: Order, customer: Customer,
+                      amount: Decimal, who: str) -> dict:
+    """A payment link for dishes added to a paid order, sent on WhatsApp with
+    the approved payment_link template (the team confirmed the amount)."""
+    from app.integrations import payment_gateway
+    from app.integrations.gallabox import templates as tpl
+    from app.integrations.gallabox.sender import current_sender
+
+    amount = money(amount)
+    if amount <= 0:
+        raise EditError("Nothing more to pay.")
+    if payment_gateway.uses_razorpay():
+        # Only the Stripe webhook settles a top-up (webhooks_stripe).
+        raise EditError("Payment links for added dishes work with Stripe only: make a new order "
+                        "for the extra dishes instead.")
+    n = len(order.top_ups or []) + 1
+    number = f"{order.order_number}-T{n}"
+    session_info = await payment_gateway.current().create_checkout_session(
+        order_id=str(order.id), order_number=number,
+        items=[{"name": f"Dishes added to order {order.order_number}", "quantity": 1,
+                "unit_price": f"{amount}", "line_total": f"{amount}"}],
+        delivery_fee=ZERO, taxes_and_fees=ZERO, currency=order.currency,
+        customer_email=customer.email, customer_phone=customer.whatsapp_number)
+    entry = {"n": n, "number": number, "amount": f"{amount}", "session_id": session_info["id"],
+             "url": session_info["url"], "status": "sent",
+             "at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+    order.top_ups = [*(order.top_ups or []), entry]
+    await current_sender().send_template(
+        customer.whatsapp_number, tpl.PAYMENT_LINK, customer.greeting_name, number,
+        f"{amount}", order.slot_label or "your chosen slot", button_value=number)
+    record(order, who, f"Payment link for {amount} sent ({number})")
+    return entry
+
+
+def top_up_for(order: Order, number: str) -> dict | None:
+    return next((t for t in (order.top_ups or []) if t.get("number") == number), None)
+
+
+async def handle_top_up_paid(session: AsyncSession, order: Order, number: str,
+                             payment_intent: str | None, amount: Decimal | None) -> bool:
+    """A top-up's payment came in (the Stripe webhook): the order's charged
+    total grows by it. Never the order's own paid flow: no second
+    confirmation, kitchen alert or Meta purchase event. Idempotent."""
+    entry = top_up_for(order, number)
+    if entry is None or entry.get("status") == "paid":
+        return False
+    got = money(amount if amount is not None else entry["amount"])
+    order.top_ups = [{**t, "status": "paid", "payment_intent": payment_intent,
+                      "paid_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+                     if t.get("number") == number else t for t in order.top_ups]
+    order.total = money(Decimal(order.total or 0) + got)
+    record(order, "customer", f"Paid {got} for {number}")
+    return True
+
+
+async def top_up_expired(order: Order, number: str) -> None:
+    order.top_ups = [{**t, "status": "expired"} if t.get("number") == number
+                     and t.get("status") == "sent" else t for t in (order.top_ups or [])]
+
+
+# --- test mark ----------------------------------------------------------------------------
+
+def mark_test(order: Order, flag: bool, who: str) -> None:
+    if bool(order.marked_test) == flag:
+        return
+    order.marked_test = flag
+    record(order, who, "Marked as the team's test order: left out of every figure" if flag
+           else "No longer a test order: counted in the figures again")
+

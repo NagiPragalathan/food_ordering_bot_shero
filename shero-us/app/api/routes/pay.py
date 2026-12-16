@@ -37,6 +37,8 @@ router = APIRouter(prefix="/pay", tags=["payment"])
 
 # Any business's order number: SHO-261116-K4T9P (Shero US), DST-... (DST India).
 ORDER_NUMBER_RE = re.compile(r"^[A-Z]{2,5}-\d{6}-[0-9A-Z]{5}$")
+# A top-up of an order: SHO-261208-HY1WN-T1 (services/order_edit.send_top_up).
+TOP_UP_RE = re.compile(r"^([A-Z]{2,5}-\d{6}-[0-9A-Z]{5})-T\d{1,2}$")
 
 
 @router.get("/success/{order_number}", response_class=HTMLResponse)
@@ -194,6 +196,20 @@ async def redirect_to_checkout(
     session: AsyncSession = Depends(get_session),
 ):
     """Resolve the short link to the live checkout URL (Stripe or Razorpay)."""
+    top_up = TOP_UP_RE.match(order_number.upper())
+    if top_up:
+        # Dishes the team added to a paid order (services/order_edit): its own link.
+        from app.services import order_edit
+        order = await order_service.get_by_number(session, top_up.group(1))
+        entry = order_edit.top_up_for(order, order_number.upper()) if order else None
+        if entry is None:
+            return _page("Not found", "That payment link is not valid.", "", status=404)
+        if entry.get("status") == "paid":
+            return _page("Already paid", "This payment is done. Thank you!", top_up.group(1))
+        if entry.get("status") != "sent" or not entry.get("url"):
+            return _page("Link expired", "This payment link has expired. Message us on WhatsApp "
+                         "and we will send a new one.", top_up.group(1))
+        return RedirectResponse(entry["url"], status_code=302)
     if not ORDER_NUMBER_RE.match(order_number.upper()):
         return _page("Not found", "That payment link is not valid.", "", status=404)
 

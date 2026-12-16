@@ -102,6 +102,11 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     refund_reason: Mapped[str | None] = mapped_column(String(300))
     refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     refunds: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    # The admin's edits (services/order_edit.py): [{"at", "by", "what"}], and
+    # the extra payments asked for when dishes were added to a paid order:
+    # [{"n", "amount", "session_id", "url", "status", "at", "paid_at"}].
+    edits: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    top_ups: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     cancel_reason: Mapped[str | None] = mapped_column(String(300))
     # The team's own test order paid with a real card: left out of every
     # figure like a test-page payment, but refunds still go through Stripe.

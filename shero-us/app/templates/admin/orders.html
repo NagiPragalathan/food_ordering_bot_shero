@@ -177,6 +177,8 @@
             <div class="flex flex-col items-start gap-1.5">
               {{ ui.payment_badge(row.order.payment_status) }}
               {{ ui.stage_badge(row.order.stage) }}
+              <a href="{{ url_for('admin_order_edit', order_number=row.order.order_number) }}" data-edit-order
+                 class="text-xs font-semibold text-brand-700 hover:underline">Edit order</a>
             </div>
             {% if row.order.loyalty_points %}<div class="mt-1 text-xs text-stone-500">{{ row.order.loyalty_points }} points / {{ row.order.loyalty_state }}</div>{% endif %}
             {% if row.order.loyalty_earned %}<div class="mt-1 text-xs text-emerald-700">Earned {{ row.order.loyalty_earned }} points</div>{% endif %}

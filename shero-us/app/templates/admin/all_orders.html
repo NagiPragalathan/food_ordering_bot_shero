@@ -100,6 +100,7 @@
         'payment': r.payment_status ~ ((' · ' ~ r.payment_method) if r.payment_method else ''),
         'status': r.status, 'bucket': r.bucket,
         'customer_url': (url_for('admin_customers') ~ '?q=' ~ (r.phone | urlencode)) if r.channel == 'smo' else '',
+        'edit_url': (url_for('admin_order_edit', order_number=r.id) ~ '') if r.channel == 'smo' else '',
       } %}
       <tr class="cursor-pointer hover:bg-stone-50 focus-within:bg-stone-50" data-order-row data-detail='{{ detail | tojson }}'>
         <td class="whitespace-nowrap px-4 py-2 font-medium text-stone-900">
@@ -161,6 +162,7 @@
     <dt class="text-stone-500">Status</dt><dd class="col-span-2 text-stone-700"><span data-d="status"></span> · <span data-d="bucket"></span></dd>
   </dl>
   <div class="border-t border-stone-100 px-5 py-3 text-right" data-customer-link-row>
+    <a href="#" data-edit-link class="mr-4 text-sm font-semibold text-brand-700 hover:text-brand-800">Edit order</a>
     <a href="#" data-customer-link class="text-sm font-semibold text-brand-700 hover:text-brand-800">Open the customer and their WhatsApp chat →</a>
   </div>
 </dialog>
@@ -187,6 +189,7 @@
       const link = dialog.querySelector('[data-customer-link]');
       dialog.querySelector('[data-customer-link-row]').hidden = !d.customer_url;
       link.href = d.customer_url || '#';
+      dialog.querySelector('[data-edit-link]').href = d.edit_url || '#';
       dialog.showModal();
     }
     document.querySelectorAll('[data-order-row]').forEach(function (row) {

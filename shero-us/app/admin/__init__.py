@@ -9,7 +9,7 @@ from app.sft import admin as sft_admin
 from app.admin.routes import (all_orders, auth, bot_replies, customers, dashboard, deliveries,
                                feedback,
                                imports, kitchens, loyalty, menu, notifications, nudges,
-                               order_alerts, orders,
+                               order_alerts, order_edit, orders,
                                payouts, promotions, settings)
 
 router = APIRouter(prefix="/admin")
@@ -18,6 +18,7 @@ router.include_router(dashboard.router)
 router.include_router(menu.router)
 router.include_router(imports.router)
 router.include_router(orders.router)
+router.include_router(order_edit.router)
 router.include_router(all_orders.router)
 router.include_router(promotions.router)
 router.include_router(loyalty.router)

@@ -71,6 +71,22 @@ async def stripe_webhook(
         log.warning("stripe_webhook_no_order", type=event_type)
         return {"status": "ignored", "reason": "order not found"}
 
+    # A top-up (dishes added to a paid order by the team: services/order_edit):
+    # its checkout carries the order's id, so it must be caught here, before
+    # the order's own paid flow, which would confirm the order a second time.
+    meta = obj.get("metadata") or {}
+    number = str(meta.get("order_number") or obj.get("client_reference_id") or "")
+    if number.startswith(f"{order.order_number}-T"):
+        from app.services import order_edit
+        if event_type in ("checkout.session.completed", "checkout.session.async_payment_succeeded") \
+                and obj.get("payment_status") in ("paid", "no_payment_required"):
+            await order_edit.handle_top_up_paid(session, order, number,
+                                                _as_id(obj.get("payment_intent")),
+                                                _major(obj.get("amount_total")))
+        elif event_type == "checkout.session.expired":
+            await order_edit.top_up_expired(order, number)
+        return {"status": "ok", "type": event_type, "top_up": number}
+
     customer = await session.get(Customer, order.customer_id)
     if customer is None:
         log.error("stripe_webhook_no_customer", order_number=order.order_number)
