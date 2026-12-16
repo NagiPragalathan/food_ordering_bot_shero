@@ -4,6 +4,32 @@
    delivery day, US Eastern. The website's copy of the bot's orders (its smo
    channel) is never added: it is the same orders. `us` comes from
    admin/routes/dashboard.py. #}
+{# One KPI card: every card the same height (the value and one short line,
+   cut to one line). The card opens its list; "Details" opens the full
+   split-up in a panel over the page (Escape or a click outside closes it). #}
+{% macro kpi(key, label, value, short, href, details, tone='default') %}
+<div class="relative h-full" data-us-card="{{ key }}">
+  <a href="{{ href }}" class="flex h-full flex-col rounded-2xl border border-stone-200 bg-white p-4 pb-9 shadow-card transition hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-5 sm:pb-10">
+    {# Two lines kept for every label, so the values line up across a row. #}
+    <div class="line-clamp-2 min-h-[2.25rem] text-[13px] font-medium leading-[1.15rem] text-stone-500">{{ label }}</div>
+    <div class="mt-1 text-2xl font-semibold tracking-tight tabular-nums
+      {% if tone == 'good' %}text-emerald-700{% elif tone == 'warn' %}text-amber-700{% else %}text-stone-900{% endif %}">{{ value }}</div>
+    <div class="mt-0.5 truncate text-xs text-stone-500" title="{{ short }}">{{ short }}</div>
+  </a>
+  <details class="absolute bottom-2 left-4 sm:left-5" data-kpi-details>
+    <summary class="cursor-pointer list-none rounded-md text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Details</summary>
+    <div class="absolute left-0 top-6 z-30 w-[min(20rem,80vw)] rounded-xl bg-white p-3 text-xs shadow-lg ring-1 ring-stone-200" role="dialog" aria-label="{{ label }}" data-kpi-panel>
+      <div class="mb-2 font-semibold text-stone-900">{{ label }}</div>
+      <table class="w-full">
+        {% for name, amount in details %}
+        <tr><td class="py-1 pr-3 text-stone-600">{{ name }}</td><td class="whitespace-nowrap py-1 text-right font-semibold tabular-nums text-stone-900">{{ amount }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </details>
+</div>
+{% endmacro %}
+
 {% macro block(us, ui, locale, request) %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
 <section class="mb-6" data-us-channels>
@@ -45,66 +71,69 @@
      website and party channels have none. #}
   {% set orders_url = url_for('admin_all_orders') ~ '?' ~ us.query %}
   {% set bot = us.channel in ('all', 'smo') %}
-  {% set card = 'block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500' %}
+  {% set money = locale.money %}
+  {# Every card the same height: the value and one short line. "Details"
+     opens the full explanation and its split-up in a panel; the card itself
+     opens the list behind it. #}
   <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-cards>
     {% if bot and ads is not none and not ads.error %}
-    <a href="#meta-campaigns" class="{{ card }}" data-us-card="ad-spend">
-    {{ ui.stat('Ad spend', locale.money(ads.total), 'Meta ads, WhatsApp bot', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}</a>
+    {{ kpi('ad-spend', 'Ad spend', money(ads.total), 'Meta ads', '#meta-campaigns',
+           [('Meta ads, WhatsApp bot campaigns', money(ads.total)), ('Spent in these dates, as Meta reports it', '')]) }}
     {% endif %}
     {% if bot %}
-    <a href="{{ url_for('admin_customers') }}?{{ us.leads_query }}" class="{{ card }}" data-us-card="leads">
-    {{ ui.stat('Leads', stats.leads, '%d from our Meta campaigns · split by source below · uploaded not counted' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
+    {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
+    {{ kpi('leads', 'Leads', stats.leads, '%d from our Meta ads' | format(stats.meta_leads),
+           url_for('admin_customers') ~ '?' ~ us.leads_query,
+           src + [('From our Meta campaigns (the CPL)', stats.meta_leads), ('Uploaded people, not counted', stats.uploaded)], tone='accent') }}
     {% endif %}
     {% if bot and costs %}
-    <a href="#meta-campaigns" class="{{ card }}" data-us-card="cpl">
-    {{ ui.stat('CPL', locale.money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'spend ÷ %d leads · per Meta ad lead %s' | format(stats.leads, locale.money(costs.per_lead) if costs.per_lead is not none else '—'), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}</a>
+    {{ kpi('cpl', 'CPL', money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'per lead', '#meta-campaigns',
+           [('Ad spend', money(ads.total)), ('÷ leads', stats.leads), ('Cost per lead', money(costs.per_any_lead) if costs.per_any_lead is not none else '—'),
+            ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if costs.per_lead is not none else '—')]) }}
     {% endif %}
-    <a href="{{ orders_url }}" class="{{ card }}" data-us-card="booked">
-    {{ ui.stat('Total orders booked', t.orders, 'every order: completed, cancelled and open', icon='M4 6h16M4 12h16M4 18h10') }}</a>
-    <a href="{{ orders_url }}&bucket=completed" class="{{ card }}" data-us-card="revenue" data-us-revenue>
-    {{ ui.stat('Revenue', locale.money(t.revenue),
-               'incl. tips %s · without tips %s' | format(locale.money(t.tips), locale.money(t.revenue_without_tips)), 'good',
-               icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}</a>
-    <a href="{{ orders_url }}&bucket=completed" class="{{ card }}" data-us-card="completed" data-us-completed>
-    {{ ui.stat('Completed orders', t.completed,
-               ('SMO %d · Website %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else dates,
-               icon='M5 13l4 4L19 7') }}</a>
-    <a href="{{ orders_url }}&bucket=completed&customer=new" class="{{ card }}" data-us-card="new">
-    {{ ui.stat('Orders (new customers)', t.new_customers, 'their first order ever, any channel', 'accent', icon='M12 5v14M5 12h14') }}</a>
-    <a href="{{ orders_url }}&bucket=completed&customer=existing" class="{{ card }}" data-us-card="existing">
-    {{ ui.stat('Orders (existing customers)', t.existing_customers, 'ordered before, any channel', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}</a>
-    <a href="{{ orders_url }}&bucket=cancelled" class="{{ card }}" data-us-card="cancelled" data-us-cancelled>
-    {{ ui.stat('Cancelled orders', t.cancelled,
-               locale.money(t.cancelled_total) ~ ((' · %d never paid (%s, no money taken)' | format(t.cancelled_unpaid, locale.money(t.cancelled_unpaid_total))) if t.cancelled_unpaid else ''),
-               'warn' if t.cancelled else 'default', icon='M6 18L18 6M6 6l12 12') }}</a>
-    <a href="{{ orders_url }}&bucket=open" class="{{ card }}" data-us-card="open" data-us-open>
-    {{ ui.stat('Open orders', t.open,
-               '%d paid, awaiting delivery %s · %d unpaid %s' | format(t.open_paid, locale.money(t.open_paid_total), t.open_unpaid, locale.money(t.open_unpaid_total)),
-               'warn' if t.open else 'default', icon='M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}</a>
+    {{ kpi('booked', 'Total orders booked', t.orders, 'every order', orders_url,
+           [('Completed', t.completed), ('Cancelled', t.cancelled), ('Open', t.open)]) }}
+    {{ kpi('revenue', 'Revenue', money(t.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
+           [('What customers paid (completed orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
+           + ([('WhatsApp (SMO)', money(split.smo.revenue)), ('Website', money(split.website.revenue)), ('Party', money(split.party.revenue))] if us.channel == 'all' else []),
+           tone='good') }}
+    {{ kpi('completed', 'Completed orders', t.completed,
+           ('SMO %d · Web %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else 'paid and delivered',
+           orders_url ~ '&bucket=completed',
+           [('WhatsApp (SMO)', split.smo.completed), ('Website', split.website.completed), ('Party', split.party.completed),
+            ('Counted on the delivery day, US Eastern', '')]) }}
+    {{ kpi('new', 'Orders (new customers)', t.new_customers, 'first order ever', orders_url ~ '&bucket=completed&customer=new',
+           [("First completed order of the customer, any channel", t.new_customers), ("Matched on the last 10 digits of the phone", '')], tone='accent') }}
+    {{ kpi('existing', 'Orders (existing customers)', t.existing_customers, 'ordered before', orders_url ~ '&bucket=completed&customer=existing',
+           [('The customer had a completed order before, any channel', t.existing_customers)]) }}
+    {{ kpi('cancelled', 'Cancelled orders', t.cancelled, money(t.cancelled_total), orders_url ~ '&bucket=cancelled',
+           [('Cancelled', '%d · %s' | format(t.cancelled, money(t.cancelled_total))),
+            ('Of them never paid (no money taken)', '%d · %s' | format(t.cancelled_unpaid, money(t.cancelled_unpaid_total)))],
+           tone='warn' if t.cancelled else 'default') }}
+    {{ kpi('open', 'Open orders', t.open, '%d paid · %d unpaid' | format(t.open_paid, t.open_unpaid), orders_url ~ '&bucket=open',
+           [('Paid, awaiting delivery', '%d · %s' | format(t.open_paid, money(t.open_paid_total))),
+            ('Unpaid (link sent or expired)', '%d · %s' | format(t.open_unpaid, money(t.open_unpaid_total)))],
+           tone='warn' if t.open else 'default') }}
   </div>
   {# More figures for the same orders. #}
-  <div class="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-more>
+  <div class="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6" data-us-more>
     {% if bot %}
-    <a href="{{ url_for('admin_customers') }}?{{ us.uploaded_query }}" class="{{ card }}" data-us-card="uploaded">
-    {{ ui.stat('Uploaded (not leads)', stats.uploaded, 'added from an uploaded list in these dates; not in Leads or CPL', icon='M12 16V4m0 0l-4 4m4-4l4 4M4 20h16') }}</a>
+    {{ kpi('uploaded', 'Uploaded (not leads)', stats.uploaded, 'not counted', url_for('admin_customers') ~ '?' ~ us.uploaded_query,
+           [('Added from an uploaded list in these dates', stats.uploaded), ('Not counted in Leads, conversion or CPL', '')]) }}
     {% endif %}
-    {{ ui.stat('Average order', locale.money(t.average) if t.average is not none else '—', 'revenue ÷ completed orders', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
-    {{ ui.stat('Discounts', locale.money(t.discount),
-               'delivery fees %s · tax %s' | format(locale.money(t.delivery_fees), locale.money(t.tax)),
-               icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
-    <a href="{{ orders_url }}&bucket=completed&customer=repeat" class="{{ card }}" data-us-card="repeat" data-us-repeat>
-    {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders up to the end of these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}</a>
-    <div data-us-dishes>
-    {{ ui.stat('Dishes sold', t.items,
-               ('list price %s − discounts %s + delivery fees %s + tax %s + tips %s = revenue %s' | format(
-                   locale.money(t.mrp), locale.money(t.discount), locale.money(t.delivery_fees), locale.money(t.tax),
-                   locale.money(t.tips), locale.money(t.revenue)))
-               ~ ((' (%s%s from orders whose own fields do not add up)' | format('+' if t.unexplained > 0 else '−', locale.money(t.unexplained | abs))) if t.unexplained | abs >= 0.01 else ''),
-               icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
-    </div>
-    <div data-us-kitchen-payout>
-    {{ ui.stat('Kitchen payout', locale.money(t.ppp), 'revenue after kitchens %s' | format(locale.money(t.after_kitchens)), icon='M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6') }}
-    </div>
+    {{ kpi('average', 'Average order', money(t.average) if t.average is not none else '—', 'per order', orders_url ~ '&bucket=completed',
+           [('Revenue', money(t.revenue)), ('÷ completed orders', t.completed)]) }}
+    {{ kpi('discounts', 'Discounts', money(t.discount), 'on completed', orders_url ~ '&bucket=completed',
+           [('Discounts', money(t.discount)), ('Delivery fees charged', money(t.delivery_fees)), ('Tax', money(t.tax))]) }}
+    {{ kpi('repeat', 'Repeat customers', us.combined.repeat_customers | length, 'ordered 2+ times', orders_url ~ '&bucket=completed&customer=repeat',
+           [('Customers with a completed order here and 2+ in all (up to the end of these dates)', us.combined.repeat_customers | length),
+            ('Any channel, matched on the phone', '')]) }}
+    {{ kpi('dishes', 'Dishes sold', t.items, 'list price %s' | format(money(t.mrp)), orders_url ~ '&bucket=completed',
+           [('List price', money(t.mrp)), ('− Discounts', money(t.discount)), ('+ Delivery fees', money(t.delivery_fees)),
+            ('+ Tax', money(t.tax)), ('+ Tips', money(t.tips)), ('= Revenue', money(t.revenue))]
+           + ([('Orders whose own fields do not add up', ('+' if t.unexplained > 0 else '−') ~ money(t.unexplained | abs))] if t.unexplained | abs >= 0.01 else [])) }}
+    {{ kpi('payout', 'Kitchen payout', money(t.ppp), 'left %s' | format(money(t.after_kitchens)), orders_url ~ '&bucket=completed',
+           [('Revenue', money(t.revenue)), ('− Paid to kitchens', money(t.ppp)), ('= Left after kitchens', money(t.after_kitchens))]) }}
   </div>
 
   {% if bot and stats.lead_sources %}
@@ -240,4 +269,26 @@
   </section>
   {% endif %}
 </section>
+<script>
+  (function () {
+    function close(except) {
+      document.querySelectorAll('[data-kpi-details][open]').forEach(function (d) { if (d !== except) d.open = false; });
+    }
+    document.addEventListener('click', function (e) {
+      const own = e.target.closest('[data-kpi-details]');
+      close(own);
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(null); });
+    // A panel that would run off the right edge moves left to stay on screen.
+    document.querySelectorAll('[data-kpi-details]').forEach(function (d) {
+      d.addEventListener('toggle', function () {
+        const panel = d.querySelector('[data-kpi-panel]');
+        if (!panel || !d.open) return;
+        panel.style.left = '0px';
+        const over = panel.getBoundingClientRect().right - (document.documentElement.clientWidth - 12);
+        if (over > 0) panel.style.left = (-over) + 'px';
+      });
+    });
+  })();
+</script>
 {% endmacro %}

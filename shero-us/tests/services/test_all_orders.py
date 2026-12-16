@@ -204,8 +204,8 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     block = page.split("data-us-channels", 1)[1].split("data-bot-heading", 1)[0]
     assert stat(block, "Completed orders") == "19"
     assert stat(block, "Revenue") == "$1295.82"
-    assert "incl. tips $35.00 · without tips $1260.82" in block
-    assert "SMO 11 · Website 8 · Party 0" in block
+    assert "incl. tips $35.00" in block and "$1260.82" in block   # tips and without tips: in Details
+    assert "SMO 11 · Web 8 · Party 0" in block
     assert stat(block, "Open orders") == "5" and stat(block, "Total orders booked") == "26"
     import re
     assert 'data-attention="cancelled_paid"' in block
@@ -282,7 +282,8 @@ def test_the_order_panel_script_parses():
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
-    page = (Path(__file__).resolve().parents[2] / "app/templates/admin/all_orders.html").read_text("utf-8")
+    root = Path(__file__).resolve().parents[2] / "app/templates/admin"
+    page = "".join((root / name).read_text("utf-8") for name in ("all_orders.html", "_us_channels.html"))
     for script in re.findall(r"<script>(.*?)</script>", page, re.S):
         result = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0, 'utf8'))"],
                                 input=script, capture_output=True, text=True)
@@ -542,8 +543,9 @@ async def test_dishes_sold_shows_how_revenue_is_made_up(session, everything):
     loaded = await all_orders.load(session, FIRST, LAST)
     t = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior).total
     assert t.unexplained == t.revenue - (t.mrp - t.discount + t.delivery_fees + t.tax + t.tips)
-    block = _client(session).get(f"/admin/?{QUERY}").text.split("data-us-dishes", 1)[1].split("</a>", 1)[0]
-    assert "list price" in block and "= revenue $1295.82" in block
+    block = _client(session).get(f"/admin/?{QUERY}").text.split('data-us-card="dishes"', 1)[1].split("</details>", 1)[0]
+    for part in ("List price", "− Discounts", "+ Delivery fees", "+ Tax", "+ Tips", "= Revenue", "$1295.82"):
+        assert part in block, part
 
 
 def test_every_admin_template_compiles():
