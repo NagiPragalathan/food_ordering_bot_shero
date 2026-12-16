@@ -76,10 +76,15 @@ class Recorder:
 @pytest.fixture(autouse=True)
 def _party_settings_fresh():
     """Party Orders' settings are cached per process; one test's Live setting
-    must never answer another test's WhatsApp message."""
+    must never answer another test's WhatsApp message. The party menu too:
+    one test's menu must never be another's."""
+    from app.party import menu as party_menu
+
     config.clear_cache()
+    party_menu.clear_cache()
     yield
     config.clear_cache()
+    party_menu.clear_cache()
 
 
 @pytest.fixture(autouse=True)

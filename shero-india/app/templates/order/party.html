@@ -292,7 +292,7 @@
   var MAPS = JSON.parse(document.getElementById('party-maps').textContent) || {};
   var CFG = S.config, SYM = CFG.symbol;
   var STEPS = [['event', 'Event'], ['location', 'Location'], ['menu', 'Menu'], ['review', 'Review']];
-  var step = 'event', menu = null, cuisine = '', category = '', query = '', analysed = null;
+  var step = 'event', menu = null, sized = false, cuisine = '', category = '', query = '', analysed = null;
   var qty = {};                       // dish id -> quantity, as the page shows it
   var timers = {};
   var SPINNER = '<svg class="spin h-4 w-4" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
@@ -879,9 +879,11 @@
         return;
       }
       menu = data.cuisines;
+      sized = !!data.sized;
       cuisine = menu.length ? menu[0].slug : '';
       category = '';
       drawDishes();
+      drawBar();             // the cart's dishes and sizes are known now
     });
   }
   function stepper(id) {
@@ -894,7 +896,30 @@
       '<input type="number" inputmode="numeric" min="0" max="' + CFG.max_quantity + '" value="' + n + '" data-qty="' + esc(id) + '" aria-label="Quantity" class="h-10 w-14 border-x border-brand-200 bg-white text-center text-[15px] font-semibold tabular-nums outline-none focus:bg-brand-50">' +
       '<button type="button" data-more="' + esc(id) + '" aria-label="More" class="h-10 w-10 select-none touch-manipulation text-xl font-semibold text-brand-700 active:bg-brand-50">+</button></div>';
   }
+  function picture(item) {
+    return item.thumb_url ? '<img src="' + esc(item.thumb_url) + '" alt="" loading="lazy" width="80" height="80" class="h-20 w-20 shrink-0 rounded-xl bg-mist-100 object-cover">'
+      : '<div class="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600/70" aria-hidden="true">' + icon('bowl', 'h-8 w-8') + '</div>';
+  }
+  function inCart(item) {
+    return item.sizes ? item.sizes.some(function (s) { return (qty[s.id] || 0) > 0; }) : (qty[item.id] || 0) > 0;
+  }
+  // A party-menu dish: one row per size (a tray, or so many pieces), each
+  // with its own price and quantity.
+  function sizedCard(item, where) {
+    var on = inCart(item);
+    return '<article data-dish="' + esc(item.id) + '" class="flex flex-col rounded-2xl border bg-white p-3 shadow-card transition ' +
+      (on ? 'border-brand-500 ring-1 ring-brand-500' : 'border-mist-200') + '"><div class="flex gap-3">' + picture(item) +
+      '<div class="min-w-0 flex-1"><h3 class="text-[15px] font-semibold leading-snug">' + esc(item.name) + '</h3>' +
+      (where ? '<p class="mt-0.5 truncate text-[11px] font-medium uppercase tracking-wide text-brand-700">' + esc(where) + '</p>' : '') +
+      (item.description ? '<p class="mt-0.5 line-clamp-3 text-xs leading-snug text-stone-500">' + esc(item.description) + '</p>' : '') +
+      '</div></div><div class="mt-2 divide-y divide-mist-100 border-t border-mist-100">' + item.sizes.map(function (size) {
+        return '<div class="flex items-center justify-between gap-2 py-2"><p class="min-w-0 leading-tight"><span class="block text-sm font-medium">' + esc(size.label) +
+          '</span><span class="block text-[15px] font-semibold tabular-nums">' + money(size.price) + '</span></p>' +
+          '<div class="shrink-0" data-stepper="' + esc(size.id) + '">' + stepper(size.id) + '</div></div>';
+      }).join('') + '</div></article>';
+  }
   function dishCard(item, where) {
+    if (item.sizes) { return sizedCard(item, where); }
     var detail = [item.pack_size, item.serves ? 'Serves ' + item.serves : ''].filter(Boolean).join(' · ') || item.description;
     var on = (qty[item.id] || 0) > 0;
     return '<article data-dish="' + esc(item.id) + '" class="flex gap-3 rounded-2xl border bg-white p-3 shadow-card transition ' +
@@ -909,7 +934,7 @@
   }
   function chosenIn(cat) {
     var n = 0;
-    cat.items.forEach(function (item) { if (qty[item.id]) { n++; } });
+    cat.items.forEach(function (item) { if (inCart(item)) { n++; } });
     return n;
   }
   function drawSections() {
@@ -959,11 +984,20 @@
       : 'No dishes match “' + query.trim() + '”. Try another word.';
     show(empty, !found);
   }
-  function price(id) {
+  // The menu's dish (or a party-menu dish's size) a cart id is.
+  function find(id) {
     var hit = null;
     (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
-      if (item.id === id) { hit = item; }
+      if (item.sizes) {
+        item.sizes.forEach(function (size) {
+          if (size.id === id) { hit = {name: item.name + ' · ' + size.label, price: size.price, dish: item.id}; }
+        });
+      } else if (item.id === id) { hit = {name: item.name, price: item.price, dish: item.id}; }
     }); }); });
+    return hit;
+  }
+  function price(id) {
+    var hit = find(id);
     if (hit) { return {name: hit.name, price: hit.price}; }
     var line = S.cart.filter(function (l) { return l.id === id; })[0];
     return line ? {name: line.name, price: line.price} : {name: '', price: 0};
@@ -977,9 +1011,14 @@
       if (input && n) { input.value = n; return; }                        // keeps a held button in place
       el.innerHTML = stepper(id);
     });
-    document.querySelectorAll('[data-dish="' + sel(id) + '"]').forEach(function (card) {
-      card.classList.toggle('border-brand-500', n > 0); card.classList.toggle('ring-1', n > 0);
-      card.classList.toggle('ring-brand-500', n > 0); card.classList.toggle('border-mist-200', !n);
+    var hit = find(id), dish = hit ? hit.dish : id;
+    document.querySelectorAll('[data-dish="' + sel(dish) + '"]').forEach(function (card) {
+      // A party-menu dish stays marked while any of its sizes is in the cart.
+      var on = n > 0 || Array.prototype.some.call(card.querySelectorAll('[data-stepper]'), function (el) {
+        return (qty[el.dataset.stepper] || 0) > 0;
+      });
+      card.classList.toggle('border-brand-500', on); card.classList.toggle('ring-1', on);
+      card.classList.toggle('ring-brand-500', on); card.classList.toggle('border-mist-200', !on);
     });
     if (step === 'menu' && menu && !query.trim()) { drawSections(); }
     drawBar(); drawReviewTotals();
@@ -1030,14 +1069,21 @@
     return lines;
   }
   function localTotals() {
-    var count = 0, total = 0, dishes = 0;
-    localLines().forEach(function (line) { dishes++; count += line.quantity; total += line.quantity * line.price; });
+    var count = 0, total = 0, seen = {}, dishes = 0;
+    localLines().forEach(function (line) {
+      // Two sizes of one party-menu dish are one dish.
+      var hit = find(line.id), dish = hit ? hit.dish : line.id;
+      if (!seen[dish]) { seen[dish] = true; dishes++; }
+      count += line.quantity; total += line.quantity * line.price;
+    });
     return {count: count, total: total, dishes: dishes};
   }
   function drawBar() {
     if (step !== 'menu') { return; }
     var t = localTotals(), main = $('bar-main');
-    $('bar-count').textContent = t.count ? t.dishes + (t.dishes === 1 ? ' dish · ' : ' dishes · ') + t.count + (t.count === 1 ? ' portion' : ' portions')
+    // A party menu sells trays and packs of pieces; the everyday menu, portions.
+    var unit = sized ? [' item', ' items'] : [' portion', ' portions'];
+    $('bar-count').textContent = t.count ? t.dishes + (t.dishes === 1 ? ' dish · ' : ' dishes · ') + t.count + (t.count === 1 ? unit[0] : unit[1])
       : 'Your cart is empty';
     $('bar-total').textContent = t.count ? money(t.total) + ' food total' : 'Add dishes and quantities';
     main.textContent = 'Review order';

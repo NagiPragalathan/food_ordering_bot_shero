@@ -15,11 +15,16 @@
                  instead once the 24-hour window has closed, when an executive
                  takes over; the Later check-in; the updates after payment
     Messages     everything the bot says, editable
+    Menu         the party menu (party/menu.py): dishes by the tray or by the
+                 piece, each size's price and PPP; replaced by uploading a CSV.
+                 The PPP is for admins only, as ad spend is
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
+import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -39,18 +44,20 @@ from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyOrder
 from app.db.session import get_session
 from app.party import config, delivery, flow, imports, nudges, orders, payments, rules, sending
+from app.party import menu as party_menu
 from app.party import shadowfax as party_shadowfax
 from app.party import tracking as party_tracking
 from app.party import content as c
 from app.party import wa_templates
 from app.party import crm as party_crm
 from app.party.config import MODES, PartyConfigError
-from app.services import promotions
+from app.services import media, media_thumbs, promotions
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/party", tags=["admin"])
 
-TABS = {"orders": "Orders", "settings": "Settings", "nudges": "Nudges", "messages": "Messages"}
+TABS = {"orders": "Orders", "menu": "Menu", "settings": "Settings", "nudges": "Nudges",
+        "messages": "Messages"}
 # The updates after payment that can have a template (Nudges tab), named.
 UPDATE_LABELS = {"paid": "Payment received", **c.FULFILMENT}
 VIEWS = {"": "All open", "executive": "Needs an executive", "team": "With the team",
@@ -178,7 +185,9 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                "modes": MODES, "c": c, "show": rules.show, "url": lambda **kw: _url(request, **kw),
                "local": lambda when: _local(cfg, when), "ready": readiness(cfg),
                # "Party Orders India" and the WhatsApp number it runs on.
-               "party_name": c.title(), "channel": whatsapp_channel()}
+               "party_name": c.title(), "channel": whatsapp_channel(),
+               # What a dish costs Shero (the party menu's PPP): admins only.
+               "see_ppp": current_user.is_admin}
 
     if order:
         found = await orders.by_number(session, order)
@@ -190,7 +199,7 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                      if found.promo_code else None)
         context.update(
             coupon_saving=rules.totals(found, cfg, promotion).discount,
-            tab="orders", order=found, lines=rules.lines(found),
+            tab="orders", order=found, lines=rules.lines(found), ppp_total=rules.ppp_total(found),
             event_line=orders.event_line(found), tags=orders.tags(found),
             timeline=await orders.timeline(session, found),
             next_nudge=nudges.next_nudge(found, cfg), reasons=rules.bulk_reasons(found, cfg),
@@ -275,6 +284,13 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
     elif tab == "messages":
         context.update(texts=[(key, label, default, (cfg.texts or {}).get(key, ""))
                               for key, (label, default) in c.TEXTS.items()])
+    elif tab == "menu":
+        saved_by, saved_at = await party_menu.saved(session)
+        party = await party_menu.load(session, fresh=True)
+        context.update(party_menu=party, menu_counts=party.counts(), menu_by=saved_by,
+                       menu_at=_local(cfg, saved_at) if saved_at else "",
+                       thumb=media_thumbs.thumb_url,
+                       with_pictures=sum(1 for dish in party.dishes if dish.picture))
     return render(request, "admin/party.html", context)
 
 
@@ -500,6 +516,112 @@ async def save_messages(request: Request, session: AsyncSession = Depends(get_se
     return redirect(_url(request, tab="messages"),
                     flash=("success", f"Saved. {len(texts)} of {len(c.TEXTS)} messages use "
                                       "your own wording."))
+
+
+def _admins_only(current_user: AdminUser) -> None:
+    """The party menu's file carries each size's PPP: admins only, as ad spend is."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admins only")
+
+
+@router.post("/menu", name="admin_party_menu")
+async def upload_menu(request: Request, session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """The party menu from an uploaded CSV: it replaces the whole menu, or
+    nothing changes."""
+    _admins_only(current_user)
+    back = _url(request, tab="menu")
+    upload = (await request.form()).get("file")
+    if upload is None or not hasattr(upload, "read"):
+        return redirect(back, flash=("error", "Choose the menu's CSV file first."))
+    try:
+        menu = party_menu.from_csv(await upload.read(party_menu.MAX_BYTES + 1))
+    except party_menu.MenuError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    await party_menu.save(session, menu, current_user.email)
+    counts = menu.counts()
+    log.info("party_menu_saved", dishes=counts["dishes"], sizes=counts["sizes"],
+             by=current_user.email)
+    note = ("" if menu.active else " None of it is on the menu, so the party page shows the "
+            "everyday menu.")
+    return redirect(back, flash=("success", f"Saved the party menu: {counts['dishes']} dishes, "
+                                            f"{counts['sizes']} sizes.{note}"))
+
+
+@router.get("/menu.csv", name="admin_party_menu_csv")
+async def download_menu(session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """The party menu as the upload reads it, PPP included."""
+    _admins_only(current_user)
+    menu = await party_menu.load(session, fresh=True)
+    return StreamingResponse(
+        iter([party_menu.to_csv(menu)]), media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="party-menu.csv"'})
+
+
+MAX_PICTURE_BYTES = 8 * 2**20
+MAX_PICTURES = 200
+
+
+@router.post("/menu/pictures", name="admin_party_menu_pictures")
+async def upload_pictures(request: Request, session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    """Dish photos, each named by its dish's code (P01.jpg, P02.png ...): kept
+    with the business's other menu photos and shown on the party page."""
+    _admins_only(current_user)
+    back = _url(request, tab="menu")
+    form = await request.form()
+    files = [f for f in form.getlist("files")
+             if hasattr(f, "read") and (getattr(f, "filename", "") or "").strip()]
+    menu = (await party_menu.load(session, fresh=True)).model_copy(deep=True)
+    if not menu.dishes:
+        return redirect(back, flash=("error", "Upload the menu's CSV first, then its pictures."))
+    if not files:
+        return redirect(back, flash=("error", "Choose the pictures first."))
+    dishes = {dish.code: dish for dish in menu.dishes}
+    done, unknown, failed = [], [], []
+    for upload in files[:MAX_PICTURES]:
+        name = upload.filename.replace("\\", "/").rsplit("/", 1)[-1]
+        code = re.split(r"[^A-Za-z0-9]", name, maxsplit=1)[0].upper()
+        dish = dishes.get(code)
+        if dish is None:
+            unknown.append(name)
+            continue
+        data = await upload.read(MAX_PICTURE_BYTES + 1)
+        # The photo's own digest is in its name: /media is cached for good, so
+        # a new photo for a dish must be a new address.
+        url = (None if not data or len(data) > MAX_PICTURE_BYTES else
+               media.store_bytes(data, key=f"party-menu:{code}:{hashlib.sha1(data).hexdigest()}"))
+        if not url:
+            failed.append(name)
+            continue
+        dish.picture = url
+        done.append(code)
+    if done:
+        await party_menu.save(session, menu, current_user.email)
+    log.info("party_menu_pictures", saved=len(done), unknown=len(unknown), failed=len(failed),
+             by=current_user.email)
+    parts = [f"{len(done)} picture{'' if len(done) == 1 else 's'} saved"]
+    if unknown:
+        parts.append(f"{len(unknown)} not named by a dish code on the menu "
+                     f"({', '.join(unknown[:5])}{' …' if len(unknown) > 5 else ''})")
+    if failed:
+        parts.append(f"{len(failed)} could not be read as a picture (8 MB at most): "
+                     f"{', '.join(failed[:5])}")
+    return redirect(back, flash=("success" if done and not (unknown or failed) else
+                                 "warning" if done else "error", "; ".join(parts) + "."))
+
+
+@router.post("/menu/clear", name="admin_party_menu_clear")
+async def clear_menu(request: Request, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """No party menu: the party page shows the everyday menu again."""
+    _admins_only(current_user)
+    await party_menu.save(session, party_menu.PartyMenu(), current_user.email)
+    log.info("party_menu_cleared", by=current_user.email)
+    return redirect(_url(request, tab="menu"),
+                    flash=("success", "The party menu is removed. The party page shows the "
+                                      "everyday menu (Settings: Cuisines)."))
 
 
 # --- Track rider ------------------------------------------------------------------------------
@@ -779,8 +901,11 @@ async def export(view: str = "all",
         .limit(5000))).scalars().all()
     out = io.StringIO()
     writer = csv_safe.writer(out)
-    writer.writerow(CSV_COLUMNS)
+    # The PPP of the cart (what the dishes cost Shero) for admins only, last.
+    see_ppp = current_user.is_admin
+    writer.writerow(CSV_COLUMNS + (("PPP total",) if see_ppp else ()))
     for o in rows:
+        ppp = rules.ppp_total(o) if see_ppp else None
         writer.writerow([
             o.number, o.customer_name or "", f"+{o.whatsapp_number}", o.email or "",
             o.event_type or "", o.event_date.isoformat() if o.event_date else "",
@@ -795,7 +920,8 @@ async def export(view: str = "all",
             o.payment_status, o.promo_code or "", o.discount if o.discount else "",
             o.total, o.amount_paid if o.amount_paid is not None else "",
             o.fulfilment or "", o.feedback_rating or "", "yes" if o.opted_out else "no",
-            _local(cfg, o.created_at), _local(cfg, o.last_activity_at)])
+            _local(cfg, o.created_at), _local(cfg, o.last_activity_at)]
+            + ([ppp if ppp is not None else ""] if see_ppp else []))
     return StreamingResponse(
         iter([out.getvalue()]), media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="party-orders.csv"'})

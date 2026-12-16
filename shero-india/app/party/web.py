@@ -42,6 +42,7 @@ from app.db.session import get_session
 from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geocode
 from app.party import config, coupons, flow, orders, payments, rules
 from app.party import content as c
+from app.party import menu as party_menu
 from app.party.config import PartyConfig
 from app.services import delivery_address
 from app.services import kitchen as kitchen_service
@@ -276,12 +277,32 @@ async def _maps(session: AsyncSession, order: PartyOrder) -> dict:
             "country": settings.country_code.upper()}
 
 
+def _dish_json(dish: party_menu.Dish) -> dict:
+    """A party-menu dish for the page: its sizes are what goes in the cart
+    (never its PPP)."""
+    sizes = dish.on_sale()
+    return {"id": dish.code, "name": dish.name, "price": float(min(s.price for s in sizes)),
+            "pack_size": "", "serves": "", "image_url": dish.picture,
+            "thumb_url": media_thumbs.thumb_url(dish.picture), "description": dish.description,
+            "sizes": [{"id": dish.size_id(s), "label": s.label, "price": float(s.price)}
+                      for s in sizes]}
+
+
 @router.get("/{token}/menu")
 async def menu_json(token: str, session: AsyncSession = Depends(get_session)) -> dict:
-    """The party menu, grouped for the page to draw at once."""
+    """The party menu, grouped for the page to draw at once: the party
+    menu's dishes and sizes (party/menu.py) when there is one, otherwise the
+    everyday menu's cuisines."""
     order, cfg = await _load(session, token)
     if order is None:
         return GONE
+    party = await party_menu.load(session)
+    if party.active:
+        categories = [{"name": name, "slug": party_menu.slug(name) or f"section-{index}",
+                       "items": [_dish_json(dish) for dish in dishes]}
+                      for index, (name, dishes) in enumerate(party.categories(), start=1)]
+        return {"ok": True, "sized": True,
+                "cuisines": [{"name": "Party menu", "slug": "party", "categories": categories}]}
     wanted = {slug.lower() for slug in cfg.cuisines}
     cuisines = []
     for cuisine in await menu_service.list_cuisines(session):
@@ -519,14 +540,13 @@ async def _set_quantity(session: AsyncSession, token: str, body: dict) -> dict:
             if isinstance(line, dict) and line.get("retailer_id") != retailer_id]
     if quantity > 0:
         # Name and price come from the menu, never from the browser.
-        item = (await menu_service.get_by_retailer_ids(session, [retailer_id])).get(retailer_id)
+        item = (await _priced(session, [retailer_id])).get(retailer_id)
         if item is None:
             return {"ok": False, "error": "That dish is no longer available.", **cart_json(order)}
         place = next((i for i, line in enumerate(order.items or [])
                       if isinstance(line, dict) and line.get("retailer_id") == retailer_id),
                      len(kept))
-        kept.insert(place, {"retailer_id": retailer_id, "name": item.name,
-                            "quantity": quantity, "unit_price": str(item.price)})
+        kept.insert(place, {**item, "quantity": quantity})
     order.items = kept
     orders.touch(order)
     if kept:
@@ -563,19 +583,42 @@ def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
     return ""
 
 
+async def _priced(session: AsyncSession, ids: list[str]) -> dict[str, dict]:
+    """Each dish id's cart line at today's menu (its name, price and, from
+    the party menu, its PPP); an id that is not on sale is left out. While
+    there is a party menu (party/menu.py) its sizes are what is sold,
+    otherwise the everyday menu's dishes."""
+    found: dict[str, dict] = {}
+    party = await party_menu.load(session)
+    if party.active:
+        for retailer_id in ids:
+            hit = party.find(retailer_id)
+            if hit is None:
+                continue
+            dish, size = hit
+            found[retailer_id] = {"retailer_id": retailer_id, "name": dish.line_name(size),
+                                  "unit_price": str(size.price)}
+            if size.ppp is not None:
+                found[retailer_id]["unit_ppp"] = str(size.ppp)
+        return found
+    for retailer_id, item in (await menu_service.get_by_retailer_ids(session, ids)).items():
+        found[retailer_id] = {"retailer_id": retailer_id, "name": item.name,
+                              "unit_price": str(item.price)}
+    return found
+
+
 async def _reprice(session: AsyncSession, order: PartyOrder) -> list[str]:
     """The cart at today's menu prices; the names of dishes no longer on sale
     (dropped from the cart)."""
     cart = rules.lines(order)
-    found = await menu_service.get_by_retailer_ids(session, [l["retailer_id"] for l in cart])
+    found = await _priced(session, [l["retailer_id"] for l in cart])
     kept, gone = [], []
     for line in cart:
         item = found.get(line["retailer_id"])
         if item is None:
             gone.append(line["name"])
             continue
-        kept.append({"retailer_id": line["retailer_id"], "name": item.name,
-                     "quantity": line["quantity"], "unit_price": str(item.price)})
+        kept.append({**item, "quantity": line["quantity"]})
     order.items = kept
     return gone
 

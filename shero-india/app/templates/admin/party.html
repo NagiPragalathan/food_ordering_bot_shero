@@ -128,16 +128,18 @@
       </header>
       <div class="p-5">
         {% if lines %}
+        {% set with_ppp = see_ppp and ppp_total is not none %}
         <table class="w-full text-sm">
-          <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="pb-2 font-medium">Dish</th><th class="pb-2 text-right font-medium">Qty</th><th class="pb-2 text-right font-medium">Each</th><th class="pb-2 text-right font-medium">Total</th></tr></thead>
+          <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="pb-2 font-medium">Dish</th><th class="pb-2 text-right font-medium">Qty</th><th class="pb-2 text-right font-medium">Each</th>{% if with_ppp %}<th class="pb-2 text-right font-medium" title="What one costs Shero (the party menu's PPP)">PPP each</th>{% endif %}<th class="pb-2 text-right font-medium">Total</th></tr></thead>
           <tbody class="divide-y divide-stone-100">
             {% for line in lines %}
-            <tr><td class="py-2">{{ line.name }}</td><td class="py-2 text-right tabular-nums">{{ line.quantity }}</td><td class="py-2 text-right tabular-nums">{{ show(line.unit_price) }}</td><td class="py-2 text-right tabular-nums">{{ show(line.line_total) }}</td></tr>
+            <tr><td class="py-2">{{ line.name }}</td><td class="py-2 text-right tabular-nums">{{ line.quantity }}</td><td class="py-2 text-right tabular-nums">{{ show(line.unit_price) }}</td>{% if with_ppp %}<td class="py-2 text-right tabular-nums text-stone-500" data-party-ppp>{{ show(line.unit_ppp) if line.unit_ppp is not none else '–' }}</td>{% endif %}<td class="py-2 text-right tabular-nums">{{ show(line.line_total) }}</td></tr>
             {% endfor %}
           </tbody>
         </table>
         <div class="mt-3 grid gap-1 border-t border-dashed border-stone-200 pt-3 text-sm sm:ml-auto sm:w-72">
           <div class="flex justify-between text-stone-500"><span>Menu price of the cart</span><span class="tabular-nums">{{ show(menu_bill.dish_total) }}</span></div>
+          {% if with_ppp %}<div class="flex justify-between text-stone-500" data-party-ppp-total><span>PPP of the cart (admins only)</span><span class="tabular-nums">{{ show(ppp_total) }}</span></div>{% endif %}
           {% if order.total %}
           <div class="flex justify-between"><span>Food{{ ' (quoted)' if order.quoted_at else '' }}</span><span class="tabular-nums">{{ show(order.dish_total) }}</span></div>
           <div class="flex justify-between"><span>Delivery</span><span class="tabular-nums">{{ show(order.delivery_fee) }}</span></div>
@@ -497,7 +499,8 @@
     </div>
     {{ field('Most of one dish the page accepts', 'max_item_quantity', cfg.max_item_quantity, None, 'number') }}
     <label class="block"><span class="text-xs font-medium text-stone-600">Cuisines on the party menu (one per line)</span>
-      <textarea name="cuisines" rows="2" placeholder="Empty: every cuisine on the Menu page" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.cuisines | join('\n') }}</textarea></label>
+      <textarea name="cuisines" rows="2" placeholder="Empty: every cuisine on the Menu page" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">{{ cfg.cuisines | join('\n') }}</textarea>
+      <span class="mt-1 block text-xs text-stone-500">Used only while there is no party menu (the Menu tab). With one, the party page sells its dishes by size instead.</span></label>
   </div>
   {% endcall %}
 
@@ -631,6 +634,72 @@
   </div>
   <button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save messages</button>
 </form>
+
+{# ====================================================================================== #}
+{% elif tab == 'menu' %}
+<section class="space-y-5" data-party-menu-tab>
+  <div class="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
+    <div class="max-w-2xl text-sm text-stone-600">
+      <h2 class="text-base font-semibold text-stone-900">Party menu</h2>
+      {% if party_menu.active %}
+      <p class="mt-1">The party page sells these dishes by size (1000 ml, 2000 ml ... or so many pieces) at the <b>Price</b> shown. {{ menu_counts.on_sale }} of {{ menu_counts.dishes }} dishes are on the menu, {{ menu_counts.sizes }} sizes in all.{% if menu_by %} Saved by {{ menu_by }}{% if menu_at %} on {{ menu_at }}{% endif %}.{% endif %}</p>
+      {% else %}
+      <p class="mt-1">No party menu yet: the party page shows the everyday menu (Settings: Cuisines on the party menu). Upload one to sell dishes by size (ml or pieces).</p>
+      {% endif %}
+      {% if see_ppp %}<p class="mt-1 text-xs text-stone-500"><b>PPP</b> is what a size costs Shero. Only admins see it, here and on each order; customers never do.</p>{% endif %}
+    </div>
+    {% if see_ppp %}
+    <div class="flex flex-wrap items-center gap-2">
+      {% if party_menu.dishes %}<a href="{{ url_for('admin_party_menu_csv') }}" class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50" data-party-menu-download>Download CSV</a>{% endif %}
+      <form method="post" action="{{ url_for('admin_party_menu') }}" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2" data-party-menu-upload
+            onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+        <input type="file" name="file" accept=".csv,text/csv" required
+               class="block w-56 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+        <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Upload and replace</button>
+      </form>
+      {% if party_menu.dishes %}
+      <form method="post" action="{{ url_for('admin_party_menu_clear') }}" onsubmit="return confirm('Remove the party menu? The party page will show the everyday menu again.');">
+        <button class="rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Remove</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% if see_ppp %}
+  <p class="text-xs text-stone-500">The CSV has one row per dish and size: <b>Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu</b>. Rows with the same code are one dish. Put <i>no</i> under On menu to hide a size. An upload replaces the whole menu; a file with a mistake changes nothing and says which lines to fix.</p>
+  {% if party_menu.dishes %}
+  <form method="post" action="{{ url_for('admin_party_menu_pictures') }}" enctype="multipart/form-data" class="flex flex-wrap items-center gap-3 rounded-2xl border border-stone-200/70 bg-white px-5 py-4 text-sm shadow-card" data-party-menu-pictures
+        onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+    <span class="text-stone-600"><b class="text-stone-900">Pictures</b> · {{ with_pictures }} of {{ menu_counts.dishes }} dishes have one. Name each photo by its dish code (P01.jpg, P02.jpg …); several at once is fine.</span>
+    <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required
+           class="block w-56 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+    <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Upload pictures</button>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% for category, dishes in party_menu.categories(hidden=True) %}
+  <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
+    <h3 class="border-b border-stone-100 bg-stone-50 px-5 py-2.5 text-sm font-semibold text-stone-900">{{ category }} <span class="font-normal text-stone-500">· {{ dishes | length }} dishes</span></h3>
+    <table class="w-full text-sm">
+      <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="px-5 py-2 font-medium">Dish</th><th class="py-2 font-medium">Size</th><th class="py-2 text-right font-medium">Price</th>{% if see_ppp %}<th class="py-2 text-right font-medium">PPP</th><th class="px-5 py-2 text-right font-medium">Margin</th>{% endif %}</tr></thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for dish in dishes %}
+        {% for size in dish.sizes %}
+        <tr class="{{ 'text-stone-400' if not size.on_menu else '' }}" data-party-menu-row="{{ dish.size_id(size) }}">
+          {% if loop.first %}<td class="px-5 py-2 align-top" rowspan="{{ dish.sizes | length }}"><div class="flex gap-3">{% if dish.picture %}<img src="{{ thumb(dish.picture) }}" alt="" loading="lazy" width="48" height="48" class="h-12 w-12 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}<div class="min-w-0"><span class="font-medium text-stone-900">{{ dish.name }}</span> <span class="text-xs text-stone-400">{{ dish.code }}</span>{% if dish.description %}<span class="mt-0.5 block max-w-md text-xs text-stone-500">{{ dish.description }}</span>{% endif %}</div></div></td>{% endif %}
+          <td class="py-2">{{ size.label }}{% if not size.on_menu %} {{ ui.badge('Hidden') }}{% endif %}</td>
+          <td class="py-2 text-right tabular-nums">{{ show(size.price) }}</td>
+          {% if see_ppp %}<td class="py-2 text-right tabular-nums text-stone-600">{{ show(size.ppp) if size.ppp is not none else '–' }}</td>
+          <td class="px-5 py-2 text-right tabular-nums text-stone-500">{{ show(size.price - size.ppp) if size.ppp is not none else '–' }}</td>{% endif %}
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+</section>
 {% endif %}
 
 {% endblock %}
