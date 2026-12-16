@@ -6,8 +6,9 @@ the POS has told us (models/pos.py) decides, in place of our own records:
     dishes on sale   those an open store has in stock         on_sale_clause()
     prices           the store's price: the chosen store's on an order, the
                      lowest open store's on the menu page     prices()
-    kitchens         the stores that sent a menu and are not closed, with every
-                     dish of the cart in stock                serving_kitchens(), stocked()
+    kitchens         the stores that sent a menu and are not closed, whose
+                     kitchen is not paused here either, with every dish of
+                     the cart in stock                        serving_kitchens(), stocked()
     hours            the store's hours, once it has sent them hours_for()
     tax and charges  each dish's GST and packaging charges    bill_for() (services/pricing.py)
     new dishes       a dish the POS sells that we do not have joins our menu,
@@ -17,7 +18,9 @@ and the kitchen's statuses act on the order (app/pos/web.py), while paid
 orders and their later steps go to the POS (app/pos/outbound.py).
 
 Off: none of this. The menu, stock, prices, kitchens and hours are our own
-database's, exactly as before, and the POS's calls are only recorded.
+database's, exactly as before, and the POS's calls are only recorded; except
+that with the Settings page's "Kitchens open and close with the POS" on, a
+kitchen also takes its store's hours (hours_for, app/pos/stores.py).
 """
 
 from __future__ import annotations
@@ -68,10 +71,12 @@ def applying_pos_status() -> bool:
 
 # --- which stores and dishes ------------------------------------------------------------------
 def open_store():
-    """A store taking orders: it sent its menu, and has not closed (no store
-    toggle yet counts as open)."""
+    """A store taking orders: it sent its menu, has not closed (no store toggle
+    yet counts as open), and its kitchen is not paused here. The POS's toggle
+    and the Kitchens page's Pause both count: either one stops it."""
     return and_(PosStore.menu_pushed_at.is_not(None),
-                or_(PosStore.ordering_enabled.is_(None), PosStore.ordering_enabled.is_(True)))
+                or_(PosStore.ordering_enabled.is_(None), PosStore.ordering_enabled.is_(True)),
+                PosStore.outlet_id.in_(select(Outlet.id).where(Outlet.is_active.is_(True))))
 
 
 def sellable():
@@ -114,8 +119,7 @@ async def store_of(session: AsyncSession, outlet_id) -> PosStore | None:
 
 
 async def serving_kitchens(session: AsyncSession) -> list[Outlet]:
-    """The kitchens taking orders in POS mode: the open stores. The POS's store
-    toggle decides, not the Kitchens page's on/off."""
+    """The kitchens taking orders in POS mode: the open stores, not paused here."""
     return list((await session.execute(
         select(Outlet).join(PosStore, PosStore.outlet_id == Outlet.id).where(open_store())
         .order_by(Outlet.is_primary.desc(), Outlet.created_at))).scalars())
@@ -158,12 +162,28 @@ async def missing_message(session: AsyncSession, dishes: list[str],
             "Please remove a dish or two and try again.")
 
 
+def uses_pos_hours() -> bool:
+    """The POS's hours stand in for a kitchen's own: SMO India, in POS mode or
+    with kitchens following their store (Settings page)."""
+    return tenants.current() == tenants.DST and (settings.pos_sync_on
+                                                 or settings.pos_kitchen_sync_on)
+
+
 async def hours_for(session: AsyncSession, outlet: Outlet) -> dict | None:
-    """The store's weekly hours from the POS, in POS mode once it sent them."""
-    if not enabled():
+    """The week a POS kitchen's delivery times are made from and checked
+    against (services/slots.py): its store's hours from the POS while they
+    stand in for ours (uses_pos_hours) and once it sent them, otherwise the
+    kitchen's own. Its own are given too, not None, so that the times made
+    under the POS's hours stop being offered as soon as that is switched off.
+    None for a kitchen the POS never named: its own hours, as always."""
+    if tenants.current() != tenants.DST:
         return None
     store = await store_of(session, outlet.id)
-    return store.operating_hours if store is not None and store.operating_hours is not None else None
+    if store is None:
+        return None
+    if uses_pos_hours() and store.operating_hours is not None:
+        return store.operating_hours
+    return outlet.operating_hours or {}
 
 
 # --- tax and charges ------------------------------------------------------------------------

@@ -250,6 +250,16 @@
     {% call section('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
                     'Opening hours and delivery slots', 'Delivery slots exist only inside these hours. Switch a day off to close it.') %}
     <div class="space-y-5">
+      {% if pos_store is defined and pos_store %}
+      {# SMO India: this kitchen is a Shero POS store (app/pos/stores.py). #}
+      <div class="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-xs text-brand-900" data-pos-hours-note>
+        This kitchen is store <b>{{ pos_store.store_code }}</b> on the Shero POS.
+        {% if pos_hours_in_use %}While it follows the POS (Settings page), its delivery times use the POS&rsquo;s hours;
+          the hours below apply again when it stops following.
+        {% else %}It uses the hours below.{% endif %}
+        <a href="{{ url_for('admin_pos_store', store_id=pos_store.id) }}" class="font-semibold underline">See its POS setup</a>
+      </div>
+      {% endif %}
       {% if k and not k.operating_hours %}
       <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
         No hours are set, so customers are currently told there are no delivery slots.

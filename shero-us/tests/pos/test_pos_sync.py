@@ -98,7 +98,7 @@ async def test_the_menu_is_what_open_stores_sell_at_their_price(session, outlet,
 
 
 async def test_a_kitchen_must_have_every_dish_of_the_cart(session, outlet, menu, pos_mode):
-    outlet.is_active = False                             # the POS decides, not the Kitchens page
+    # (A kitchen paused here takes no orders in POS mode either: test_pos_dashboard.py.)
     await _store(session, outlet, menu)
     with tenants.use(tenants.DST):
         ok = await kitchen_service.check_service(session, NEAR, dishes=[DRUMSTICK, TOMATO])

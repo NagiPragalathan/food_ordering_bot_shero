@@ -1,0 +1,196 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{# One Shero POS store: everything the POS set up for it (app/pos/admin.py
+   store_page). The page reads itself again every few seconds, so a store or
+   dish switched on or off on the POS shows here without a reload. #}
+{% block title %}POS store {{ store.store_code }}{% endblock %}
+{% block heading %}POS store {{ store.store_code }}{% endblock %}
+{% block subheading %}<p class="text-xs text-stone-500">{{ kitchen.name if kitchen else 'Kitchen no longer here' }}
+  &middot; <a href="{{ url_for('admin_pos') }}" class="font-medium text-brand-700 hover:underline">All POS stores</a>
+  {% if kitchen %}&middot; <a href="{{ url_for('admin_kitchen_edit', kitchen_id=kitchen.id) }}" class="font-medium text-brand-700 hover:underline">The kitchen</a>{% endif %}</p>{% endblock %}
+
+{% block content %}
+<div data-live>
+  <div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4" data-pos-store-state>
+    {% if store.ordering_enabled is none %}{{ ui.stat('On the POS', 'Not sent', 'No open or close yet') }}
+    {% elif store.ordering_enabled %}{{ ui.stat('On the POS', 'Open', 'since ' ~ local(store.status_at) if store.status_at else None, 'good') }}
+    {% else %}{{ ui.stat('On the POS', 'Closed', 'since ' ~ local(store.status_at) if store.status_at else None, 'warn') }}{% endif %}
+    {% if kitchen and kitchen.is_active %}{{ ui.stat('Here', 'Taking orders', 'Follows the POS' if follow else 'Does not follow the POS', 'good') }}
+    {% else %}{{ ui.stat('Here', 'Paused', 'Follows the POS' if follow else 'Does not follow the POS', 'warn') }}{% endif %}
+    {{ ui.stat('Dishes in stock', counts['in'] ~ ' of ' ~ counts.offered, (counts.out ~ ' out of stock') if store.menu_pushed_at else 'Menu not sent yet',
+               'warn' if counts.out else 'default') }}
+    {{ ui.stat('Prep time', (store.min_prep_minutes ~ ' min') if store.min_prep_minutes is not none else 'Not sent', store.cuisine or None) }}
+  </div>
+
+  {% if not store.menu_pushed_at %}
+  <p class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-pos-no-menu>
+    <b>The POS has not sent this store&rsquo;s menu yet.</b>
+    {% if unapplied %}It has switched {{ unapplied }} dish{{ '' if unapplied == 1 else 'es' }} on or off, but none could be applied: there is no dish here to switch.{% endif %}
+    On the POS, press <b>Sync</b> for store {{ store.store_code }}; the dishes then show here.</p>
+  {% endif %}
+
+  <div class="grid gap-5 lg:grid-cols-3">
+    <div class="space-y-5">
+      <section class="rounded-2xl border border-stone-200 bg-white shadow-card" data-pos-hours>
+        <header class="flex items-center justify-between gap-2 border-b border-stone-100 px-5 py-3.5">
+          <h2 class="text-[15px] font-semibold text-stone-900">Hours from the POS</h2>
+          {% if week %}{{ ui.badge('in use', 'good') if pos_hours else ui.badge('not in use') }}{% endif %}
+        </header>
+        <div class="p-5 text-sm">
+          {% if week %}
+          <dl class="grid grid-cols-[3rem_1fr] gap-x-3 gap-y-1">
+            {% for day, slots in week %}<dt class="text-stone-500">{{ day }}</dt><dd class="tabular-nums text-stone-800">{{ slots }}</dd>{% endfor %}
+          </dl>
+          <p class="mt-3 text-xs text-stone-500">
+            {% if pos_hours %}The kitchen&rsquo;s delivery times are made from these.
+            {% else %}Not used: the kitchen keeps its own hours{% if our_week %} ({{ our_week[0][1] }} on {{ our_week[0][0] }}){% endif %}.
+              Switch on &ldquo;Kitchens open and close with the POS&rdquo; on the <a href="{{ url_for('admin_settings') }}#shero-pos" class="underline">Settings page</a> to use them.{% endif %}
+            Sent {{ local(store.hours_at) or 'with the menu' }}.</p>
+          {% else %}
+          <p class="text-stone-500">The POS has not sent this store&rsquo;s hours. The kitchen keeps its own.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-stone-200 bg-white shadow-card" data-pos-bill>
+        <header class="border-b border-stone-100 px-5 py-3.5">
+          <h2 class="text-[15px] font-semibold text-stone-900">GST and packaging</h2>
+          <p class="mt-0.5 text-xs text-stone-500">As the last menu sent them{% if not pos_mode %}; used for orders in POS mode{% endif %}.</p>
+        </header>
+        <div class="space-y-3 p-5 text-sm">
+          {% if taxes %}
+          <p class="flex flex-wrap gap-1.5">{% for id, t in taxes.items() %}{{ ui.badge(t.name or id) }}{% endfor %}</p>
+          {% endif %}
+          {% for c in charges %}
+          <p class="text-stone-700">{{ c.name or c.id }}: <b class="tabular-nums">{{ locale.money(c.value or 0) }}</b>
+            <span class="text-xs text-stone-500">{{ (c.type or '') | lower }} per dish{% for t in c.taxes or [] %}{{ ' · ' if loop.first else ', ' }}{{ taxes[t].name if t in taxes and taxes[t].name else t }}{% endfor %}</span></p>
+          {% endfor %}
+          {% if not taxes and not charges %}<p class="text-stone-500">None sent yet.</p>{% endif %}
+          <p class="text-xs text-stone-500">Menu sent {{ local(store.menu_pushed_at) or 'never' }}.</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="rounded-2xl border border-stone-200 bg-white shadow-card lg:col-span-2" data-pos-dishes>
+      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 px-5 py-3.5">
+        <div>
+          <h2 class="text-[15px] font-semibold text-stone-900">Dishes on the POS</h2>
+          <p class="mt-0.5 text-xs text-stone-500">In or out of stock exactly as the POS last said.{% if not pos_mode %} Our own menu is separate: these sell only in POS mode.{% endif %}</p>
+        </div>
+        <nav class="flex gap-1 text-xs font-semibold" aria-label="Show">
+          {% for key, label, n in [('', 'All', counts.all), ('in', 'In stock', counts['in']), ('out', 'Out of stock', counts.out)] %}
+          <a href="{{ url_for('admin_pos_store', store_id=store.id) }}{{ '?show=' ~ key if key }}"
+             class="rounded-md px-2.5 py-1 {{ 'bg-stone-900 text-white shadow-sm' if show == key else 'text-stone-600 hover:bg-stone-100' }}"
+             {% if show == key %}aria-current="page"{% endif %}>{{ label }} <span class="tabular-nums opacity-70">{{ n }}</span></a>
+          {% endfor %}
+        </nav>
+      </header>
+      {% if sections %}
+      <div class="border-b border-stone-100 px-5 py-3">
+        <input type="search" placeholder="Find a dish or code" autocomplete="off" data-dish-find
+               class="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 sm:max-w-xs">
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[36rem] text-sm">
+          {% for name, dishes in sections %}
+          <tbody data-section>
+            <tr class="bg-stone-50"><th colspan="4" class="px-5 py-2 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">{{ name }} <span class="font-normal normal-case text-stone-400">{{ dishes | length }}</span></th></tr>
+            {% for d in dishes %}
+            <tr class="border-t border-stone-100" data-dish="{{ (d.name ~ ' ' ~ d.code) | lower }}" data-stock="{{ 'in' if d.in_stock else 'out' }}">
+              <td class="px-5 py-2">
+                <div class="flex items-center gap-2">
+                  {% if d.food_type %}<span class="h-2.5 w-2.5 shrink-0 rounded-sm border {{ 'border-emerald-600 bg-emerald-500' if d.food_type == 'veg' else 'border-red-600 bg-red-500' }}" title="{{ d.food_type }}"></span>{% endif %}
+                  <span class="font-medium text-stone-900">{{ d.name }}</span>
+                </div>
+                <div class="font-mono text-[11px] text-stone-400">{{ d.code }}</div>
+              </td>
+              <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-800">{{ locale.money(d.price) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-xs text-stone-500">{% for t in d.tax_ids %}{{ taxes[t].name if t in taxes and taxes[t].name else t }}{{ ', ' if not loop.last }}{% endfor %}{% if d.charge_ids %} &middot; packaging{% endif %}</td>
+              <td class="whitespace-nowrap px-5 py-2 text-right">
+                {% if not d.offered %}{{ ui.badge(d.not_offered_reason or 'not sold here') }}
+                {% elif d.in_stock %}{{ ui.badge('in stock', 'good') }}{% else %}{{ ui.badge('out of stock', 'bad') }}{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+          {% endfor %}
+        </table>
+      </div>
+      {% else %}
+      {{ ui.empty('No dishes to show.' if store.menu_pushed_at else 'The POS has not sent this store’s menu yet.') }}
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="mt-5 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-pos-store-calls>
+    <header class="border-b border-stone-100 px-5 py-3.5">
+      <h2 class="text-[15px] font-semibold text-stone-900">What the POS sent for this store</h2>
+      <p class="mt-0.5 text-xs text-stone-500">The last 30 calls. This page reads them again every few seconds.</p>
+    </header>
+    {% if calls %}
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[36rem] text-sm">
+        <tbody class="divide-y divide-stone-100">
+          {% for c in calls %}
+          <tr>
+            <td class="whitespace-nowrap px-5 py-2 text-xs text-stone-600">{{ local(c.at) }}</td>
+            <td class="px-3 py-2 font-mono text-xs">{{ c.endpoint }}{% if c.status %} <span class="text-stone-500">{{ c.status }}</span>{% endif %}</td>
+            <td class="px-5 py-2 text-xs">{{ ui.badge(c.http_status, 'good' if c.http_status < 300 else 'bad') }}
+              <span class="text-stone-700">{{ c.message }}</span>
+              {% if c.endpoint == 'store-status' and c.details.ordering_enabled is not none %}<span class="text-stone-500">&middot; {{ 'opened' if c.details.ordering_enabled else 'closed' }}{% if c.details.kitchen %}, {{ c.details.kitchen }}{% endif %}</span>{% endif %}
+              {% if c.endpoint == 'item-status' and c.details.in_stock is not none %}<span class="text-stone-500">&middot; {% if c.details.changed %}{{ c.details.changed }} dish{{ '' if c.details.changed == 1 else 'es' }} {{ 'in' if c.details.in_stock else 'out of' }} stock{% else %}{{ 'in' if c.details.in_stock else 'out of' }} stock, none applied{% endif %}</span>{% endif %}
+              {% if c.details.first %}<ul class="mt-1 list-disc pl-4 text-stone-500">{% for p in c.details.first %}<li>{{ p.type }} {{ p.resourceId }}: {{ p.reason }}</li>{% endfor %}{% if c.details.listed > 5 %}<li>and {{ c.details.listed - 5 }} more</li>{% endif %}</ul>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    {{ ui.empty('No calls for this store.') }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  // Find a dish: hides the rows (and empty sections) that do not match.
+  var term = '';
+  function filter() {
+    document.querySelectorAll('[data-section]').forEach(function (section) {
+      var shown = 0;
+      section.querySelectorAll('[data-dish]').forEach(function (row) {
+        var hit = !term || row.getAttribute('data-dish').indexOf(term) !== -1;
+        row.hidden = !hit;
+        if (hit) shown++;
+      });
+      section.hidden = shown === 0;
+    });
+  }
+  function wire() {
+    var box = document.querySelector('[data-dish-find]');
+    if (!box) return;
+    box.value = term;
+    box.addEventListener('input', function () { term = box.value.trim().toLowerCase(); filter(); });
+    filter();
+  }
+  wire();
+  // Read the page again every 10 seconds while it is in view: a store or dish
+  // switched on or off on the POS shows here without a reload.
+  setInterval(function () {
+    if (document.hidden) return;
+    var box = document.querySelector('[data-dish-find]');
+    if (box && document.activeElement === box) return;      // not while typing
+    fetch(location.href, {credentials: 'same-origin', headers: {'X-Requested-With': 'fetch'}})
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (html) {
+        if (!html) return;
+        var fresh = new DOMParser().parseFromString(html, 'text/html').querySelector('[data-live]');
+        var here = document.querySelector('[data-live]');
+        if (fresh && here && fresh.innerHTML !== here.innerHTML) { here.innerHTML = fresh.innerHTML; wire(); }
+      })
+      .catch(function () {});
+  }, 10000);
+})();
+</script>
+{% endblock %}

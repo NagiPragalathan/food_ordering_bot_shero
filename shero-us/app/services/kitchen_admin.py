@@ -315,13 +315,15 @@ class OpenState:
     today: tuple[str, str] | None      # ("09:00", "21:00"), or None when closed today
 
 
-def open_state(kitchen: Outlet, now: datetime) -> OpenState:
-    """Opening hours read in the kitchen's own timezone."""
+def open_state(kitchen: Outlet, now: datetime, hours: dict | None = None) -> OpenState:
+    """Opening hours read in the kitchen's own timezone. `hours`: the week in
+    use instead of the kitchen's own (its Shero POS store's, app/pos/stores.py)."""
     try:
         local = now.astimezone(ZoneInfo(kitchen.timezone or settings.default_timezone))
     except ZoneInfoNotFoundError:
         local = now
-    windows = (kitchen.operating_hours or {}).get(WEEKDAY_KEYS[local.weekday()]) or []
+    week = kitchen.operating_hours if hours is None else hours
+    windows = (week or {}).get(WEEKDAY_KEYS[local.weekday()]) or []
     if not windows:
         return OpenState(False, None)
     opens, closes = windows[0][0], windows[0][1]

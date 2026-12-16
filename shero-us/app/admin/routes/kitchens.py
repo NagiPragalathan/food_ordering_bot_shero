@@ -22,10 +22,11 @@ from app.admin.deps import redirect, render, require_admin
 from app.core import locale, tenants
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage, Outlet, PaymentStatus
-from app.db.models.pos import PosStore
 from app.db.session import get_session
 from app.core.config import settings
 from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geocode
+from app.pos import live as pos_live
+from app.pos import stores as pos_stores
 from app.services import catalogue_sync, kitchen_admin, slots, zoho_connect
 from app.services import kitchen as kitchen_service
 from app.services.settings_store import save_many
@@ -57,7 +58,10 @@ async def kitchens_page(
         kitchens = [k for k in kitchens if k.id in pos["sent_ids"]]
     closed = pos["closed_ids"] if pos and pos["on"] else set()
     now = datetime.now(timezone.utc)
-    states = {k.id: kitchen_admin.open_state(k, now) for k in kitchens}
+    # SMO India: a kitchen following its POS store keeps the store's hours.
+    at_pos = pos["kitchens"] if pos else {}
+    states = {k.id: kitchen_admin.open_state(k, now, at_pos[k.id].hours if k.id in at_pos else None)
+              for k in kitchens}
     chosen = listing.choice(status, STATUS_FILTERS, "")
 
     def taking(k: Outlet) -> bool:
@@ -110,10 +114,11 @@ async def _pos_kitchens(session: AsyncSession, kitchens: list[Outlet]) -> dict |
     has sent, and which of them it closed (app/pos/stores.py)."""
     if tenants.current() != tenants.DST:
         return None
-    rows = (await session.execute(select(PosStore.outlet_id, PosStore.ordering_enabled))).all()
-    sent = {outlet_id for outlet_id, _ in rows}
-    closed = {outlet_id for outlet_id, open_ in rows if open_ is False}
+    at_pos = await pos_stores.by_kitchen(session)
+    sent = set(at_pos)
+    closed = {outlet_id for outlet_id, store in at_pos.items() if store.open is False}
     return {"on": settings.pos_kitchens_only_on, "pos_mode": settings.pos_sync_on,
+            "follow": settings.pos_kitchen_sync_on, "kitchens": at_pos,
             "sent_ids": sent, "closed_ids": closed, "sent": len(sent), "closed": len(closed),
             "total": len(kitchens)}
 
@@ -181,7 +186,11 @@ async def edit_kitchen(
     if kitchen is None:
         return redirect(str(request.url_for("admin_kitchens")),
                         flash=("error", "That kitchen no longer exists."))
-    return _form(request, current_user, kitchen)
+    # SMO India: a kitchen that is a Shero POS store may be using the POS's hours.
+    store = await pos_live.store_of(session, kitchen.id) if tenants.current() == tenants.DST else None
+    return _form(request, current_user, kitchen, pos_store=store,
+                 pos_hours_in_use=bool(store and store.operating_hours is not None
+                                       and pos_live.uses_pos_hours()))
 
 
 @router.post("", name="admin_kitchen_create")
@@ -261,8 +270,9 @@ def _address_fields(point: GeoPoint, *, lat: float | None, lng: float | None) ->
     }
 
 
-def _form(request: Request, current_user: AdminUser, kitchen: Outlet | None):
+def _form(request: Request, current_user: AdminUser, kitchen: Outlet | None, **extra):
     return render(request, "admin/kitchen_form.html", {
+        **extra,
         "current_user": current_user,
         "kitchen": kitchen,
         # Public by design (referrer-restricted); see google_maps_browser_key.

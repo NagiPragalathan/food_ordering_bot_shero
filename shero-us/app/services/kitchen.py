@@ -110,8 +110,8 @@ async def _pos_allows(session: AsyncSession, outlet: Outlet) -> bool:
 
 
 async def _pos_open(session: AsyncSession, outlet: Outlet) -> bool:
-    """In Shero POS mode a kitchen takes orders when its POS store is open,
-    whatever the Kitchens page's on/off says (app/pos/live.py)."""
+    """In Shero POS mode a kitchen takes orders when its POS store is open and
+    it is not paused here (app/pos/live.py)."""
     from app.pos import live as pos_live
     return pos_live.enabled() and await pos_live.takes_orders(session, outlet)
 
