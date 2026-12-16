@@ -41,7 +41,13 @@ from app.sft.leads import aware, event, now
 
 log = get_logger(__name__)
 
+# Leads read per page. A pass reads every open lead, page by page: it used to
+# read only the 200 with the oldest activity, the same 200 every pass, and
+# 753 of 837 leads uploaded on 15 Dec 2026 never got their first follow-up.
 BATCH = 200
+# The most leads one pass acts on (each usually one WhatsApp send): Gallabox
+# answers 429 past its request limit (15 Dec 2026). The rest go 5 minutes later.
+MAX_ACTED = 100
 # Two follow-ups are at least this far apart (or their waits' gap, if shorter).
 MIN_GAP_HOURS = 24
 
@@ -57,12 +63,34 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
     if not cfg.is_on:
         return 0
     at = at or now()
-    open_leads = (await session.execute(
-        select(SftLead).where(SftLead.with_team.is_(False), SftLead.opted_out.is_(False),
-                              or_(SftLead.stage != c.LOST, SftLead.stage.is_(None)))
-        .order_by(SftLead.last_activity_at).limit(BATCH))).scalars().all()
+    # Every open lead, page by page (oldest activity first); the ids are read
+    # up front, so a lead whose activity moves during the pass is neither
+    # skipped nor read twice.
+    ids = list((await session.execute(
+        select(SftLead.id).where(SftLead.with_team.is_(False), SftLead.opted_out.is_(False),
+                                 or_(SftLead.stage != c.LOST, SftLead.stage.is_(None)))
+        .order_by(SftLead.last_activity_at, SftLead.id))).scalars())
+    done = 0
+    for start in range(0, len(ids), BATCH):
+        if done >= MAX_ACTED:
+            break
+        page = (await session.execute(select(SftLead).where(
+            SftLead.id.in_(ids[start:start + BATCH])))).scalars().all()
+        order = {key: n for n, key in enumerate(ids[start:start + BATCH])}
+        page = sorted(page, key=lambda lead: order[lead.id])
+        done += await _pass(session, page, cfg, at, MAX_ACTED - done)
+    if done:
+        log.info("sft_nudges_run", acted=done)
+    return done
+
+
+async def _pass(session: AsyncSession, open_leads, cfg: SftConfig, at: datetime,
+                room: int) -> int:
+    """One page of leads; acts on at most `room` of them."""
     done = 0
     for lead in open_leads:
+        if done >= room:
+            break
         if not cfg.answers(lead.whatsapp_number):
             continue
         # Read now: a failed step is rolled back, which leaves the lead
@@ -91,8 +119,6 @@ async def run(session: AsyncSession, at: datetime | None = None) -> int:
         # Saved per lead: the database has one writer (SQLite), and a batch of
         # sends in one transaction locks every other request out.
         await session.commit()
-    if done:
-        log.info("sft_nudges_run", acted=done)
     return done
 
 

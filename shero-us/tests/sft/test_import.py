@@ -99,6 +99,37 @@ async def test_the_first_follow_up_goes_with_the_next_run_then_the_nudges(
         "sft_followup_1", "sft_followup_2", "sft_followup_3"]
 
 
+async def test_an_upload_behind_200_older_leads_still_gets_its_follow_ups(
+        admin, session, cfg, rec, clock):
+    """16 Dec 2026: each pass read only the 200 open leads with the oldest
+    activity, the same 200 every time; 753 of 837 uploaded leads never got a
+    follow-up. Now every open lead is read, page by page."""
+    from app.db.models import SftLead
+    old = NOON - timedelta(days=30)
+    for n in range(250):            # older open leads with nothing due: follow-ups done
+        session.add(SftLead(whatsapp_number=f"1555700{n:04d}", name="Done", source="WhatsApp",
+                            stage=c.NEW, followups_sent=len(cfg.followup_hours),
+                            last_activity_at=old + timedelta(minutes=n), created_at=old,
+                            # their team tasks were raised long ago (once each)
+                            attention_raised=[c.NEW, "followups_done"],
+                            pay_token=f"done{n:04d}"))
+    await session.flush()
+    _upload(admin, "WhatsApp,Name\n17325550101,Priya\n17325550102,Ravi\n")
+    await nudges.run(session, NOON + timedelta(minutes=5))
+    sent = sorted(to for kind, body, to in rec.sent if kind == "template" and body == "sft_followup_1")
+    assert len(sent) == 2, rec.sent[-5:]
+
+
+async def test_one_pass_acts_on_at_most_max_acted_leads(admin, session, cfg, rec, clock,
+                                                        monkeypatch):
+    """Gallabox refuses past its request limit (429, 15 Dec 2026): a pass
+    stops at MAX_ACTED and the rest go on the next one."""
+    monkeypatch.setattr(nudges, "MAX_ACTED", 2)
+    _upload(admin, "WhatsApp\n17325550101\n17325550102\n17325550103\n")
+    assert await nudges.run(session, NOON + timedelta(minutes=5)) == 2
+    assert await nudges.run(session, NOON + timedelta(minutes=10)) == 1
+
+
 async def test_test_mode_only_messages_the_test_numbers(admin, session, rec, clock):
     await config.save(session, {"mode": "test", "test_numbers": "17325550101"}, "t@shero")
     page = admin.get(_upload(admin, "WhatsApp\n17325550101\n17325550199\n")
