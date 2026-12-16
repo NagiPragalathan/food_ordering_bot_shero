@@ -34,7 +34,8 @@ def _settings_form(cfg, **changes) -> dict:
     return {k: v for k, v in form.items() if v is not None}
 
 
-@pytest.mark.parametrize("tab", ["dashboard", "orders", "menu", "settings", "nudges", "messages"])
+@pytest.mark.parametrize("tab", ["dashboard", "menu", "orders", "offers", "loyalty", "nudges",
+                                 "kitchens", "payouts", "customers", "messages", "settings"])
 def test_every_tab_opens(client, tab):
     page = client.get(f"{PAGE}?tab={tab}")
     assert page.status_code == 200, page.text[:400]

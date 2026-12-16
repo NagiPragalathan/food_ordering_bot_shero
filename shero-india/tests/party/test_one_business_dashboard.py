@@ -53,7 +53,10 @@ def test_indias_dashboard_keeps_every_one_of_its_pages(client, india_only):
 
 
 # --- DASHBOARD_PARTY_ONLY: the dashboard is Party Orders alone (india.shero.in) -----------------
-PARTY_SIDEBAR = ["Dashboard", "Orders", "Menu", "Nudges", "Bot replies", "Settings"]
+# SMO India's list without Party orders and the Delivery queue (the owner, 16 Dec 2026:
+# Offers, Loyalty, Kitchens, Payouts and Customers are needed too, with party data).
+PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Kitchens",
+                 "Payouts", "Customers", "Bot replies", "Settings"]
 
 
 def _sidebar(html: str) -> list[str]:
@@ -73,8 +76,9 @@ def test_party_orders_has_its_own_sidebar_with_only_its_pages(client):
     page = client.get(PARTY).text
     assert _sidebar(page) == PARTY_SIDEBAR
     assert "Party Orders India dashboard" in page
-    for smo_only in ("Offers", "Loyalty", "Kitchens", "Payouts", "Customers", "Delivery queue"):
-        assert smo_only not in _sidebar(page), smo_only
+    assert "Delivery queue" not in _sidebar(page)
+    for key in ("offers", "loyalty", "kitchens", "payouts", "customers"):
+        assert client.get(f"{PARTY}?tab={key}").status_code == 200, key
 
 
 @pytest.mark.parametrize("address", ["/dst/admin/", "/admin/", "/admin/sft", "/dst/admin/sft"])
