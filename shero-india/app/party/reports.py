@@ -70,6 +70,8 @@ async def customers(session: AsyncSession, *, q: str = "", offset: int = 0,
                       "first_at": first_at,
                       "name": (order.customer_name or order.profile_name or "") if order else "",
                       "email": (order.email or "") if order else "",
+                      # The name they gave (not WhatsApp's), for the edit form.
+                      "customer_name": (order.customer_name or "") if order else "",
                       "latest": order.number if order else "",
                       "stage": order.stage if order else ""})
     return found
