@@ -79,6 +79,8 @@
 {# ====================================================================================== #}
 {% if order is defined and order %}
 {# --- One order ------------------------------------------------------------------------ #}
+{% set act = url_for('admin_party_action', number=order.number, action='__') | string %}
+{% macro action(name) %}{{ act | replace('__', name) }}{% endmacro %}
 <div class="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]" data-party-order="{{ order.number }}">
   <div class="space-y-5">
 
@@ -113,6 +115,49 @@
       {% if reasons and not order.is_paid %}
       <p class="mt-3 text-xs text-stone-500">Bulk rules met: {{ reasons | join('; ') }}</p>
       {% endif %}
+
+      {# Every detail the customer gave, changed by hand (app/party/editing.py). #}
+      <details class="group mt-4 rounded-xl border border-stone-200" data-party-edit-details>
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-brand-700 hover:bg-stone-50">
+          <span class="inline-flex items-center gap-2"><svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Edit details</span>
+          <span class="text-xs font-normal text-stone-500 group-open:hidden">name, email, event, address, kitchen, instructions</span>
+        </summary>
+        <form method="post" action="{{ action('details') }}" class="grid gap-4 border-t border-stone-200 p-4 sm:grid-cols-2">
+          <label class="block"><span class="text-xs font-medium text-stone-600">Customer name</span>
+            <input name="customer_name" value="{{ order.customer_name or '' }}" maxlength="120" placeholder="{{ order.profile_name or '' }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">Email</span>
+            <input type="email" name="email" value="{{ order.email or '' }}" maxlength="255" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">Event type</span>
+            <input name="event_type" value="{{ order.event_type or '' }}" maxlength="60" list="party-event-types" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+            <datalist id="party-event-types">{% for t in event_types %}<option value="{{ t }}">{% endfor %}</datalist></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">Event date</span>
+            <input type="date" name="event_date" value="{{ order.event_date.isoformat() if order.event_date else '' }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">Serving time</span>
+            <input type="time" name="serving_time" value="{{ order.serving_time or '' }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">Guests</span>
+            <input type="number" name="guest_count" min="1" value="{{ order.guest_count or '' }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block sm:col-span-2"><span class="text-xs font-medium text-stone-600">Delivery address</span>
+            <input name="address" value="{{ order.address or '' }}" maxlength="400" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">{{ settings.postal_code_label }}</span>
+            <input name="postal_code" value="{{ order.postal_code or '' }}" maxlength="12" inputmode="numeric" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600">Map pin (latitude, longitude)</span>
+            <input name="pin" value="{{ pin }}" placeholder="Such as 13.0827, 80.2707" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+            <span class="mt-1 block text-xs text-stone-500">As Google Maps copies it. Empty: no pin.</span></label>
+          <label class="block sm:col-span-2"><span class="text-xs font-medium text-stone-600">Kitchen</span>
+            <select name="kitchen" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20" data-party-kitchen-choice>
+              <option value="{{ auto_kitchen }}" selected>{% if order.outlet_name %}Keep {{ order.outlet_name }}{% else %}Find it from the address{% endif %}</option>
+              {% for k in kitchens %}<option value="{{ k.id }}">{{ k.name }}{% if k.code %} · {{ k.code }}{% endif %}{% if not k.is_active %} (switched off){% endif %}</option>{% endfor %}
+            </select>
+            <span class="mt-1 block text-xs text-stone-500">{% if order.outlet_name %}Kept unless the address changes: then the kitchen that delivers there is found again. {% endif %}Choosing one gives the order to that kitchen even outside its delivery area.</span></label>
+          <label class="block sm:col-span-2"><span class="text-xs font-medium text-stone-600">Special instructions</span>
+            <textarea name="special_instructions" rows="2" maxlength="1000" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">{{ order.special_instructions or '' }}</textarea></label>
+          <label class="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" name="customisation" value="1" {% if order.customisation %}checked{% endif %} class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600"> Asked for a custom menu or special arrangements</label>
+          <div class="flex flex-wrap items-center gap-3 sm:col-span-2">
+            <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save details</button>
+            <span class="text-xs text-stone-500">Nothing is sent to the customer. The timeline keeps what changed.</span>
+          </div>
+        </form>
+      </details>
     </section>
 
     <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
@@ -150,6 +195,53 @@
         {% if order.customisation %}<p class="mt-2 text-sm font-medium text-amber-800">Asked for a custom menu or special arrangements.</p>{% endif %}
         {% if order.quote_note %}<p class="mt-2 text-sm text-stone-600">Quote note: {{ order.quote_note }}</p>{% endif %}
         <p class="mt-3 break-all text-xs text-stone-500">Party page: <a class="text-brand-700 underline" href="{{ page_url }}" target="_blank" rel="noopener">{{ page_url }}</a>{% if order.total %}<br>Pay page: <a class="text-brand-700 underline" href="{{ pay_url }}" target="_blank" rel="noopener">{{ pay_url }}</a>{% endif %}</p>
+
+        {% if not order.closed_at %}
+        {# The dishes changed by hand: quantities, a dish taken off, dishes added from the menu. #}
+        <details class="group mt-4 rounded-xl border border-stone-200" data-party-edit-dishes>
+          <summary class="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-brand-700 hover:bg-stone-50">
+            <span class="inline-flex items-center gap-2"><svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Edit dishes</span>
+            <span class="text-xs font-normal text-stone-500 group-open:hidden">quantities, add or take off</span>
+          </summary>
+          <form method="post" action="{{ action('dishes') }}" class="space-y-4 border-t border-stone-200 p-4">
+            {% if lines %}
+            <table class="w-full text-sm">
+              <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="pb-2 font-medium">Dish</th><th class="pb-2 text-right font-medium">Each</th><th class="pb-2 pl-3 text-right font-medium">Quantity</th></tr></thead>
+              <tbody class="divide-y divide-stone-100">
+                {% for line in lines %}
+                <tr><td class="py-2 pr-2">{{ line.name }}</td><td class="py-2 text-right tabular-nums text-stone-500">{{ show(line.unit_price) }}</td>
+                  <td class="py-2 pl-3 text-right"><input type="number" name="qty:{{ line.retailer_id }}" value="{{ line.quantity }}" min="0" aria-label="Quantity of {{ line.name }}" class="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-right text-sm tabular-nums"></td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            <p class="text-xs text-stone-500">0 takes a dish off.</p>
+            {% endif %}
+            {% if menu_choices %}
+            <div class="grid gap-2" data-add-rows>
+              <div class="flex gap-2" data-add-row>
+                <select name="add_id" aria-label="Dish to add" class="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+                  <option value="">Add a dish…</option>
+                  {% for id, label in menu_choices %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+                </select>
+                <input type="number" name="add_qty" value="1" min="1" aria-label="How many" class="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-right text-sm tabular-nums">
+              </div>
+            </div>
+            <button type="button" class="text-xs font-semibold text-brand-700 hover:underline"
+                    onclick="const box = this.previousElementSibling; const row = box.querySelector('[data-add-row]').cloneNode(true); row.querySelector('select').value = ''; row.querySelector('input').value = '1'; box.appendChild(row); row.querySelector('select').focus();">+ Another dish</button>
+            {% else %}
+            <p class="text-xs text-stone-500">Dishes are added from the party menu (Menu tab), which has none on sale.</p>
+            {% endif %}
+            <p class="rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-party-edit-dishes-note>
+              {%- if order.is_paid -%}This order is paid: the amount paid ({{ show(order.amount_paid if order.amount_paid is not none else order.total) }}) stays as it is.
+              {%- elif order.quoted_at -%}The quote stays as it was sent: send a new quote for the new dishes.
+              {%- elif order.payment_status == 'link_sent' -%}Saving withdraws the Pay Now sent for {{ show(order.total) }}, and works the bill out again: then send Pay Now.
+              {%- elif order.total -%}The bill is worked out again from the menu prices: then send Pay Now.
+              {%- else -%}Prices are the menu's. To charge another amount, send a quote.{%- endif %}
+              Nothing is sent to the customer.</p>
+            <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save dishes</button>
+          </form>
+        </details>
+        {% endif %}
       </div>
     </section>
 
@@ -169,8 +261,6 @@
 
   {# --- What the team can do ----------------------------------------------------------- #}
   <aside class="space-y-4">
-    {% set act = url_for('admin_party_action', number=order.number, action='__') | string %}
-    {% macro action(name) %}{{ act | replace('__', name) }}{% endmacro %}
 
     <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
       <h2 class="text-sm font-semibold text-stone-900">The chat</h2>
@@ -318,6 +408,14 @@
         <button class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Add note</button>
       </form>
     </section>
+
+    {% if order.closed_at and not order.is_paid %}
+    <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-reopen>
+      <h2 class="text-sm font-semibold text-stone-900">Closed</h2>
+      <p class="mt-1 text-xs text-stone-500">{{ order.closed_reason or 'Closed without an order' }} · {{ local(order.closed_at) }}</p>
+      <form method="post" action="{{ action('reopen') }}" class="mt-3"><button class="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium hover:bg-stone-50">Open it again</button></form>
+    </section>
+    {% endif %}
 
     {% if not order.is_paid and not order.closed_at %}
     <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
@@ -738,12 +836,14 @@
     </div>
     {% if see_ppp %}
     <div class="flex flex-wrap items-center gap-2">
+      <a href="{{ url(tab='menu', dish='new') }}#dish-form" class="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700" data-party-dish-add>
+        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a dish</a>
       {% if party_menu.dishes %}<a href="{{ url_for('admin_party_menu_csv') }}" class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50" data-party-menu-download>Download CSV</a>{% endif %}
       <form method="post" action="{{ url_for('admin_party_menu') }}" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2" data-party-menu-upload
             onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
         <input type="file" name="file" accept=".csv,text/csv" required
                class="block w-56 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
-        <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Upload and replace</button>
+        <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Upload and replace</button>
       </form>
       {% if party_menu.dishes %}
       <form method="post" action="{{ url_for('admin_party_menu_clear') }}" onsubmit="return confirm('Remove the party menu? The party page will show the everyday menu again.');">
@@ -754,7 +854,7 @@
     {% endif %}
   </div>
   {% if see_ppp %}
-  <p class="text-xs text-stone-500">The CSV has one row per dish and size: <b>Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu</b>. Rows with the same code are one dish. Put <i>no</i> under On menu to hide a size. An upload replaces the whole menu; a file with a mistake changes nothing and says which lines to fix.</p>
+  <p class="text-xs text-stone-500">Change one dish with its <b>Edit</b> link, or add one. For many at once, the CSV has one row per dish and size: <b>Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu</b>. Rows with the same code are one dish. Put <i>no</i> under On menu to hide a size. An upload replaces the whole menu; a file with a mistake changes nothing and says which lines to fix.</p>
   {% if party_menu.dishes %}
   <form method="post" action="{{ url_for('admin_party_menu_pictures') }}" enctype="multipart/form-data" class="flex flex-wrap items-center gap-3 rounded-2xl border border-stone-200/70 bg-white px-5 py-4 text-sm shadow-card" data-party-menu-pictures
         onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
@@ -762,6 +862,79 @@
     <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required
            class="block w-56 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
     <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Upload pictures</button>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% if dish_form %}
+  {% set d = editing_dish %}
+  {% set rows = (d.sizes | length if d else 0) %}
+  {% set blanks = [[max_sizes - rows, 2 if d else 3] | min, 0] | max %}
+  <form method="post" action="{{ url_for('admin_party_menu_dish') }}" enctype="multipart/form-data" id="dish-form"
+        class="scroll-mt-20 space-y-5 rounded-2xl border border-brand-200 bg-white p-5 shadow-card ring-4 ring-brand-500/5" data-party-dish-form
+        onsubmit="this.querySelector('[data-save]').disabled = true;">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-stone-900">{% if d %}Change {{ d.name }} <span class="font-mono text-sm font-normal text-stone-500">{{ d.code }}</span>{% else %}Add a dish{% endif %}</h2>
+        <p class="mt-0.5 text-xs text-stone-500">{% if d %}Saved at once on the party page. Orders already made keep their dishes and prices.{% else %}It goes on the party page as soon as it is saved with a size on the menu.{% endif %}</p>
+      </div>
+      <a href="{{ url(tab='menu') }}" class="text-sm font-medium text-stone-500 hover:text-stone-800">Cancel</a>
+    </div>
+    <input type="hidden" name="original" value="{{ d.code if d else '' }}">
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {% if not d %}
+      <label class="block"><span class="text-xs font-medium text-stone-600">Code</span>
+        <input name="code" maxlength="12" placeholder="{{ next_code }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        <span class="mt-1 block text-xs text-stone-500">Letters and digits; blank gives {{ next_code }}. Its picture's file is named by it.</span></label>
+      {% endif %}
+      <label class="block {{ 'lg:col-span-2' if d else '' }}"><span class="text-xs font-medium text-stone-600">Dish</span>
+        <input name="name" value="{{ d.name if d else '' }}" required maxlength="200" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+      <label class="block"><span class="text-xs font-medium text-stone-600">Category</span>
+        <input name="category" value="{{ d.category if d else '' }}" list="party-menu-categories" maxlength="80" placeholder="Party menu" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        <datalist id="party-menu-categories">{% for name in menu_categories %}<option value="{{ name }}">{% endfor %}</datalist></label>
+      <label class="block {{ '' if d else 'sm:col-span-2 lg:col-span-1' }}"><span class="text-xs font-medium text-stone-600">Picture</span>
+        <span class="mt-1 flex items-center gap-2">
+          {% if d and d.picture %}<img src="{{ thumb(d.picture) }}" alt="" width="40" height="40" class="h-10 w-10 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}
+          <input type="file" name="picture" accept="image/jpeg,image/png,image/webp" class="block w-full min-w-0 text-xs text-stone-600 file:mr-2 file:rounded-lg file:border-0 file:bg-stone-100 file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700"></span>
+        {% if d and d.picture %}<span class="mt-1 flex items-center gap-1.5 text-xs text-stone-600"><input type="checkbox" name="picture_remove" value="1" class="h-3.5 w-3.5 rounded border-stone-300"> Remove the picture</span>{% endif %}</label>
+      <label class="block sm:col-span-2 lg:col-span-4"><span class="text-xs font-medium text-stone-600">Description</span>
+        <textarea name="description" rows="2" maxlength="600" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">{{ d.description if d else '' }}</textarea></label>
+    </div>
+
+    <div>
+      <h3 class="text-sm font-semibold text-stone-900">Sizes</h3>
+      <p class="mt-0.5 text-xs text-stone-500">Up to {{ max_sizes }}: a tray, so many pieces, so many ml. Untick <b>On menu</b> to hide one{% if d %}; a renamed size is a new one to carts not yet sent{% endif %}.</p>
+      {# A row per size on a computer; a small card per size on a phone. #}
+      {% set cols = 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_4.5rem_4.5rem]' if d else 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_4.5rem]' %}
+      <div class="mt-3 hidden gap-2 text-xs font-medium uppercase tracking-wide text-stone-500 sm:grid {{ cols }}">
+        <span>Size</span><span>Price ({{ locale.symbol() }})</span><span>PPP ({{ locale.symbol() }})</span><span class="text-center">On menu</span>{% if d %}<span class="text-center">Remove</span>{% endif %}
+      </div>
+      <div class="mt-2 grid gap-3 sm:gap-2" data-party-dish-sizes>
+        {% for i in range(rows + blanks) %}
+        {% set size = d.sizes[i] if d and i < rows else none %}
+        <div class="grid grid-cols-2 gap-2 rounded-xl border border-stone-200 p-3 sm:items-center sm:rounded-none sm:border-0 sm:p-0 {{ cols }}">
+          <label class="col-span-2 block sm:col-span-1"><span class="text-xs font-medium text-stone-600 sm:sr-only">Size {{ i + 1 }}</span>
+            <input name="size_label" value="{{ size.label if size else '' }}" maxlength="40" placeholder="{{ 'Small tray' if i == 0 and not size else '' }}" class="mt-1 w-full sm:mt-0 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600 sm:sr-only">Price ({{ locale.symbol() }})</span>
+            <input name="size_price" value="{{ '%.2f' | format(size.price) if size else '' }}" inputmode="decimal" class="mt-1 w-full text-right tabular-nums sm:mt-0 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="block"><span class="text-xs font-medium text-stone-600 sm:sr-only">PPP ({{ locale.symbol() }})</span>
+            <input name="size_ppp" value="{{ '%.2f' | format(size.ppp) if size and size.ppp is not none else '' }}" inputmode="decimal" class="mt-1 w-full text-right tabular-nums sm:mt-0 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+          <label class="flex items-center gap-2 text-sm text-stone-700 sm:justify-center"><input type="checkbox" name="size_on" value="{{ i }}" {% if not size or size.on_menu %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-brand-600"><span class="sm:sr-only">On menu</span></label>
+          {% if d %}<label class="flex items-center gap-2 text-sm text-red-700 sm:justify-center">{% if size %}<input type="checkbox" name="size_remove" value="{{ i }}" class="h-4 w-4 rounded border-stone-300 text-red-600"><span class="sm:sr-only">Remove</span>{% endif %}</label>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-3">
+      <button data-save class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">{% if d %}Save {{ d.code }}{% else %}Add the dish{% endif %}</button>
+      <a href="{{ url(tab='menu') }}" class="text-sm font-medium text-stone-500 hover:text-stone-800">Cancel</a>
+    </div>
+  </form>
+  {% if d %}
+  <form method="post" action="{{ url_for('admin_party_menu_dish_delete') }}" class="-mt-2 flex justify-end" data-party-dish-delete
+        onsubmit='return confirm({{ ("Take " ~ d.name ~ " (" ~ d.code ~ ") off the party menu? Orders that have it keep it.") | tojson }});'>
+    <input type="hidden" name="code" value="{{ d.code }}">
+    <button class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Take {{ d.code }} off the menu</button>
   </form>
   {% endif %}
   {% endif %}
@@ -775,7 +948,7 @@
         {% for dish in dishes %}
         {% for size in dish.sizes %}
         <tr class="{{ 'text-stone-400' if not size.on_menu else '' }}" data-party-menu-row="{{ dish.size_id(size) }}">
-          {% if loop.first %}<td class="px-5 py-2 align-top" rowspan="{{ dish.sizes | length }}"><div class="flex gap-3">{% if dish.picture %}<img src="{{ thumb(dish.picture) }}" alt="" loading="lazy" width="48" height="48" class="h-12 w-12 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}<div class="min-w-0"><span class="font-medium text-stone-900">{{ dish.name }}</span> <span class="text-xs text-stone-400">{{ dish.code }}</span>{% if dish.description %}<span class="mt-0.5 block max-w-md text-xs text-stone-500">{{ dish.description }}</span>{% endif %}</div></div></td>{% endif %}
+          {% if loop.first %}<td id="dish-{{ dish.code }}" class="scroll-mt-20 px-5 py-2 align-top" rowspan="{{ dish.sizes | length }}"><div class="flex gap-3">{% if dish.picture %}<img src="{{ thumb(dish.picture) }}" alt="" loading="lazy" width="48" height="48" class="h-12 w-12 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}<div class="min-w-0"><span class="font-medium text-stone-900">{{ dish.name }}</span> <span class="text-xs text-stone-400">{{ dish.code }}</span>{% if dish.description %}<span class="mt-0.5 block max-w-md text-xs text-stone-500">{{ dish.description }}</span>{% endif %}{% if see_ppp %}<a href="{{ url(tab='menu', dish=dish.code) }}#dish-form" class="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline" data-party-dish-edit="{{ dish.code }}">Edit</a>{% endif %}</div></div></td>{% endif %}
           <td class="py-2">{{ size.label }}{% if not size.on_menu %} {{ ui.badge('Hidden') }}{% endif %}</td>
           <td class="py-2 text-right tabular-nums">{{ show(size.price) }}</td>
           {% if see_ppp %}<td class="py-2 text-right tabular-nums text-stone-600">{{ show(size.ppp) if size.ppp is not none else '–' }}</td>

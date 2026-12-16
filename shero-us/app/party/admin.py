@@ -9,8 +9,9 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
                  the timeline - with what the team can do: take it, send a
                  quote, send the link or Pay Now again, hand the chat back to
                  the bot, kitchen / packing / delivery updates, a Shiprocket
-                 rider (book, check, cancel), mark it paid, close it; and the
-                 CRM fields as a CSV
+                 rider (book, check, cancel), mark it paid, close it, open it
+                 again; every detail and dish changed by hand (party/editing.py);
+                 and the CRM fields as a CSV
     Settings     on / test / live, what starts it, the questions on WhatsApp
                  (the email question's switch), the party page, the bulk-order
                  limits, delivery and payment, the team's numbers
@@ -20,8 +21,9 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
                  takes over; the Later check-in; the updates after payment
     Bot replies  everything the bot says, editable (?tab=messages)
     Menu         the party menu (party/menu.py): dishes by the tray or by the
-                 piece, each size's price and PPP; replaced by uploading a CSV.
-                 The PPP is for admins only, as ad spend is
+                 piece, each size's price and PPP; replaced by uploading a CSV,
+                 or one dish added, changed or taken off here. The PPP is for
+                 admins only, as ad spend is
     Offers       Party Orders' own coupon codes (party/offers.py): made, changed,
                  paused here; their uses and what they gave
     Loyalty      Party Orders' own points (party/loyalty.py): the rules (off
@@ -30,7 +32,8 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
     Kitchens     the kitchens and the party orders each has had (party/reports.py)
     Payouts      what each kitchen is owed for its paid party orders (PPP), by
                  dates, and as a CSV - admins only, as the PPP is
-    Customers    everyone who started a party order, by WhatsApp number
+    Customers    everyone who started a party order, by WhatsApp number; their
+                 name and email changed here
 """
 
 from __future__ import annotations
@@ -56,8 +59,8 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyOrder
 from app.db.session import get_session
-from app.party import (config, coupons, delivery, flow, imports, loyalty, nudges, orders,
-                       payments, reports, rules, sending)
+from app.party import (config, coupons, delivery, editing, flow, imports, loyalty, nudges,
+                       orders, payments, reports, rules, sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import shadowfax as party_shadowfax
@@ -250,7 +253,7 @@ async def _count(session, *conditions) -> int:
 async def party_page(request: Request, tab: str = "", order: str = "", view: str = "",
                      q: str = "", page: int = 1,
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
-                     by: str = "", edit: str = "", tests: str = "",
+                     by: str = "", edit: str = "", tests: str = "", dish: str = "",
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
@@ -293,7 +296,13 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             # Ready for Shadowfax, the second partner on the same `courier`
             # (app/party/shadowfax.py).
             sfx_on=party_shadowfax.enabled(), sfx_can_book=party_shadowfax.can_book(found),
-            sfx_owns=party_shadowfax.owns(found))
+            sfx_owns=party_shadowfax.owns(found),
+            # Changing it by hand (party/editing.py): the kitchens to choose
+            # from, the party menu's dishes to add, the event types.
+            kitchens=await _kitchen_choices(session, found),
+            menu_choices=editing.menu_choices(await party_menu.load(session)),
+            event_types=[t for t in cfg.event_types if t != found.event_type],
+            pin=editing.pin_text(found), auto_kitchen=editing.AUTO)
         return render(request, "admin/party.html", context)
 
     if tab in ("dashboard", "orders"):
@@ -390,10 +399,17 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
     elif tab == "menu":
         saved_by, saved_at = await party_menu.saved(session)
         party = await party_menu.load(session, fresh=True)
+        # ?dish=P01 opens that dish's form, ?dish=new an empty one (admins).
+        editing_dish = (next((d for d in party.dishes if d.code == dish), None)
+                        if dish and dish != "new" else None)
         context.update(party_menu=party, menu_counts=party.counts(), menu_by=saved_by,
                        menu_at=_local(cfg, saved_at) if saved_at else "",
                        thumb=media_thumbs.thumb_url,
-                       with_pictures=sum(1 for dish in party.dishes if dish.picture))
+                       with_pictures=sum(1 for dish in party.dishes if dish.picture),
+                       dish_form=current_user.is_admin and (dish == "new" or editing_dish),
+                       editing_dish=editing_dish, max_sizes=party_menu.MAX_SIZES,
+                       next_code=party_menu.next_code(party),
+                       menu_categories=[name for name, _ in party.categories(hidden=True)])
     elif tab == "offers":
         found = await party_offers.load(session)
         today = rules.today(cfg)
@@ -418,7 +434,14 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
         people = await reports.customers(session, q=q, offset=paged.offset, limit=paged.size)
         points = await loyalty.balances(session)
+        # ?edit=<number>: that customer's name and email form.
+        wanted = orders.digits(edit)
+        editing_customer = next((p for p in people if p["number"] == wanted), None)
+        if wanted and editing_customer is None:
+            editing_customer = next((p for p in await reports.customers(session, q=wanted)
+                                     if p["number"] == wanted), None)
         context.update(people=people, total=total, query=q, pager=paged,
+                       editing_customer=editing_customer,
                        pager_url=lambda **kw: _url(request, tab="customers", q=q, **kw),
                        points={n: v["balance"] for n, v in points.items()},
                        loyalty_on=(await loyalty.policy(session)).enabled)
@@ -442,6 +465,16 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                        days={"from": reports.day(first), "to": reports.day(last),
                              "by": pay_by, **({"tests": "1"} if tests == "1" else {})})
     return render(request, "admin/party.html", context)
+
+
+async def _kitchen_choices(session, order: PartyOrder) -> list:
+    """The kitchens an order can be given by hand: the working ones, and its
+    own even when it is switched off."""
+    from app.db.models import Outlet
+
+    return list((await session.execute(
+        select(Outlet).where(or_(Outlet.is_active.is_(True), Outlet.id == order.outlet_id))
+        .order_by(Outlet.name))).scalars())
 
 
 async def _names(session, numbers: list[str]) -> dict[str, str]:
@@ -923,6 +956,85 @@ async def clear_menu(request: Request, session: AsyncSession = Depends(get_sessi
                                       "everyday menu (Settings: Cuisines)."))
 
 
+@router.post("/menu/dish", name="admin_party_menu_dish")
+async def save_dish(request: Request, session: AsyncSession = Depends(get_session),
+                    current_user: AdminUser = Depends(require_admin)):
+    """One dish of the party menu added or changed on the Menu tab: its name,
+    category, description, picture and sizes (each with its price, PPP and
+    whether it is on the menu). Admins only, as the PPP is."""
+    _admins_only(current_user)
+    form = await request.form()
+    original = str(form.get("original") or "").strip().upper()
+    back = _url(request, tab="menu", dish=original or "new")
+    sizes = [{"label": label, "price": price, "ppp": ppp,
+              "on_menu": str(index) in form.getlist("size_on")}
+             for index, (label, price, ppp) in enumerate(zip(
+                 form.getlist("size_label"), form.getlist("size_price"),
+                 form.getlist("size_ppp")))
+             if str(index) not in form.getlist("size_remove")]
+    picture = "" if form.get("picture_remove") == "1" else None
+    upload = form.get("picture")
+    menu = await party_menu.load(session, fresh=True)
+    try:
+        if upload is not None and hasattr(upload, "read") \
+                and (getattr(upload, "filename", "") or "").strip():
+            data = await upload.read(MAX_PICTURE_BYTES + 1)
+            key = original or str(form.get("code") or "new").strip().upper() or "new"
+            picture = (None if not data or len(data) > MAX_PICTURE_BYTES else media.store_bytes(
+                data, key=f"party-menu:{key}:{hashlib.sha1(data).hexdigest()}"))
+            if not picture:
+                raise party_menu.MenuError("Not saved: the picture could not be read (a JPG, "
+                                           "PNG or WebP of 8 MB at most).")
+        menu = party_menu.with_dish(
+            menu, original=original, code=str(form.get("code") or ""),
+            name=str(form.get("name") or ""), category=str(form.get("category") or ""),
+            description=str(form.get("description") or ""), sizes=sizes, picture=picture)
+    except party_menu.MenuError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    await party_menu.save(session, menu, current_user.email)
+    saved = next(d for d in menu.dishes if d.code == (original or menu.dishes[-1].code))
+    log.info("party_menu_dish_saved", code=saved.code, new=not original, by=current_user.email)
+    said = f"{saved.name} ({saved.code}) {'saved' if original else 'added to the party menu'}."
+    if not menu.active:
+        said += " Nothing on the menu is on sale, so the party page shows the everyday menu."
+    return redirect(_url(request, tab="menu") + f"#dish-{saved.code}", flash=("success", said))
+
+
+@router.post("/menu/dish/delete", name="admin_party_menu_dish_delete")
+async def delete_dish(request: Request, session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """One dish taken off the party menu. Orders that have it keep their lines."""
+    _admins_only(current_user)
+    code = str((await request.form()).get("code") or "").strip().upper()
+    try:
+        menu, gone = party_menu.without_dish(await party_menu.load(session, fresh=True), code)
+    except party_menu.MenuError as exc:
+        return redirect(_url(request, tab="menu"), flash=("error", str(exc)))
+    await party_menu.save(session, menu, current_user.email)
+    log.info("party_menu_dish_deleted", code=code, by=current_user.email)
+    said = f"{gone.name} ({gone.code}) is off the party menu. Orders that have it keep it."
+    if not menu.active:
+        said += " Nothing is left on sale, so the party page shows the everyday menu."
+    return redirect(_url(request, tab="menu"), flash=("success", said))
+
+
+@router.post("/customers/edit", name="admin_party_customer")
+async def edit_customer(request: Request, session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """A customer's name and email, on every party order of their number."""
+    form = await request.form()
+    q = str(form.get("q") or "")
+    back = _url(request, tab="customers", q=q)
+    try:
+        changed = await editing.customer(session, str(form.get("number") or ""), form,
+                                         current_user.name or current_user.email)
+    except ValueError as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    return redirect(back, flash=("success", f"Saved on {changed} party order"
+                                            f"{'' if changed == 1 else 's'}." if changed
+                                 else "Nothing changed."))
+
+
 # --- Track rider ------------------------------------------------------------------------------
 async def _tracking_context(request: Request, session: AsyncSession, order: PartyOrder, cfg,
                             *, force: bool = False) -> dict:
@@ -1015,6 +1127,15 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
         await orders.resolve(session, order, str(form.get("outcome") or "done").strip()[:120],
                              by=who)
         return "Task closed."
+
+    if action == "details":
+        return await editing.details(session, order, cfg, form, who)
+
+    if action == "reopen":
+        return await editing.reopen(session, order, who)
+
+    if action == "dishes":
+        return await editing.dishes(session, order, cfg, form, who)
 
     if order.closed_at is not None and action not in ("paid",):
         raise ValueError("This party order is closed.")

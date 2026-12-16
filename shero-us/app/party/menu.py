@@ -12,7 +12,8 @@ a CSV, one row per dish and size:
     Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu
 
 A dish's rows share its code, and its name, category, description and picture
-are read from its first row. A size is sold under the dish's code and the
+are read from its first row. One dish can also be added, changed or taken off
+on the Menu tab itself (with_dish, without_dish): the same checks as a row. A size is sold under the dish's code and the
 size ("P01-small-tray"): that is what a cart keeps. With no party menu saved,
 or none of it on the menu, the party page shows the everyday menu as before
 (the Cuisines setting).
@@ -304,6 +305,89 @@ def from_csv(data: bytes) -> PartyMenu:
                 dish.code = f"P{number:02d}"
                 taken.add(dish.code)
     return PartyMenu(dishes=list(dishes.values()))
+
+
+def next_code(menu: PartyMenu) -> str:
+    """The code a new dish gets when none is typed: the next free P-number."""
+    taken = {dish.code for dish in menu.dishes}
+    number = 1
+    while f"P{number:02d}" in taken:
+        number += 1
+    return f"P{number:02d}"
+
+
+def with_dish(menu: PartyMenu, *, original: str, code: str, name: str, category: str,
+              description: str, sizes: list[dict], picture: str | None = None) -> PartyMenu:
+    """The menu with one dish added (`original` empty) or changed (its code
+    `original`), from the Menu tab's dish form: the same checks as a CSV row.
+    `sizes` are {label, price, ppp, on_menu} as typed; a row with nothing
+    typed is skipped. `picture` None keeps the dish's picture, "" removes it.
+    MenuError, and the menu unchanged, when anything is wrong."""
+    menu = menu.model_copy(deep=True)
+    current = next((d for d in menu.dishes if d.code == original), None) if original else None
+    if original and current is None:
+        raise MenuError(f"Not saved: no dish {original} on the party menu (someone may have "
+                        "changed it meanwhile). Open the Menu tab again.")
+    name = _text(name)[:200]
+    if not name:
+        raise MenuError("Not saved: give the dish a name.")
+    code = current.code if current else _text(code).upper()
+    if not current:
+        if code and not re.fullmatch(r"[A-Z0-9]{1,12}", code):
+            raise MenuError(f"Not saved: the code {code!r} should be letters and digits only "
+                            "(12 at most).")
+        if code and any(d.code == code for d in menu.dishes):
+            raise MenuError(f"Not saved: the code {code} is already "
+                            f"{next(d.name for d in menu.dishes if d.code == code)}.")
+        code = code or next_code(menu)
+    problems, made = [], []
+    for row in sizes:
+        label = _text(row.get("label") or "")[:40]
+        price_text, ppp_text = _text(row.get("price") or ""), _text(row.get("ppp") or "")
+        if not (label or price_text or ppp_text):
+            continue
+        shown = label or "a size"
+        price, ppp = _money(price_text), (_money(ppp_text) if ppp_text else None)
+        if not label:
+            problems.append(f"a size with the price {price_text or 'blank'} has no name")
+        elif price is None or not (0 < price <= MAX_PRICE):
+            problems.append(f"the price of {shown} is not an amount")
+        elif ppp_text and (ppp is None or not (0 <= ppp <= MAX_PRICE)):
+            problems.append(f"the PPP of {shown} is not an amount")
+        else:
+            size = Size(label=label, price=price, ppp=ppp, on_menu=bool(row.get("on_menu")))
+            if not size.key:
+                problems.append(f"the size {shown} needs letters or digits")
+            elif any(s.key == size.key for s in made):
+                problems.append(f"the size {shown} is there twice")
+            else:
+                made.append(size)
+    if not made and not problems:
+        problems.append("give it at least one size with its price")
+    if len(made) > MAX_SIZES:
+        problems.append(f"{MAX_SIZES} sizes at most")
+    if problems:
+        raise MenuError("Not saved: " + "; ".join(problems) + ".")
+    dish = Dish(code=code, name=name,
+                category=(_text(category) or DEFAULT_CATEGORY)[:80],
+                description=_text(description)[:600],
+                picture=(current.picture if current else "") if picture is None else picture[:500],
+                sizes=made)
+    if current:
+        menu.dishes[menu.dishes.index(current)] = dish
+    else:
+        menu.dishes.append(dish)
+    return menu
+
+
+def without_dish(menu: PartyMenu, code: str) -> tuple[PartyMenu, Dish]:
+    """The menu with one dish taken off, and that dish."""
+    menu = menu.model_copy(deep=True)
+    found = next((d for d in menu.dishes if d.code == code), None)
+    if found is None:
+        raise MenuError(f"No dish {code} on the party menu.")
+    menu.dishes.remove(found)
+    return menu, found
 
 
 def to_csv(menu: PartyMenu) -> str:

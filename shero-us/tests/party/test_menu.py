@@ -236,3 +236,49 @@ async def test_removing_the_party_menu_goes_back_to_the_everyday_menu(session, c
     assert client.post("/admin/party/menu/clear").status_code == 303
     assert not (await party_menu.load(session, fresh=True)).active
     assert "No party menu yet" in client.get("/admin/party?tab=menu").text
+
+
+# --- changed by hand (app/party/editing.py, the Menu tab's dish form) ----------------------------
+async def test_smo_us_team_edits_an_order_with_tray_dishes_and_a_zip(
+        session, client, order, us_kitchen):
+    await _saved(session)
+    page = client.get(f"/admin/party?order={order.number}").text
+    assert "data-party-edit-dishes" in page and "ZIP code" in page
+    assert '<option value="P01-small-tray">Non Veg Starters · Chicken 65 (boneless) · Small Tray · $55</option>' in page
+    assert "40 pcs" not in page.split("Add a dish…")[1].split("</select>")[0]   # hidden size
+
+    went = client.post(f"/admin/party/order/{order.number}/dishes",
+                       data={"add_id": ["P01-small-tray"], "add_qty": ["3"]})
+    assert went.status_code == 303
+    (line,) = order.items
+    assert (line["name"], line["quantity"], line["unit_price"], line["unit_ppp"]) == (
+        "Chicken 65 (boneless) · Small Tray", 3, "55.00", "44.00")
+
+    client.post(f"/admin/party/order/{order.number}/details", data={
+        "customer_name": "Sam Lee", "address": "12 Oak Ave, Edison NJ", "postal_code": "08817",
+        "kitchen": "auto"})
+    assert order.postal_code == "08817" and order.outlet_name == "Shero Edison"
+    refused = client.post(f"/admin/party/order/{order.number}/details", data={
+        "address": "12 Oak Ave, Edison NJ", "postal_code": "0881", "kitchen": "auto"})
+    assert refused.status_code == 303 and order.postal_code == "08817"
+
+
+async def test_a_dishs_picture_is_uploaded_on_its_form(session, client, monkeypatch):
+    from app.services import media
+
+    monkeypatch.setattr(media, "store_bytes", lambda data, *, key: "/media/new-photo.jpg")
+    await _saved(session)
+    went = client.post("/admin/party/menu/dish", data={
+        "original": "P02", "name": "Idli", "category": "Rice & Tiffin",
+        "size_label": ["10 pcs", "20 pcs"], "size_price": ["40", "80"],
+        "size_ppp": ["32", "64"], "size_on": ["0", "1"]},
+        files={"picture": ("idli.jpg", b"idli-photo", "image/jpeg")})
+    assert went.status_code == 303 and went.headers["location"].endswith("#dish-P02")
+    idli = (await party_menu.load(session, fresh=True)).dishes[1]
+    assert idli.picture == "/media/new-photo.jpg" and len(idli.sizes) == 2
+
+    client.post("/admin/party/menu/dish", data={
+        "original": "P02", "name": "Idli", "category": "Rice & Tiffin", "picture_remove": "1",
+        "size_label": ["10 pcs"], "size_price": ["40"], "size_ppp": [""], "size_on": ["0"]})
+    idli = (await party_menu.load(session, fresh=True)).dishes[1]
+    assert idli.picture == "" and [s.label for s in idli.sizes] == ["10 pcs"]
