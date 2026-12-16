@@ -1,5 +1,9 @@
-"""Party Orders' admin page: /admin/party (each business's own).
+"""Party Orders' admin page: /admin/party (each business's own), a dashboard
+of its own with its own sidebar (`side_nav`), one item per tab below.
 
+    Dashboard    the cards (open leads, waiting for payment, confirmed, revenue,
+                 discount, ad spend) for the chosen dates, who needs an
+                 executive now, and the paid events of the next days
     Orders       every party order: who needs an executive, by stage, search;
                  one order's page - the event, the dishes, the bill, the tags,
                  the timeline - with what the team can do: take it, send a
@@ -14,7 +18,7 @@
                  each reminder goes, the approved WhatsApp template that goes
                  instead once the 24-hour window has closed, when an executive
                  takes over; the Later check-in; the updates after payment
-    Messages     everything the bot says, editable
+    Bot replies  everything the bot says, editable (?tab=messages)
     Menu         the party menu (party/menu.py): dishes by the tray or by the
                  piece, each size's price and PPP; replaced by uploading a CSV.
                  The PPP is for admins only, as ad spend is
@@ -56,8 +60,26 @@ from app.services import media, media_thumbs, promotions
 log = get_logger(__name__)
 router = APIRouter(prefix="/party", tags=["admin"])
 
-TABS = {"orders": "Orders", "menu": "Menu", "settings": "Settings", "nudges": "Nudges",
-        "messages": "Messages"}
+# Party Orders is a dashboard of its own (the owner's ask, 16 Dec 2026): these
+# are its sidebar, in this order, and nothing of SMO's - only the pages a
+# party order needs. "messages" is everything the bot says (Bot replies).
+TABS = {"dashboard": "Dashboard", "orders": "Orders", "menu": "Menu", "nudges": "Nudges",
+        "messages": "Bot replies", "settings": "Settings"}
+# The sidebar's icons: the same drawings as SMO's pages of the same name.
+ICONS = {
+    "dashboard": "M3 12l9-9 9 9M5 10v10h14V10",
+    "orders": "M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z",
+    "menu": "M4 6h16M4 12h16M4 18h10",
+    "nudges": "M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.7V5a2 2 0 10-4 0v.3A6 6 0 006 "
+              "11v3.2a2 2 0 01-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9",
+    "messages": "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4",
+    "settings": "M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 "
+                "2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 "
+                "00-2-1l-1-.1a2 2 0 01-1.7-2.9l.5-.9a2 2 0 000-2l-.5-.9A2 2 0 015.8 6.3l1-.1a2 "
+                "2 0 002-1zM12 14a2 2 0 100-4 2 2 0 000 4z",
+}
+# Upcoming events on the Dashboard: paid orders whose event is this many days ahead.
+UPCOMING_DAYS = 7
 # The updates after payment that can have a template (Nudges tab), named.
 UPDATE_LABELS = {"paid": "Payment received", **c.FULFILMENT}
 VIEWS = {"": "All open", "executive": "Needs an executive", "team": "With the team",
@@ -72,6 +94,18 @@ NOT_TOLD = ("WhatsApp only delivers the bot's own words within 24 hours of their
 def _url(request: Request, **query) -> str:
     params = urlencode({k: v for k, v in query.items() if v})
     return f"{request.url_for('admin_party')}" + (f"?{params}" if params else "")
+
+
+def side_nav(request: Request, active: str = "") -> dict:
+    """Party Orders' own sidebar for admin/base.html: its pages only, under
+    its own name, home on its Dashboard. SMO's bot badges (Test mode, Keywords
+    only) are the ordering bot's, so they stay off these pages: the party
+    journey's own mode is the badge here."""
+    links = [(_url(request, tab="" if key == "dashboard" else key), label, ICONS[key],
+              "yes" if key == active else "")
+             for key, label in TABS.items()]
+    return {"side_nav": links, "side_title": c.title(), "side_home": _url(request),
+            "bot_off": False, "bot_restricted": False, "bot_keyword_mode": False}
 
 
 def _local(cfg, when) -> str:
@@ -172,7 +206,7 @@ async def _count(session, *conditions) -> int:
 
 
 @router.get("", name="admin_party")
-async def party_page(request: Request, tab: str = "orders", order: str = "", view: str = "",
+async def party_page(request: Request, tab: str = "", order: str = "", view: str = "",
                      q: str = "", page: int = 1,
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
                      by: str = "",
@@ -180,8 +214,11 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
     by = date_by(by)
-    tab = tab if tab in TABS else "orders"
+    # No tab: the Dashboard. A list's own filters (a view, a search) are the Orders tab's.
+    if tab not in TABS:
+        tab = "orders" if (view or q or order) else "dashboard"
     context = {"current_user": current_user, "cfg": cfg, "tab": tab, "tabs": TABS,
+               **side_nav(request, "orders" if order else tab),
                "modes": MODES, "c": c, "show": rules.show, "url": lambda **kw: _url(request, **kw),
                "local": lambda when: _local(cfg, when), "ready": readiness(cfg),
                # "Party Orders India" and the WhatsApp number it runs on.
@@ -218,9 +255,22 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             crm_line=party_crm.status(found) if party_crm.connected() else None)
         return render(request, "admin/party.html", context)
 
-    if tab == "orders":
+    if tab in ("dashboard", "orders"):
         first, last = event_days(day_from, day_to)
         between = _between(first, last, by, cfg.tz)
+        open_ = PartyOrder.closed_at.is_(None)
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
+                  for stage in c.STAGES}
+        context.update(
+            stages=stages, by=by, date_by=DATE_BY,
+            # The date filter (event or paid date), kept on the page's
+            # links and the CSV link; `by` only when it is not the default.
+            days={"from": first.isoformat() if first else "",
+                  "to": last.isoformat() if last else "",
+                  **({"by": by} if by != "event" else {})},
+            shortcuts=_shortcuts(datetime.now(cfg.tz).date()))
+
+    if tab == "orders":
         where = _filter(view) + between + _search(q)
         total = await _count(session, *where)
         paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
@@ -231,9 +281,16 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
             .offset(paged.offset).limit(paged.size))).scalars().all()
         kept = {"from": first.isoformat() if first else "", "to": last.isoformat() if last else "",
                 **({"by": by} if by != "event" else {})}
-        open_ = PartyOrder.closed_at.is_(None)
-        # The cards follow the date filter, as the list and the stage chips do;
-        # a test payment is neither a confirmed order nor revenue.
+        context.update(
+            rows=rows, total=total, page=page, pages=paged.pages, pager=paged,
+            # The pager's links keep the tab, the view, the search and the dates.
+            pager_url=lambda **kw: _url(request, tab="orders", view=view, q=q, **{**kept, **kw}),
+            view=view, views=VIEWS, query=q,
+            next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
+            subtotals={row.number: rules.subtotal(row) for row in rows})
+    elif tab == "dashboard":
+        # The cards follow the date filter; a test payment is neither a
+        # confirmed order nor revenue.
         real = [PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False), *between]
         revenue = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.amount_paid), 0)).where(*real)) or 0
@@ -241,22 +298,23 @@ async def party_page(request: Request, tab: str = "orders", order: str = "", vie
         # discounts, as each order recorded it.
         discount = await session.scalar(
             select(func.coalesce(func.sum(PartyOrder.discount), 0)).where(*real)) or 0
-        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
-                  for stage in c.STAGES}
+        today = datetime.now(cfg.tz).date()
+        # Who is waiting for the team now, newest first.
+        waiting = (await session.execute(
+            select(PartyOrder).where(open_, PartyOrder.needs_executive.is_(True))
+            .order_by(PartyOrder.last_activity_at.desc()).limit(6))).scalars().all()
+        # Paid events coming up: what the kitchens cook next.
+        upcoming = (await session.execute(
+            select(PartyOrder).where(
+                PartyOrder.paid_at.is_not(None), PartyOrder.stage != c.DELIVERED,
+                PartyOrder.event_date >= today,
+                PartyOrder.event_date <= today + timedelta(days=UPCOMING_DAYS))
+            .order_by(PartyOrder.event_date, PartyOrder.serving_time).limit(10))).scalars().all()
         context.update(
-            rows=rows, total=total, page=page, pages=paged.pages, pager=paged,
-            # The pager's links keep the view, the search and the date filter.
-            pager_url=lambda **kw: _url(request, view=view, q=q, **{**kept, **kw}),
-            view=view, views=VIEWS, query=q, stages=stages,
-            # The date filter (event or paid date), kept on every tab, page and
-            # the CSV link; `by` only when it is not the default.
-            days={"from": first.isoformat() if first else "",
-                  "to": last.isoformat() if last else "",
-                  **({"by": by} if by != "event" else {})},
-            by=by, date_by=DATE_BY,
-            shortcuts=_shortcuts(datetime.now(cfg.tz).date()),
-            next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
-            subtotals={row.number: rules.subtotal(row) for row in rows},
+            waiting=waiting, waiting_total=await _count(
+                session, open_, PartyOrder.needs_executive.is_(True)),
+            upcoming=upcoming, upcoming_days=UPCOMING_DAYS,
+            event_lines={row.number: orders.event_line(row) for row in upcoming},
             kpis={
                 "open": await _count(session, open_, PartyOrder.paid_at.is_(None), *between),
                 "executive": await _count(session, open_, PartyOrder.needs_executive.is_(True),
@@ -472,7 +530,7 @@ async def import_leads(request: Request, session: AsyncSession = Depends(get_ses
                        current_user: AdminUser = Depends(require_admin)):
     """Party leads from an uploaded CSV: the first template, then the nudges."""
     form = await request.form()
-    back = _url(request)
+    back = _url(request, tab="orders")
     upload = form.get("file")
     try:
         rows = await uploads.read(upload, imports.COLUMNS, required="whatsapp")
@@ -648,7 +706,8 @@ async def track_rider(number: str, request: Request, session: AsyncSession = Dep
     cfg = await config.load(session, fresh=True)
     context = await _tracking_context(request, session, order, cfg)
     return render(request, "admin/party_tracking.html", {
-        **context, "current_user": current_user, "back": _url(request, order=order.number)})
+        **context, **side_nav(request, "orders"),
+        "current_user": current_user, "back": _url(request, order=order.number)})
 
 
 @router.get("/order/{number}/tracking/live", name="admin_party_tracking_live")

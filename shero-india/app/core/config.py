@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     # them); the SMO US and Shero Food Training tabs are gone and their
     # addresses open SMO India's. Blank: every business (app/admin/deps.py).
     dashboard_only: Literal["", "us", "dst"] = ""
+    # This server's dashboard is Party Orders alone (india.shero.in, the owner's
+    # ask, 16 Dec 2026): every page has Party Orders' own sidebar, with only
+    # its pages, and the dashboard's home is Party Orders' Dashboard.
+    dashboard_party_only: bool = False
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
 
@@ -528,7 +532,8 @@ class DstSettings(Settings):
 # What a second business takes from Shero US unless its own DST_ variable is
 # set: one Gallabox account, one admin sign-in, one server.
 SHARED_FIELDS: tuple[str, ...] = (
-    "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only", "vercel",
+    "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only",
+    "dashboard_party_only", "vercel",
     "cron_secret",
     "blob_read_write_token", "media_dir",
     "gallabox_api_key", "gallabox_api_secret", "gallabox_account_id",

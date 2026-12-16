@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Dashboard{% endblock %} · {{ tenant.name if tenant is defined else 'Shero' }} Admin</title>
+  <title>{% block title %}Dashboard{% endblock %} · {% if side_title is defined and side_title %}{{ side_title }}{% else %}{{ tenant.name if tenant is defined else 'Shero' }}{% endif %} Admin</title>
   {# Our own built stylesheet (tailwind/admin.config.js), served from this
      server: the page never depends on a CDN to have its styles. #}
   <link rel="stylesheet" href="{{ static_url('css/admin.css') }}">
@@ -41,9 +41,21 @@
   ('admin_bot_replies', 'Bot replies', 'M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4'),
   ('admin_settings', 'Settings', 'M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 00-2-1l-1-.1a2 2 0 01-1.7-2.9l.5-.9a2 2 0 000-2l-.5-.9A2 2 0 015.8 6.3l1-.1a2 2 0 002-1zM12 14a2 2 0 100-4 2 2 0 000 4z'),
 ] %}
+{# Party Orders (app/party/, /admin/party) is a dashboard of its own (the
+   owner's ask, 16 Dec 2026): its own sidebar (`side_nav`, app/party/admin.py)
+   with only its pages. On india.shero.in (DASHBOARD_PARTY_ONLY) it is the
+   whole dashboard: every page shows that sidebar (app/admin/deps.py). #}
 {% macro is_active(route) -%}
   {{- 'yes' if request.url.path.startswith(url_for(route).path) and (route != 'admin_dashboard' or request.url.path.rstrip('/') == url_for(route).path.rstrip('/')) else '' -}}
 {%- endmacro %}
+{# The sidebar's links: (address, label, icon, open). A section with a sidebar
+   of its own (Party Orders) passes `side_nav` in that shape. #}
+{% if side_nav is defined and side_nav %}
+  {% set links = side_nav %}
+{% else %}
+  {% set links = [] %}
+  {% for route, label, icon in nav %}{% set _ = links.append((url_for(route), label, icon, is_active(route))) %}{% endfor %}
+{% endif %}
 
 <div class="flex min-h-full">
 
@@ -53,20 +65,19 @@
     <div class="dots pointer-events-none absolute inset-0 w-64 opacity-40
                 [mask-image:linear-gradient(180deg,#000,transparent_40%)]"></div>
 
-    <a href="{{ url_for('admin_dashboard') }}" class="relative flex h-20 items-center gap-3 px-5">
+    <a href="{{ side_home if side_home is defined and side_home else url_for('admin_dashboard') }}" class="relative flex h-20 items-center gap-3 px-5">
       <img src="/static/brand/shero-logo-192.png" alt="" width="44" height="44"
            class="h-11 w-11 rounded-xl shadow-lg ring-2 ring-white/25">
       <div>
         <div class="font-semibold leading-tight">Shero Home Food</div>
-        <div class="text-xs leading-tight text-white/65">{{ tenant.name if tenant is defined else 'Admin' }} dashboard</div>
+        <div class="text-xs leading-tight text-white/65">{% if side_title is defined and side_title %}{{ side_title }}{% else %}{{ tenant.name if tenant is defined else 'Admin' }}{% endif %} dashboard</div>
       </div>
     </a>
 
-    <nav class="relative flex-1 space-y-1 px-3 py-2">
+    <nav class="relative flex-1 space-y-1 px-3 py-2"{% if side_nav is defined and side_nav %} data-side-nav{% endif %}>
       <div class="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-white/45">Manage</div>
-      {% for route, label, icon in nav %}
-        {% set active = is_active(route) %}
-        <a href="{{ url_for(route) }}"
+      {% for href, label, icon, active in links %}
+        <a href="{{ href }}"
            class="group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition
                   {% if active %}bg-white font-semibold text-brand-700 shadow-lg shadow-brand-900/20
                   {% else %}text-white/80 hover:bg-white/10 hover:text-white{% endif %}">
@@ -116,9 +127,9 @@
   <div class="flex min-w-0 flex-1 flex-col">
     <!-- Phone top bar: logo and sign out; the sections are in the bottom bar. -->
     <div class="flex items-center justify-between bg-gradient-to-r from-brand-600 to-brand-700 px-4 py-3 text-white lg:hidden">
-      <a href="{{ url_for('admin_dashboard') }}" class="flex items-center gap-2.5">
+      <a href="{{ side_home if side_home is defined and side_home else url_for('admin_dashboard') }}" class="flex items-center gap-2.5">
         <img src="/static/brand/shero-logo-192.png" alt="" width="32" height="32" class="h-8 w-8 rounded-lg ring-1 ring-white/30">
-        <span class="text-sm font-semibold">{{ tenant.name if tenant is defined else 'Shero' }} Admin</span>
+        <span class="text-sm font-semibold">{% if side_title is defined and side_title %}{{ side_title }}{% else %}{{ tenant.name if tenant is defined else 'Shero' }}{% endif %} Admin</span>
       </a>
       <div class="flex items-center gap-1">
         <a href="{{ url_for('admin_feedback') }}" class="rounded-lg px-2.5 py-1.5 text-xs text-white/80 hover:bg-white/10">Feedback</a>
@@ -215,9 +226,8 @@
 
 <!-- Phone bottom nav -->
 <nav class="fixed inset-x-0 bottom-0 z-20 flex border-t border-stone-200 bg-white/95 backdrop-blur lg:hidden">
-  {% for route, label, icon in nav %}
-    {% set active = is_active(route) %}
-    <a href="{{ url_for(route) }}" class="relative flex flex-1 flex-col items-center gap-1 py-2.5 text-[10px]
+  {% for href, label, icon, active in links %}
+    <a href="{{ href }}" class="relative flex flex-1 flex-col items-center gap-1 py-2.5 text-[10px]
        {% if active %}font-semibold text-brand-700{% else %}text-stone-500{% endif %}">
       {% if active %}<span class="absolute top-0 h-0.5 w-8 rounded-full bg-brand-500"></span>{% endif %}
       <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8"

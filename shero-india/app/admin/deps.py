@@ -57,9 +57,14 @@ async def keep_to_one_business(request: Request) -> None:
     if inner in ("/admin/login", "/admin/logout"):
         return
     on_sft = inner == "/admin/sft" or inner.startswith("/admin/sft/")
+    outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
+    # A Party Orders dashboard (DASHBOARD_PARTY_ONLY): its home is Party
+    # Orders' own Dashboard, not SMO's.
+    if settings.dashboard_party_only and (inner == "/admin" or on_sft):
+        raise HTTPException(status.HTTP_303_SEE_OTHER,
+                            headers={"Location": f"{outer}{home.url_prefix}/admin/party"})
     if here == home and not (on_sft and not home.is_default):
         return
-    outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
     target = "/admin/" if on_sft or inner == "/admin" else inner
     raise HTTPException(status.HTTP_303_SEE_OTHER,
                         headers={"Location": f"{outer}{home.url_prefix}{target}"})
@@ -104,6 +109,12 @@ def render(request: Request, template: str, context: dict[str, Any] | None = Non
         "tenant_tabs": tenant_tabs(request),
         **(context or {}),
     }
+    # On a Party Orders dashboard (DASHBOARD_PARTY_ONLY, india.shero.in) every
+    # page has Party Orders' own sidebar, as its own pages do.
+    if settings.dashboard_party_only and "side_nav" not in payload:
+        from app.party.admin import side_nav
+
+        payload.update(side_nav(request))
     payload["page_comments"] = _comment_mode(request, template, payload.get("current_user"))
     response = templates.TemplateResponse(
         request=request, name=template, context=payload, status_code=status_code

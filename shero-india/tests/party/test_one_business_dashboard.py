@@ -5,6 +5,8 @@ addresses open SMO India's. Without the setting, nothing changes."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.core import tenants
@@ -39,14 +41,64 @@ def test_without_the_setting_every_business_has_its_tab(client):
     page = client.get(PARTY).text
     assert "data-business-tabs" in page
     assert "SMO US" in page and "Shero Food Training" in page
-    assert all(_links(page, *EVERY_PAGE))
+    assert all(_links(client.get("/dst/admin/menu").text, *EVERY_PAGE))
     assert client.get("/admin/menu").status_code == 200
 
 
 def test_indias_dashboard_keeps_every_one_of_its_pages(client, india_only):
-    page = client.get(PARTY)
+    assert client.get(PARTY).status_code == 200
+    page = client.get("/dst/admin/menu")
     assert page.status_code == 200, page.text[:300]
     assert all(_links(page.text, *EVERY_PAGE))
+
+
+# --- DASHBOARD_PARTY_ONLY: the dashboard is Party Orders alone (india.shero.in) -----------------
+PARTY_SIDEBAR = ["Dashboard", "Orders", "Menu", "Nudges", "Bot replies", "Settings"]
+
+
+def _sidebar(html: str) -> list[str]:
+    nav = html.split("<nav", 1)[1].split("Review", 1)[0]
+    return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav)
+
+
+@pytest.fixture
+def party_only(monkeypatch, india_only):
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "dashboard_party_only", True)
+
+
+def test_party_orders_has_its_own_sidebar_with_only_its_pages(client):
+    """Party Orders is a dashboard of its own (the owner's ask, 16 Dec 2026),
+    with the setting or without it."""
+    page = client.get(PARTY).text
+    assert _sidebar(page) == PARTY_SIDEBAR
+    assert "Party Orders India dashboard" in page
+    for smo_only in ("Offers", "Loyalty", "Kitchens", "Payouts", "Customers", "Delivery queue"):
+        assert smo_only not in _sidebar(page), smo_only
+
+
+@pytest.mark.parametrize("address", ["/dst/admin/", "/admin/", "/admin/sft", "/dst/admin/sft"])
+def test_a_party_only_dashboard_opens_on_party_orders(client, party_only, address):
+    reply = client.get(address)
+    assert reply.status_code == 303, (address, reply.status_code)
+    assert reply.headers["location"] == "/dst/admin/party"
+
+
+@pytest.mark.parametrize("address", ["/dst/admin/menu", "/dst/admin/kitchens",
+                                     "/dst/admin/promotions", PARTY, f"{PARTY}?tab=settings"])
+def test_every_page_of_a_party_only_dashboard_has_party_orders_sidebar(
+        client, party_only, address):
+    page = client.get(address)
+    assert page.status_code == 200, address
+    assert _sidebar(page.text) == PARTY_SIDEBAR, address
+    assert "Party Orders India dashboard" in page.text
+    # SMO's bot badges are the ordering bot's, never shown here.
+    assert "Keywords only" not in page.text
+
+
+def test_signing_in_and_saving_are_left_alone_on_a_party_only_dashboard(client, party_only):
+    assert client.get("/dst/admin/login").status_code == 200
+    assert client.get("/admin/login").status_code == 200
 
 
 def test_the_us_business_and_food_training_have_no_tab(client, india_only):
