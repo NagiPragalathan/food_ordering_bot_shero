@@ -241,7 +241,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     # with two or more such orders (whenever the others were).
     repeat = int(await session.scalar(
         select(func.count(func.distinct(Order.customer_id)))
-        .where(*orders, Order.customer_id.in_(regulars()))) or 0)
+        .where(*orders, Order.customer_id.in_(regulars(order_range(rng).end)))) or 0)
 
     ads = costs = campaigns = None
     if with_spend:
@@ -354,10 +354,12 @@ async def campaign_leads(session: AsyncSession, rng: periods.Range) -> list[ad_r
             for ad_id, source, revenue in rows]
 
 
-def regulars():
+def regulars(until=None):
     """Customers with two or more orders that count (real paid; on the
-    delivery basis, delivered)."""
-    return (select(Order.customer_id).where(*done())
+    delivery basis, delivered), counting only those up to `until` (the end
+    of the dates looked at) when given."""
+    upto = [order_day() < until] if until is not None else []
+    return (select(Order.customer_id).where(*done(), *upto)
             .group_by(Order.customer_id).having(func.count(Order.id) >= 2))
 
 

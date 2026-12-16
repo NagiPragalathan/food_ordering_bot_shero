@@ -23,7 +23,8 @@ router = APIRouter(tags=["admin"])
 
 PAYMENTS = {"": "Any payment", "paid": "Paid", "unpaid": "Not paid", "refunded": "Refunded"}
 BUCKETS = {"": "Every status", "completed": "Completed", "cancelled": "Cancelled", "open": "Open"}
-CUSTOMERS = {"": "Every customer", "new": "New customers", "existing": "Existing customers"}
+CUSTOMERS = {"": "Every customer", "new": "New customers", "existing": "Existing customers",
+             "repeat": "Repeat customers"}
 
 
 def _range(request: Request) -> periods.Range:
@@ -36,7 +37,7 @@ def _range(request: Request) -> periods.Range:
     return rng
 
 
-def filtered(rows: list[all_orders.Row], q) -> list[all_orders.Row]:
+def filtered(rows: list[all_orders.Row], q, repeat: set | None = None) -> list[all_orders.Row]:
     bucket = q.get("bucket") or ""
     kitchen = q.get("kitchen") or ""
     payment = q.get("payment") or ""
@@ -48,7 +49,11 @@ def filtered(rows: list[all_orders.Row], q) -> list[all_orders.Row]:
             continue
         if kitchen and r.cuisine != kitchen:
             continue
-        if customer and r.customer_type != customer:
+        if customer == "repeat":
+            # The Repeat customers card's people: their completed orders here.
+            if r.bucket != "completed" or r.phone10 not in (repeat or set()):
+                continue
+        elif customer and r.customer_type != customer:
             continue
         if payment == "paid" and r.payment_status != "paid":
             continue
@@ -73,8 +78,9 @@ async def _load(request: Request, session: AsyncSession):
     loaded = await all_orders.load(session, first, last, with_check=False,
                                    fresh=request.query_params.get("refresh") == "1")
     channel = channel_of(request)
-    return rng, first, last, loaded, channel, filtered(all_orders.pick(loaded.rows, channel),
-                                                       request.query_params)
+    picked = all_orders.pick(loaded.rows, channel)
+    repeat = all_orders.repeat_phones(picked, all_orders.prior_for(loaded.prior, channel))
+    return rng, first, last, loaded, channel, filtered(picked, request.query_params, repeat)
 
 
 @router.get("/all-orders", name="admin_all_orders")

@@ -124,7 +124,7 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     loaded = await all_orders.load(session, first, last,
                                    fresh=request.query_params.get("refresh") == "1")
     rows = loaded.rows
-    combined = all_orders.combine(rows, channel, first, last)
+    combined = all_orders.combine(rows, channel, first, last, loaded.prior)
     attention = all_orders.needs_attention(
         all_orders.pick(rows, channel), loaded.reconcile if channel in ("all", "smo") else None)
     day_channels = ["smo", "website", "party"] if channel == "all" else [channel]

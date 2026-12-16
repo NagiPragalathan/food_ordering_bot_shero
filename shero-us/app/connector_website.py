@@ -111,7 +111,7 @@ def register(mcp, read_only) -> None:
         async with factory_for(tenants.US)() as session:
             loaded = await all_orders.load(session, first, last)
         rows = loaded.rows
-        c = all_orders.combine(rows, channel, first, last)
+        c = all_orders.combine(rows, channel, first, last, loaded.prior)
         attention = all_orders.needs_attention(
             all_orders.pick(rows, channel), loaded.reconcile if channel in ("all", "smo") else None)
 

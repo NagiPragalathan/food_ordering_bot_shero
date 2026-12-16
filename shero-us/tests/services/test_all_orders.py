@@ -367,3 +367,27 @@ async def test_cancelled_says_how_many_were_never_paid(session, everything):
     t = all_orders.combine(loaded.rows, "all", FIRST, LAST).total
     # SH-INS-MXDGX0CM (paid) and SHO-261211-ZWT32 (its link expired: never paid).
     assert (t.cancelled, t.cancelled_unpaid, t.cancelled_unpaid_total) == (2, 1, Decimal("31.85"))
+
+
+async def test_repeat_customers_include_those_who_ordered_before_these_dates(session, everything, outlet):
+    """Owner, 16 Dec 2026: "from 2 existing customers 7 orders?". A customer
+    who ordered before these dates and again in them is a repeat customer,
+    so Repeat customers covers every existing customer's order, and its list
+    is those customers' orders."""
+    from sqlalchemy import select
+
+    from app.db.models import Customer, Order, OrderStage, PaymentStatus
+    nidhi = await session.scalar(select(Customer).where(Customer.name == "Nidhi"))
+    session.add(Order(order_number="SHO-261101-OLD2", customer_id=nidhi.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("20"), total=Decimal("20"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      paid_at=datetime(2026, 11, 1, 15, tzinfo=timezone.utc),
+                      slot_starts_at=datetime(2026, 11, 2, 15, tzinfo=timezone.utc)))
+    await session.flush()
+    all_orders._cache.clear()
+    loaded = await all_orders.load(session, FIRST, LAST)
+    c = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior)
+    # Bhaskar and Asra (twice in these dates) and Nidhi (before them).
+    assert len(c.repeat_customers) == 3 and c.total.existing_customers == 3
+    listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=repeat").text
+    assert listing.count("data-order-row data-detail") == 5      # 2 + 2 + 1

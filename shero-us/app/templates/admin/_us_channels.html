@@ -88,9 +88,8 @@
     {{ ui.stat('Discounts', locale.money(t.discount),
                'delivery fees %s · tax %s' | format(locale.money(t.delivery_fees), locale.money(t.tax)),
                icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
-    <div data-us-repeat>
-    {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders in these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
-    </div>
+    <a href="{{ orders_url }}&bucket=completed&customer=repeat" class="{{ card }}" data-us-card="repeat" data-us-repeat>
+    {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders up to the end of these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}</a>
     <div data-us-dishes>
     {{ ui.stat('Dishes sold', t.items, 'list price %s, before discounts' | format(locale.money(t.mrp)), icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
     </div>

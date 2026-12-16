@@ -456,7 +456,7 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     first, last = days
     loaded = await all_orders.load(session, first, last, with_check=False)
     rows = all_orders.pick(loaded.rows, channel)
-    combined = all_orders.combine(loaded.rows, channel, first, last)
+    combined = all_orders.combine(loaded.rows, channel, first, last, loaded.prior)
     sheet = _Sheet(wb, "By channel", [
         ("Channel", "text", 18), ("Orders booked", "int", 9), ("Completed orders", "int", 11),
         ("New customers' orders", "int", 10), ("Existing customers' orders", "int", 10),

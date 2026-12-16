@@ -234,6 +234,9 @@ class Loaded:
     website_error: str | None = None
     website_on: bool = True
     reconcile: dict | None = None
+    # Phones (last 10 digits) with a completed order before these dates: "smo"
+    # from our orders, "web" from the website's website and party channels.
+    prior: dict = field(default_factory=lambda: {"smo": set(), "web": set()})
 
 
 _cache: dict[tuple, tuple] = {}
@@ -249,8 +252,8 @@ async def load(session, first: date, last: date, *, with_check: bool = True,
     a new or an existing customer's (mark_customers)."""
     rows = await our_rows(session, first, last)
     if not website_orders.configured():
-        await mark_customers(session, rows, first, [])
-        return Loaded(rows, first, last, website_on=False)
+        prior = await mark_customers(session, rows, first, [])
+        return Loaded(rows, first, last, website_on=False, prior=prior)
     key = (first, last, with_check)
     hit = _cache.get(key)
     if hit and not fresh and time.monotonic() - hit[0] < website_orders.CACHE_SECONDS:
@@ -264,11 +267,11 @@ async def load(session, first: date, last: date, *, with_check: bool = True,
                            if r is not None and r.counted_on and first <= r.counted_on <= last]
             earlier = await _website_buyers_before(first)
         except website_orders.ApiError as exc:
-            await mark_customers(session, rows, first, [])
-            return Loaded(rows, first, last, website_error=str(exc))
+            prior = await mark_customers(session, rows, first, [])
+            return Loaded(rows, first, last, website_error=str(exc), prior=prior)
         except Exception as exc:          # httpx errors, a bad answer: never break the page
-            await mark_customers(session, rows, first, [])
-            return Loaded(rows, first, last, website_error=(
+            prior = await mark_customers(session, rows, first, [])
+            return Loaded(rows, first, last, prior=prior, website_error=(
                 f"The website's Orders API could not be reached: {type(exc).__name__}"))
         check = await website_orders.reconcile(session, first, last) if with_check else None
         if check and check.get("error"):
@@ -276,8 +279,8 @@ async def load(session, first: date, last: date, *, with_check: bool = True,
         _cache[key] = (time.monotonic(), theirs, check, earlier)
     theirs = [replace(r) for r in theirs]          # the cache's rows stay unmarked
     everything = rows + theirs
-    await mark_customers(session, everything, first, earlier)
-    return Loaded(everything, first, last, reconcile=check)
+    prior = await mark_customers(session, everything, first, earlier)
+    return Loaded(everything, first, last, reconcile=check, prior=prior)
 
 
 # How far back the website's own completed orders are read to tell a new
@@ -314,12 +317,14 @@ async def _our_buyers_before(session, first: date) -> set[str]:
     return {p for contact, wa in found if (p := phone10(contact or wa or ""))}
 
 
-async def mark_customers(session, rows: list[Row], first: date, website_before: list[str]) -> None:
+async def mark_customers(session, rows: list[Row], first: date, website_before: list[str]) -> dict:
     """New customer: the customer's first completed order ever, on any
     channel, matched on the phone's last 10 digits; existing: they had one
     before (before these dates, or earlier in them). An order with no phone
     (a cash sale) cannot be matched, so it counts as new."""
-    seen = await _our_buyers_before(session, first) | set(website_before)
+    ours = await _our_buyers_before(session, first)
+    theirs = set(website_before)
+    seen = ours | theirs
     def when(r: Row) -> datetime:
         moment = r.slot or r.placed_at or datetime.min
         return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)   # SQLite: naive UTC
@@ -330,6 +335,7 @@ async def mark_customers(session, rows: list[Row], first: date, website_before: 
         r.customer_type = "existing" if key and key in seen else "new"
         if key:
             seen.add(key)
+    return {"smo": ours, "web": theirs}
 
 
 # --- the figures --------------------------------------------------------------------------
@@ -426,7 +432,29 @@ def pick(rows: list[Row], channel: str) -> list[Row]:
     return rows if channel == "all" else [r for r in rows if r.channel == channel]
 
 
-def combine(rows: list[Row], channel: str, first: date, last: date) -> Combined:
+def prior_for(prior: dict | None, channel: str) -> set:
+    """Earlier buyers for a channel's view: its own channel's, or every channel's for All."""
+    prior = prior or {}
+    if channel == "smo":
+        return set(prior.get("smo", ()))
+    if channel in ("website", "party"):
+        return set(prior.get("web", ()))
+    return set(prior.get("smo", ())) | set(prior.get("web", ()))
+
+
+def repeat_phones(rows: list[Row], prior: set) -> set[str]:
+    """Repeat customers: a completed order in these rows, and 2 or more
+    completed orders up to the end of these dates (an earlier one, or two
+    here). Matched on the phone's last 10 digits."""
+    counts: dict[str, int] = {}
+    for r in rows:
+        if r.bucket == "completed" and r.phone10:
+            counts[r.phone10] = counts.get(r.phone10, 0) + 1
+    return {p for p, n in counts.items() if n >= 2 or p in prior}
+
+
+def combine(rows: list[Row], channel: str, first: date, last: date,
+            prior: dict | None = None) -> Combined:
     chosen = pick(rows, channel)
     total = Figures()
     by_channel = {key: Figures() for key in ("smo", "website", "party")}
@@ -463,10 +491,11 @@ def combine(rows: list[Row], channel: str, first: date, last: date) -> Combined:
                        "orders": sum(v[0] for v in per.values()),
                        "revenue": cents(sum((v[1] for v in per.values()), ZERO)),
                        "cancelled": cancelled[0], "cancelled_total": cents(cancelled[1])})
+    again = repeat_phones(chosen, prior_for(prior, channel))
     repeat = [{"phone": key[-4:], "customer": rs[0].customer or rs[-1].customer,
                "orders": len(rs), "channels": sorted({r.channel for r in rs}),
                "order_ids": [r.id for r in rs]}
-              for key, rs in buyers.items() if len(rs) >= 2]
+              for key, rs in buyers.items() if key in again]
     return Combined(channel=channel, total=total.rounded(),
                     by_channel={k: f.rounded() for k, f in by_channel.items()},
                     by_cuisine=by_cuisine, by_day=by_day, repeat_customers=repeat,

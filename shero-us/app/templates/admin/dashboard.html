@@ -244,7 +244,12 @@
   {% endif %}
   {# Last, and wide where it would sit alone: 5 tiles (no ad spend: wide on
      desktop too), 9 (full ads: wide on phones), 6 (Meta error: never). #}
-  <div class="{{ 'col-span-2 lg:col-span-2' if ads is none else 'col-span-1' if ads.error else 'col-span-2 lg:col-span-1' }}" data-repeat-customers>
+  {# Opens the list behind it: SMO US's All orders (its completed orders by
+     these customers), SMO India's Customers page (repeat buyers). #}
+  {% set repeat_url = (url_for('admin_all_orders') ~ '?' ~ rng_query ~ '&channel=smo&bucket=completed&customer=repeat')
+                      if tenant is defined and tenant.key == 'us'
+                      else (url_for('admin_customers') ~ '?activity=repeat') %}
+  <a href="{{ repeat_url }}" class="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 {{ 'col-span-2 lg:col-span-2' if ads is none else 'col-span-1' if ads.error else 'col-span-2 lg:col-span-1' }}" data-repeat-customers>
     {{ ui.stat('Repeat customers', stats.repeat, (('2+ completed orders, one in the range' if ranged else '2+ completed orders') if stats.order_basis == 'delivered' else ('2+ paid orders, paid in the range' if ranged else '2+ paid orders')), icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
   </div>
 </div>
