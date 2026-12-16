@@ -55,7 +55,11 @@ async def page(request: Request, area: str = "", kind: str = "", show: str = "un
         from app.sft import config as sft_config
 
         extra = {"cfg": await sft_config.load(session), "tab": "notifications"}
-    # Party Orders' bell opens in SMO US's dashboard, like its pages.
+    elif area == alerts.PARTY:
+        # Party Orders' bell opens in its own dashboard: its own sidebar.
+        from app.party.admin import side_nav
+
+        extra = side_nav(request)
     template = "admin/sft/notifications.html" if area == alerts.SFT else "admin/notifications.html"
     return render(request, template, {
         **extra,

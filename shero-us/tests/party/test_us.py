@@ -150,7 +150,7 @@ async def test_smo_india_never_gets_party_orders_here(session, client, rec):
     assert client.get("/dst/admin/party").status_code == 404
     assert client.get("/dst/party/anything").status_code == 404
     assert client.get("/admin/party").status_code == 200
-    assert "Party orders" in client.get("/admin/party").text
+    assert "Party Orders US" in client.get("/admin/party").text
 
 
 async def test_the_test_number_starts_a_party_order_and_others_are_left_alone(

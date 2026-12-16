@@ -52,32 +52,45 @@ def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
                               ("/admin/party", "Party Orders", False)]
 
 
-def test_party_orders_us_is_a_tab_and_in_smo_us_sidebar(admin):
+PARTY_SIDEBAR = ["Dashboard", "Orders", "Menu", "Nudges", "Bot replies", "Settings"]
+
+
+def sidebar_labels(html: str) -> list[str]:
+    """The sidebar's items (desktop), in order, without Review's Feedback."""
+    nav = html.split("<nav", 1)[1].split("Review", 1)[0]
+    return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav)
+
+
+def test_party_orders_us_is_a_dashboard_of_its_own(admin):
     """Party Orders US (/admin/party) is a tab of the dashboard, like Shero
-    Food Training, and an item in SMO US's sidebar (the owner's ask, 11 Dec
-    2026). SMO India's sidebar has none (its party orders run on
-    india.shero.in). Its pages show SMO US's whole sidebar with Party orders
-    picked, as SMO India's do on india.shero.in (the owner's ask, 14 Dec 2026)."""
+    Food Training, and a dashboard of its own (the owner's ask, 16 Dec 2026):
+    its own sidebar with only the pages a party order needs, its own name,
+    and no item in SMO US's sidebar."""
     party = admin.get("/admin/party")
-    assert party.status_code == 200 and "data-party-sidebar" not in party.text
-    sidebar = party.text.split("data-business-tabs")[0]
-    for label in ("Dashboard", "Menu", "Orders", "Party orders", "Offers", "Loyalty", "Nudges",
-                  "Kitchens", "Payouts", "Customers", "Bot replies", "Settings"):
-        assert label in sidebar, label
-    assert re.search(r'href="http://testserver/admin/party"\s+class="[^"]*bg-white font-semibold', sidebar)
-    # Orders, Settings, Nudges and Messages as buttons on the page, on every screen.
-    tabs_row = party.text.split("data-party-tabs")[1].split("</div>")[0]
-    assert "lg:hidden" not in tabs_row and all(x in tabs_row for x in ("Settings", "Nudges", "Messages"))
+    assert party.status_code == 200
+    assert "data-side-nav" in party.text and "data-party-tabs" not in party.text
+    assert sidebar_labels(party.text) == PARTY_SIDEBAR
+    for smo_only in ("Offers", "Loyalty", "Kitchens", "Payouts", "Customers", "Uber queue"):
+        assert smo_only not in sidebar_labels(party.text), smo_only
+    assert "Party Orders US dashboard" in party.text
+    # Its Dashboard is picked, and each item opens its own tab.
+    assert re.search(r'href="http://testserver/admin/party"\s+class="[^"]*bg-white font-semibold', party.text)
+    for key in ("orders", "menu", "nudges", "messages", "settings"):
+        assert f'href="http://testserver/admin/party?tab={key}"' in party.text, key
+    orders = admin.get("/admin/party?tab=orders").text
+    assert re.search(r'href="http://testserver/admin/party\?tab=orders"\s+class="[^"]*bg-white font-semibold', orders)
+    # SMO's bot badges are the ordering bot's: never on Party Orders' pages.
+    assert "Keywords only" not in party.text
     assert "/admin/notifications?area=party" in party.text   # its own bell
     assert tabs(party.text)[-1] == ("/admin/party", "Party Orders", True)
     assert ("/admin/", "SMO US", False) in tabs(party.text)
     for page in ("/admin/", "/admin/orders"):
         html = admin.get(page).text
-        assert 'href="http://testserver/admin/party"' in html and "Party orders" in html, page
+        assert "data-side-nav" not in html and "Party orders" not in sidebar_labels(html), page
         assert tabs(html)[-1] == ("/admin/party", "Party Orders", False), page
     assert 'href="http://testserver/dst/admin/party"' not in admin.get("/dst/admin/").text
     alerts = admin.get("/admin/notifications?area=party").text
-    assert "data-party-sidebar" not in alerts and "Kitchens" in alerts
+    assert sidebar_labels(alerts) == PARTY_SIDEBAR
     assert tabs(alerts)[-1] == ("/admin/party", "Party Orders", True)
 
 
@@ -105,11 +118,11 @@ def test_the_sidebar_is_the_same_for_both(admin):
         return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav.split("<nav", 2)[1])
 
     us, dst = labels(admin.get("/admin/").text), labels(admin.get("/dst/admin/").text)
-    assert len(us) == len(dst)
-    # Only the delivery page is named for who delivers, SMO India alone has
-    # the Shero POS page (app/pos/), and SMO US alone links its Party Orders
-    # dashboard (SMO India's party orders run on india.shero.in).
-    assert [x for x in us if x not in dst] == ["Party orders", "Uber queue"]
+    assert len(us) + 1 == len(dst)   # SMO India's Shero POS
+    # Only the delivery page is named for who delivers, and SMO India alone
+    # has the Shero POS page (app/pos/). Party Orders is a dashboard of its
+    # own (its tab), in neither sidebar.
+    assert [x for x in us if x not in dst] == ["Uber queue"]
     assert [x for x in dst if x not in us] == ["Delivery queue", "Shero POS"]
 
 
