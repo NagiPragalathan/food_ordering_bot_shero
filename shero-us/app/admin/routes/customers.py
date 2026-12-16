@@ -69,6 +69,7 @@ async def customers_index(
         "stage": customer_admin.stage_filter(stage, at),
         "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
+        "origin": listing.choice(request.query_params.get("origin"), customer_admin.ORIGINS, "") or None,
     }
     rng, date_by = date_range(request)
     order = listing.choice(sort, customer_admin.SORTS, "recent")
@@ -89,7 +90,8 @@ async def customers_index(
         # With dates, every card counts inside them, as the Dashboard does.
         "stats": await customer_admin.customer_stats(
             session, since=periods.resolve("7", tz=settings.report_timezone).start,
-            start=rng.start, end=rng.end),
+            start=rng.start, end=rng.end, origin=filters["origin"]),
+        "origin_options": customer_admin.ORIGINS,
         "rng": rng, "date_by": date_by, "date_bases": customer_admin.DATE_BASES,
         "presets": periods.PRESETS,
         "stages": [str(s) for s in LeadStage],
@@ -132,6 +134,7 @@ async def customers_export(
         "stage": customer_admin.stage_filter(stage, at),
         "activity": listing.choice(activity, customer_admin.ACTIVITY, "") or None,
         "zoho": listing.choice(zoho, customer_admin.ZOHO_FILTERS, "") or None,
+        "origin": listing.choice(request.query_params.get("origin"), customer_admin.ORIGINS, "") or None,
     }
     rng, date_by = date_range(request)
     text, count = await customer_export.csv_text(

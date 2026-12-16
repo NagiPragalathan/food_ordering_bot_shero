@@ -28,13 +28,8 @@ CUSTOMERS = {"": "Every customer", "new": "New customers", "existing": "Existing
 
 
 def _range(request: Request) -> periods.Range:
-    """The Dashboard's range; the last 30 days when none is picked (the
-    website answers at most 93 days at a time, so not "all time")."""
-    rng = dashboard_range(request)
-    if rng.first is None:
-        from app.core.config import settings
-        rng = periods.resolve("30", tz=settings.report_timezone)
-    return rng
+    """The Dashboard's range (all time included, as the Dashboard has it)."""
+    return dashboard_range(request)
 
 
 def filtered(rows: list[all_orders.Row], q, repeat: set | None = None) -> list[all_orders.Row]:

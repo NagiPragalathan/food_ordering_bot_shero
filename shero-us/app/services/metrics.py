@@ -469,7 +469,9 @@ async def funnel_counts(session: AsyncSession, joined: list | None = None,
     joined = joined or []
     paid = funnel_rule.has_real_paid_order()
     if happened is not None:
-        result = await session.execute(select(Customer.stage_timestamps).where(food_customer()))
+        # Leads only: uploaded people are not in the funnel either.
+        result = await session.execute(select(Customer.stage_timestamps)
+                                       .where(food_customer(), messaged_lead()))
         histories = [row or {} for row in result.scalars()]
         counts = {
             str(stage): sum(1 for h in histories

@@ -116,12 +116,9 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     base = {"channel": channel, "channels": all_orders.CHANNELS, "labels": all_orders.ATTENTION_LABELS,
             "query": query,
             # The Leads card opens Customers on the leads who came in in these dates.
-            "leads_query": urlencode({**rng.query(), "date": "came", "activity": "messaged"}),
-            "uploaded_query": urlencode({**rng.query(), "date": "came", "activity": "uploaded"})}
-    days = all_orders.days_of(rng)
-    if days is None:
-        return {**base, "needs_range": True}
-    first, last = days
+            "leads_query": urlencode({**rng.query(), "date": "came", "origin": "messaged"}),
+            "uploaded_query": urlencode({**rng.query(), "date": "came", "origin": "uploaded"})}
+    first, last = all_orders.days_of(rng)
     loaded = await all_orders.load(session, first, last,
                                    fresh=request.query_params.get("refresh") == "1")
     rows = loaded.rows

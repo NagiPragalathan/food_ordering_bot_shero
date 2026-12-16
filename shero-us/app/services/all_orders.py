@@ -577,8 +577,18 @@ ATTENTION_LABELS = {
 }
 
 
-def days_of(rng, today: date | None = None) -> tuple[date, date] | None:
-    """The dashboard's range as Eastern days, or None for all time."""
-    return website_orders.days_for(rng, today)
+# "All time" starts here: before the first order on any channel. The
+# website's API is read in 93-day parts back to it.
+ALL_TIME_START = date(2025, 1, 1)
+
+
+def days_of(rng, today: date | None = None) -> tuple[date, date]:
+    """The dashboard's range as Eastern days; all time runs from ALL_TIME_START
+    to today (owner, 16 Dec 2026: the KPI row on All time too)."""
+    days = website_orders.days_for(rng, today)
+    if days is not None:
+        return days
+    last = rng.last or today or datetime.now(website_orders.API_TZ).date()
+    return ALL_TIME_START, last
 
 

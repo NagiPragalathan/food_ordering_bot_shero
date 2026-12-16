@@ -426,3 +426,21 @@ async def test_every_dashboard_view_closes_its_tags(session, everything):
     for url in ("/admin/", f"/admin/?{QUERY}", f"/admin/?{QUERY}&channel=website",
                 f"/admin/all-orders?{QUERY}", "/dst/admin/?range=30"):
         assert _unbalanced(client.get(url).text) == [], url
+
+
+async def test_all_time_shows_the_kpi_row_too(session, everything):
+    """Owner, 16 Dec 2026: All time showed "Pick a date range" and only the
+    bot's own cards. It now reads the website in 93-day parts from the start."""
+    import re
+
+    page = _client(session).get("/admin/").text
+    block = page.split("data-us-cards", 1)[1].split("data-us-more", 1)[0]
+    assert re.findall(r'data-us-card="([a-z-]+)"', block)[:3] == ["leads", "booked", "revenue"]
+    # The 19 orders of 1-15 Dec and the bot's 29 Nov delivery.
+    assert stat_of(block, "Completed orders") == "20"
+    assert "data-us-needs-range" not in page
+
+
+def stat_of(html: str, label: str) -> str:
+    from tests.admin.test_dashboard_range import stat
+    return stat(html, label)

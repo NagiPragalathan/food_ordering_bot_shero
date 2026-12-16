@@ -24,7 +24,7 @@
   </summary>
   <div class="absolute left-0 z-20 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200 sm:left-auto sm:right-0">
   <form method="get" action="{{ request.url.path }}">
-    {% for key in ('q', 'stage', 'at', 'activity', 'zoho', 'sort') if request.query_params.get(key) %}
+    {% for key in ('q', 'stage', 'at', 'activity', 'zoho', 'sort', 'origin') if request.query_params.get(key) %}
     <input type="hidden" name="{{ key }}" value="{{ request.query_params.get(key) }}">
     {% endfor %}
     <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">The dates are when they</p>
@@ -105,10 +105,26 @@
 {% block content %}
 <div class="space-y-5">
 
+  {# --- Tabs: who the list is about. Leads messaged the bot; uploaded people
+     came from a list uploaded here and are not leads (not in the Dashboard's
+     Leads or cost per lead). Each keeps the dates and filters. One row that
+     scrolls sideways on a phone, its bar hidden. #}
+  {% set origin = filters.origin or '' %}
+  <nav class="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1" aria-label="Who" data-customer-tabs>
+    {% for key, label in origin_options.items() %}
+    {% set url = request.url.remove_query_params(['page', 'origin']) %}
+    <a href="{{ url.include_query_params(origin=key) if key else url }}" {% if origin == key %}aria-current="page"{% endif %}
+       data-customer-tab="{{ key or 'everyone' }}"
+       class="shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-semibold ring-1 transition
+              {{ 'bg-brand-600 text-white ring-brand-600' if origin == key else 'bg-white text-stone-700 ring-stone-200 hover:bg-stone-50' }}">
+      {{ label }} <span class="ml-1 tabular-nums {{ 'text-white/80' if origin == key else 'text-stone-400' }}">{{ stats['tab_' ~ key] }}</span></a>
+    {% endfor %}
+  </nav>
+
   {# --- Dates: the header pill's filter, laid out like SFT Leads' bar --- #}
   <form method="get" action="{{ request.url.path }}" data-customers-dates
         class="rounded-2xl bg-white p-4 shadow-card ring-1 ring-stone-200">
-    {% for key in ('q', 'stage', 'at', 'activity', 'zoho', 'sort') if request.query_params.get(key) %}
+    {% for key in ('q', 'stage', 'at', 'activity', 'zoho', 'sort', 'origin') if request.query_params.get(key) %}
     <input type="hidden" name="{{ key }}" value="{{ request.query_params.get(key) }}">
     {% endfor %}
     <div class="flex flex-wrap items-center gap-1.5">
@@ -181,7 +197,7 @@
   <form method="get" action="{{ url_for('admin_customers') }}"
         class="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-card">
     {# The dates stay as the header's control set them. #}
-    {% for key in ('range', 'from', 'to', 'date') if request.query_params.get(key) %}
+    {% for key in ('range', 'from', 'to', 'date', 'origin') if request.query_params.get(key) %}
     <input type="hidden" name="{{ key }}" value="{{ request.query_params.get(key) }}">
     {% endfor %}
     {# Search on its own line at every width: side by side with the filters,
