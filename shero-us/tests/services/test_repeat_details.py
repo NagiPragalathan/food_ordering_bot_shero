@@ -4,6 +4,8 @@ connector's customer tools, the Customers CSV and the report's sheet."""
 
 from __future__ import annotations
 
+import pytest
+
 import csv
 import io
 from datetime import datetime, timedelta, timezone
@@ -143,3 +145,13 @@ async def test_days_between_are_calendar_days_in_the_business_s_timezone(session
         found = await repeat.histories(session, [c.id, d.id])
     assert found[c.id].days_between == [4]
     assert found[d.id].days_between == [1]
+
+
+@pytest.fixture(autouse=True)
+def _orders_on_the_day_paid(monkeypatch):
+    """These tests cover the paid basis (orders and revenue on the day paid,
+    SMO India's rule). SMO US counts on delivery: see
+    tests/services/test_delivery_basis.py."""
+    from app.core import tenants as _tenants
+    from app.core.config import settings_for as _settings_for
+    monkeypatch.setattr(_settings_for(_tenants.US), "order_basis", "paid")

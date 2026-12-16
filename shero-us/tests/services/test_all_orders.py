@@ -1,0 +1,277 @@
+"""The whole US business on the SMO US Dashboard (services/all_orders.py):
+the WhatsApp bot's orders plus the shero.us website's website and party
+channels, never its smo copy. The website orders below are 1-15 Dec 2026's
+(totals, tips, kitchens, days as the website counts them; names, phones and
+addresses made up), with the bot's orders of tests/services/test_delivery_basis.
+Owner, 16 Dec 2026: 19 completed, $1,295.82 with tips."""
+
+from __future__ import annotations
+
+import io
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from app.admin import router
+from app.admin.deps import require_admin
+from app.core import tenants
+from app.core.config import settings
+from app.db.models import AdminUser
+from app.db.session import get_session
+from app.services import all_orders, website_orders as wo
+from tests.services.test_delivery_basis import QUERY, december  # noqa: F401
+from tests.services.test_website_orders import api  # noqa: F401
+
+FIRST, LAST = date(2026, 12, 1), date(2026, 12, 15)
+NOW = datetime(2026, 12, 16, 9, tzinfo=timezone.utc)
+
+
+def web(id, channel, bucket, day, total, *, kitchen="Shero Home Food - Andhra", tip=0, items=4,
+        mrp=None, discount=0, fee=5, tax=2, status=None, payment="paid", phone=None,
+        name="Web Customer", address="1 Main Street, Columbia", placed=None, sub=None):
+    # Everyone their own phone unless told: a shared one would read as a repeat customer.
+    phone = phone if phone is not None else "410555" + f"{sum(map(ord, id)) % 10000:04d}"
+    raw = {"id": id, "channel": channel, "status": status or {"completed": "delivered",
+           "cancelled": "cancelled", "open": "pending"}[bucket], "bucket": bucket,
+           "placed_at": placed or f"{day}T12:00:00+00:00", "counted_on": day,
+           "customer": {"name": name, "phone": phone, "address": address},
+           "kitchen": kitchen, "items": items, "mrp": mrp if mrp is not None else total,
+           "discount": discount, "delivery_fee": fee, "packing": 0, "tax": tax, "tip": tip,
+           "total": total, "payment_status": payment, "payment_method": "Visa ending 0000"}
+    if sub:
+        raw["sub_channel"] = sub
+    return raw
+
+
+WEBSITE = [
+    web("SH-INS-MXICD0GM", "website", "completed", "2026-12-11", 87.86, kitchen="Shero Home Food - Kerala"),
+    web("SH-INS-MXD84RGR", "website", "completed", "2026-12-11", 100.45, kitchen="Shero Home Food - Chettinad", tip=5),
+    web("SH-INS-MXEWZQOL", "website", "completed", "2026-12-09", 36.46),
+    web("SH-INS-MXEUKWUU", "website", "completed", "2026-12-09", 111.02, tip=5),
+    web("SH-INS-MXDTNOQS", "website", "completed", "2026-12-09", 154.75, tip=20),
+    web("SH-INS-MX9D6V2S", "website", "completed", "2026-12-08", 126.85),
+    # The same person as the bot's SHO-261130-S8D5M: the website keeps no country code.
+    web("SH-INS-MX6II7OB", "website", "completed", "2026-12-06", 51.50,
+        kitchen="Shero Home Food - Kerala", phone="3015550000"),
+    web("SH-INS-MX9RTT83", "website", "completed", "2026-12-05", 70.07,
+        kitchen="Shero Home Food - Chettinad", tip=5),
+    # Cancelled, paid, no refund recorded.
+    web("SH-INS-MXDGX0CM", "website", "cancelled", "2026-12-07", 124.48, tip=10),
+]
+PARTY = [
+    # $1 item, an address in another country's script: a likely test.
+    web("SH-PTY-MXKKOI5A", "party", "open", "2026-12-12", 13.06, kitchen="", items=1, mrp=1,
+        fee=12, tax=0.06, address="அண்ணாமலை அவென்யூ, Ambattur", sub="website"),
+    web("SH-CASH-MX8QTKHC", "party", "open", "2026-12-04", 24.70, kitchen="Shero Home Food - Chettinad",
+        items=1, fee=0, tax=0, status="accepted", name="Cash Sale", phone="", sub="manual"),
+]
+
+
+@pytest.fixture
+async def everything(api, session, december):  # noqa: F811
+    """The website answering: its website and party orders, and its smo copy
+    made from our own orders (so the two copies agree)."""
+    from app.db.models import Customer
+    from sqlalchemy import select
+
+    # The bot's S8D5M customer is the website's MX6II7OB customer; the bot
+    # stored a chat reply as two names.
+    for who, name, phone in (("Asra", "Yes", "13015550000"), ("Rahul", "Do you deliver?", None)):
+        c = await session.scalar(select(Customer).where(Customer.name == who))
+        c.name = name
+        if phone:
+            c.whatsapp_number = phone
+    await session.flush()
+    ours = await all_orders.our_rows(session, FIRST, LAST)
+    smo_copy = [web(r.id, "smo", r.bucket, r.counted_on.isoformat(), float(r.total),
+                    phone=r.phone, payment=r.payment_status) for r in ours]
+
+    def answer(path, params):
+        rows = {"website": WEBSITE, "party": PARTY, "smo": smo_copy}[params["channel"]]
+        return 200, {"orders": rows, "has_more": False}
+
+    api.answer = answer
+    all_orders._cache.clear()
+    return api
+
+
+async def test_all_channels_add_up_as_the_website_does(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    assert loaded.website_error is None
+    c = all_orders.combine(loaded.rows, "all", FIRST, LAST)
+    assert c.total.completed == 19
+    assert c.total.revenue_with_tips == Decimal("1295.82")
+    assert c.total.tips == Decimal("35.00")              # 5 + 5 + 20 + 5
+    assert c.total.revenue == Decimal("1260.82")
+    assert c.by_channel["smo"].completed == 11 and c.by_channel["smo"].revenue == Decimal("556.86")
+    assert c.by_channel["website"].completed == 8
+    assert c.by_channel["website"].revenue_with_tips == Decimal("738.96")
+    assert (c.by_channel["website"].cancelled, c.by_channel["website"].cancelled_total) == \
+        (1, Decimal("124.48"))
+    assert c.by_channel["party"].completed == 0 and c.by_channel["party"].open == 2
+    assert c.total.open == 5 and c.total.open_paid == 3 and c.total.open_unpaid == 2
+    assert c.orders == 26
+    # Never the website's smo copy on top of our own orders.
+    assert c.total.completed != 30 and c.total.revenue_with_tips != Decimal("1852.68")
+
+
+async def test_each_channel_on_its_own(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    smo = all_orders.combine(loaded.rows, "smo", FIRST, LAST)
+    assert (smo.total.completed, smo.total.revenue, smo.orders) == (11, Decimal("556.86"), 15)
+    site = all_orders.combine(loaded.rows, "website", FIRST, LAST)
+    assert (site.total.completed, site.total.revenue_with_tips, site.orders) == (8, Decimal("738.96"), 9)
+    party = all_orders.combine(loaded.rows, "party", FIRST, LAST)
+    assert (party.total.completed, party.total.open, party.orders) == (0, 2, 2)
+
+
+async def test_kitchens_days_and_repeat_customers(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    c = all_orders.combine(loaded.rows, "all", FIRST, LAST)
+    assert sum(r["revenue"] for r in c.by_cuisine) == c.total.revenue
+    assert all_orders.cuisine_of("Shero Home Food-Andhra-SKID-US-1007 D") == "Andhra"
+    assert all_orders.cuisine_of("Shero Home Food - Andhra") == "Andhra"
+    day_9 = next(d for d in c.by_day if d["day"] == date(2026, 12, 9))
+    assert day_9["channels"]["smo"]["orders"] == 2 and day_9["channels"]["website"]["orders"] == 3
+    assert sum(d["orders"] for d in c.by_day) == 19
+    # Bhaskar (two bot orders) and Asra (one bot, one website: same last 10 digits).
+    repeat = {tuple(sorted(r["channels"])) for r in c.repeat_customers}
+    assert len(c.repeat_customers) == 2 and ("smo", "website") in repeat
+
+
+async def test_what_needs_attention(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    got = {(a["kind"], a["order"]) for a in all_orders.needs_attention(loaded.rows, loaded.reconcile, NOW)}
+    assert ("cancelled_paid", "SH-INS-MXDGX0CM") in got
+    assert {("expired_open", "SHO-261213-2N2TW"), ("expired_open", "SHO-261204-7V1SC")} <= got
+    assert ("likely_test", "SH-PTY-MXKKOI5A") in got
+    assert {("bad_name", "SHO-261130-S8D5M"), ("bad_name", "SHO-261205-ZAFR9")} <= got
+    assert ("overdue", "SH-CASH-MX8QTKHC") in got
+    assert not any(kind == "sync" for kind, _ in got)          # the copies agree
+    assert ("cancelled_paid", "SHO-261211-ZWT32") not in got   # never paid
+
+
+async def test_a_copy_that_disagrees_is_named(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    check = {"only_ours": [{"order": "SHO-X", "stage": "Delivered"}], "only_website": [],
+             "differ": [{"order": "SHO-Y", "problems": ["total: ours 10.00, website 12.00"]},
+                        {"order": "SHO-Z", "problems": ["never paid (ours: Pending Payment), ..."]}]}
+    got = {(a["kind"], a["order"]) for a in all_orders.needs_attention(loaded.rows, check, NOW)}
+    assert ("sync", "SHO-X") in got and ("sync", "SHO-Y") in got and ("sync", "SHO-Z") not in got
+
+
+async def test_when_the_website_fails_only_our_orders_show_and_it_says_so(api, session, december):  # noqa: F811
+    api.answer = lambda path, params: (401, {"error": {"code": "invalid_api_key"}})
+    all_orders._cache.clear()
+    loaded = await all_orders.load(session, FIRST, LAST)
+    assert loaded.website_error and "refused" in loaded.website_error
+    assert {r.channel for r in loaded.rows} == {"smo"}
+
+
+def _client(session) -> TestClient:
+    app = FastAPI()
+    app.include_router(router)
+    app.add_middleware(tenants.TenantPathMiddleware)
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[require_admin] = lambda: AdminUser(
+        email="ops@shero.test", name="Ops", password_hash="x", is_active=True, role="admin")
+    return TestClient(app, follow_redirects=False)
+
+
+async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everything):
+    from tests.admin.test_dashboard_range import stat
+
+    client = _client(session)
+    page = client.get(f"/admin/?{QUERY}").text
+    block = page.split("data-us-channels", 1)[1].split("data-bot-heading", 1)[0]
+    assert stat(block, "Completed orders") == "19"
+    assert stat(block, "Revenue") == "$1260.82"
+    assert "with tips $1295.82 · tips $35.00" in block
+    assert "SMO 11 · Website 8 · Party 0" in block
+    assert stat(block, "Open (not delivered)") == "5"
+    import re
+    assert 'data-attention="cancelled_paid"' in block
+    assert re.search(r'aria-current="true"[^>]*>All channels<', block)
+    # The bot's own figures stay below, on the delivery basis.
+    assert stat(page, "Completed orders") == "19"            # the block's comes first
+    website_only = client.get(f"/admin/?{QUERY}&channel=website").text
+    assert stat(website_only, "Completed orders") == "8"
+    assert "data-bot-heading" not in website_only and 'data-tile-group="sales"' not in website_only
+
+    wb = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}").content))
+    by = {r[0]: r for r in wb["By channel"].iter_rows(values_only=True) if r and r[0]}
+    total = by["Total (All channels)"]
+    assert total[1] == 19 and f"{total[2]:.2f}" == "1260.82" and f"{total[4]:.2f}" == "1295.82"
+    assert by["WhatsApp (SMO)"][1] == 11 and by["Website"][1] == 8
+    assert wb["All orders"].max_row - 1 == 26
+    party_book = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}&channel=party").content))
+    assert party_book["All orders"].max_row - 1 == 2
+
+    listing = client.get(f"/admin/all-orders?{QUERY}")
+    assert listing.status_code == 200 and listing.text.count("data-order-row data-detail") == 26
+    csv = client.get(f"/admin/all-orders.csv?{QUERY}&channel=website&bucket=completed").text
+    assert len(csv.strip().splitlines()) == 1 + 8
+    search = client.get(f"/admin/all-orders?{QUERY}&q=MX6II7OB").text
+    assert search.count("data-order-row data-detail") == 1
+
+
+async def test_the_connector_tool_gives_the_same_figures(session, everything, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from app import connector_website
+
+    @asynccontextmanager
+    async def same_session():
+        yield session
+
+    monkeypatch.setattr("app.db.session.factory_for", lambda tenant: same_session)
+    tools = {}
+
+    class Mcp:
+        def tool(self, annotations=None):
+            def keep(fn):
+                tools[fn.__name__] = fn
+                return fn
+            return keep
+
+    connector_website.register(Mcp(), None)
+    got = await tools["us_orders"]("2026-12-01", "2026-12-15")
+    assert got["total"]["completed_orders"] == 19 and got["total"]["revenue"] == "1260.82"
+    assert got["total"]["revenue_with_tips"] == "1295.82" and got["total"]["tips"] == "35.00"
+    assert got["by_channel"]["smo"]["revenue"] == "556.86" and got["orders_listed"] == 26
+    assert any(a["kind"] == "likely_test" for a in got["needs_attention"])
+
+
+def test_smo_india_has_no_whole_business_block(session):
+    html = _client(session).get("/dst/admin/?range=7").text
+    assert "data-us-channels" not in html
+
+
+def test_without_the_website_key_the_page_is_the_bot_s_alone(session, monkeypatch):
+    monkeypatch.setattr(settings, "shero_orders_api_key", "")
+    html = _client(session).get(f"/admin/?{QUERY}").text
+    assert "data-us-channels" not in html and 'data-tile-group="sales"' in html
+
+
+def test_the_order_panel_script_parses():
+    """An inline script error would leave the page silent: parse it."""
+    import re
+    import subprocess
+    import shutil
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    page = (Path(__file__).resolve().parents[2] / "app/templates/admin/all_orders.html").read_text("utf-8")
+    for script in re.findall(r"<script>(.*?)</script>", page, re.S):
+        result = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0, 'utf8'))"],
+                                input=script, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+
+_ = wo

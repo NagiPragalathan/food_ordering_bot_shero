@@ -1,0 +1,125 @@
+"""All orders (SMO US): the WhatsApp bot's, the shero.us website's and party
+orders in one list, counted as the Dashboard's whole-business block counts
+them (services/all_orders.py), with filters and a CSV of the same rows."""
+
+from __future__ import annotations
+
+import io
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import RedirectResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.admin.deps import render, require_admin
+from app.admin.routes.dashboard import channel_of, dashboard_range
+from app.core import csv_safe, tenants
+from app.db.models import AdminUser
+from app.db.session import get_session
+from app.services import all_orders
+from app.sft import periods
+
+router = APIRouter(tags=["admin"])
+
+PAYMENTS = {"": "Any payment", "paid": "Paid", "unpaid": "Not paid", "refunded": "Refunded"}
+BUCKETS = {"": "Every status", "completed": "Completed", "cancelled": "Cancelled", "open": "Open"}
+
+
+def _range(request: Request) -> periods.Range:
+    """The Dashboard's range; the last 30 days when none is picked (the
+    website answers at most 93 days at a time, so not "all time")."""
+    rng = dashboard_range(request)
+    if rng.first is None:
+        from app.core.config import settings
+        rng = periods.resolve("30", tz=settings.report_timezone)
+    return rng
+
+
+def filtered(rows: list[all_orders.Row], q) -> list[all_orders.Row]:
+    bucket = q.get("bucket") or ""
+    kitchen = q.get("kitchen") or ""
+    payment = q.get("payment") or ""
+    search = " ".join((q.get("q") or "").lower().split())
+    out = []
+    for r in rows:
+        if bucket and r.bucket != bucket:
+            continue
+        if kitchen and r.cuisine != kitchen:
+            continue
+        if payment == "paid" and r.payment_status != "paid":
+            continue
+        if payment == "unpaid" and r.paid:
+            continue
+        if payment == "refunded" and r.payment_status != "refunded" and r.refunded <= 0:
+            continue
+        if search:
+            digits = "".join(ch for ch in search if ch.isdigit())
+            hay = f"{r.id} {r.customer}".lower()
+            if search not in hay and not (len(digits) >= 4 and digits in "".join(
+                    ch for ch in r.phone if ch.isdigit())):
+                continue
+        out.append(r)
+    out.sort(key=lambda r: (str(r.counted_on), r.id), reverse=True)
+    return out
+
+
+async def _load(request: Request, session: AsyncSession):
+    rng = _range(request)
+    first, last = all_orders.days_of(rng)
+    loaded = await all_orders.load(session, first, last, with_check=False,
+                                   fresh=request.query_params.get("refresh") == "1")
+    channel = channel_of(request)
+    return rng, first, last, loaded, channel, filtered(all_orders.pick(loaded.rows, channel),
+                                                       request.query_params)
+
+
+@router.get("/all-orders", name="admin_all_orders")
+async def all_orders_page(request: Request, session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    if tenants.current().key != tenants.US.key:
+        return RedirectResponse(request.url_for("admin_orders"), status_code=303)
+    rng, first, last, loaded, channel, rows = await _load(request, session)
+    query = dict(request.query_params)
+    return render(request, "admin/all_orders.html", {
+        "current_user": current_user, "rng": rng, "first": first, "last": last,
+        "rows": rows, "channel": channel, "channels": all_orders.CHANNELS,
+        "buckets": BUCKETS, "payments": PAYMENTS,
+        "kitchens": [*all_orders.CUISINES, "Other"], "q": query,
+        "website_on": loaded.website_on, "error": loaded.website_error,
+        "csv_url": str(request.url_for("admin_all_orders_csv")) + "?" + urlencode(query),
+        "dashboard_query": urlencode({**rng.query(), "channel": channel}),
+        "totals": all_orders.combine(rows, "all", first, last).total,
+        "presets": periods.PRESETS,
+    })
+
+
+COLUMNS = ["Order ID", "Channel", "Delivery day / day counted", "Placed at (UTC)", "Customer",
+           "Phone", "Kitchen", "Cuisine", "Items", "List price", "Discount", "Delivery fee", "Tax",
+           "Tip", "Total", "Refunded", "Revenue (no tip)", "Payment status", "Payment method",
+           "Status", "Bucket"]
+
+
+def csv_rows(rows: list[all_orders.Row]) -> list[list]:
+    return [[r.id, all_orders.CHANNELS.get(r.channel, r.channel)
+             + (f" ({r.sub_channel})" if r.sub_channel else ""),
+             r.counted_on.isoformat() if r.counted_on else "",
+             r.placed_at.isoformat() if r.placed_at else "", r.customer, r.phone, r.kitchen,
+             r.cuisine, r.items, f"{r.mrp:.2f}", f"{r.discount:.2f}", f"{r.delivery_fee:.2f}",
+             f"{r.tax:.2f}", f"{r.tip:.2f}", f"{r.total:.2f}", f"{r.refunded:.2f}",
+             f"{r.revenue:.2f}" if r.bucket == "completed" else "", r.payment_status,
+             r.payment_method, r.status, r.bucket] for r in rows]
+
+
+@router.get("/all-orders.csv", name="admin_all_orders_csv")
+async def all_orders_csv(request: Request, session: AsyncSession = Depends(get_session),
+                         current_user: AdminUser = Depends(require_admin)):
+    rng, first, last, loaded, channel, rows = await _load(request, session)
+    out = io.StringIO()
+    writer = csv_safe.writer(out)
+    writer.writerow(COLUMNS)
+    writer.writerows(csv_rows(rows))
+    name = f"shero-us-all-orders-{first}-to-{last}.csv"
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"',
+                             "Cache-Control": "no-store"})
+

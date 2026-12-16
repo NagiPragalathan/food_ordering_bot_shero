@@ -86,6 +86,21 @@ class Range:
         return when.astimezone(ZoneInfo(self.tz)).date()
 
 
+def in_zone(rng: Range, tz: str) -> Range:
+    """The same picked days (and name) counted in another timezone: 1-15 Dec
+    in Pacific becomes 1-15 Dec in Eastern."""
+    if tz == rng.tz:
+        return rng
+    zone = ZoneInfo(tz)
+
+    def at(day: date) -> datetime:
+        return datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc)
+
+    return Range(rng.key, rng.label, at(rng.first) if rng.first else None,
+                 at(rng.last + timedelta(days=1)) if rng.last else None,
+                 rng.first, rng.last, tz)
+
+
 def _iso(day: date | None) -> str:
     return day.isoformat() if day else ""
 

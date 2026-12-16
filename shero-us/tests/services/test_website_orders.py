@@ -194,21 +194,18 @@ def _client(session) -> TestClient:
     return TestClient(app, follow_redirects=False)
 
 
-def test_dashboard_shows_the_website_cards(api, session):
-    api.answer = lambda path, params: (200, {
-        "completed": {"orders": 17, "items": 109, "mrp": 1119.33, "discount": 150.16,
-                      "total_paid": 1207.73},
-        "cancelled": {"orders": 2, "items": 12, "mrp": 124.85, "discount": 10.99,
-                      "total_paid": 156.33},
-        "open_orders": 5})
+def test_dashboard_shows_the_whole_business_block(api, session):
+    """The website's orders are on the Dashboard in the whole-business block
+    (services/all_orders.py; its own tests: tests/services/test_all_orders.py)."""
+    from app.services import all_orders
+    all_orders._cache.clear()
+    api.answer = lambda path, params: (200, {"orders": [], "has_more": False})
     html = _client(session).get("/admin/?range=custom&from=2026-12-01&to=2026-12-12").text
-    assert 'data-tile-group="website"' in html and "data-website-orders" in html
-    block = html.split('data-tile-group="website"', 1)[1]
-    assert "$1207.73" in block and "$150.16" in block and "2 / 5" in block
-    assert "01 Dec – 12 Dec 2026, US Eastern days" in block
+    assert "data-us-channels" in html and "data-website-unavailable" not in html
+    assert {params["channel"] for _, params in api.calls} == {"website", "party", "smo"}
 
 
 def test_dashboard_has_no_website_group_without_a_key(session, monkeypatch):
     monkeypatch.setattr(settings, "shero_orders_api_key", "")
     html = _client(session).get("/admin/?range=30").text
-    assert 'data-tile-group="website"' not in html
+    assert "data-us-channels" not in html

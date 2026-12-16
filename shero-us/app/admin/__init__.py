@@ -6,7 +6,8 @@ from app.party import admin as party_admin
 from app.pos import admin as pos_admin
 from app.sft import admin as sft_admin
 
-from app.admin.routes import (auth, bot_replies, customers, dashboard, deliveries, feedback,
+from app.admin.routes import (all_orders, auth, bot_replies, customers, dashboard, deliveries,
+                               feedback,
                                imports, kitchens, loyalty, menu, notifications, nudges,
                                order_alerts, orders,
                                payouts, promotions, settings)
@@ -17,6 +18,7 @@ router.include_router(dashboard.router)
 router.include_router(menu.router)
 router.include_router(imports.router)
 router.include_router(orders.router)
+router.include_router(all_orders.router)
 router.include_router(promotions.router)
 router.include_router(loyalty.router)
 router.include_router(deliveries.router)

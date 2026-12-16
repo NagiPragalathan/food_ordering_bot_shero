@@ -3,6 +3,8 @@ Dashboard's own (services/metrics.py) and whose sheets add up to them."""
 
 from __future__ import annotations
 
+import pytest
+
 import io
 from decimal import Decimal
 
@@ -150,3 +152,13 @@ def test_smo_india_has_its_own_report(admin):
     res = admin.get("/dst/admin/report.xlsx?range=7")
     assert res.status_code == 200 and "SMO-India-report" in res.headers["content-disposition"]
     assert load_workbook(io.BytesIO(res.content))["Summary"]["A1"].value == "SMO India report"
+
+
+@pytest.fixture(autouse=True)
+def _orders_on_the_day_paid(monkeypatch):
+    """These tests cover the paid basis (orders and revenue on the day paid,
+    SMO India's rule). SMO US counts on delivery: see
+    tests/services/test_delivery_basis.py."""
+    from app.core import tenants as _tenants
+    from app.core.config import settings_for as _settings_for
+    monkeypatch.setattr(_settings_for(_tenants.US), "order_basis", "paid")

@@ -468,6 +468,7 @@ async def report(date_range: str | None = Query(None, alias="range"),
     basis = periods.basis(by)
     s = await metrics.summary(session, rng, basis, with_spend=True)
     st = s.stats
+    delivered = st["order_basis"] == "delivered"
     days = await metrics.daily(session, rng)
     capped = bool(days) and rng.first is not None and days[0]["day"] > rng.first
     spend = None
@@ -487,8 +488,18 @@ async def report(date_range: str | None = Query(None, alias="range"),
         "counted_by": "converted" if s.by_event else "lead",
         "leads": st["leads"], "meta_ad_leads": st["meta_leads"],
         "food_leads": st["customers"], "sft_enquiries": st["sft_leads"],
-        "paid_orders": st["paid_orders"], "revenue": _money(st["revenue"]),
-        "average_order": _money(st["revenue"] / st["paid_orders"]) if st["paid_orders"] else None,
+        # paid_orders / paid_revenue keep their meaning for every reader: on
+        # the day paid. completed_orders / revenue are the Dashboard's (SMO
+        # US: delivered, on the delivery day, US Eastern).
+        "order_basis": st["order_basis"], "orders_timezone": st["order_timezone"],
+        "completed_orders": st["paid_orders"],
+        "paid_revenue": _money(st["booked_revenue"]),
+        "awaiting_delivery": ({"orders": st["awaiting_orders"], "total": _money(st["awaiting_total"])}
+                              if delivered else None),
+        "unpaid": ({"orders": st["unpaid_orders"], "total": _money(st["unpaid_total"])}
+                   if delivered else None),
+        "paid_orders": st["booked_orders"], "revenue": _money(st["revenue"]),
+        "average_order": _money(st["revenue"] / st["paid_orders"]) if st["paid_orders"] else None,  # completed
         "discounts": _money(st["discount"]),
         "refunded": _money(st["refunded"]), "refunded_orders": st["refunded_orders"],
         "converted": st["converted"],
@@ -505,18 +516,34 @@ async def report(date_range: str | None = Query(None, alias="range"),
         "cuisines_chosen": [{"cuisine": r["name"], "leads": r["count"], "paid": r["paid"]}
                             for r in s.cuisines_chosen],
         "daily": [{"day": d["day"].isoformat(), "leads": d["leads"], "food_leads": d["food_leads"],
-                   "paid_orders": d["paid_orders"], "revenue": _money(d["revenue"])} for d in days],
+                   "paid_orders": d["paid_orders"], "paid_revenue": _money(d["paid_revenue"]),
+                   "completed_orders": d["completed_orders"], "revenue": _money(d["revenue"])}
+                  for d in days],
         "daily_note": (f"daily lists the last {len(days)} days only" if capped else None),
         "meanings": {
             "leads": "The food business's leads who first messaged the bot in the range, as the Dashboard counts them; conversion, funnel and cuisines are over these",
             "food_leads": "The same as leads (kept for older readers)",
             "sft_enquiries": "Shero Food Training leads on the shared US number who never ordered food: not in leads, counted on SFT's own dashboard (sft_overview)",
-            "paid_orders": "Real paid orders on the day paid; test-page payments are not counted",
-            "revenue": "What the paid orders kept: total minus any part refund",
+            "paid_orders": "Real paid orders on the day paid (the business's own days); "
+                           "test payments are not counted. paid_revenue: what they kept",
+            "completed_orders": ("The Dashboard's orders: real paid orders that were delivered, "
+                                 "each on its delivery day in US Eastern time, as the shero.us "
+                                 "website counts them" if delivered else
+                                 "The Dashboard's orders: the same as paid_orders"),
+            "awaiting_delivery": "Paid, not delivered yet: due in the range or paid in it; not in revenue yet",
+            "unpaid": "Placed in the range (US Eastern) and never paid; never counted",
+            "revenue": ("What the completed orders kept: total minus any part refund, on the "
+                        "delivery day" if delivered else
+                        "What the paid orders kept: total minus any part refund"),
+            "daily": ("leads, paid_orders and paid_revenue on the business's own days (day paid); "
+                      "completed_orders and revenue on the delivery day (US Eastern)" if delivered
+                      else "the business's own days"),
             "refunded": "Money given back on real payments, on the day it went back",
             "converted": "Customers with a real paid order: by converted, those who paid in the "
                          "range whenever they came in; by lead, the range's leads who have paid",
             "lead_conversion": "Of the range's food leads, the share that has paid so far",
-            "repeat_customers": "Customers who paid in the range with 2 or more paid orders in all",
+            "repeat_customers": ("Customers with a completed order in the range and 2 or more "
+                                 "completed orders in all" if delivered else
+                                 "Customers who paid in the range with 2 or more paid orders in all"),
         },
     }}

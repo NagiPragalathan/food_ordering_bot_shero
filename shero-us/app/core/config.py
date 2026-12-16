@@ -83,6 +83,13 @@ class Settings(BaseSettings):
     # The day reports, dashboards and exports count by: Meta Ads Manager's
     # (the ad account's), so a day here is the same day as in Meta.
     report_timezone: str = "America/Los_Angeles"
+    # How orders and revenue are counted (services/metrics.py): "delivered" =
+    # a real paid order that was delivered, on its delivery day (its slot) in
+    # order_timezone, as the shero.us website's Order Management counts it;
+    # "paid" = on the day it was paid, in report_timezone. Leads always count
+    # in report_timezone.
+    order_basis: Literal["paid", "delivered"] = "delivered"
+    order_timezone: str = "America/New_York"
     # Who takes the payment, and who carries the food.
     payment_provider: Literal["stripe", "razorpay"] = "stripe"
     delivery_provider: Literal["uber", "own"] = "uber"
@@ -568,6 +575,9 @@ class DstSettings(Settings):
     postal_code_digits: int = Field(default=6, ge=3, le=10)
     default_timezone: str = "Asia/Kolkata"
     report_timezone: str = "Asia/Kolkata"
+    # SMO India keeps counting orders on the day paid.
+    order_basis: Literal["paid", "delivered"] = "paid"
+    order_timezone: str = "Asia/Kolkata"
     payment_provider: Literal["stripe", "razorpay"] = "razorpay"
     delivery_provider: Literal["uber", "own"] = "own"
     template_prefix: str = "dst_"

@@ -123,11 +123,12 @@ def test_the_sidebar_is_the_same_for_both(admin):
         return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav.split("<nav", 2)[1])
 
     us, dst = labels(admin.get("/admin/").text), labels(admin.get("/dst/admin/").text)
-    assert len(us) + 1 == len(dst)   # SMO India's Shero POS
-    # Only the delivery page is named for who delivers, and SMO India alone
-    # has the Shero POS page (app/pos/). Party Orders is a dashboard of its
+    assert len(us) == len(dst)   # SMO India's Shero POS, SMO US's All orders
+    # Only the delivery page is named for who delivers, SMO India alone has
+    # the Shero POS page (app/pos/), SMO US alone All orders (its WhatsApp,
+    # website and party orders together). Party Orders is a dashboard of its
     # own (its tab), in neither sidebar.
-    assert [x for x in us if x not in dst] == ["Uber queue"]
+    assert [x for x in us if x not in dst] == ["All orders", "Uber queue"]
     assert [x for x in dst if x not in us] == ["Delivery queue", "Shero POS"]
 
 

@@ -9,9 +9,18 @@ The meanings, once:
   never ordered food: services/customers.food_customer) are left out: SFT
   has its own dashboard. Conversion, funnel and cuisines are over the same
   leads ("customers").
-- Paid orders and revenue: real payments (no test-page payments), on the day
-  paid; revenue is what was kept after part refunds.
-- Converted: customers with a real paid order. By conversion date, those who
+- Orders and revenue (settings.order_basis):
+  - "delivered" (SMO US): completed orders, real payments that were
+    delivered, each on its delivery day (the slot it was delivered in) in
+    settings.order_timezone (US Eastern), as the shero.us website's Order
+    Management counts them. Paid but not delivered yet is "awaiting
+    delivery"; never paid is "unpaid".
+  - "paid" (SMO India): real paid orders on the day paid.
+  Either way no test-page payments, and revenue is what was kept after part
+  refunds. Owner, 16 Dec 2026: revenue is earned on delivery, so the
+  Dashboard counts as the website does.
+- Converted: customers with a real paid order (on payment, whatever the
+  order basis: it measures the bot's selling). By conversion date, those who
   paid in the range (whenever they came in); by lead date, the range's leads
   who have paid (whenever).
 - Lead conversion: of the range's leads, the share that has paid so far.
@@ -25,17 +34,20 @@ from datetime import timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core import tenants
 from app.db.models import (Category, Cuisine, Customer, LeadStage, MenuItem, Order,
-                           PaymentStatus, SftLead)
+                           OrderStage, PaymentStatus, SftLead)
 from app.services import ad_report, ad_spend, payments
 from app.services import funnel as funnel_rule
 from app.services.customers import food_customer
 from app.sft import periods
+from app.core.logging import get_logger
+
+log = get_logger(__name__)
 
 # Stages shown in the drop-off funnel, in flow order (spec section 2); the one
 # rule for reaching each is services/funnel's.
@@ -71,6 +83,61 @@ def paid_in(rng: periods.Range) -> list:
     return [*real_paid(), *rng.where(paid_on())]
 
 
+def on_delivery() -> bool:
+    """Orders and revenue are counted on the delivery day (settings.order_basis)."""
+    return settings.order_basis == "delivered"
+
+
+def delivery_day():
+    """The day a delivered order counts on: its delivery slot (the day the
+    website counts it on); with no slot, when it was marked delivered. Never
+    the day paid."""
+    return func.coalesce(Order.slot_starts_at, Order.delivered_at)
+
+
+def order_day():
+    """The day an order counts on, by this business's order basis."""
+    return delivery_day() if on_delivery() else paid_on()
+
+
+def order_range(rng: periods.Range) -> periods.Range:
+    """The range's days in the timezone orders are counted in."""
+    return periods.in_zone(rng, settings.order_timezone if on_delivery() else rng.tz)
+
+
+def done() -> list:
+    """An order that counts in orders and revenue (whenever): a real paid
+    order, and on the delivery basis one that was delivered."""
+    return [*real_paid(), Order.stage == str(OrderStage.DELIVERED)] if on_delivery() else real_paid()
+
+
+def orders_in(rng: periods.Range) -> list:
+    """The orders the range's order and revenue figures count."""
+    if not on_delivery():
+        return paid_in(rng)
+    return [*done(), *order_range(rng).where(delivery_day())]
+
+
+def awaiting_in(rng: periods.Range) -> list:
+    """Paid, not delivered yet (nor cancelled or refunded): due in the range,
+    or paid in it (whenever it is due)."""
+    ord_rng = order_range(rng)
+    still_open = Order.stage.not_in([str(OrderStage.DELIVERED), str(OrderStage.CANCELLED),
+                                     str(OrderStage.REFUNDED)])
+    if ord_rng.start is None and ord_rng.end is None:
+        return [*real_paid(), still_open]
+    return [*real_paid(), still_open,
+            or_(and_(*ord_rng.where(delivery_day())), and_(*ord_rng.where(paid_on())))]
+
+
+def unpaid_in(rng: periods.Range) -> list:
+    """Placed in the range and never paid (link sent, expired, failed),
+    cancelled ones and the team's test orders left out."""
+    return [Order.payment_status.not_in([str(PaymentStatus.PAID), str(PaymentStatus.REFUNDED)]),
+            Order.paid_at.is_(None), Order.stage != str(OrderStage.CANCELLED),
+            Order.marked_test.is_not(True), *order_range(rng).where(Order.created_at)]
+
+
 def refunded_in(rng: periods.Range) -> list:
     # A refund mirrored from Stripe before 11 Dec has no date: its paid day.
     return [Order.refund_amount > 0, payments.real_payment(),
@@ -102,19 +169,39 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     """Every figure for the range. `with_spend` reads ad spend live from Meta
     (admins only: spend stays internal); `fresh` asks Meta again now."""
     by_event = counts_by_event(rng, by)
+    # Payments: what Converted counts (the bot's selling). Orders: what the
+    # order and revenue figures count (completed orders on delivery, or paid).
     paid = paid_in(rng)
+    orders = orders_in(rng)
     joined = joined_in(rng)
 
-    paid_orders = await session.scalar(select(func.count(Order.id)).where(*paid))
-    revenue = await session.scalar(select(kept()).where(*paid))
+    paid_orders = await session.scalar(select(func.count(Order.id)).where(*orders))
+    revenue = await session.scalar(select(kept()).where(*orders))
+    # On the day paid, whatever the order basis (the API's paid_orders).
+    booked, booked_revenue = (await session.execute(
+        select(func.count(Order.id), kept()).where(*paid))).one()
     refunded, refunded_orders = (await session.execute(
         select(func.coalesce(func.sum(Order.refund_amount), 0), func.count(Order.id))
         .where(*refunded_in(rng)))).one()
-    # What the paid orders were given off: coupons and loyalty, as each order recorded it.
-    discount = await session.scalar(select(func.coalesce(func.sum(Order.discount), 0)).where(*paid))
+    # What the orders were given off: coupons and loyalty, as each order recorded it.
+    discount = await session.scalar(select(func.coalesce(func.sum(Order.discount), 0)).where(*orders))
     # The same 30 local days, counted the same way, as the "Last 30 days" range.
     last_30 = periods.resolve("30", tz=settings.report_timezone)
-    revenue_30d = await session.scalar(select(kept()).where(*paid_in(last_30)))
+    revenue_30d = await session.scalar(select(kept()).where(*orders_in(last_30)))
+    # Not in the figures above, so nothing is hidden: paid and waiting to be
+    # delivered, and placed but never paid.
+    awaiting = unpaid = None
+    if on_delivery():
+        awaiting = (await session.execute(
+            select(func.count(Order.id), func.coalesce(func.sum(Order.total), 0))
+            .where(*awaiting_in(rng)))).one()
+        unpaid = (await session.execute(
+            select(func.count(Order.id), func.coalesce(func.sum(Order.total), 0))
+            .where(*unpaid_in(rng)))).one()
+        no_slot = await session.scalar(select(func.count(Order.id)).where(
+            *orders, Order.slot_starts_at.is_(None)))
+        if no_slot:
+            log.info("delivered_orders_without_slot", count=int(no_slot), range=rng.key)
     customers = await session.scalar(select(func.count(Customer.id)).where(*joined))
     # Leads are the food business's own: Shero Food Training enquiries on the
     # shared US number are counted on SFT's dashboard, never here.
@@ -142,14 +229,19 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     cuisines_chosen = await _cuisines_chosen(session, joined, has_paid)
     converted = next(r["count"] for r in funnel if r["stage"] == str(LeadStage.CONVERTED))
 
+    # Buyers by when they came in: those with an order counted in the range.
+    # Converted's split into new and earlier leads stays on payment, as
+    # Converted does.
     came_in = await buyers_by_came_in(session, rng) if by_event else []
-    new_buyers = sum(r["buyers"] for r in came_in if r["new"])
+    new_buyers = sum(r["buyers"] for r in (
+        await buyers_by_came_in(session, rng, paid) if on_delivery() and by_event else came_in)
+        if r["new"])
 
-    # Repeat customers: of those who paid in the range, the ones with two or
-    # more real paid orders (whenever the others were).
+    # Repeat customers: of those with an order counted in the range, the ones
+    # with two or more such orders (whenever the others were).
     repeat = int(await session.scalar(
         select(func.count(func.distinct(Order.customer_id)))
-        .where(*paid, Order.customer_id.in_(regulars()))) or 0)
+        .where(*orders, Order.customer_id.in_(regulars()))) or 0)
 
     ads = costs = campaigns = None
     if with_spend:
@@ -184,6 +276,15 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),
             "repeat": repeat,
+            "booked_orders": int(booked or 0),
+            "booked_revenue": Decimal(booked_revenue or 0),
+            # On the delivery basis only (None otherwise): count and money.
+            "order_basis": settings.order_basis,
+            "order_timezone": settings.order_timezone if on_delivery() else settings.report_timezone,
+            "awaiting_orders": int(awaiting[0]) if awaiting else None,
+            "awaiting_total": Decimal(awaiting[1] or 0) if awaiting else None,
+            "unpaid_orders": int(unpaid[0]) if unpaid else None,
+            "unpaid_total": Decimal(unpaid[1] or 0) if unpaid else None,
             # Of the leads who came in during the range, the share that has
             # paid (whenever): one group of people over itself.
             "conversion_rate": round(100 * cohort_paid / customers) if customers else None,
@@ -194,25 +295,38 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
 
 
 async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
-    """Day by day in the range (the business's own days): leads (the food
-    business's; SFT enquiries are on SFT's dashboard), paid orders and revenue,
-    counted as summary() counts them. Days with nothing still appear, so the
-    list reads as a calendar. Empty for "all time" (no first day to start from)."""
+    """Day by day in the range: leads (the food business's, on the
+    business's own days; SFT enquiries are on SFT's dashboard), orders and
+    revenue (on the order basis's day and timezone), counted as summary()
+    counts them. Days with nothing still appear, so the list reads as a
+    calendar. Empty for "all time" (no first day to start from)."""
     if rng.first is None:
         return []
-    days = {d: {"day": d, "leads": 0, "food_leads": 0, "paid_orders": 0, "revenue": Decimal(0)}
+    # paid_orders / paid_revenue: on the day paid (the business's own days),
+    # whatever the order basis: what readers of the list have always had.
+    # completed_orders / revenue: on the order basis (SMO US: delivered, on
+    # the delivery day in US Eastern), the Dashboard's own figures.
+    days = {d: {"day": d, "leads": 0, "food_leads": 0, "paid_orders": 0, "paid_revenue": Decimal(0),
+                "completed_orders": 0, "revenue": Decimal(0)}
             for d in rng.days()}
     for (created,) in await session.execute(select(Customer.created_at).where(*joined_in(rng))):
         row = days.get(rng.day_of(created))
         if row is not None:
             row["leads"] += 1
             row["food_leads"] += 1
+    ord_rng = order_range(rng)
+    for when, total, refund in await session.execute(
+            select(order_day(), Order.total, Order.refund_amount).where(*orders_in(rng))):
+        row = days.get(ord_rng.day_of(when))
+        if row is not None:
+            row["completed_orders"] += 1
+            row["revenue"] += Decimal(total or 0) - Decimal(refund or 0)
     for when, total, refund in await session.execute(
             select(paid_on(), Order.total, Order.refund_amount).where(*paid_in(rng))):
         row = days.get(rng.day_of(when))
         if row is not None:
             row["paid_orders"] += 1
-            row["revenue"] += Decimal(total or 0) - Decimal(refund or 0)
+            row["paid_revenue"] += Decimal(total or 0) - Decimal(refund or 0)
     return list(days.values())
 
 
@@ -241,8 +355,9 @@ async def campaign_leads(session: AsyncSession, rng: periods.Range) -> list[ad_r
 
 
 def regulars():
-    """Customers with two or more real paid orders."""
-    return (select(Order.customer_id).where(*real_paid())
+    """Customers with two or more orders that count (real paid; on the
+    delivery basis, delivered)."""
+    return (select(Order.customer_id).where(*done())
             .group_by(Order.customer_id).having(func.count(Order.id) >= 2))
 
 
@@ -269,13 +384,16 @@ def came_in_month(created, rng: periods.Range) -> tuple[tuple, str]:
     return (local.year, local.month), local.strftime("%b %Y")
 
 
-async def buyers_by_came_in(session: AsyncSession, rng: periods.Range) -> list[dict]:
+async def buyers_by_came_in(session: AsyncSession, rng: periods.Range,
+                            counted: list | None = None) -> list[dict]:
     """This range's buyers by when they first messaged: a lead from November
-    who pays in December is December's sale and November's lead. One row per
-    month they came in (these dates first), with what they paid in the range."""
+    who buys in December is December's sale and November's lead. One row per
+    month they came in (these dates first), with what their orders counted in
+    the range kept (`counted`: orders_in by default, paid_in for Converted)."""
     buyer_rows = (await session.execute(
         select(Customer.created_at, func.sum(Order.total - func.coalesce(Order.refund_amount, 0)))
-        .join(Order, Order.customer_id == Customer.id).where(*paid_in(rng))
+        .join(Order, Order.customer_id == Customer.id)
+        .where(*(counted if counted is not None else orders_in(rng)))
         .group_by(Customer.id, Customer.created_at))).all()
     months: dict = {}
     for created, spent in buyer_rows:

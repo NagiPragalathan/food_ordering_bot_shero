@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage
 from app.db.session import get_session
-from app.services import metrics, website_orders
+from app.services import all_orders, metrics, website_orders
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -53,9 +53,10 @@ async def dashboard(
     s = await metrics.summary(session, rng, by, with_spend=current_user.is_admin,
                               fresh=request.query_params.get("refresh") == "1")
 
-    # The shero.us website's own orders for the same dates (SMO US only, once
-    # its Orders API key is set): beside the bot's figures, never added in.
-    website = await website_orders.summary(rng, fresh=request.query_params.get("refresh") == "1")
+    # The whole US business (SMO US only, once the website's Orders API key
+    # is set): the bot's orders with the website's own, one rule for all
+    # (services/all_orders.py). ?channel= picks all, smo, website or party.
+    us = await us_business(request, session, rng)
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -93,8 +94,40 @@ async def dashboard(
         "bases": periods.BASES,
         "missing_credentials": settings.missing_credentials(),
         "channel": _channel(),
-        "website": website,
+        "us": us,
+        # The bot's own sections (leads, funnel, Meta ads) are the WhatsApp
+        # channel's: hidden when the switch shows only the website or party.
+        "show_bot": us is None or us["channel"] in ("all", "smo"),
     })
+
+
+def channel_of(request: Request) -> str:
+    key = (request.query_params.get("channel") or "all").strip()
+    return key if key in all_orders.CHANNELS else "all"
+
+
+async def us_business(request: Request, session: AsyncSession, rng: periods.Range) -> dict | None:
+    """The whole-business block for the Dashboard, or None where there is
+    none (SMO India; the website's Orders API not connected)."""
+    if tenants.current().key != tenants.US.key or not website_orders.configured():
+        return None
+    channel = channel_of(request)
+    query = urlencode({**rng.query(), "channel": channel})
+    base = {"channel": channel, "channels": all_orders.CHANNELS, "labels": all_orders.ATTENTION_LABELS,
+            "query": query}
+    days = all_orders.days_of(rng)
+    if days is None:
+        return {**base, "needs_range": True}
+    first, last = days
+    loaded = await all_orders.load(session, first, last,
+                                   fresh=request.query_params.get("refresh") == "1")
+    rows = loaded.rows
+    combined = all_orders.combine(rows, channel, first, last)
+    attention = all_orders.needs_attention(
+        all_orders.pick(rows, channel), loaded.reconcile if channel in ("all", "smo") else None)
+    day_channels = ["smo", "website", "party"] if channel == "all" else [channel]
+    return {**base, "needs_range": False, "first": first, "last": last, "combined": combined,
+            "attention": attention, "error": loaded.website_error, "day_channels": day_channels}
 
 
 @router.get("/report.xlsx", name="admin_report")
@@ -109,7 +142,8 @@ async def report_download(
 
     rng = dashboard_range(request)
     by = periods.basis(request.query_params.get("by"))
-    data = await report.workbook(session, rng, by, with_spend=current_user.is_admin)
+    data = await report.workbook(session, rng, by, with_spend=current_user.is_admin,
+                                 channel=channel_of(request))
     first = rng.first.isoformat() if rng.first else "start"
     last = rng.last.isoformat() if rng.last else "today"
     name = f"{tenants.current().name.replace(' ', '-')}-report-{first}-to-{last}.xlsx"

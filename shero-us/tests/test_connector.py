@@ -200,7 +200,7 @@ async def test_the_connector_reads_them_for_smo_us_too(mcp, session, customer):
 def test_every_business_tool_names_its_business(mcp):
     tools = {t["name"]: t for t in rpc(mcp, "tools/list").json()["result"]["tools"]}
     for name, tool in tools.items():
-        if name.startswith(("sft_", "kob_", "website_")):  # one business each
+        if name.startswith(("sft_", "kob_", "website_", "us_")):  # one business each
             continue
         assert "business" in tool["inputSchema"]["properties"], name
 
@@ -283,3 +283,13 @@ async def test_daily_report_gives_the_dashboard_s_figures(mcp, admin, session, o
     # It holds ad spend: no API key alone opens it.
     api = TestClient(connector.target_app)
     assert api.get("/api/v1/report", headers={"X-Api-Key": "shk_us_key"}).status_code == 404
+
+
+@pytest.fixture(autouse=True)
+def _orders_on_the_day_paid(monkeypatch):
+    """These tests cover the paid basis (orders and revenue on the day paid,
+    SMO India's rule). SMO US counts on delivery: see
+    tests/services/test_delivery_basis.py."""
+    from app.core import tenants as _tenants
+    from app.core.config import settings_for as _settings_for
+    monkeypatch.setattr(_settings_for(_tenants.US), "order_basis", "paid")

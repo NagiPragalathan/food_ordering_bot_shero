@@ -55,6 +55,10 @@
 {% if tenant is defined and tenant.key == 'dst' %}
   {% set nav = nav + [('admin_pos', 'Shero POS', 'M4 5h16v11H4zM8 20h8M12 16v4')] %}
 {% endif %}
+{# SMO US: every channel's orders in one list (WhatsApp, website, party). #}
+{% if tenant is defined and tenant.key == 'us' %}
+  {% set nav = nav[:3] + [('admin_all_orders', 'All orders', 'M4 6h16M4 12h16M4 18h16M8 3v18')] + nav[3:] %}
+{% endif %}
 {% macro is_active(route) -%}
   {{- 'yes' if request.url.path.startswith(url_for(route).path) and (route != 'admin_dashboard' or request.url.path.rstrip('/') == url_for(route).path.rstrip('/')) else '' -}}
 {%- endmacro %}

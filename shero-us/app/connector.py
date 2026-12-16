@@ -191,6 +191,10 @@ def _tools() -> FastMCP:
         refunds, discounts, refunds, converted, lead conversion, repeat
         customers, ad spend and costs, the funnel, buyers by when they came in,
         and a day-by-day list. Dates are the business's own days (US: Pacific).
+        SMO US counts orders and revenue on DELIVERY: completed orders (paid
+        and delivered) on their delivery day in US Eastern time, as the
+        shero.us website does, with awaiting_delivery and unpaid beside them;
+        leads stay on Pacific days. SMO India counts orders on the day paid.
         Use this for any "how many leads / orders / revenue" question."""
         return await _get(business, "/report", range=date_range, by=count_by,
                           **{"from": date_from, "to": date_to})

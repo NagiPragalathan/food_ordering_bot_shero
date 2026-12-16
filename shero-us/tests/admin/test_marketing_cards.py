@@ -146,3 +146,13 @@ def test_settling_covers_the_last_two_days():
     assert ad_spend.settling(today - timedelta(days=1), today)
     assert not ad_spend.settling(today - timedelta(days=2), today)
     assert ad_spend.settling(None, today)                     # all time includes today
+
+
+@pytest.fixture(autouse=True)
+def _orders_on_the_day_paid(monkeypatch):
+    """These tests cover the paid basis (orders and revenue on the day paid,
+    SMO India's rule). SMO US counts on delivery: see
+    tests/services/test_delivery_basis.py."""
+    from app.core import tenants as _tenants
+    from app.core.config import settings_for as _settings_for
+    monkeypatch.setattr(_settings_for(_tenants.US), "order_basis", "paid")

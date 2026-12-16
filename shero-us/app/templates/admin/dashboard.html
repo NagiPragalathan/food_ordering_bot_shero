@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% import "admin/_macros.html" as ui %}
 {% import "admin/_meta_campaigns.html" as meta %}
+{% import "admin/_us_channels.html" as usc with context %}
 {% block title %}Dashboard{% endblock %}
 {% block heading %}Dashboard{% endblock %}
 
@@ -8,7 +9,7 @@
 {% if rng.key != 'all' %}
 <p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
   Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key != 'custom' and rng.first %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
-  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (orders and revenue by payment date)' }}</span>
+  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (orders and revenue by ' ~ ('delivery day' if stats.order_basis == 'delivered' else 'payment date') ~ ')' }}</span>
   <a href="{{ request.url.path }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>
 </p>
 {% endif %}
@@ -68,7 +69,7 @@
     </div>
     <button name="range" value="custom"
             class="mt-3 w-full rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply dates</button>
-    <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time.</p>
+    <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time{% if stats.order_basis == 'delivered' %} for leads; orders and revenue count on their delivery day in {{ stats.order_timezone.split('/')[-1] | replace('_', ' ') }} time{% endif %}.</p>
   </form>
   </div>
 </details>
@@ -162,10 +163,21 @@
 {% set people = 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8' %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
 
-<h3 class="{{ group_label }}" data-tile-group="sales">Sales</h3>
-<div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
-  {{ ui.stat('Paid orders', stats.paid_orders, rng.label if ranged else None, icon='M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z') }}
-  {{ ui.stat('Revenue', locale.money(stats.revenue), rng.label if ranged else 'all time', 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
+{# On delivery (SMO US): orders and revenue are completed orders, on their
+   delivery day in US Eastern time, as the shero.us website counts them;
+   paid-not-delivered and never-paid sit beside them, never in them. #}
+{% set delivered = stats.order_basis == 'delivered' %}
+{% set orders_word = 'Completed orders' if delivered else 'Paid orders' %}
+{% set counted = 'Counted on delivery day (ET)' if delivered else None %}
+{% if us %}{{ usc.block(us, ui, locale, request) }}{% endif %}
+{% if show_bot %}
+{% if us %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>WhatsApp bot (SMO): its own figures</h3>{% endif %}
+<h3 class="{{ group_label }}" data-tile-group="sales">Sales{% if delivered %} <span class="ml-1 font-medium normal-case tracking-normal text-stone-400" data-orders-basis>· orders and revenue counted on delivery day (US Eastern), as the shero.us website counts them</span>{% endif %}</h3>
+<div class="grid grid-cols-2 gap-3 sm:gap-4 {{ 'xl:grid-cols-3' if delivered else 'xl:grid-cols-5' }}">
+  <div data-completed-orders>
+  {{ ui.stat(orders_word, stats.paid_orders, counted or (rng.label if ranged else None), icon='M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z') }}
+  </div>
+  {{ ui.stat('Revenue', locale.money(stats.revenue), counted or (rng.label if ranged else 'all time'), 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
   {% if ranged %}
   {{ ui.stat('Average order', locale.money(stats.revenue / stats.paid_orders if stats.paid_orders else 0), rng.label, icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
   {% else %}
@@ -174,37 +186,20 @@
   <div data-refunded>
     {{ ui.stat('Refunded', locale.money(stats.refunded), '%d order(s)' | format(stats.refunded_orders) ~ (', ' ~ rng.label if ranged else ''), 'warn' if stats.refunded else 'default', icon='M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3') }}
   </div>
+  {% if delivered %}
+  <div data-awaiting-delivery>
+  {{ ui.stat('Paid, awaiting delivery', stats.awaiting_orders, locale.money(stats.awaiting_total) ~ ' · not in revenue yet', 'warn' if stats.awaiting_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+  </div>
+  <div data-unpaid-orders>
+  {{ ui.stat('Open / unpaid', stats.unpaid_orders, locale.money(stats.unpaid_total) ~ ' · placed, never paid', 'default', icon='M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}
+  </div>
+  {% else %}
   {# Fifth: on its own row below the widest screens, so full width there. #}
   <div class="col-span-2 xl:col-span-1">
   {{ ui.stat('In progress', active_orders | length, 'paid, not yet delivered', 'warn' if active_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
   </div>
+  {% endif %}
 </div>
-
-{# The shero.us website's own orders, read from its Orders API (SMO US only,
-   once SHERO_ORDERS_API_KEY is set). Its rules, not the bot's: US Eastern
-   days, a completed order on its delivery day. Beside the Sales figures,
-   never added into them. #}
-{% if website is not none %}
-<h3 class="mt-6 {{ group_label }}" data-tile-group="website">Website orders (shero.us)</h3>
-{% if website.needs_range %}
-<div class="rounded-2xl border border-stone-200/70 bg-white p-4 text-sm text-stone-600 shadow-card" data-website-orders>
-  Pick a date range above to see the website's orders for it.
-</div>
-{% elif website.error %}
-<div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-website-orders-error>
-  <div class="font-semibold">Website orders could not be read</div>
-  <div class="mt-1 break-words">{{ website.error }}</div>
-</div>
-{% else %}
-{% set wsub = '%s – %s, US Eastern days' | format(website.first.strftime('%d %b'), website.last.strftime('%d %b %Y')) %}
-<div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-website-orders>
-  {{ ui.stat('Completed orders', website.completed.orders, '%d dish(es), by delivery day' | format(website.completed.items), icon='M5 13l4 4L19 7') }}
-  {{ ui.stat('Total paid', locale.money(website.completed.total_paid), wsub, 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
-  {{ ui.stat('Discount given', locale.money(website.completed.discount), 'list price %s' | format(locale.money(website.completed.mrp)), icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
-  {{ ui.stat('Cancelled / open', '%d / %d' | format(website.cancelled.orders, website.open_orders), 'cancelled %s' | format(locale.money(website.cancelled.total_paid)), 'warn' if website.cancelled.orders else 'default', icon='M6 18L18 6M6 6l12 12') }}
-</div>
-{% endif %}
-{% endif %}
 
 {% set full_ads = ads is not none and not ads.error %}
 <h3 class="mt-6 {{ group_label }}" data-tile-group="marketing">Customers &amp; marketing</h3>
@@ -237,7 +232,7 @@
     {{ ui.stat('Ad spend', locale.money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
   </div>
   {% endif %}
-  {{ ui.stat('Discount given', locale.money(stats.discount), 'coupons and loyalty, paid orders', icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
+  {{ ui.stat('Discount given', locale.money(stats.discount), 'coupons and loyalty, ' ~ ('completed' if stats.order_basis == 'delivered' else 'paid') ~ ' orders', icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
   {% if full_ads %}
   <div data-marketing-total>
     {{ ui.stat('Total marketing spend', locale.money(costs.marketing), 'ad spend + discount given', 'warn' if ads.settling else 'default', icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
@@ -245,12 +240,12 @@
   {% endif %}
   {% if full_ads %}
   {{ ui.stat('Cost per lead', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d Meta ad lead(s)' | format(stats.meta_leads), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
-  {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d paid order(s)' | format(stats.paid_orders), icon='M3 3h2l2 12h11l2-8H6') }}
+  {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d %s order(s)' | format(stats.paid_orders, 'completed' if stats.order_basis == 'delivered' else 'paid'), icon='M3 3h2l2 12h11l2-8H6') }}
   {% endif %}
   {# Last, and wide where it would sit alone: 5 tiles (no ad spend: wide on
      desktop too), 9 (full ads: wide on phones), 6 (Meta error: never). #}
   <div class="{{ 'col-span-2 lg:col-span-2' if ads is none else 'col-span-1' if ads.error else 'col-span-2 lg:col-span-1' }}" data-repeat-customers>
-    {{ ui.stat('Repeat customers', stats.repeat, '2+ paid orders, paid in the range' if ranged else '2+ paid orders', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
+    {{ ui.stat('Repeat customers', stats.repeat, (('2+ completed orders, one in the range' if ranged else '2+ completed orders') if stats.order_basis == 'delivered' else ('2+ paid orders, paid in the range' if ranged else '2+ paid orders')), icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
   </div>
 </div>
 
@@ -274,7 +269,7 @@
     <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
       <tr><th class="px-5 py-2 font-semibold">Came in</th>
           <th class="px-5 py-2 text-right font-semibold">Buyers</th>
-          <th class="px-5 py-2 text-right font-semibold">Paid in these dates</th></tr>
+          <th class="px-5 py-2 text-right font-semibold">{{ 'Completed in these dates' if stats.order_basis == 'delivered' else 'Paid in these dates' }}</th></tr>
     </thead>
     <tbody class="divide-y divide-stone-100">
       {% for row in came_in %}
@@ -417,6 +412,7 @@
   </div>
 </div>
 
+{% endif %}{# show_bot #}
 {% endblock %}
 
 {% block scripts %}

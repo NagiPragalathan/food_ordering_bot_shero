@@ -93,9 +93,10 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)   # SQLite: naive UTC
 
 
-async def histories(session: AsyncSession, customer_ids) -> dict:
+async def histories(session: AsyncSession, customer_ids, counted: list | None = None) -> dict:
     """customer id -> History of their real paid orders. Customers without
-    one are left out (use .get(id, History()))."""
+    one are left out (use .get(id, History())). `counted` narrows the orders
+    (the Dashboard's repeat customers: metrics.done(), delivered ones)."""
     ids = list(dict.fromkeys(i for i in customer_ids if i))
     zone = ZoneInfo(settings.report_timezone)
     out: dict = {}
@@ -104,7 +105,8 @@ async def histories(session: AsyncSession, customer_ids) -> dict:
         rows = await session.execute(
             select(Order.customer_id, Order.order_number, metrics.paid_on(), Order.total,
                    Order.refund_amount, Order.stage)
-            .where(Order.customer_id.in_(part), *metrics.real_paid()))
+            .where(Order.customer_id.in_(part),
+                   *(counted if counted is not None else metrics.real_paid())))
         for cid, number, paid_at, total, refund, stage in rows:
             out.setdefault(cid, History(zone=zone)).orders.append(PaidOrder(
                 number=number, paid_at=_aware(paid_at),

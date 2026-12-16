@@ -452,3 +452,13 @@ async def test_this_period_s_buyers_split_by_when_they_came_in(admin, session, o
     assert rows == [("These dates", "1", "$10.00"), (month, "1", "$30.00")]
     assert "by=lead" in card                                      # the cohort view, one click away
     assert "data-came-in" not in admin.get("/admin/").text         # all time: nothing to split
+
+
+@pytest.fixture(autouse=True)
+def _orders_on_the_day_paid(monkeypatch):
+    """These tests cover the paid basis (orders and revenue on the day paid,
+    SMO India's rule). SMO US counts on delivery: see
+    tests/services/test_delivery_basis.py."""
+    from app.core import tenants as _tenants
+    from app.core.config import settings_for as _settings_for
+    monkeypatch.setattr(_settings_for(_tenants.US), "order_basis", "paid")

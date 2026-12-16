@@ -1,0 +1,142 @@
+{# The whole US business on the Dashboard (services/all_orders.py): the
+   WhatsApp bot's orders and the shero.us website's own (website and party
+   channels), one rule for all: completed = paid and delivered, on its
+   delivery day, US Eastern. The website's copy of the bot's orders (its smo
+   channel) is never added: it is the same orders. `us` comes from
+   admin/routes/dashboard.py. #}
+{% macro block(us, ui, locale, request) %}
+{% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
+<section class="mb-6" data-us-channels>
+  <div class="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+    <div>
+      <h3 class="{{ group_label }} !mb-0">Whole US business</h3>
+      <p class="mt-0.5 text-xs text-stone-500">WhatsApp bot + shero.us website + party orders · counted on delivery day (US Eastern), as the website's Order Management counts them</p>
+    </div>
+    <a href="{{ url_for('admin_all_orders') }}?{{ us.query }}" data-all-orders-link
+       class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:underline">All orders →</a>
+  </div>
+  {# One row that scrolls sideways on a phone, its bar hidden. #}
+  <nav class="no-scrollbar -mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1" aria-label="Channel" data-channel-switch>
+    {% for key, label in us.channels.items() %}
+    <a href="{{ request.url.include_query_params(channel=key) }}" {% if us.channel == key %}aria-current="true"{% endif %}
+       class="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition
+              {{ 'bg-brand-600 text-white ring-brand-600' if us.channel == key else 'bg-white text-stone-700 ring-stone-200 hover:bg-stone-50' }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if us.needs_range %}
+  <div class="rounded-2xl border border-stone-200/70 bg-white p-4 text-sm text-stone-600 shadow-card" data-us-needs-range>
+    Pick a date range above to see the whole business's orders for it.
+  </div>
+  {% else %}
+  {% if us.error %}
+  <div class="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-website-unavailable>
+    <div class="font-semibold">Website figures unavailable: only the WhatsApp bot's orders are below</div>
+    <div class="mt-1">{{ us.error }}</div>
+  </div>
+  {% endif %}
+  {% set t = us.combined.total %}
+  {% set split = us.combined.by_channel %}
+  {% set dates = '%s – %s, US Eastern' | format(us.first.strftime('%d %b'), us.last.strftime('%d %b %Y')) %}
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" data-us-cards>
+    <div data-us-completed>
+    {{ ui.stat('Completed orders', t.completed,
+               ('SMO %d · Website %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else dates,
+               icon='M5 13l4 4L19 7') }}
+    </div>
+    <div data-us-revenue>
+    {{ ui.stat('Revenue', locale.money(t.revenue),
+               'with tips %s · tips %s' | format(locale.money(t.revenue_with_tips), locale.money(t.tips)), 'good',
+               icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
+    </div>
+    {{ ui.stat('Average order', locale.money(t.average) if t.average is not none else '—', 'revenue ÷ completed orders, no tips', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+    {{ ui.stat('Discounts', locale.money(t.discount),
+               'delivery fees %s · tax %s' | format(locale.money(t.delivery_fees), locale.money(t.tax)),
+               icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
+    <div data-us-cancelled>
+    {{ ui.stat('Cancelled', t.cancelled, locale.money(t.cancelled_total), 'warn' if t.cancelled else 'default', icon='M6 18L18 6M6 6l12 12') }}
+    </div>
+    <div data-us-open>
+    {{ ui.stat('Open (not delivered)', t.open,
+               '%d paid, awaiting delivery %s · %d unpaid %s' | format(t.open_paid, locale.money(t.open_paid_total), t.open_unpaid, locale.money(t.open_unpaid_total)),
+               'warn' if t.open else 'default', icon='M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}
+    </div>
+    <div data-us-repeat>
+    {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders in these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
+    </div>
+    {{ ui.stat('Orders listed', us.combined.orders, 'completed, cancelled and open', icon='M4 6h16M4 12h16M4 18h10') }}
+  </div>
+
+  <div class="mt-3 grid gap-3 lg:grid-cols-2">
+    {# Revenue by kitchen (cuisine), every channel's kitchens under one name. #}
+    <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
+      <header class="border-b border-stone-100 px-5 py-3">
+        <h2 class="text-sm font-semibold text-stone-900">Revenue by kitchen</h2>
+        <p class="mt-0.5 text-xs text-stone-500">Completed orders, no tips</p>
+      </header>
+      <table class="w-full text-sm">
+        <tbody class="divide-y divide-stone-100">
+          {% for row in us.combined.by_cuisine %}
+          <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.cuisine }}</td>
+              <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.orders }} order(s)</td>
+              <td class="px-5 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.revenue) }}</td></tr>
+          {% else %}
+          <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-attention>
+      <header class="border-b border-stone-100 px-5 py-3">
+        <h2 class="text-sm font-semibold text-stone-900">Needs attention</h2>
+        <p class="mt-0.5 text-xs text-stone-500">Found in these dates' orders{% if us.channel in ('all', 'smo') %}, and the website's copy of the bot's orders checked against ours{% endif %}</p>
+      </header>
+      <ul class="divide-y divide-stone-100 text-sm">
+        {% for a in us.attention %}
+        <li class="flex items-start justify-between gap-3 px-5 py-2.5" data-attention="{{ a.kind }}">
+          <div class="min-w-0">
+            <div class="font-medium text-stone-800">{{ a.order }} <span class="text-xs font-normal text-stone-500">· {{ us.channels.get(a.channel, a.channel) }}</span></div>
+            <div class="text-xs text-stone-600">{{ a.text }}</div>
+          </div>
+          {{ ui.badge(us.labels.get(a.kind, a.kind), 'bad' if a.kind in ('cancelled_paid', 'sync') else 'warn') }}
+        </li>
+        {% else %}
+        <li class="px-5 py-3 text-xs text-stone-500">Nothing to look at.</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+
+  {# Day by day: each channel's completed orders and revenue on the delivery day. #}
+  <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-days>
+    <header class="border-b border-stone-100 px-5 py-3">
+      <h2 class="text-sm font-semibold text-stone-900">Day by day</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue (no tips) on their delivery day, US Eastern</p>
+    </header>
+    <div class="overflow-x-auto no-scrollbar">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <tr><th class="px-5 py-2 font-semibold">Day</th>
+          {% for key in us.day_channels %}<th class="px-3 py-2 text-right font-semibold">{{ us.channels[key] }}</th>{% endfor %}
+          <th class="px-5 py-2 text-right font-semibold">Total</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for d in us.combined.by_day if d.orders %}
+        <tr>
+          <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ d.day.strftime('%a %d %b') }}</td>
+          {% for key in us.day_channels %}{% set c = d.channels.get(key) %}
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{% if c %}{{ c.orders }} · {{ locale.money(c.revenue) }}{% else %}—{% endif %}</td>
+          {% endfor %}
+          <td class="whitespace-nowrap px-5 py-2 text-right font-semibold tabular-nums text-stone-900">{{ d.orders }} · {{ locale.money(d.revenue) }}</td>
+        </tr>
+        {% else %}
+        <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endif %}
+</section>
+{% endmacro %}
