@@ -77,13 +77,13 @@ def test_party_orders_us_is_a_dashboard_of_its_own(admin):
     assert "Uber queue" not in sidebar_labels(party.text)
     assert "Party Orders US dashboard" in party.text
     # Its Dashboard is picked, and each item opens its own tab.
-    assert re.search(r'href="http://testserver/admin/party"\s+class="[^"]*bg-white font-semibold', party.text)
+    assert re.search(r'href="http://testserver/admin/party" aria-current="page"', party.text)
     for key in ("orders", "menu", "offers", "loyalty", "nudges", "kitchens", "payouts",
                 "customers", "messages", "settings"):
         assert f'href="http://testserver/admin/party?tab={key}"' in party.text, key
         assert admin.get(f"/admin/party?tab={key}").status_code == 200, key
     orders = admin.get("/admin/party?tab=orders").text
-    assert re.search(r'href="http://testserver/admin/party\?tab=orders"\s+class="[^"]*bg-white font-semibold', orders)
+    assert re.search(r'href="http://testserver/admin/party\?tab=orders" aria-current="page"', orders)
     # SMO's bot badges are the ordering bot's: never on Party Orders' pages.
     assert "Keywords only" not in party.text
     assert "/admin/notifications?area=party" in party.text   # its own bell

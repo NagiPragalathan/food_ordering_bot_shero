@@ -42,8 +42,7 @@ def test_every_tab_opens(client, tab):
     # Each is an item of Party Orders' own sidebar, picked.
     assert c.title() in page.text and "data-side-nav" in page.text
     link = "/admin/party" + (f"?tab={tab}" if tab != "dashboard" else "")
-    assert re.search(r'href="[^"]*' + re.escape(link) + r'"\s+class="[^"]*bg-white font-semibold',
-                     page.text)
+    assert re.search(r'href="[^"]*' + re.escape(link) + r'" aria-current="page"', page.text)
     assert "Party Orders is <b>off</b>" in page.text or tab == "settings"
 
 
