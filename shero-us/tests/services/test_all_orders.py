@@ -534,3 +534,13 @@ async def test_the_bot_section_keeps_only_its_own_cards(session, everything):
                  ">Paid, awaiting delivery<", ">Repeat customers<", ">Cost per lead<"):
         assert gone not in bot.split("data-came-in", 1)[0], gone
     assert ">Converted<" in bot and ">Lead conversion<" in bot and ">Refunded<" in bot
+
+
+async def test_dishes_sold_shows_how_revenue_is_made_up(session, everything):
+    """Owner, 16 Dec 2026: the split-up in the Dishes sold text. List price -
+    discounts + delivery fees + tax + tips = revenue, any gap named."""
+    loaded = await all_orders.load(session, FIRST, LAST)
+    t = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior).total
+    assert t.unexplained == t.revenue - (t.mrp - t.discount + t.delivery_fees + t.tax + t.tips)
+    block = _client(session).get(f"/admin/?{QUERY}").text.split("data-us-dishes", 1)[1].split("</a>", 1)[0]
+    assert "list price" in block and "= revenue $1295.82" in block

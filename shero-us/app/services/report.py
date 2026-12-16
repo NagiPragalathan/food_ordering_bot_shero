@@ -504,7 +504,12 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
          f"delivery fees {locale.money(t.delivery_fees)}; tax {locale.money(t.tax)}"),
         ("Repeat customers", len(combined.repeat_customers), "int",
          "2+ completed orders up to the end of these dates, any channel (same phone)"),
-        ("Dishes sold", t.items, "int", f"list price {locale.money(t.mrp)}, before discounts"),
+        ("Dishes sold", t.items, "int",
+         f"list price {locale.money(t.mrp)} - discounts {locale.money(t.discount)} + delivery fees "
+         f"{locale.money(t.delivery_fees)} + tax {locale.money(t.tax)} + tips {locale.money(t.tips)} "
+         f"= revenue {locale.money(t.revenue)}"
+         + (f" ({'+' if t.unexplained > 0 else '-'}{locale.money(abs(t.unexplained))} from orders whose "
+            "own fields do not add up)" if abs(t.unexplained) >= Decimal("0.01") else "")),
         ("Kitchen payout", money(t.ppp), "money", f"revenue after kitchens {locale.money(t.after_kitchens)}"),
     ]
     for label, value, kind, how in lines:

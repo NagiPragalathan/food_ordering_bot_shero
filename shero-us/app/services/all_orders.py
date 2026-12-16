@@ -376,6 +376,14 @@ class Figures:
         return self.open_paid + self.open_unpaid
 
     @property
+    def unexplained(self) -> Decimal:
+        """Revenue its parts do not explain: list price - discounts + delivery
+        fees + tax + tips should equal it; orders whose own fields do not add
+        up (a discount the website did not record, a fee it did not list)
+        leave a gap, shown so the sum can be checked."""
+        return self.revenue - (self.mrp - self.discount + self.delivery_fees + self.tax + self.tips)
+
+    @property
     def after_kitchens(self) -> Decimal:
         """Revenue left after paying the kitchens."""
         return self.revenue - self.ppp

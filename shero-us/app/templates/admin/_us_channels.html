@@ -95,7 +95,12 @@
     <a href="{{ orders_url }}&bucket=completed&customer=repeat" class="{{ card }}" data-us-card="repeat" data-us-repeat>
     {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders up to the end of these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}</a>
     <div data-us-dishes>
-    {{ ui.stat('Dishes sold', t.items, 'list price %s, before discounts' | format(locale.money(t.mrp)), icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
+    {{ ui.stat('Dishes sold', t.items,
+               ('list price %s − discounts %s + delivery fees %s + tax %s + tips %s = revenue %s' | format(
+                   locale.money(t.mrp), locale.money(t.discount), locale.money(t.delivery_fees), locale.money(t.tax),
+                   locale.money(t.tips), locale.money(t.revenue)))
+               ~ ((' (%s%s from orders whose own fields do not add up)' | format('+' if t.unexplained > 0 else '−', locale.money(t.unexplained | abs))) if t.unexplained | abs >= 0.01 else ''),
+               icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
     </div>
     <div data-us-kitchen-payout>
     {{ ui.stat('Kitchen payout', locale.money(t.ppp), 'revenue after kitchens %s' | format(locale.money(t.after_kitchens)), icon='M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6') }}
