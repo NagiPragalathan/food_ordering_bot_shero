@@ -458,7 +458,9 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     rows = all_orders.pick(loaded.rows, channel)
     combined = all_orders.combine(loaded.rows, channel, first, last)
     sheet = _Sheet(wb, "By channel", [
-        ("Channel", "text", 18), ("Completed orders", "int", 11), ("Revenue", "money", 13),
+        ("Channel", "text", 18), ("Orders booked", "int", 9), ("Completed orders", "int", 11),
+        ("New customers' orders", "int", 10), ("Existing customers' orders", "int", 10),
+        ("Revenue", "money", 13),
         ("Tips", "money", 10), ("Revenue without tips", "money", 13), ("Average order", "money", 11),
         ("Discounts", "money", 11), ("Delivery fees", "money", 11), ("Tax", "money", 10),
         ("Cancelled", "int", 9), ("Cancelled $", "money", 11), ("Open, paid", "int", 9),
@@ -469,7 +471,7 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     keys = ["smo", "website", "party"] if channel == "all" else [channel]
     for label, f in [(all_orders.CHANNELS[k], combined.by_channel[k]) for k in keys] + \
             ([(f"Total ({all_orders.CHANNELS[channel]})", combined.total)] if channel == "all" else []):
-        sheet.add([label, f.completed, _num(f.revenue), _num(f.tips), _num(f.revenue_without_tips),
+        sheet.add([label, f.orders, f.completed, f.new_customers, f.existing_customers, _num(f.revenue), _num(f.tips), _num(f.revenue_without_tips),
                    _num(f.average), _num(f.discount), _num(f.delivery_fees), _num(f.tax),
                    f.cancelled, _num(f.cancelled_total), f.open_paid, _num(f.open_paid_total),
                    f.open_unpaid, _num(f.open_unpaid_total), f.items, _num(f.mrp), _num(f.ppp),

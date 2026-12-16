@@ -38,33 +38,57 @@
   {% set t = us.combined.total %}
   {% set split = us.combined.by_channel %}
   {% set dates = '%s – %s, US Eastern' | format(us.first.strftime('%d %b'), us.last.strftime('%d %b %Y')) %}
+  {# The KPI row, in the owner's order (16 Dec 2026). Each card opens the
+     list behind it, with its filters and export: orders on All orders,
+     leads on Customers, ad spend on the Meta campaigns table below. Ad
+     spend, leads and cost per lead are the WhatsApp bot's (Meta ads): the
+     website and party channels have none. #}
+  {% set orders_url = url_for('admin_all_orders') ~ '?' ~ us.query %}
+  {% set bot = us.channel in ('all', 'smo') %}
+  {% set card = 'block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500' %}
   <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-cards>
-    <div data-us-completed>
-    {{ ui.stat('Completed orders', t.completed,
-               ('SMO %d · Website %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else dates,
-               icon='M5 13l4 4L19 7') }}
-    </div>
-    <div data-us-revenue>
+    {% if bot and ads is not none and not ads.error %}
+    <a href="#meta-campaigns" class="{{ card }}" data-us-card="ad-spend">
+    {{ ui.stat('Ad spend', locale.money(ads.total), 'Meta ads, WhatsApp bot', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}</a>
+    {% endif %}
+    {% if bot %}
+    <a href="{{ url_for('admin_customers') }}?{{ us.leads_query }}" class="{{ card }}" data-us-card="leads">
+    {{ ui.stat('Leads', stats.leads, '%d from Meta ads' | format(stats.meta_leads), 'accent', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}</a>
+    {% endif %}
+    {% if bot and costs %}
+    <a href="#meta-campaigns" class="{{ card }}" data-us-card="cpl">
+    {{ ui.stat('CPL', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d Meta ad lead(s)' | format(stats.meta_leads), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}</a>
+    {% endif %}
+    <a href="{{ orders_url }}" class="{{ card }}" data-us-card="booked">
+    {{ ui.stat('Total orders booked', t.orders, 'every order: completed, cancelled and open', icon='M4 6h16M4 12h16M4 18h10') }}</a>
+    <a href="{{ orders_url }}&bucket=completed" class="{{ card }}" data-us-card="revenue" data-us-revenue>
     {{ ui.stat('Revenue', locale.money(t.revenue),
                'incl. tips %s · without tips %s' | format(locale.money(t.tips), locale.money(t.revenue_without_tips)), 'good',
-               icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
-    </div>
+               icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}</a>
+    <a href="{{ orders_url }}&bucket=completed" class="{{ card }}" data-us-card="completed" data-us-completed>
+    {{ ui.stat('Completed orders', t.completed,
+               ('SMO %d · Website %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else dates,
+               icon='M5 13l4 4L19 7') }}</a>
+    <a href="{{ orders_url }}&bucket=completed&customer=new" class="{{ card }}" data-us-card="new">
+    {{ ui.stat('Orders (new customers)', t.new_customers, 'their first order ever, any channel', 'accent', icon='M12 5v14M5 12h14') }}</a>
+    <a href="{{ orders_url }}&bucket=completed&customer=existing" class="{{ card }}" data-us-card="existing">
+    {{ ui.stat('Orders (existing customers)', t.existing_customers, 'ordered before, any channel', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}</a>
+    <a href="{{ orders_url }}&bucket=cancelled" class="{{ card }}" data-us-card="cancelled" data-us-cancelled>
+    {{ ui.stat('Cancelled orders', t.cancelled, locale.money(t.cancelled_total), 'warn' if t.cancelled else 'default', icon='M6 18L18 6M6 6l12 12') }}</a>
+    <a href="{{ orders_url }}&bucket=open" class="{{ card }}" data-us-card="open" data-us-open>
+    {{ ui.stat('Open orders', t.open,
+               '%d paid, awaiting delivery %s · %d unpaid %s' | format(t.open_paid, locale.money(t.open_paid_total), t.open_unpaid, locale.money(t.open_unpaid_total)),
+               'warn' if t.open else 'default', icon='M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}</a>
+  </div>
+  {# More figures for the same orders. #}
+  <div class="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-more>
     {{ ui.stat('Average order', locale.money(t.average) if t.average is not none else '—', 'revenue ÷ completed orders', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
     {{ ui.stat('Discounts', locale.money(t.discount),
                'delivery fees %s · tax %s' | format(locale.money(t.delivery_fees), locale.money(t.tax)),
                icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
-    <div data-us-cancelled>
-    {{ ui.stat('Cancelled', t.cancelled, locale.money(t.cancelled_total), 'warn' if t.cancelled else 'default', icon='M6 18L18 6M6 6l12 12') }}
-    </div>
-    <div data-us-open>
-    {{ ui.stat('Open (not delivered)', t.open,
-               '%d paid, awaiting delivery %s · %d unpaid %s' | format(t.open_paid, locale.money(t.open_paid_total), t.open_unpaid, locale.money(t.open_unpaid_total)),
-               'warn' if t.open else 'default', icon='M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}
-    </div>
     <div data-us-repeat>
     {{ ui.stat('Repeat customers', us.combined.repeat_customers | length, '2+ completed orders in these dates, any channel (same phone)', icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
     </div>
-    {{ ui.stat('Orders listed', us.combined.orders, 'completed, cancelled and open', icon='M4 6h16M4 12h16M4 18h10') }}
     <div data-us-dishes>
     {{ ui.stat('Dishes sold', t.items, 'list price %s, before discounts' | format(locale.money(t.mrp)), icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
     </div>

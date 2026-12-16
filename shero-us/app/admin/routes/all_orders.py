@@ -23,6 +23,7 @@ router = APIRouter(tags=["admin"])
 
 PAYMENTS = {"": "Any payment", "paid": "Paid", "unpaid": "Not paid", "refunded": "Refunded"}
 BUCKETS = {"": "Every status", "completed": "Completed", "cancelled": "Cancelled", "open": "Open"}
+CUSTOMERS = {"": "Every customer", "new": "New customers", "existing": "Existing customers"}
 
 
 def _range(request: Request) -> periods.Range:
@@ -39,12 +40,15 @@ def filtered(rows: list[all_orders.Row], q) -> list[all_orders.Row]:
     bucket = q.get("bucket") or ""
     kitchen = q.get("kitchen") or ""
     payment = q.get("payment") or ""
+    customer = q.get("customer") or ""
     search = " ".join((q.get("q") or "").lower().split())
     out = []
     for r in rows:
         if bucket and r.bucket != bucket:
             continue
         if kitchen and r.cuisine != kitchen:
+            continue
+        if customer and r.customer_type != customer:
             continue
         if payment == "paid" and r.payment_status != "paid":
             continue
@@ -83,7 +87,7 @@ async def all_orders_page(request: Request, session: AsyncSession = Depends(get_
     return render(request, "admin/all_orders.html", {
         "current_user": current_user, "rng": rng, "first": first, "last": last,
         "rows": rows, "channel": channel, "channels": all_orders.CHANNELS,
-        "buckets": BUCKETS, "payments": PAYMENTS,
+        "buckets": BUCKETS, "payments": PAYMENTS, "customers": CUSTOMERS,
         "kitchens": [*all_orders.CUISINES, "Other"], "q": query,
         "website_on": loaded.website_on, "error": loaded.website_error,
         "csv_url": str(request.url_for("admin_all_orders_csv")) + "?" + urlencode(query),
@@ -96,7 +100,7 @@ async def all_orders_page(request: Request, session: AsyncSession = Depends(get_
 COLUMNS = ["Order ID", "Channel", "Delivery day / day counted", "Placed at (UTC)", "Customer",
            "Phone", "Kitchen", "Cuisine", "Items", "List price", "Discount", "Delivery fee", "Tax",
            "Tip", "Total", "Refunded", "Revenue", "Kitchen payout", "Payment status",
-           "Payment method",
+           "Payment method", "Customer type",
            "Status", "Bucket"]
 
 
@@ -108,7 +112,7 @@ def csv_rows(rows: list[all_orders.Row]) -> list[list]:
              r.cuisine, r.items, str(all_orders.cents(r.mrp)), str(all_orders.cents(r.discount)), str(all_orders.cents(r.delivery_fee)),
              str(all_orders.cents(r.tax)), str(all_orders.cents(r.tip)), str(all_orders.cents(r.total)), str(all_orders.cents(r.refunded)),
              str(all_orders.cents(r.revenue)) if r.bucket == "completed" else "", str(all_orders.cents(r.ppp)), r.payment_status,
-             r.payment_method, r.status, r.bucket] for r in rows]
+             r.payment_method, r.customer_type, r.status, r.bucket] for r in rows]
 
 
 @router.get("/all-orders.csv", name="admin_all_orders_csv")

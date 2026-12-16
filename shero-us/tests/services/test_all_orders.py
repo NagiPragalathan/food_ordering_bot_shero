@@ -96,6 +96,9 @@ async def everything(api, session, december):  # noqa: F811
 
     def answer(path, params):
         rows = {"website": WEBSITE, "party": PARTY, "smo": smo_copy}[params["channel"]]
+        # Only what falls in the dates asked (the history before 1 Dec is empty).
+        rows = [r for r in rows if params["from"] <= r["counted_on"] <= params["to"]] \
+            if params["channel"] != "smo" else rows
         return 200, {"orders": rows, "has_more": False}
 
     api.answer = answer
@@ -203,7 +206,7 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     assert stat(block, "Revenue") == "$1295.82"
     assert "incl. tips $35.00 · without tips $1260.82" in block
     assert "SMO 11 · Website 8 · Party 0" in block
-    assert stat(block, "Open (not delivered)") == "5"
+    assert stat(block, "Open orders") == "5" and stat(block, "Total orders booked") == "26"
     import re
     assert 'data-attention="cancelled_paid"' in block
     assert re.search(r'aria-current="true"[^>]*>All channels<', block)
@@ -216,8 +219,9 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     wb = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}").content))
     by = {r[0]: r for r in wb["By channel"].iter_rows(values_only=True) if r and r[0]}
     total = by["Total (All channels)"]
-    assert total[1] == 19 and f"{total[2]:.2f}" == "1295.82" and f"{total[4]:.2f}" == "1260.82"
-    assert by["WhatsApp (SMO)"][1] == 11 and by["Website"][1] == 8
+    assert (total[1], total[2], total[3], total[4]) == (26, 19, 17, 2)
+    assert f"{total[5]:.2f}" == "1295.82" and f"{total[7]:.2f}" == "1260.82"
+    assert by["WhatsApp (SMO)"][2] == 11 and by["Website"][2] == 8
     assert wb["All orders"].max_row - 1 == 26
     party_book = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}&channel=party").content))
     assert party_book["All orders"].max_row - 1 == 2
@@ -306,3 +310,45 @@ async def test_our_kitchen_payout_is_each_dish_s_ppp(session, outlet, menu):
     await session.flush()
     rows = await all_orders.our_rows(session, FIRST, LAST)
     assert [r.ppp for r in rows] == [Decimal("6.20") + Decimal(dish.cost_price)]
+
+
+
+async def test_new_and_existing_customers_any_channel(session, everything):
+    """New: the customer's first completed order ever, any channel, by phone.
+    Bhaskar's second bot order and Asra's website order (after her bot
+    order, same last 10 digits) are existing customers' orders."""
+    loaded = await all_orders.load(session, FIRST, LAST)
+    c = all_orders.combine(loaded.rows, "all", FIRST, LAST)
+    assert (c.total.orders, c.total.new_customers, c.total.existing_customers) == (26, 17, 2)
+    existing = {r.id for r in loaded.rows if r.customer_type == "existing"}
+    assert existing == {"SHO-261203-HEAMG", "SH-INS-MX6II7OB"}
+
+
+async def test_a_customer_from_before_the_dates_is_existing(session, everything, outlet):
+    """A November buyer who orders again in December is an existing customer."""
+    from sqlalchemy import select
+
+    from app.db.models import Customer, Order, OrderStage, PaymentStatus
+    nidhi = await session.scalar(select(Customer).where(Customer.name == "Nidhi"))
+    session.add(Order(order_number="SHO-261101-OLD1", customer_id=nidhi.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("20"), total=Decimal("20"),
+                      payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                      paid_at=datetime(2026, 11, 1, 15, tzinfo=timezone.utc),
+                      slot_starts_at=datetime(2026, 11, 2, 15, tzinfo=timezone.utc)))
+    await session.flush()
+    all_orders._cache.clear()
+    loaded = await all_orders.load(session, FIRST, LAST)
+    assert next(r for r in loaded.rows if r.id == "SHO-261130-X5QM2").customer_type == "existing"
+
+
+async def test_the_kpi_cards_come_in_the_owner_s_order_and_open_their_lists(session, everything):
+    import re
+
+    page = _client(session).get(f"/admin/?{QUERY}").text
+    block = page.split("data-us-cards", 1)[1].split("data-us-more", 1)[0]
+    order = re.findall(r'data-us-card="([a-z-]+)"', block)
+    # Ad spend and CPL need Meta (not set up in tests); the rest in order.
+    assert order == ["leads", "booked", "revenue", "completed", "new", "existing", "cancelled", "open"]
+    assert "bucket=completed&amp;customer=new" in block or "bucket=completed&customer=new" in block
+    listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=existing").text
+    assert listing.count("data-order-row data-detail") == 2

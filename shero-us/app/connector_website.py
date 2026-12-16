@@ -119,7 +119,10 @@ def register(mcp, read_only) -> None:
             return None if v is None else f"{v:.2f}"
 
         def figures(f):
-            return {"completed_orders": f.completed, "revenue": m(f.revenue), "tips": m(f.tips),
+            return {"orders_booked": f.orders, "completed_orders": f.completed,
+                    "new_customer_orders": f.new_customers,
+                    "existing_customer_orders": f.existing_customers,
+                    "revenue": m(f.revenue), "tips": m(f.tips),
                     "dishes_sold": f.items, "list_price": m(f.mrp), "kitchen_payout": m(f.ppp),
                     "revenue_after_kitchens": m(f.after_kitchens),
                     "revenue_without_tips": m(f.revenue_without_tips), "average_order": m(f.average),
@@ -151,6 +154,8 @@ def register(mcp, read_only) -> None:
             "meanings": {
                 "completed": "Paid and delivered, on its delivery day (US Eastern)",
                 "revenue": "What customers paid for completed orders (delivery fees, tax and tips in; part refunds off): the website's total paid",
+                "orders_booked": "Every order in these dates: completed (on its delivery day), cancelled and open (on the day placed)",
+                "new_customer_orders": "Completed orders that were the customer's first completed order ever, any channel, matched on the phone's last 10 digits",
                 "kitchen_payout": "What Shero pays the kitchens for the completed orders' dishes (the website's PPP)",
                 "money": "Added up exactly and rounded once, half up, as the website rounds",
                 "not_added": "The website's smo channel: its copy of the WhatsApp bot's orders",

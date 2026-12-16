@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -79,6 +79,7 @@ class Row:
     refunded: Decimal = ZERO
     slot: datetime | None = None
     customer_id: str | None = None    # ours only: opens the customer in the admin
+    customer_type: str = ""           # completed orders: "new" or "existing" (mark_customers)
     item_lines: list = field(default_factory=list)
 
     @property
@@ -235,7 +236,7 @@ class Loaded:
     reconcile: dict | None = None
 
 
-_cache: dict[tuple, tuple[float, list, dict | None]] = {}
+_cache: dict[tuple, tuple] = {}
 
 
 async def load(session, first: date, last: date, *, with_check: bool = True,
@@ -244,30 +245,91 @@ async def load(session, first: date, last: date, *, with_check: bool = True,
     website and party channels when its Orders API is connected. A website
     failure keeps our rows and says so: never a partial total as a whole.
     The website's answers are kept CACHE_SECONDS (its limit is 60 asks a
-    minute); ours are read fresh every time."""
+    minute); ours are read fresh every time. Each completed order is marked
+    a new or an existing customer's (mark_customers)."""
     rows = await our_rows(session, first, last)
     if not website_orders.configured():
+        await mark_customers(session, rows, first, [])
         return Loaded(rows, first, last, website_on=False)
     key = (first, last, with_check)
     hit = _cache.get(key)
     if hit and not fresh and time.monotonic() - hit[0] < website_orders.CACHE_SECONDS:
-        return Loaded(rows + hit[1], first, last, reconcile=hit[2])
-    theirs: list[Row] = []
-    try:
-        for channel in ("website", "party"):
-            theirs += [r for r in (website_row(raw) for raw in
-                                   await website_orders.all_orders(first, last, channel))
-                       if r is not None and r.counted_on and first <= r.counted_on <= last]
-    except website_orders.ApiError as exc:
-        return Loaded(rows, first, last, website_error=str(exc))
-    except Exception as exc:          # httpx errors, a bad answer: never break the page
-        return Loaded(rows, first, last, website_error=(
-            f"The website's Orders API could not be reached: {type(exc).__name__}"))
-    check = await website_orders.reconcile(session, first, last) if with_check else None
-    if check and check.get("error"):
-        check = None
-    _cache[key] = (time.monotonic(), theirs, check)
-    return Loaded(rows + theirs, first, last, reconcile=check)
+        theirs, check, earlier = hit[1], hit[2], hit[3]
+    else:
+        theirs = []
+        try:
+            for channel in ("website", "party"):
+                theirs += [r for r in (website_row(raw) for raw in
+                                       await website_orders.all_orders(first, last, channel))
+                           if r is not None and r.counted_on and first <= r.counted_on <= last]
+            earlier = await _website_buyers_before(first)
+        except website_orders.ApiError as exc:
+            await mark_customers(session, rows, first, [])
+            return Loaded(rows, first, last, website_error=str(exc))
+        except Exception as exc:          # httpx errors, a bad answer: never break the page
+            await mark_customers(session, rows, first, [])
+            return Loaded(rows, first, last, website_error=(
+                f"The website's Orders API could not be reached: {type(exc).__name__}"))
+        check = await website_orders.reconcile(session, first, last) if with_check else None
+        if check and check.get("error"):
+            check = None
+        _cache[key] = (time.monotonic(), theirs, check, earlier)
+    theirs = [replace(r) for r in theirs]          # the cache's rows stay unmarked
+    everything = rows + theirs
+    await mark_customers(session, everything, first, earlier)
+    return Loaded(everything, first, last, reconcile=check)
+
+
+# How far back the website's own completed orders are read to tell a new
+# customer from an existing one (the website opened in 2026).
+HISTORY_DAYS = 400
+
+
+async def _website_buyers_before(first: date) -> list[str]:
+    """Phones (last 10 digits) with a completed website or party order before `first`."""
+    start = first - timedelta(days=HISTORY_DAYS)
+    phones = []
+    for channel in ("website", "party"):
+        for raw in await website_orders.all_orders(start, first - timedelta(days=1), channel):
+            if raw.get("bucket") == "completed":
+                p = phone10(str((raw.get("customer") or {}).get("phone") or ""))
+                if p:
+                    phones.append(p)
+    return phones
+
+
+async def _our_buyers_before(session, first: date) -> set[str]:
+    """Phones with a completed SMO US order (real paid, delivered) delivered before `first`."""
+    from sqlalchemy import func
+
+    from app.services import metrics
+
+    start = datetime.combine(first, datetime.min.time(), website_orders.API_TZ)
+    with tenants.use(tenants.US):
+        found = (await session.execute(
+            select(Order.contact_number, Customer.whatsapp_number)
+            .join(Customer, Customer.id == Order.customer_id)
+            .where(*metrics.real_paid(), Order.stage == str(OrderStage.DELIVERED),
+                   func.coalesce(Order.slot_starts_at, Order.delivered_at) < start))).all()
+    return {p for contact, wa in found if (p := phone10(contact or wa or ""))}
+
+
+async def mark_customers(session, rows: list[Row], first: date, website_before: list[str]) -> None:
+    """New customer: the customer's first completed order ever, on any
+    channel, matched on the phone's last 10 digits; existing: they had one
+    before (before these dates, or earlier in them). An order with no phone
+    (a cash sale) cannot be matched, so it counts as new."""
+    seen = await _our_buyers_before(session, first) | set(website_before)
+    def when(r: Row) -> datetime:
+        moment = r.slot or r.placed_at or datetime.min
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)   # SQLite: naive UTC
+
+    done = sorted((r for r in rows if r.bucket == "completed"), key=lambda r: (r.counted_on, when(r), r.id))
+    for r in done:
+        key = r.phone10
+        r.customer_type = "existing" if key and key in seen else "new"
+        if key:
+            seen.add(key)
 
 
 # --- the figures --------------------------------------------------------------------------
@@ -283,6 +345,9 @@ class Figures:
     mrp: Decimal = ZERO
     items: int = 0
     ppp: Decimal = ZERO
+    new_customers: int = 0
+    existing_customers: int = 0
+    orders: int = 0                   # every order listed: completed, cancelled and open
     cancelled: int = 0
     cancelled_total: Decimal = ZERO
     open_paid: int = 0
@@ -315,6 +380,7 @@ class Figures:
         return self
 
     def add(self, r: Row) -> None:
+        self.orders += 1
         if r.bucket == "completed":
             self.completed += 1
             self.revenue += r.revenue
@@ -325,6 +391,10 @@ class Figures:
             self.mrp += r.mrp
             self.items += r.items
             self.ppp += r.ppp
+            if r.customer_type == "existing":
+                self.existing_customers += 1
+            else:
+                self.new_customers += 1
         elif r.bucket == "cancelled":
             self.cancelled += 1
             self.cancelled_total += r.total
