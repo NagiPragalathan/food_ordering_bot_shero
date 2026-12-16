@@ -444,3 +444,24 @@ async def test_all_time_shows_the_kpi_row_too(session, everything):
 def stat_of(html: str, label: str) -> str:
     from tests.admin.test_dashboard_range import stat
     return stat(html, label)
+
+
+async def test_revenue_by_cuisine_and_by_each_kitchen(session, everything):
+    """Owner, 16 Dec 2026: "is this kitchen or cuisine?". The cuisine table
+    groups kitchens; the kitchen table lists each by its own name. Both add
+    up to the completed revenue, on the page and in the report."""
+    import io
+
+    from openpyxl import load_workbook
+
+    loaded = await all_orders.load(session, FIRST, LAST)
+    c = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior)
+    assert sum(r["revenue"] for r in c.by_kitchen) == c.total.revenue
+    assert sum(r["orders"] for r in c.by_kitchen) == c.total.completed
+    names = {r["kitchen"] for r in c.by_kitchen}
+    assert "Shero Home Food - Andhra" in names and "Shero Home Food - Chettinad" in names
+    page = _client(session).get(f"/admin/?{QUERY}").text
+    assert ">Revenue by cuisine<" in page and ">Revenue by kitchen<" in page
+    wb = load_workbook(io.BytesIO(_client(session).get(f"/admin/report.xlsx?{QUERY}").content))
+    rows = [r for r in wb["By kitchen"].iter_rows(values_only=True)][1:]
+    assert round(sum(r[3] for r in rows), 2) == float(c.total.revenue)

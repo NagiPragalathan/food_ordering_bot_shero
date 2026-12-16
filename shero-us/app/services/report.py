@@ -489,6 +489,17 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
                         if loaded.website_error else "")])
     sheet.done()
 
+    for title, key, rows_of in (("By cuisine", "cuisine", combined.by_cuisine),
+                                ("By kitchen", "kitchen", combined.by_kitchen)):
+        cols = [(key.title(), "text", 34)] + ([("Cuisine", "text", 16)] if key == "kitchen" else []) + [
+            ("Completed orders", "int", 11), ("Revenue", "money", 13), ("Kitchen payout", "money", 13),
+            ("Left after kitchens", "money", 13)]
+        part = _Sheet(wb, title, cols)
+        for r in rows_of:
+            part.add([r[key]] + ([r["cuisine"]] if key == "kitchen" else []) +
+                     [r["orders"], _num(r["revenue"]), _num(r["ppp"]), _num(r["after_kitchens"])])
+        part.done()
+
     from app.admin.routes.all_orders import COLUMNS, csv_rows
     kinds = {"Items": "int", "List price": "money", "Discount": "money", "Delivery fee": "money",
              "Tax": "money", "Tip": "money", "Total": "money", "Refunded": "money",

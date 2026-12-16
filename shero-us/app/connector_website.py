@@ -141,9 +141,12 @@ def register(mcp, read_only) -> None:
             "by_channel": {k: figures(v) for k, v in c.by_channel.items()
                            if channel == "all" or k == channel},
             "orders_listed": c.orders,
-            "by_kitchen": [{"cuisine": r["cuisine"], "orders": r["orders"], "revenue": m(r["revenue"]),
+            "by_cuisine": [{"cuisine": r["cuisine"], "orders": r["orders"], "revenue": m(r["revenue"]),
                             "kitchen_payout": m(r["ppp"]), "after_kitchens": m(r["after_kitchens"])}
                            for r in c.by_cuisine],
+            "by_kitchen": [{"kitchen": r["kitchen"], "cuisine": r["cuisine"], "orders": r["orders"],
+                            "revenue": m(r["revenue"]), "kitchen_payout": m(r["ppp"]),
+                            "after_kitchens": m(r["after_kitchens"])} for r in c.by_kitchen],
             "daily": [{"day": d["day"].isoformat(), "orders": d["orders"], "revenue": m(d["revenue"]),
                        "cancelled": d["cancelled"], "cancelled_total": m(d["cancelled_total"]),
                        "channels": {k: {"orders": v["orders"], "revenue": m(v["revenue"])}
