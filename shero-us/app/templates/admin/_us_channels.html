@@ -57,7 +57,7 @@
     {% endif %}
     {% if bot and costs %}
     <a href="#meta-campaigns" class="{{ card }}" data-us-card="cpl">
-    {{ ui.stat('CPL', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d Meta ad lead(s)' | format(stats.meta_leads), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}</a>
+    {{ ui.stat('CPL', locale.money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'spend ÷ %d leads · per Meta ad lead %s' | format(stats.leads, locale.money(costs.per_lead) if costs.per_lead is not none else '—'), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}</a>
     {% endif %}
     <a href="{{ orders_url }}" class="{{ card }}" data-us-card="booked">
     {{ ui.stat('Total orders booked', t.orders, 'every order: completed, cancelled and open', icon='M4 6h16M4 12h16M4 18h10') }}</a>

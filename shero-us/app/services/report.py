@@ -206,6 +206,8 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
         if s.ads.error is None:
             rows += [
                 ("Ad spend (Meta)", _num(s.ads.total), "money", "Read from Meta for the same dates"),
+                ("Cost per lead (CPL)", _num(s.costs and s.costs["per_any_lead"]), "money",
+                 "Ad spend / every lead (the Leads figure)"),
                 ("Cost per Meta lead", _num(s.costs and s.costs["per_lead"]), "money",
                  "Ad spend / leads from a Meta ad"),
                 (f"Cost per {'completed' if delivered else 'paid'} order",

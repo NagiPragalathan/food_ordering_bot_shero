@@ -475,6 +475,7 @@ async def report(date_range: str | None = Query(None, alias="range"),
     if s.ads is not None:
         spend = ({"error": s.ads.error} if s.ads.error else {
             "ad_spend": _money(s.ads.total),
+            "cost_per_lead": _money(s.costs and s.costs["per_any_lead"]),
             "cost_per_meta_lead": _money(s.costs and s.costs["per_lead"]),
             "cost_per_paid_order": _money(s.costs and s.costs["per_order"]),
             "ads_plus_discounts": _money(s.costs and s.costs["marketing"]),

@@ -251,6 +251,9 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
                                         await campaign_leads(session, rng))
             meta_leads = campaigns.ad_total.leads     # the table's own count, so the two agree
             costs = {
+                # CPL: the spend over every lead the Leads card counts
+                # (owner, 16 Dec 2026); per Meta ad lead shown beside it.
+                "per_any_lead": ads.total / leads if leads else None,
                 "per_lead": ads.total / meta_leads if meta_leads else None,
                 "per_order": ads.total / paid_orders if paid_orders else None,
                 # What winning these orders cost in all: the ads plus the discounts.

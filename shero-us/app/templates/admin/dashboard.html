@@ -239,7 +239,7 @@
   </div>
   {% endif %}
   {% if full_ads %}
-  {{ ui.stat('Cost per lead', locale.money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d Meta ad lead(s)' | format(stats.meta_leads), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+  {{ ui.stat('Cost per lead', locale.money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'spend ÷ %d leads · per Meta ad lead %s' | format(stats.leads, locale.money(costs.per_lead) if costs.per_lead is not none else '—'), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
   {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d %s order(s)' | format(stats.paid_orders, 'completed' if stats.order_basis == 'delivered' else 'paid'), icon='M3 3h2l2 12h11l2-8H6') }}
   {% endif %}
   {# Last, and wide where it would sit alone: 5 tiles (no ad spend: wide on

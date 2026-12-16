@@ -87,7 +87,10 @@ def test_discount_counts_paid_orders_only(session, orders):
 def test_admin_sees_spend_and_costs(session, orders, meta):
     page = client(session, "admin").get("/admin/?range=30").text
     assert stat(page, "Ad spend").endswith("60.00")          # KOB's 1000 is not this business's
-    assert stat(page, "Cost per lead").endswith("30.00")     # 60 / 2 Meta ad leads, not all 3
+    # CPL is over every lead the Leads card counts (owner, 16 Dec 2026): 60 / 3;
+    # the cost per Meta ad lead (60 / 2) is shown under it.
+    assert stat(page, "Cost per lead").endswith("20.00")
+    assert "per Meta ad lead $30.00" in page
     assert stat(page, "Cost per order").endswith("30.00")    # 60 / 2 paid orders
     assert stat(page, "Total marketing spend").endswith("75.00")  # 60 ads + 15 discount
     assert "still settling" in page                           # the range reaches today
