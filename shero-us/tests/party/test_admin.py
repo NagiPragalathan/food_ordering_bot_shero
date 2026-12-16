@@ -144,6 +144,21 @@ async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, clien
     yesterday = today - timedelta(days=1)
     assert order.number not in client.get(
         f"{PAGE}?from={yesterday}&to={yesterday}&by=paid").text
+
+
+async def test_the_list_and_csv_can_filter_by_the_day_the_lead_came_in(session, cfg, rec, client):
+    """Owner, 16 Dec 2026: every dated page offers Lead came in."""
+    from datetime import datetime, timezone
+
+    order = await to_link(session, cfg)
+    order.event_date = date(2027, 1, 15)
+    order.created_at = datetime(2026, 10, 5, 12, tzinfo=timezone.utc)   # the lead came in
+    await session.flush()
+    came = client.get(f"{PAGE}?from=2026-10-05&to=2026-10-05&by=lead").text
+    assert order.number in came and re.search(r'name="by" value="lead"[^>]*checked', came)
+    assert "Lead came in day:" in came
+    assert order.number in client.get(f"{PAGE}/export.csv?from=2026-10-05&to=2026-10-05&by=lead").text
+    assert order.number not in client.get(f"{PAGE}?from=2026-10-06&to=2026-10-30&by=lead").text
     # Event date is the default and keeps the URL clean.
     plain = client.get(PAGE).text
     assert re.search(r'name="by" value="event"[^>]*checked', plain) and "by=event" not in plain

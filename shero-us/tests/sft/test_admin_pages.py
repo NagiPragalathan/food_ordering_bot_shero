@@ -35,6 +35,23 @@ async def test_payments_shows_what_was_paid_and_who_is_waiting(admin, session, c
     assert "Waiting to pay now" in page and "Meena" in page and "Revenue by day" in page
 
 
+async def test_customers_and_nudges_can_date_by_when_the_lead_came_in(admin, session, cfg, rec):
+    """Owner, 16 Dec 2026: every dated page offers Lead came in. Priya came in
+    40 days ago and paid today: by payment date she is in the last 7 days, by
+    the day she came in she is not."""
+    lead = await _enrolled(session, cfg)
+    lead.created_at = leads.now() - timedelta(days=40)
+    await session.flush()
+    paid = admin.get("/admin/sft?tab=customers&range=7").text
+    came = admin.get("/admin/sft?tab=customers&range=7&by=lead").text
+    assert "Priya" in paid and "Priya" not in came.split("Paying customers", 1)[-1]
+    assert "Priya" in admin.get("/admin/sft?tab=customers&range=90&by=lead").text
+    csv = admin.get("/admin/sft/export?what=customers&range=7&by=lead").text
+    assert "Priya" not in csv
+    nudges = admin.get("/admin/sft?tab=nudges&section=sent&range=7&by=lead").text
+    assert "by the date leads came in" in nudges and "Sent" in nudges
+
+
 async def test_customers_lists_the_students_and_their_course_access(admin, session, cfg, rec):
     lead = await _enrolled(session, cfg)
     page = admin.get("/admin/sft?tab=customers").text

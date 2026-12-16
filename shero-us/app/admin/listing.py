@@ -52,7 +52,10 @@ def dates_on() -> bool:
 
 
 # The Orders page's "Dates by": which day of an order the From/To filter reads.
-ORDER_DATE_BASES = {"delivery": "Delivery day", "ordered": "Ordered", "paid": "Paid"}
+# "Lead came in": the order's customer first messaged in these dates (owner,
+# 16 Dec 2026: every dated page offers the day the lead came in).
+ORDER_DATE_BASES = {"delivery": "Delivery day", "ordered": "Ordered", "paid": "Paid",
+                    "lead": "Lead came in"}
 
 
 def day_shortcuts(rng: periods.Range, url_with) -> list[tuple[str, str, bool]]:

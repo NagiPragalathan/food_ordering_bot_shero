@@ -102,8 +102,11 @@ async def orders_index(
                              else settings.default_timezone)
     date_by = listing.choice(request.query_params.get("date"), listing.ORDER_DATE_BASES,
                              "delivery")
+    came_in = (select(Customer.created_at).where(Customer.id == Order.customer_id)
+               .correlate(Order).scalar_subquery())
     delivery_day = {"delivery": func.coalesce(Order.slot_starts_at, Order.created_at),
-                    "ordered": Order.created_at, "paid": Order.paid_at}[date_by]
+                    "ordered": Order.created_at, "paid": Order.paid_at,
+                    "lead": came_in}[date_by]
     # ?repeat=1: only repeat orders, on the list and in the stage counts.
     only_repeat = _repeat_order() if repeat == "1" else []
     query = select(Order).where(*days.where(delivery_day), *only_repeat)

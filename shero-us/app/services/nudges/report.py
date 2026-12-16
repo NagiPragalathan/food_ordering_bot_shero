@@ -16,7 +16,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import NudgeSend, Order, PaymentStatus
+from app.db.models import Customer, NudgeSend, Order, PaymentStatus
 from app.services.nudges.config import STAGES
 
 STAGE_KIND = "stage"
@@ -59,20 +59,27 @@ class Row:
                 "" if percent is None else f"{percent}%"]
 
 
-def _between(start: datetime | None, end: datetime | None) -> list:
+# What the dates read (?by=): when sent, or when the customer first messaged
+# (owner, 16 Dec 2026: every dated page offers Lead came in).
+BASES = {"sent": "Sent", "lead": "Lead came in"}
+
+
+def _between(start: datetime | None, end: datetime | None, by: str = "sent") -> list:
+    column = (select(Customer.created_at).where(Customer.id == NudgeSend.customer_id)
+              .correlate(NudgeSend).scalar_subquery() if by == "lead" else NudgeSend.sent_at)
     where = []
     if start is not None:
-        where.append(NudgeSend.sent_at >= start)
+        where.append(column >= start)
     if end is not None:
-        where.append(NudgeSend.sent_at < end)
+        where.append(column < end)
     return where
 
 
 async def build(session: AsyncSession, start: datetime | None = None,
-                end: datetime | None = None) -> list[Row]:
+                end: datetime | None = None, by: str = "sent") -> list[Row]:
     """Every stage in the journey's order (then any older stage name that
     still has messages), for sends from `start` up to `end` (UTC)."""
-    between = _between(start, end)
+    between = _between(start, end, by)
     rows: dict[str, Row] = {stage: Row(stage) for stage in STAGES}
 
     def row(stage: str | None) -> Row:

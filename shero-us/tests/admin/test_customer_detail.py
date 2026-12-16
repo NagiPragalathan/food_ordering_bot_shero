@@ -159,27 +159,34 @@ async def test_the_team_sets_the_stage_but_never_converted(admin, session):
     assert lead.lead_stage == "Payment Link Sent" and not lead.is_converted
 
 
-def test_a_paid_customer_s_stage_can_be_set_and_never_back_to_converted(admin, asha):
+SELECT = 'name="lead_stage" data-edit-stage'
+
+
+def test_a_paid_customer_stays_converted_and_her_new_order_step_can_be_set(admin, asha):
+    """Owner, 16 Dec 2026: once paid, the stage stays Converted; what the team
+    can set is the step of a new order."""
     page = admin.get(f"/admin/customers/{asha.id}/details").text
-    edit = page.split("data-edit-stage", 1)[1].split("</select>", 1)[0]
-    assert '<option value="Converted" selected>Converted (now)</option>' in edit
+    assert "Converted" in page.split("data-edit-stage-fixed", 1)[1].split("</p>", 1)[0]
+    edit = page.split(SELECT, 1)[1].split("</select>", 1)[0]
+    assert '<option value="Converted" selected>No new order</option>' in edit
     # Saving the form as it is changes nothing.
     admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "lead_stage": "Converted"})
     assert asha.lead_stage == "Converted"
 
     admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "lead_stage": "Cart Created"})
-    assert asha.lead_stage == "Cart Created" and asha.is_converted      # her payments still count
-    edit = admin.get(f"/admin/customers/{asha.id}/details").text.split("data-edit-stage", 1)[1]
-    assert '<option value="Converted"' not in edit.split("</select>", 1)[0]
+    assert asha.lead_stage == "Cart Created" and asha.is_converted      # her new order's step
+    page = admin.get(f"/admin/customers/{asha.id}/details").text
+    assert "Converted" in page.split("data-edit-stage-fixed", 1)[1].split("</p>", 1)[0]
+    assert '<option value="Converted"' not in page.split(SELECT, 1)[1].split("</select>", 1)[0]
     admin.post(f"/admin/customers/{asha.id}/edit", data={"name": "Asha Rao", "lead_stage": "Converted"})
     assert asha.lead_stage == "Cart Created"                            # only a payment makes it
 
 
 async def test_stage_and_paid_status_read_the_same_on_the_list_and_the_popup(admin, session, asha,
                                                                              outlet):
-    """15 Dec 2026: a paid customer back on a new order showed a green "Cart
-    Created" on the list and "Converted" in the popup. Now both say where
-    they are, and that they are a repeat customer."""
+    """Paid customers back on a new order (Shubha, AZ: 16 Dec 2026) read
+    Converted on the list, the popup, the CSV and the API, with their new
+    order's step underneath; a customer who never paid shows the step itself."""
     asha.lead_stage = "Cart Created"
     once = Customer(whatsapp_number="12405550188", name="Shubha", lead_stage="Cart Created",
                     is_converted=True)
@@ -197,17 +204,28 @@ async def test_stage_and_paid_status_read_the_same_on_the_list_and_the_popup(adm
     def stage_cell(c):
         return page.split(f'data-customer-row="{c.id}"', 1)[1].split("data-customer-stage", 1)[1] \
                    .split("</div>", 1)[0]
-    for person, label in ((asha, "Repeat customer · 2 orders"), (once, "Returning customer"),
-                          (never, None)):
+    for person, label in ((asha, "Repeat customer · 2 orders"), (once, None), (never, None)):
         cell = stage_cell(person)
         popup = admin.get(f"/admin/customers/{person.id}/details").text
         header = popup.split("customer-dialog-title", 1)[1].split("</header>", 1)[0]
         for shown in (cell, header):
-            assert "Cart Created" in shown and "Converted" not in shown
+            if person is never:
+                assert "Cart Created" in shown and "Converted" not in shown
+                assert "New order" not in shown and "customer ·" not in shown
+                continue
+            assert ">Converted</span>" in shown and "New order: Cart Created" in shown
             if label:
                 assert label in shown
-            else:
-                assert "customer ·" not in shown and "Returning customer" not in shown
+
+    # The CSV and the Stage filter say the same.
+    from app.services import customer_export
+    text, _ = await customer_export.csv_text(session, timezone="America/New_York")
+    lines = {line.split(",")[1]: line for line in text.splitlines()[1:]}
+    assert ",Converted," in lines["+12405550188"] and lines["+12405550188"].endswith("Cart Created")
+    assert ",Cart Created," in lines["+12405550177"]
+    sitting = admin.get("/admin/customers?stage=Converted&at=now").text
+    assert "Shubha" in sitting and "Neha" not in sitting
+    assert "Shubha" not in admin.get("/admin/customers?stage=Cart+Created&at=now").text
 
 
 def test_customers_show_a_dates_bar_like_sft_leads(admin, asha):

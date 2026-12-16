@@ -138,7 +138,7 @@
           <label class="cursor-pointer rounded-md px-2.5 py-1 text-center font-semibold transition
                         {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if date_by == key else 'text-stone-600 hover:text-stone-900' }}">
             <input type="radio" name="date" value="{{ key }}" {% if date_by == key %}checked{% endif %} class="sr-only"
-                   onchange="const f = this.form; const r = document.createElement('input'); r.type = 'hidden'; r.name = 'range'; r.value = '{{ rng.key }}'; f.appendChild(r); f.submit();">{{ {'came': 'First messaged', 'paid': 'Paid', 'active': 'Active'}.get(key, label) }}</label>
+                   onchange="const f = this.form; const r = document.createElement('input'); r.type = 'hidden'; r.name = 'range'; r.value = '{{ rng.key }}'; f.appendChild(r); f.submit();">{{ {'came': 'Lead came in', 'paid': 'Paid', 'active': 'Active'}.get(key, label) }}</label>
           {% endfor %}
         </span>
       </span>

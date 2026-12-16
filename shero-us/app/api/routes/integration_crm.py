@@ -48,7 +48,7 @@ from app.db.models.promotion import Promotion
 from app.db.session import get_session
 from app.integrations.gallabox.client import normalise_phone
 from app.schemas.inbound import parse_inbound
-from app.services import payouts, promotions
+from app.services import funnel, payments, payouts, promotions
 from app.services.nudges import config as nudge_config
 from app.services.nudges import messages as nudge_messages
 
@@ -177,7 +177,10 @@ def _customer_row(c: Customer, *, step: str | None, orders: int, paid: int,
         "name": (c.name or "").strip() or None,     # None: they have not given it yet
         "whatsapp_profile_name": c.whatsapp_profile_name,
         "email": c.email,
-        "stage": c.lead_stage,
+        # A paid customer is Converted; a new order's step is order_step
+        # (funnel.shown_stage, owner 16 Dec 2026).
+        "stage": funnel.shown_stage(c.lead_stage, paid > 0),
+        "order_step": funnel.order_step(c.lead_stage, paid > 0),
         "stage_entered_at": _stamp(stamps.get(c.lead_stage)),
         "converted": bool(c.is_converted),
         "bot_state": step,                          # where the chat is: await_name, cuisine_menu...
@@ -205,8 +208,9 @@ async def customers_out(session: AsyncSession, customers: list[Customer]) -> lis
     steps = dict((await session.execute(select(Conversation.customer_id, Conversation.step)
                                         .where(Conversation.customer_id.in_(ids)))).all())
     orders = await _counts(session, Order.customer_id, ids)
+    # Real payments only, as the admin pages count them.
     paid = await _counts(session, Order.customer_id, ids,
-                         Order.payment_status == str(PaymentStatus.PAID))
+                         Order.payment_status == str(PaymentStatus.PAID), payments.real_payment())
     addresses = await _counts(session, CustomerAddress.customer_id, ids)
     return [_customer_row(c, step=steps.get(c.id), orders=orders.get(c.id, 0),
                           paid=paid.get(c.id, 0), addresses=addresses.get(c.id, 0))
@@ -230,7 +234,7 @@ async def customers(stage: str | None = None, has_ordered: bool | None = None,
     where = []
     wanted = _stage(stage)
     if wanted:
-        where.append(Customer.lead_stage == wanted)
+        where.append(funnel.shown_stage_sql() == wanted)
     any_order = select(Order.id).where(Order.customer_id == Customer.id)
     if has_ordered is not None:
         where.append(any_order.exists() if has_ordered else ~any_order.exists())
@@ -351,8 +355,16 @@ async def stage_history(ref: str, created_from: str | None = Query(None, alias="
         if (start is None or at >= start) and (end is None or at <= end):
             out.append({"stage_from": previous, "stage_to": stage_, "entered_at": when(at)})
         previous = stage_
-    return {"customer_id": str(c.id), "current_stage": c.lead_stage, "data": out,
+    paid = await _really_paid(session, c)
+    return {"customer_id": str(c.id), "current_stage": funnel.shown_stage(c.lead_stage, paid),
+            "order_step": funnel.order_step(c.lead_stage, paid), "data": out,
             "total": len(out)}
+
+
+async def _really_paid(session: AsyncSession, c: Customer) -> bool:
+    """A real paid order (funnel.has_real_paid_order), for one customer."""
+    return bool((await session.execute(select(funnel.has_real_paid_order()).where(
+        Customer.id == c.id))).scalar())
 
 
 def _inbound(row: InboundMessage) -> dict:
@@ -431,9 +443,11 @@ async def retarget_state(ref: str, session: AsyncSession = Depends(get_session))
                                   .order_by(NudgeSend.sent_at.desc()).limit(1))).scalar_one_or_none()
     cfg = await nudge_config.load(session)
     stamps = c.stage_timestamps or {}
+    paid = await _really_paid(session, c)
     return {"data": {
         "customer_id": str(c.id),
-        "current_stage": c.lead_stage,
+        "current_stage": funnel.shown_stage(c.lead_stage, paid),
+        "order_step": funnel.order_step(c.lead_stage, paid),
         "stage_entered_at": _stamp(stamps.get(c.lead_stage)),
         "nudges_enabled": cfg.enabled,
         "sequence_status": _sequence_status(c, lead),

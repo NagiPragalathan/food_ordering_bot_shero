@@ -126,7 +126,9 @@ def _shortcuts(today: date) -> dict[str, str]:
 
 # What the From/To dates filter on (?by=): the event (the kitchen's plan, the
 # default) or the day the order was paid (its conversion).
-DATE_BY = {"event": "Event date", "paid": "Paid date"}
+# "lead": the day the party lead came in (the record is made with its first
+# message; owner, 16 Dec 2026: every dated page offers Lead came in).
+DATE_BY = {"event": "Event date", "paid": "Paid date", "lead": "Lead came in"}
 
 
 def date_by(value: str | None) -> str:
@@ -137,13 +139,15 @@ def _between(first: date | None, last: date | None, by: str = "event", tz=None) 
     """Party orders whose event (or payment, `by="paid"`, on local days in `tz`)
     falls between the two dates, both included; an open end is no limit."""
     where = []
-    if by == "paid":
+    if by in ("paid", "lead"):
+        column = PartyOrder.paid_at if by == "paid" else PartyOrder.created_at
+
         def start(day: date) -> datetime:
             return datetime.combine(day, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
         if first:
-            where.append(PartyOrder.paid_at >= start(first))
+            where.append(column >= start(first))
         if last:
-            where.append(PartyOrder.paid_at < start(last + timedelta(days=1)))
+            where.append(column < start(last + timedelta(days=1)))
         return where
     if first:
         where.append(PartyOrder.event_date >= first)

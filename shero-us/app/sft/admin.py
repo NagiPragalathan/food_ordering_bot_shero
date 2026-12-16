@@ -73,11 +73,15 @@ MOVED = {"payments": "customers", "journey": "replies", "templates": "nudges"}
 RANGED = {"overview": "30", "leads": "all", "customers": "all", "nudges": "all"}
 # The ranged tabs whose figures can count by conversion date or by the day the
 # lead came in (?by=, periods.BASES). Customers already counts by payment date.
-COUNT_BY = {"overview", "leads"}
+COUNT_BY = {"overview", "leads", "customers", "nudges"}
+# Owner, 16 Dec 2026: every dated page offers Lead came in. Customers count by
+# payment date or by when the lead came in; Nudges by when sent or came in.
+BASES_FOR = {"nudges": {periods.CONVERTED: "Sent", periods.LEAD: "Lead came in"}}
 # What each of those counts by when the URL does not say. The reports count by
 # conversion; the Leads list is the team's work list, so it shows every lead who
 # came in - by conversion it would hide everyone who has not paid yet.
-DEFAULT_BY = {"overview": periods.CONVERTED, "leads": periods.LEAD}
+DEFAULT_BY = {"overview": periods.CONVERTED, "leads": periods.LEAD,
+              "customers": periods.CONVERTED, "nudges": periods.CONVERTED}
 
 
 def _basis(request: Request, tab: str) -> str:
@@ -147,7 +151,7 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
         "modes": MODES, "url": url, "drill": drill, "local": lambda when: _local(cfg, when),
         "missing": sft_router.ready(), "zoho_connected": crm.connected(), "rng": rng,
         "presets": periods.PRESETS, "ranged": tab in RANGED,
-        "by": by, "by_default": by_default, "bases": periods.BASES if tab in COUNT_BY else None,
+        "by": by, "by_default": by_default, "bases": BASES_FOR.get(tab, periods.BASES) if tab in COUNT_BY else None,
         # Count-by links keep the tab, range and filters; a new count starts on page 1.
         "basis_links": {k: str(request.url.remove_query_params("page")
                                .include_query_params(by=k, tab=tab)) for k in periods.BASES},
@@ -339,9 +343,12 @@ async def _leads(request, session, cfg, rng, page, url) -> dict:
 
 
 # --- Customers: the money ----------------------------------------------------------
-async def _payment_figures(session, cfg, rng) -> dict:
-    """Revenue, link-to-paid, discounts, refunds, revenue by day, who is waiting."""
-    base = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None), *rng.where(SftLead.paid_at)]
+async def _payment_figures(session, cfg, rng, by: str = periods.CONVERTED) -> dict:
+    """Revenue, link-to-paid, discounts, refunds, revenue by day, who is waiting.
+    by=lead: the payments of the leads who came in during the dates."""
+    came = by == periods.LEAD
+    base = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),
+            *rng.where(SftLead.created_at if came else SftLead.paid_at)]
     every = (await session.execute(select(SftLead).where(*base))).scalars().all()
     real = [r for r in every if not r.test_payment]
     revenue = sum((Decimal(r.amount_paid or 0) for r in real), Decimal(0))
@@ -349,9 +356,11 @@ async def _payment_figures(session, cfg, rng) -> dict:
     discounts = sum((max(Decimal(0), fee - Decimal(r.amount_paid or 0)) for r in real
                      if r.offer_id), Decimal(0))
     refunds = await _count(session, SftLead.source != TEST_SOURCE, SftLead.refunded_at.is_not(None),
-                           SftLead.test_payment.is_(False), *rng.where(SftLead.refunded_at))
+                           SftLead.test_payment.is_(False),
+                           *rng.where(SftLead.created_at if came else SftLead.refunded_at))
     links = await _count(session, SftLead.source != TEST_SOURCE,
-                         SftLead.link_sent_at.is_not(None), *rng.where(SftLead.link_sent_at))
+                         SftLead.link_sent_at.is_not(None),
+                         *rng.where(SftLead.created_at if came else SftLead.link_sent_at))
     waiting = (await session.execute(
         select(SftLead).where(SftLead.source != TEST_SOURCE, SftLead.stage == c.PAYMENT_PENDING,
                               SftLead.paid_at.is_(None), SftLead.opted_out.is_(False))
@@ -382,7 +391,8 @@ async def _offer_names(session, ids) -> dict:
 async def _customers(request, session, cfg, rng, page, url) -> dict:
     """Everyone who paid (with their payment, receipt and course access), and
     the money: one page instead of Payments and Customers side by side."""
-    out = await _payment_figures(session, cfg, rng)
+    by = _basis(request, "customers")
+    out = await _payment_figures(session, cfg, rng, by)
     out.update(await _students(request, session, cfg, rng, page, url))
     return out
 
@@ -391,8 +401,9 @@ async def _students(request, session, cfg, rng, page, url) -> dict:
     qp = request.query_params
     access = qp.get("access", "") if qp.get("access", "") in ACCESS_VIEWS else ""
     q = qp.get("q", "")
+    came = _basis(request, "customers") == periods.LEAD
     where = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),
-             *rng.where(SftLead.paid_at)]
+             *rng.where(SftLead.created_at if came else SftLead.paid_at)]
     every = (await session.execute(select(SftLead).where(*where))).scalars().all()
     counts = {"": len(every)}
     for key in ACCESS_VIEWS:
@@ -422,6 +433,13 @@ def _access_key(lead: SftLead) -> str:
 
 
 # --- Nudges --------------------------------------------------------------------------
+def _nudge_dates(request: Request, rng: periods.Range) -> list:
+    """The Nudges tab's dates: when sent (default) or when the lead came in."""
+    if _basis(request, "nudges") == periods.LEAD:
+        return [SftEvent.lead_id.in_(select(SftLead.id).where(*rng.where(SftLead.created_at)))]
+    return rng.where(SftEvent.at)
+
+
 async def _nudges(request, session, cfg, rng, page, url) -> dict:
     qp = request.query_params
     section = qp.get("section", "rules")
@@ -450,8 +468,9 @@ async def _nudges(request, session, cfg, rng, page, url) -> dict:
         out.update(flow=chosen, flow_counts=counts, page=paged,
                    flow_rows=states[paged.offset:paged.offset + PAGE_SIZE],
                    url_with=lambda **kw: url("nudges", section="flows", flow=chosen, **kw))
+    in_dates = _nudge_dates(request, rng)
     if section == "sent":
-        where = [SftEvent.kind.in_(("followup", "nudge_skip")), *rng.where(SftEvent.at),
+        where = [SftEvent.kind.in_(("followup", "nudge_skip")), *in_dates,
                  SftLead.source != TEST_SOURCE]
         total = await session.scalar(select(func.count()).select_from(SftEvent)
                                      .join(SftLead, SftLead.id == SftEvent.lead_id)
@@ -463,15 +482,16 @@ async def _nudges(request, session, cfg, rng, page, url) -> dict:
         by_kind: dict[str, int] = {}
         for data in (await session.execute(
                 select(SftEvent.data).join(SftLead, SftLead.id == SftEvent.lead_id)
-                .where(SftEvent.kind == "followup", *rng.where(SftEvent.at),
+                .where(SftEvent.kind == "followup", *in_dates,
                        SftLead.source != TEST_SOURCE))).scalars():
             name = (data or {}).get("template") or "payment link again"
             by_kind[name] = by_kind.get(name, 0) + 1
         out.update(sends=sends, page=paged, sent_by=by_kind,
                    url_with=lambda **kw: url("nudges", section="sent", **kw))
     if section == "report":
-        out.update(report=await nudge_report.build(session, rng.where(SftEvent.at)),
-                   report_columns=nudge_report.COLUMNS, report_csv=rng.query())
+        out.update(report=await nudge_report.build(session, in_dates),
+                   report_columns=nudge_report.COLUMNS,
+                   report_csv={**rng.query(), "by": _basis(request, "nudges")})
     return out
 
 
@@ -1322,7 +1342,7 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
     qp = request.query_params
     stamp = leads.now().astimezone(ZoneInfo(settings.report_timezone)).strftime("%Y-%m-%d")
     if what == "nudges":
-        return _report_csv(await nudge_report.build(session, rng.where(SftEvent.at)), stamp)
+        return _report_csv(await nudge_report.build(session, _nudge_dates(request, rng)), stamp)
     if what == "leads":
         where = _lead_filters(rng, qp.get("view", ""), qp.get("q", ""), qp.get("source", ""),
                               _basis(request, "leads"), qp.get("reached", ""),
@@ -1332,7 +1352,9 @@ async def export(request: Request, what: str = "leads", session: AsyncSession = 
         # Real payments only, as the Enrolled card and revenue count them: a
         # test payment charged nobody.
         where = [SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),
-                 SftLead.test_payment.is_(False), *rng.where(SftLead.paid_at)]
+                 SftLead.test_payment.is_(False),
+                 *rng.where(SftLead.created_at if _basis(request, "customers") == periods.LEAD
+                            else SftLead.paid_at)]
         order = SftLead.paid_at.desc()
     rows = (await session.execute(select(SftLead).where(*where).order_by(order)
                                   .limit(20000))).scalars().all()

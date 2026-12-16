@@ -37,12 +37,17 @@
    green only at Converted. Paid customers get a second badge: Repeat
    customer at 2+ paid orders (the Customers "Repeat" filter's own rule),
    Returning customer at 1 paid order and a new order under way. #}
+{# 16 Dec 2026 (owner): once they have paid, the stage stays Converted; a new
+   order they are part-way through shows underneath as "New order: <step>"
+   (funnel.shown_stage / order_step). #}
 {% macro customer_stage(stage, paid_orders) %}
-{{ badge(stage, 'good' if stage == 'Converted' else ('bad' if stage == 'Not Serviceable' else 'default')) }}
+{%- set shown = 'Converted' if paid_orders >= 1 else stage %}
+{{ badge(shown, 'good' if shown == 'Converted' else ('bad' if shown == 'Not Serviceable' else 'default')) }}
 {%- if paid_orders >= 2 %}
 {{ badge('Repeat customer · %d orders' | format(paid_orders), 'good') }}
-{%- elif paid_orders == 1 and stage != 'Converted' %}
-{{ badge('Returning customer', 'info') }}
+{%- endif %}
+{%- if paid_orders >= 1 and stage != 'Converted' %}
+<span class="text-[11px] text-stone-500" data-order-step>New order: {{ stage }}</span>
 {%- endif %}
 {% endmacro %}
 

@@ -113,7 +113,7 @@ ACTIVITY = {"ordered": "Has ordered", "paid": "Has paid", "repeat": "Repeat orde
 ZOHO_FILTERS = {"linked": "In Zoho", "unlinked": "Not in Zoho"}
 # What the page's dates mean (?date=): when they first messaged (the Dashboard's
 # "New customers"), when they paid (its "Converted"), or when they were last active.
-DATE_BASES = {"came": "First messaged", "paid": "Paid in these dates",
+DATE_BASES = {"came": "Lead came in", "paid": "Paid in these dates",
               "active": "Active in these dates"}
 SORTS = {"recent": "Last active", "newest": "Newest first", "oldest": "Oldest first",
          "name": "Name A-Z", "orders": "Most orders"}
@@ -214,7 +214,9 @@ def stage_filter(stage: str | None, at: str | None) -> str | None:
 
 def stage_condition(stage: str):
     if stage.startswith(NOW_PREFIX):
-        return Customer.lead_stage == stage.removeprefix(NOW_PREFIX)
+        # Sitting at it now, as the page shows them (a paid customer is
+        # Converted whatever step their new order is at: funnel.shown_stage).
+        return funnel.shown_stage_sql() == stage.removeprefix(NOW_PREFIX)
     # The Dashboard funnel's own rule (services/funnel): the stamp, sitting at
     # it, or gone past it; Converted is a real paid order.
     return funnel.reached_condition(stage)
@@ -230,7 +232,8 @@ async def stage_counts(session: AsyncSession, *, start=None, end=None,
     for stage in (str(s) for s in LeadStage):
         out[stage] = (sum(1 for times, now, paid in rows
                           if funnel.reached(stage, times, now, bool(paid))),
-                      sum(1 for _, now, _paid in rows if now == stage))
+                      sum(1 for _, now, paid in rows
+                          if funnel.shown_stage(now, bool(paid)) == stage))
     return out
 
 

@@ -5,6 +5,8 @@ messaged)."""
 
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import select
+
 from app.db.models import Customer, LeadStage, NudgeSend
 from tests.admin.test_nudges_admin import admin  # noqa: F401 - fixture
 
@@ -69,6 +71,26 @@ async def test_the_status_filter(admin, session):
     rows = admin.get(URL + "&status=delivered").text.split("Messages sent")[1]
     # Read counts as delivered too.
     assert "Meena Krishnan" in rows and "From An Ad" in rows and "Ravi Iyer" not in rows
+
+
+async def test_dates_can_read_when_the_lead_came_in(admin, session):
+    """Owner, 16 Dec 2026: every dated page offers Lead came in. Long Ago's
+    message went 40 days ago, but he came in yesterday: by lead he is in."""
+    await _seed(session)
+    long_ago = (await session.execute(select(Customer).where(
+        Customer.whatsapp_number == "17325550205"))).scalar_one()
+    long_ago.created_at = datetime.now(timezone.utc) - timedelta(days=1)
+    for c in (await session.execute(select(Customer).where(
+            Customer.whatsapp_number != "17325550205"))).scalars():
+        c.created_at = datetime.now(timezone.utc) - timedelta(days=60)
+    await session.flush()
+    rows = admin.get(URL + "&by=lead").text.split("Messages sent", 1)[1]
+    assert "Long Ago" in rows and "Meena Krishnan" not in rows
+    assert 'aria-current="true" data-sent-by="lead"' in admin.get(URL + "&by=lead").text
+    report = admin.get("/admin/nudges?tab=report&range=7&by=lead").text
+    assert "Dates by" in report
+    csv = admin.get("/admin/nudges/sent.csv?range=7&by=lead").text
+    assert "Long Ago" in csv and "Meena Krishnan" not in csv
 
 
 async def test_upload_progress_counts(admin, session):

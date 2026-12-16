@@ -121,7 +121,9 @@ async def test_customers_with_stage_chat_and_counts(api, session, customer, outl
     assert body["total"] == 2 and body["data"][0]["id"] == str(customer.id)   # last active first
     row = body["data"][0]
     assert row["phone"] == "17325550142" and row["phone_e164"] == "+17325550142"
-    assert row["name"] == "Asha Menon" and row["stage"] == "Cart Created"
+    # She has paid: Converted, her new order at Cart Created (owner, 16 Dec 2026).
+    assert row["name"] == "Asha Menon" and row["stage"] == "Converted"
+    assert row["order_step"] == "Cart Created"
     assert row["stage_entered_at"].endswith("Z") and row["bot_state"] == "cart_review"
     assert (row["orders_count"], row["paid_orders_count"], row["addresses_count"]) == (2, 1, 1)
     assert row["last_active_at"].endswith("Z") and row["first_message_at"]
@@ -131,7 +133,9 @@ async def test_customers_with_stage_chat_and_counts(api, session, customer, outl
     def ids(**params):
         return [c["id"] for c in api.get("/dst/api/v1/customers", params=params).json()["data"]]
 
-    assert ids(stage="cart created") == [str(customer.id)]
+    assert ids(stage="converted") == [str(customer.id)]
+    assert ids(stage="cart created") == []
+    assert ids(stage="new enquiry") == [str(other.id)]
     assert ids(has_paid="true") == [str(customer.id)]
     assert ids(has_ordered="false") == [str(other.id)]
     assert ids(q="9840") == [str(other.id)]

@@ -24,6 +24,9 @@ WHO = {"all": "Everyone", "uploaded": "Uploaded leads"}
 STATUSES = {"": "Any status", "sent": "Sent, no report yet", "delivered": "Delivered",
             "read": "Read", "not_delivered": "Not delivered", "failed": "Failed",
             "replied": "Replied"}
+# What the dates read (?by=): when the message was sent, or when its customer
+# first messaged (owner, 16 Dec 2026: every dated page offers Lead came in).
+BASES = {"sent": "Sent", "lead": "Lead came in"}
 COLUMNS = ["When", "Customer", "WhatsApp", "Source", "For", "Message", "Status", "Reply", "Error"]
 
 _FAILED = NudgeSend.status == "failed"
@@ -49,8 +52,12 @@ def clean(who: str | None, status: str | None) -> tuple[str, str]:
     return (who if who in WHO else "all", status if status in STATUSES else "")
 
 
-def _filtered(query: Select, rng: Range, who: str, status: str = "") -> Select:
-    query = query.where(*rng.where(NudgeSend.sent_at))
+def basis(by: str | None) -> str:
+    return by if by in BASES else "sent"
+
+
+def _filtered(query: Select, rng: Range, who: str, status: str = "", by: str = "sent") -> Select:
+    query = query.where(*rng.where(Customer.created_at if by == "lead" else NudgeSend.sent_at))
     if who == "uploaded":
         query = query.where(UPLOADED)
     if status:
@@ -62,7 +69,7 @@ def _base() -> Select:
     return select(NudgeSend, Customer).join(Customer, Customer.id == NudgeSend.customer_id)
 
 
-async def summary(session: AsyncSession, rng: Range, who: str) -> dict[str, int]:
+async def summary(session: AsyncSession, rng: Range, who: str, by: str = "sent") -> dict[str, int]:
     """Counts for the range and who (the status filter left out, so the
     cards always add up to the whole)."""
     row = (await session.execute(_filtered(select(
@@ -73,7 +80,8 @@ async def summary(session: AsyncSession, rng: Range, who: str) -> dict[str, int]
         func.count(case((_FAILED, 1))),
         func.count(case((NudgeSend.reply.is_not(None), 1))),
         func.count(func.distinct(NudgeSend.customer_id)),
-    ).select_from(NudgeSend).join(Customer, Customer.id == NudgeSend.customer_id), rng, who))).one()
+    ).select_from(NudgeSend).join(Customer, Customer.id == NudgeSend.customer_id), rng, who,
+        by=by))).one()
     keys = ("total", "delivered", "read", "not_delivered", "failed", "replied", "customers")
     return dict(zip(keys, (int(v or 0) for v in row)))
 
@@ -95,16 +103,17 @@ async def uploaded_progress(session: AsyncSession) -> dict[str, int]:
             "sft": int((every or 0) - (row[0] or 0))}
 
 
-async def count(session: AsyncSession, rng: Range, who: str, status: str) -> int:
+async def count(session: AsyncSession, rng: Range, who: str, status: str,
+                by: str = "sent") -> int:
     query = _filtered(select(func.count(NudgeSend.id)).select_from(NudgeSend)
-                      .join(Customer, Customer.id == NudgeSend.customer_id), rng, who, status)
+                      .join(Customer, Customer.id == NudgeSend.customer_id), rng, who, status, by)
     return int((await session.execute(query)).scalar_one() or 0)
 
 
 async def rows(session: AsyncSession, rng: Range, who: str, status: str, *,
-               offset: int = 0, limit: int | None = None) -> list[tuple[NudgeSend, Customer]]:
+               offset: int = 0, limit: int | None = None, by: str = "sent") -> list[tuple[NudgeSend, Customer]]:
     """Newest first."""
-    query = _filtered(_base(), rng, who, status).order_by(NudgeSend.sent_at.desc(), NudgeSend.id)
+    query = _filtered(_base(), rng, who, status, by).order_by(NudgeSend.sent_at.desc(), NudgeSend.id)
     if limit is not None:
         query = query.offset(offset).limit(limit)
     return list((await session.execute(query)).all())

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import csv_safe
 from app.db.models import Customer, CustomerAddress, Order, PaymentStatus
-from app.services import customer_admin
+from app.services import customer_admin, funnel, payments
 
 # The most one download holds; the page's filters narrow it.
 LIMIT = 50000
@@ -29,6 +29,9 @@ COLUMNS = (
     "Last paid order", "Unpaid orders",
     "Address", "Apartment / unit", "Postal code", "Delivery notes", "Saved addresses",
     "Cuisine", "In Zoho as", "Nudges", "Customer id",
+    # 16 Dec 2026: a paid customer's Stage is Converted; the step of a new
+    # order they are part-way through is here (funnel.order_step).
+    "New order step",
 )
 
 
@@ -46,9 +49,12 @@ async def _paid(session: AsyncSession, ids: list) -> dict:
     for chunk in range(0, len(ids), 500):
         part = ids[chunk:chunk + 500]
         rows = await session.execute(
-            select(Order.customer_id, func.count(), func.sum(Order.total),
+            select(Order.customer_id, func.count(),
+                   func.sum(Order.total - func.coalesce(Order.refund_amount, 0)),
                    func.max(Order.currency), func.min(Order.paid_at), func.max(Order.paid_at))
-            .where(Order.customer_id.in_(part), Order.payment_status == str(PaymentStatus.PAID))
+            # Real payments, after refunds: as the list and the popup count them.
+            .where(Order.customer_id.in_(part), Order.payment_status == str(PaymentStatus.PAID),
+                   payments.real_payment())
             .group_by(Order.customer_id))
         for cid, count, total, currency, first, last in rows:
             out[cid] = (count, total, currency, first, last)
@@ -87,7 +93,7 @@ async def csv_text(session: AsyncSession, *, timezone: str, query: str | None = 
         zoho = "Contact" if c.zoho_contact_id else ("Lead" if c.zoho_lead_id else "")
         writer.writerow([
             c.shown_name or "", f"+{c.whatsapp_number}", c.email or "",
-            c.lead_stage, _when(c.created_at, tz), _when(c.last_seen_at or c.created_at, tz),
+            funnel.shown_stage(c.lead_stage, count > 0), _when(c.created_at, tz), _when(c.last_seen_at or c.created_at, tz),
             c.lead_source or "", c.ad_id or "", c.campaign_id or "",
             count, max(count - 1, 0), f"{total:.2f}" if total is not None else "",
             currency or "", _when(first, tz), _when(last, tz), unpaid.get(c.id, 0),
@@ -95,5 +101,6 @@ async def csv_text(session: AsyncSession, *, timezone: str, query: str | None = 
             c.delivery_instructions or "", saved.get(c.id, 0),
             c.cuisine_preference or "", zoho,
             "Opted out" if c.nudges_opted_out_at else "", str(c.id),
+            funnel.order_step(c.lead_stage, count > 0) or "",
         ])
     return "\ufeff" + out.getvalue(), len(customers)

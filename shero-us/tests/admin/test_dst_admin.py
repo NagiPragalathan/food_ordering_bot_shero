@@ -182,6 +182,17 @@ async def test_orders_filter_by_the_day_ordered_or_paid(admin, session, customer
     assert admin.get("/admin/orders?date=junk").status_code == 200       # falls back to delivery
 
 
+async def test_orders_filter_by_the_day_the_lead_came_in(admin, session, customer, outlet):
+    """Owner, 16 Dec 2026: every dated page offers Lead came in."""
+    later = datetime.now(timezone.utc) + timedelta(days=7)
+    await _dated_order(session, customer, outlet, "SHO-CAME-1", later)
+    customer.created_at = datetime(2026, 10, 5, 18, tzinfo=timezone.utc)
+    await session.flush()
+    html = admin.get("/admin/orders?date=lead&from=2026-10-05&to=2026-10-05").text
+    assert "SHO-CAME-1" in html and ">Lead came in<" in html
+    assert "SHO-CAME-1" not in admin.get("/admin/orders?date=lead&from=2026-10-06&to=2026-10-30").text
+
+
 @pytest.mark.parametrize("page", ["/dst/admin/orders", "/dst/admin/deliveries"])
 async def test_orders_and_the_delivery_queue_filter_by_delivery_date(
         admin, session, customer, outlet, page):

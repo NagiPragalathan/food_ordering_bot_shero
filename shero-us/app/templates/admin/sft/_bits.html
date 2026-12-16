@@ -71,7 +71,7 @@
     </span>
   </div>
   <div class="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <p class="text-[11px] text-stone-500">Showing <b class="text-stone-700">{{ rng.label }}</b>{% if rng.first and rng.key not in ('custom',) %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %} ({{ rng.tz.split('/')[-1] | replace('_', ' ') }} time){% if bases and rng.key != 'all' %} · <span data-sft-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in' }}</span>{% endif %}</p>
+    <p class="text-[11px] text-stone-500">Showing <b class="text-stone-700">{{ rng.label }}</b>{% if rng.first and rng.key not in ('custom',) %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %} ({{ rng.tz.split('/')[-1] | replace('_', ' ') }} time){% if bases and rng.key != 'all' %} · <span data-sft-basis>{{ 'by the date leads came in' if by == 'lead' else ('by conversion date' if bases.get(by) == 'Converted' else 'by ' ~ (bases.get(by, '') | lower) ~ ' date') }}</span>{% endif %}</p>
     {% if bases %}
     <div class="inline-flex items-center gap-2 text-[11px]">
       <span class="font-semibold text-stone-500">Count by</span>

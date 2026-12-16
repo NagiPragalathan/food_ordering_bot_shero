@@ -20,7 +20,7 @@ reached by their own stamp or by sitting at them.
 
 from __future__ import annotations
 
-from sqlalchemy import false, or_, select
+from sqlalchemy import case, false, or_, select
 
 from app.db.models import Customer, LeadStage, Order, PaymentStatus
 from app.services import payments
@@ -80,6 +80,30 @@ def has_real_paid_order():
     return select(Order.id).where(
         Order.customer_id == Customer.id, Order.payment_status == str(PaymentStatus.PAID),
         payments.real_payment()).exists()
+
+
+# --- The stage shown for a customer -------------------------------------------------
+# Owner, 16 Dec 2026: a customer who has paid stays Converted on every screen,
+# filter, export and API. The bot still walks them through each new order
+# (lead_stage goes back to Cuisine Selected, Cart Created...), which the cart
+# nudges and Zoho rely on; that step is shown as their new order's step,
+# not as their stage. "Paid" is a real paid order, as everywhere else.
+
+def shown_stage(lead_stage: str | None, paid: bool) -> str:
+    """The stage a screen shows: Converted once they have really paid."""
+    return str(LeadStage.CONVERTED) if paid else (lead_stage or "")
+
+
+def order_step(lead_stage: str | None, paid: bool) -> str | None:
+    """A paid customer's new order's step (e.g. Cart Created), else None."""
+    if paid and lead_stage and lead_stage != str(LeadStage.CONVERTED):
+        return lead_stage
+    return None
+
+
+def shown_stage_sql():
+    """SQL for shown_stage(): Converted with a real paid order, else lead_stage."""
+    return case((has_real_paid_order(), str(LeadStage.CONVERTED)), else_=Customer.lead_stage)
 
 
 def reached_condition(stage: str):

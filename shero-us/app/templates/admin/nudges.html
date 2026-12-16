@@ -357,8 +357,8 @@
 {% elif tab == 'sent' %}
 {# --- Sent messages: every send, by date, everyone or the uploaded leads -- #}
 {% import "admin/sft/_bits.html" as sft %}
-{{ sft.range_bar(rng, presets, 'sent', keep_fields={'who': who if who != 'all' else '', 'status': status}) }}
-{% set sent_base = url_for('admin_nudges') ~ '?tab=sent&' ~ (rng.query() | urlencode) %}
+{{ sft.range_bar(rng, presets, 'sent', keep_fields={'who': who if who != 'all' else '', 'status': status, 'by': by if by != 'sent' else ''}) }}
+{% set sent_base = url_for('admin_nudges') ~ '?tab=sent&' ~ (rng.query() | urlencode) ~ ('&by=' ~ by if by != 'sent' else '') %}
 
 <section class="mb-5 rounded-2xl border border-stone-200/70 bg-white px-5 py-4 shadow-card" data-uploaded-progress>
   <h2 class="text-sm font-semibold text-stone-900">Leads uploaded from a CSV</h2>
@@ -374,6 +374,13 @@
   {% for key, label in whos.items() %}
   <a href="{{ sent_base }}&who={{ key }}{% if status %}&status={{ status }}{% endif %}" {% if who == key %}aria-current="true"{% endif %}
      class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold {{ 'bg-brand-600 text-white' if who == key else 'bg-stone-100 text-stone-600 hover:bg-stone-200' }}">{{ label }}</a>
+  {% endfor %}
+  {# What the dates read: when sent, or when the customer's lead came in. #}
+  <span class="ml-2 shrink-0 text-[11px] font-semibold text-stone-500">Dates by</span>
+  {% set plain = url_for('admin_nudges') ~ '?tab=sent&' ~ (rng.query() | urlencode) ~ '&who=' ~ who ~ ('&status=' ~ status if status else '') %}
+  {% for key, label in sent_bases.items() %}
+  <a href="{{ plain }}&by={{ key }}" {% if by == key %}aria-current="true"{% endif %} data-sent-by="{{ key }}"
+     class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold {{ 'bg-stone-800 text-white' if by == key else 'bg-stone-100 text-stone-600 hover:bg-stone-200' }}">{{ label }}</a>
   {% endfor %}
 </div>
 
@@ -426,7 +433,15 @@
 {% elif tab == 'report' %}
 {# --- Report: what each stage's messages did, in a date range ------------- #}
 {% import "admin/sft/_bits.html" as sft %}
-{{ sft.range_bar(rng, presets, 'report') }}
+{{ sft.range_bar(rng, presets, 'report', keep_fields={'by': by if by != 'sent' else ''}) }}
+{# What the dates read: when sent, or when the customer's lead came in. #}
+<div class="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Dates by" data-report-by>
+  <span class="shrink-0 text-[11px] font-semibold text-stone-500">Dates by</span>
+  {% for key, label in report_bases.items() %}
+  <a href="{{ url_for('admin_nudges') }}?tab=report&{{ rng.query() | urlencode }}&by={{ key }}" {% if by == key %}aria-current="true"{% endif %}
+     class="shrink-0 rounded-full px-3 py-1 text-xs font-semibold {{ 'bg-stone-800 text-white' if by == key else 'bg-stone-100 text-stone-600 hover:bg-stone-200' }}">{{ label }}</a>
+  {% endfor %}
+</div>
 <section class="mb-5 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-nudge-report>
   <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-5 py-4">
     <div><h2 class="text-sm font-semibold text-stone-900">Nudges by stage</h2>

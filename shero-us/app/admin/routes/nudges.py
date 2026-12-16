@@ -108,11 +108,18 @@ async def nudges_page(request: Request, tab: str = "rules", stage: str | None = 
         context["url_with"] = partial(listing.url_with, request)
     if tab == "report":
         rng = _report_range(request, cfg)
-        rows = await report.build(session, rng.start, rng.end)
+        by = _report_by(request)
+        rows = await report.build(session, rng.start, rng.end, by)
         context.update({"report_rows": rows, "report_total": report.total(rows), "rng": rng,
-                        "presets": periods.PRESETS,
-                        "report_query": urlencode(rng.query())})
+                        "presets": periods.PRESETS, "by": by, "report_bases": report.BASES,
+                        "report_query": urlencode({**rng.query(), "by": by})})
     return render(request, "admin/nudges.html", context)
+
+
+def _report_by(request: Request) -> str:
+    """What the Report tab's dates read: "sent" (default) or "lead" (came in)."""
+    by = request.query_params.get("by")
+    return by if by in report.BASES else "sent"
 
 
 def _report_range(request: Request, cfg: config.NudgeSettings) -> periods.Range:
@@ -131,10 +138,11 @@ async def report_csv(request: Request, session: AsyncSession = Depends(get_sessi
     """The Report tab's table, for the same dates."""
     cfg = await config.load(session)
     rng = _report_range(request, cfg)
-    rows = await report.build(session, rng.start, rng.end)
+    by = _report_by(request)
+    rows = await report.build(session, rng.start, rng.end, by)
     out = io.StringIO()
     writer = csv_safe.writer(out)
-    writer.writerow([f"Nudges report: {rng.label}"])
+    writer.writerow([f"Nudges report: {rng.label} (by {report.BASES[by].lower()})"])
     writer.writerow(report.COLUMNS)
     for found in rows:
         writer.writerow(found.cells())
@@ -167,18 +175,20 @@ async def _sent(request: Request, session: AsyncSession, cfg, page) -> dict:
     rng = _sent_range(request, cfg)
     who, status = sent_log.clean(request.query_params.get("who"),
                                  request.query_params.get("status"))
-    total = await sent_log.count(session, rng, who, status)
+    by = sent_log.basis(request.query_params.get("by"))
+    total = await sent_log.count(session, rng, who, status, by)
     pager = listing.Page.of(page, PAGE_SIZE, total)
     return {"rng": rng, "presets": periods.PRESETS, "who": who, "status": status,
             "whos": sent_log.WHO, "status_names": sent_log.STATUSES,
-            "sent_summary": await sent_log.summary(session, rng, who),
+            "sent_summary": await sent_log.summary(session, rng, who, by),
+            "by": by, "sent_bases": sent_log.BASES,
             "uploads": await sent_log.uploaded_progress(session),
             "sent_rows": await sent_log.rows(session, rng, who, status,
-                                             offset=pager.offset, limit=PAGE_SIZE),
+                                             offset=pager.offset, limit=PAGE_SIZE, by=by),
             "pager": pager, "nudges_on": cfg.enabled,
             "send_hours": f"{cfg.send_from}:00–{cfg.send_to}:00 "
                           f"{cfg.timezone.split('/')[-1].replace('_', ' ')} time",
-            "sent_query": urlencode({**rng.query(), "who": who, "status": status})}
+            "sent_query": urlencode({**rng.query(), "who": who, "status": status, "by": by})}
 
 
 @router.get("/sent.csv", name="admin_nudges_sent_csv")
@@ -189,12 +199,13 @@ async def sent_csv(request: Request, session: AsyncSession = Depends(get_session
     rng = _sent_range(request, cfg)
     who, status = sent_log.clean(request.query_params.get("who"),
                                  request.query_params.get("status"))
+    by = sent_log.basis(request.query_params.get("by"))
     out = io.StringIO()
     writer = csv_safe.writer(out)
-    writer.writerow([f"Nudges sent: {rng.label} · {sent_log.WHO[who]}"
+    writer.writerow([f"Nudges sent: {rng.label} (by {sent_log.BASES[by].lower()}) · {sent_log.WHO[who]}"
                      + (f" · {sent_log.STATUSES[status]}" if status else "")])
     writer.writerow(sent_log.COLUMNS)
-    for send, customer in await sent_log.rows(session, rng, who, status):
+    for send, customer in await sent_log.rows(session, rng, who, status, by=by):
         writer.writerow([_local(cfg, send.sent_at), customer.shown_name or "",
                          f"+{customer.whatsapp_number}", customer.lead_source or "",
                          _sent_for(send), send.template,
