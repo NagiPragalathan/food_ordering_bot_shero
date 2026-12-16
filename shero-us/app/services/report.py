@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import locale, tenants
 from app.core.config import settings
 from app.db.models import Customer, Order, Outlet
-from app.services import locations, metrics
+from app.services import locations, metrics, repeat
 from app.sft import periods
 
 HEAD = Font(bold=True, color="FFFFFF")
@@ -110,6 +110,7 @@ async def workbook(session: AsyncSession, rng: periods.Range, by: str, *,
     wb = Workbook()
     _summary(wb, s, zone)
     await _orders(wb, session, rng, zone)
+    await _repeat_customers(wb, session, rng, zone)
     await _leads(wb, session, rng, zone)
     await _refunds(wb, session, rng, zone)
     _funnel(wb, s)
@@ -176,7 +177,8 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
          f"{st['cohort_paid']} of {st['customers']} food leads from these dates have paid so far "
          "(Leads sheet, For = Food and Paid = Yes)"),
         ("Repeat customers", st["repeat"], "int",
-         "Customers who paid in these dates and have 2 or more paid orders in all"),
+         "Customers who paid in these dates and have 2 or more paid orders in all "
+         "(Repeat customers sheet: each one's order dates, reorders and days between orders)"),
         ("Revenue, last 30 days", _num(st["revenue_30d"]), "money",
          "The 30 days up to today, whatever dates the report covers"),
     ]
@@ -273,6 +275,49 @@ async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone:
         blank[17], blank[19] = _num(totals["discount"]), _num(totals["total"])
         blank[20], blank[21] = _num(totals["refund"]), _num(totals["kept"])
         sheet.add(blank, font=BOLD)
+
+
+async def _repeat_customers(wb: Workbook, session: AsyncSession, rng: periods.Range,
+                            zone: ZoneInfo) -> None:
+    """Everyone who paid in these dates and has 2+ real paid orders in all
+    (the Dashboard's "Repeat customers" tile), with every order: when, how
+    far apart, what they spent. Whenever they first came in, so a customer
+    from an earlier month who reordered now is here (services/repeat.py)."""
+    sheet = _Sheet(wb, "Repeat customers", [
+        ("Customer", "text", 22), ("WhatsApp", "text", 16), ("Came in", "when", 17),
+        ("Came from", "text", 12), ("Paid orders (all)", "int", 9), ("Reorders", "int", 9),
+        ("Paid in these dates", "int", 9), ("First paid", "when", 17), ("Last paid", "when", 17),
+        ("Days since last order", "int", 9), ("Average days between", "int", 10),
+        ("Days between orders", "text", 16), ("Paid order numbers", "text", 40),
+        ("Paid order dates", "text", 48), ("Total paid (all)", "money", 12),
+        ("Average order", "money", 11), ("Last order stage", "text", 16),
+    ])
+    paid_now = dict((await session.execute(
+        select(Order.customer_id, func.count(Order.id)).where(*metrics.paid_in(rng))
+        .group_by(Order.customer_id))).all())
+    histories = await repeat.histories(session, list(paid_now))
+    repeaters = [cid for cid, h in histories.items() if h.repeat]
+    customers = {c.id: c for c in (await session.execute(
+        select(Customer).where(Customer.id.in_(repeaters)))).scalars()} if repeaters else {}
+    now = datetime.now(timezone.utc)
+    rows = sorted(repeaters, key=lambda cid: histories[cid].last_paid_at, reverse=True)
+    for cid in rows:
+        h, c = histories[cid], customers.get(cid)
+        if c is None:
+            continue
+        sheet.add([
+            c.shown_name or "", f"+{c.whatsapp_number}", _local(c.created_at, zone),
+            c.lead_source or "", h.paid_orders, h.reorders, paid_now.get(cid, 0),
+            _local(h.first_paid_at, zone), _local(h.last_paid_at, zone),
+            (now - h.last_paid_at).days, h.average_days_between,
+            ", ".join(str(d) for d in h.days_between),
+            ", ".join(o.number for o in h.orders),
+            ", ".join(_local(o.paid_at, zone).strftime("%Y-%m-%d") for o in h.orders),
+            _num(h.total_kept), _num(h.average_order), h.orders[-1].stage,
+        ])
+    sheet.done()
+    if not rows:
+        sheet.add(["No customer who paid in these dates has 2 or more paid orders."], font=MUTED)
 
 
 async def _leads(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo) -> None:

@@ -48,7 +48,7 @@ from app.db.models.promotion import Promotion
 from app.db.session import get_session
 from app.integrations.gallabox.client import normalise_phone
 from app.schemas.inbound import parse_inbound
-from app.services import funnel, payments, payouts, promotions
+from app.services import funnel, metrics, payments, payouts, promotions, repeat
 from app.services.nudges import config as nudge_config
 from app.services.nudges import messages as nudge_messages
 
@@ -167,9 +167,10 @@ def _stage(value: str | None) -> str | None:
 
 
 # --- customers ------------------------------------------------------------------------------------
-def _customer_row(c: Customer, *, step: str | None, orders: int, paid: int,
+def _customer_row(c: Customer, *, step: str | None, orders: int, history: "repeat.History",
                   addresses: int) -> dict:
     stamps = c.stage_timestamps or {}
+    paid = history.paid_orders
     return {
         "id": str(c.id),
         "phone": c.whatsapp_number,                 # as in the orders: digits with the country code
@@ -186,6 +187,17 @@ def _customer_row(c: Customer, *, step: str | None, orders: int, paid: int,
         "bot_state": step,                          # where the chat is: await_name, cuisine_menu...
         "orders_count": orders,
         "paid_orders_count": paid,
+        # Repeat buying (services/repeat.py, the one rule everywhere): real
+        # paid orders on the day paid; reorders = paid orders - 1.
+        "repeat_customer": history.repeat,
+        "reorders": history.reorders,
+        "first_paid_at": when(history.first_paid_at),
+        "last_paid_at": when(history.last_paid_at),
+        "reorder_dates": [when(d) for d in history.reorder_dates],
+        "days_between_orders": history.days_between,
+        "average_days_between_orders": history.average_days_between,
+        "total_paid": _money(history.total_kept) if paid else None,
+        "average_order": _money(history.average_order) if paid else None,
         "addresses_count": addresses,
         "pincode": c.postal_code,
         "lead_source": c.lead_source, "ad_id": c.ad_id, "campaign_id": c.campaign_id,
@@ -209,17 +221,18 @@ async def customers_out(session: AsyncSession, customers: list[Customer]) -> lis
                                         .where(Conversation.customer_id.in_(ids)))).all())
     orders = await _counts(session, Order.customer_id, ids)
     # Real payments only, as the admin pages count them.
-    paid = await _counts(session, Order.customer_id, ids,
-                         Order.payment_status == str(PaymentStatus.PAID), payments.real_payment())
+    histories = await repeat.histories(session, ids)
     addresses = await _counts(session, CustomerAddress.customer_id, ids)
     return [_customer_row(c, step=steps.get(c.id), orders=orders.get(c.id, 0),
-                          paid=paid.get(c.id, 0), addresses=addresses.get(c.id, 0))
+                          history=histories.get(c.id, repeat.History()),
+                          addresses=addresses.get(c.id, 0))
             for c in customers]
 
 
 @router.get("/customers")
 async def customers(stage: str | None = None, has_ordered: bool | None = None,
-                    has_paid: bool | None = None, q: str | None = None,
+                    has_paid: bool | None = None, repeat_only: bool | None = Query(None, alias="repeat"),
+                    q: str | None = None,
                     last_active_from: str | None = None, last_active_to: str | None = None,
                     updated_since: str | None = None, sort: str | None = None,
                     limit: int = Query(100, ge=1, le=MAX_LIMIT), offset: int = Query(0, ge=0),
@@ -238,9 +251,16 @@ async def customers(stage: str | None = None, has_ordered: bool | None = None,
     any_order = select(Order.id).where(Order.customer_id == Customer.id)
     if has_ordered is not None:
         where.append(any_order.exists() if has_ordered else ~any_order.exists())
+    # Paid = a real paid order (test-page and marked-test orders are not), the
+    # same rule as paid_orders_count; it used to count test payments here.
+    real_paid = select(Order.id).where(Order.customer_id == Customer.id, *metrics.real_paid())
     if has_paid is not None:
-        paid_order = any_order.where(Order.payment_status == str(PaymentStatus.PAID)).exists()
-        where.append(paid_order if has_paid else ~paid_order)
+        where.append(real_paid.exists() if has_paid else ~real_paid.exists())
+    if repeat_only is not None:
+        # Repeat customer: 2 or more real paid orders in all (services/repeat.py).
+        twice = select(func.count()).where(Order.customer_id == Customer.id,
+                                           *metrics.real_paid()).scalar_subquery() >= 2
+        where.append(twice if repeat_only else ~twice)
     if q and q.strip():
         term = f"%{q.strip().lstrip('+')}%"
         where.append(or_(Customer.whatsapp_number.ilike(term), Customer.name.ilike(term),
@@ -300,9 +320,8 @@ async def customer(ref: str, session: AsyncSession = Depends(get_session)) -> di
     kitchens = await _kitchen_codes(session, [kitchen_id])
     last = (await session.execute(select(Order).where(Order.customer_id == c.id)
                                   .order_by(Order.created_at.desc()).limit(1))).scalar_one_or_none()
-    paid_total = await session.scalar(
-        select(func.coalesce(func.sum(Order.total - func.coalesce(Order.refund_amount, 0)), 0))
-        .where(Order.customer_id == c.id, Order.payment_status == str(PaymentStatus.PAID)))
+    # Real paid orders only (it used to count test payments in this total).
+    history = (await repeat.histories(session, [c.id])).get(c.id, repeat.History())
     code, name = kitchens.get(kitchen_id, (None, None))
     body.update({
         "address": {"line": c.address_line1, "apartment_unit": c.apartment_unit,
@@ -326,7 +345,10 @@ async def customer(ref: str, session: AsyncSession = Depends(get_session)) -> di
                         "payment_status": str(last.payment_status), "total": _money(last.total),
                         "created_at": when(last.created_at)} if last else None),
         "last_order_number": last.order_number if last else None,
-        "lifetime_paid_amount": _money(paid_total or 0),
+        "lifetime_paid_amount": _money(history.total_kept),
+        # Every real paid order, oldest first: the reorder history in full.
+        "paid_orders": [{"number": o.number, "paid_at": when(o.paid_at), "amount": _money(o.kept),
+                         "stage": o.stage} for o in history.orders],
         "currency": _currency(),
     })
     return {"data": body}

@@ -220,9 +220,13 @@ async def test_stage_and_paid_status_read_the_same_on_the_list_and_the_popup(adm
     # The CSV and the Stage filter say the same.
     from app.services import customer_export
     text, _ = await customer_export.csv_text(session, timezone="America/New_York")
-    lines = {line.split(",")[1]: line for line in text.splitlines()[1:]}
-    assert ",Converted," in lines["+12405550188"] and lines["+12405550188"].endswith("Cart Created")
-    assert ",Cart Created," in lines["+12405550177"]
+    import csv
+    import io
+    rows = {r["WhatsApp number"]: r for r in csv.DictReader(io.StringIO(text.lstrip("﻿")))}
+    # Read by column name: repeat-buying columns now follow "New order step".
+    assert rows["+12405550188"]["Stage"] == "Converted"
+    assert rows["+12405550188"]["New order step"] == "Cart Created"
+    assert rows["+12405550177"]["Stage"] == "Cart Created"
     sitting = admin.get("/admin/customers?stage=Converted&at=now").text
     assert "Shubha" in sitting and "Neha" not in sitting
     assert "Shubha" not in admin.get("/admin/customers?stage=Cart+Created&at=now").text

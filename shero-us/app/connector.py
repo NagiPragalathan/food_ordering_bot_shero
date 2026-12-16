@@ -203,18 +203,26 @@ def _tools() -> FastMCP:
     @tool(annotations=READ_ONLY)
     async def list_customers(business: Biz = "smo_india", stage: str | None = None, has_ordered: bool | None = None,
                              has_paid: bool | None = None,
+                             repeat: Annotated[bool | None, Field(
+                                 description="true: only repeat customers (2+ real paid orders); "
+                                             "false: everyone else")] = None,
                              search: Annotated[str | None, Field(description="Name or phone")] = None,
                              last_active_from: Day = None, last_active_to: Day = None,
                              sort: str | None = None, limit: Limit = 100,
                              cursor: Cursor = None) -> dict:
-        """Customers: stage, orders, spend, last active."""
+        """Customers: stage, orders, spend, last active, and their repeat
+        buying: paid orders, reorders, first and last paid date, every
+        reorder date, days between orders and the average gap, total paid
+        and average order (real paid orders only, as the Dashboard counts)."""
         return await _get(business, "/customers", stage=stage, has_ordered=has_ordered,
-                          has_paid=has_paid, q=search, last_active_from=last_active_from,
+                          has_paid=has_paid, repeat=repeat, q=search,
+                          last_active_from=last_active_from,
                           last_active_to=last_active_to, sort=sort, limit=limit, cursor=cursor)
 
     @tool(annotations=READ_ONLY)
     async def get_customer(ref: Ref, business: Biz = "smo_india") -> dict:
-        """One customer: details, addresses, cart, orders."""
+        """One customer: details, addresses, cart, orders, and every real
+        paid order (number, date paid, amount, stage) with their reorders."""
         return await _get(business, f"/customers/{_ref(ref)}")
 
     @tool(annotations=READ_ONLY)

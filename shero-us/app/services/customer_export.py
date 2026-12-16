@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import csv_safe
 from app.db.models import Customer, CustomerAddress, Order, PaymentStatus
-from app.services import customer_admin, funnel, payments
+from app.services import customer_admin, funnel, payments, repeat
 
 # The most one download holds; the page's filters narrow it.
 LIMIT = 50000
@@ -32,6 +32,11 @@ COLUMNS = (
     # 16 Dec 2026: a paid customer's Stage is Converted; the step of a new
     # order they are part-way through is here (funnel.order_step).
     "New order step",
+    # 16 Dec 2026, repeat buying in full (services/repeat.py, the one rule
+    # the report and the connector use too). At the end, so sheets built
+    # on the columns above keep working.
+    "Repeat customer", "Paid order numbers", "Paid order dates", "Reorder dates",
+    "Days between orders", "Average days between orders", "Average order",
 )
 
 
@@ -61,6 +66,21 @@ async def _paid(session: AsyncSession, ids: list) -> dict:
     return out
 
 
+def _repeat_cells(h, tz: ZoneInfo) -> list:
+    """The repeat-buying columns for one customer ("" when they never paid)."""
+    if h is None or not h.paid_orders:
+        return ["No", "", "", "", "", "", ""]
+    return [
+        "Yes" if h.repeat else "No",
+        "; ".join(o.number for o in h.orders),
+        "; ".join(_when(o.paid_at, tz) for o in h.orders),
+        "; ".join(_when(d, tz) for d in h.reorder_dates),
+        "; ".join(str(d) for d in h.days_between),
+        "" if h.average_days_between is None else h.average_days_between,
+        f"{h.average_order:.2f}" if h.average_order is not None else "",
+    ]
+
+
 async def _counts(session: AsyncSession, column, ids: list, *where) -> dict:
     out: dict = {}
     for chunk in range(0, len(ids), 500):
@@ -81,6 +101,7 @@ async def csv_text(session: AsyncSession, *, timezone: str, query: str | None = 
         stmt.order_by(*customer_admin._ordering(sort)).limit(LIMIT))).scalars())
     ids = [c.id for c in customers]
     paid = await _paid(session, ids)
+    histories = await repeat.histories(session, ids)
     unpaid = await _counts(session, Order.customer_id, ids,
                            Order.payment_status != str(PaymentStatus.PAID))
     saved = await _counts(session, CustomerAddress.customer_id, ids)
@@ -102,5 +123,6 @@ async def csv_text(session: AsyncSession, *, timezone: str, query: str | None = 
             c.cuisine_preference or "", zoho,
             "Opted out" if c.nudges_opted_out_at else "", str(c.id),
             funnel.order_step(c.lead_stage, count > 0) or "",
+            *_repeat_cells(histories.get(c.id), tz),
         ])
     return "\ufeff" + out.getvalue(), len(customers)
