@@ -108,12 +108,12 @@ async def test_all_channels_add_up_as_the_website_does(session, everything):
     assert loaded.website_error is None
     c = all_orders.combine(loaded.rows, "all", FIRST, LAST)
     assert c.total.completed == 19
-    assert c.total.revenue_with_tips == Decimal("1295.82")
+    assert c.total.revenue == Decimal("1295.82")             # the website's total paid
     assert c.total.tips == Decimal("35.00")              # 5 + 5 + 20 + 5
-    assert c.total.revenue == Decimal("1260.82")
+    assert c.total.revenue_without_tips == Decimal("1260.82")
     assert c.by_channel["smo"].completed == 11 and c.by_channel["smo"].revenue == Decimal("556.86")
     assert c.by_channel["website"].completed == 8
-    assert c.by_channel["website"].revenue_with_tips == Decimal("738.96")
+    assert c.by_channel["website"].revenue == Decimal("738.96")
     assert (c.by_channel["website"].cancelled, c.by_channel["website"].cancelled_total) == \
         (1, Decimal("124.48"))
     assert c.by_channel["party"].completed == 0 and c.by_channel["party"].open == 2
@@ -124,7 +124,7 @@ async def test_all_channels_add_up_as_the_website_does(session, everything):
     assert site.discount == Decimal("29.87") and site.ppp == Decimal("421.70")
     assert site.items == 32 and site.after_kitchens == site.revenue - site.ppp
     # Never the website's smo copy on top of our own orders.
-    assert c.total.completed != 30 and c.total.revenue_with_tips != Decimal("1852.68")
+    assert c.total.completed != 30 and c.total.revenue != Decimal("1852.68")
 
 
 async def test_each_channel_on_its_own(session, everything):
@@ -132,7 +132,7 @@ async def test_each_channel_on_its_own(session, everything):
     smo = all_orders.combine(loaded.rows, "smo", FIRST, LAST)
     assert (smo.total.completed, smo.total.revenue, smo.orders) == (11, Decimal("556.86"), 15)
     site = all_orders.combine(loaded.rows, "website", FIRST, LAST)
-    assert (site.total.completed, site.total.revenue_with_tips, site.orders) == (8, Decimal("738.96"), 9)
+    assert (site.total.completed, site.total.revenue, site.orders) == (8, Decimal("738.96"), 9)
     party = all_orders.combine(loaded.rows, "party", FIRST, LAST)
     assert (party.total.completed, party.total.open, party.orders) == (0, 2, 2)
 
@@ -200,8 +200,8 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     page = client.get(f"/admin/?{QUERY}").text
     block = page.split("data-us-channels", 1)[1].split("data-bot-heading", 1)[0]
     assert stat(block, "Completed orders") == "19"
-    assert stat(block, "Revenue") == "$1260.82"
-    assert "with tips $1295.82 · tips $35.00" in block
+    assert stat(block, "Revenue") == "$1295.82"
+    assert "incl. tips $35.00 · without tips $1260.82" in block
     assert "SMO 11 · Website 8 · Party 0" in block
     assert stat(block, "Open (not delivered)") == "5"
     import re
@@ -216,7 +216,7 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     wb = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}").content))
     by = {r[0]: r for r in wb["By channel"].iter_rows(values_only=True) if r and r[0]}
     total = by["Total (All channels)"]
-    assert total[1] == 19 and f"{total[2]:.2f}" == "1260.82" and f"{total[4]:.2f}" == "1295.82"
+    assert total[1] == 19 and f"{total[2]:.2f}" == "1295.82" and f"{total[4]:.2f}" == "1260.82"
     assert by["WhatsApp (SMO)"][1] == 11 and by["Website"][1] == 8
     assert wb["All orders"].max_row - 1 == 26
     party_book = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}&channel=party").content))
@@ -251,8 +251,8 @@ async def test_the_connector_tool_gives_the_same_figures(session, everything, mo
 
     connector_website.register(Mcp(), None)
     got = await tools["us_orders"]("2026-12-01", "2026-12-15")
-    assert got["total"]["completed_orders"] == 19 and got["total"]["revenue"] == "1260.82"
-    assert got["total"]["revenue_with_tips"] == "1295.82" and got["total"]["tips"] == "35.00"
+    assert got["total"]["completed_orders"] == 19 and got["total"]["revenue"] == "1295.82"
+    assert got["total"]["revenue_without_tips"] == "1260.82" and got["total"]["tips"] == "35.00"
     assert got["by_channel"]["smo"]["revenue"] == "556.86" and got["orders_listed"] == 26
     assert any(a["kind"] == "likely_test" for a in got["needs_attention"])
 

@@ -95,7 +95,7 @@ async def all_orders_page(request: Request, session: AsyncSession = Depends(get_
 
 COLUMNS = ["Order ID", "Channel", "Delivery day / day counted", "Placed at (UTC)", "Customer",
            "Phone", "Kitchen", "Cuisine", "Items", "List price", "Discount", "Delivery fee", "Tax",
-           "Tip", "Total", "Refunded", "Revenue (no tip)", "Kitchen payout", "Payment status",
+           "Tip", "Total", "Refunded", "Revenue", "Kitchen payout", "Payment status",
            "Payment method",
            "Status", "Bucket"]
 

@@ -12,9 +12,10 @@ and party channels), each counted the website's way, so one rule covers all.
 - Test orders: ours marked test or paid on the test page are left out; the
   website leaves out its own. Likely test orders the website still counts
   are flagged under "Needs attention", not removed.
-- Revenue: what completed orders kept (part refunds off), tips apart: tips
-  go to the drivers, so Revenue is without them and "with tips" is shown
-  beside it (owner, 16 Dec 2026).
+- Revenue: everything the customer paid for a completed order, as the
+  website's "Total paid" (delivery fees, tax and tips in; part refunds off).
+  Tips are shown apart under it, with revenue without them (owner, 16 Dec
+  2026: "revenue should show 1295.82").
 - Money is added up exactly and rounded once, half up, as the website
   rounds (a $29.865 discount is not rounded on its own first).
 - Kitchen payout (PPP): what Shero pays the kitchens, the website's "ppp";
@@ -99,8 +100,8 @@ class Row:
 
     @property
     def revenue(self) -> Decimal:
-        """Revenue: kept, without the tip (tips go to the drivers)."""
-        return self.kept - self.tip
+        """Revenue: what the order kept, tip included (the website's total paid)."""
+        return self.kept
 
 
 def phone10(raw: str | None) -> str:
@@ -274,7 +275,7 @@ async def load(session, first: date, last: date, *, with_check: bool = True,
 @dataclass
 class Figures:
     completed: int = 0
-    revenue: Decimal = ZERO          # kept, without tips
+    revenue: Decimal = ZERO          # kept, tips included (the website's total paid)
     tips: Decimal = ZERO
     discount: Decimal = ZERO
     delivery_fees: Decimal = ZERO
@@ -290,8 +291,8 @@ class Figures:
     open_unpaid_total: Decimal = ZERO
 
     @property
-    def revenue_with_tips(self) -> Decimal:
-        return self.revenue + self.tips
+    def revenue_without_tips(self) -> Decimal:
+        return self.revenue - self.tips
 
     @property
     def average(self) -> Decimal | None:
@@ -303,7 +304,7 @@ class Figures:
 
     @property
     def after_kitchens(self) -> Decimal:
-        """Revenue (no tips) left after paying the kitchens."""
+        """Revenue left after paying the kitchens."""
         return self.revenue - self.ppp
 
     def rounded(self) -> "Figures":

@@ -58,7 +58,7 @@
   <div class="col-span-2 flex items-center justify-between gap-3 sm:col-span-3 lg:col-span-7">
     <p class="text-xs text-stone-500" data-all-orders-count>
       Completed orders on their delivery day; cancelled and open on the day placed.<br>
-      {{ rows | length }} order(s) · {{ totals.completed }} completed, revenue {{ locale.money(totals.revenue) }} (tips {{ locale.money(totals.tips) }} apart), kitchen payout {{ locale.money(totals.ppp) }} · {{ totals.cancelled }} cancelled · {{ totals.open }} open
+      {{ rows | length }} order(s) · {{ totals.completed }} completed, revenue {{ locale.money(totals.revenue) }} (incl. tips {{ locale.money(totals.tips) }}), kitchen payout {{ locale.money(totals.ppp) }} · {{ totals.cancelled }} cancelled · {{ totals.open }} open
     </p>
     <button class="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply</button>
   </div>

@@ -27,7 +27,7 @@ US's own orders and lists every order that is missing or differs.
 us_orders is the SMO US Dashboard's "Whole US business" block: the
 WhatsApp bot's orders plus the website's website and party channels (never
 its smo copy, which is the bot's own orders again), completed on the
-delivery day (US Eastern), revenue without tips, per channel, kitchen and
+delivery day (US Eastern), revenue (what customers paid, tips in) per channel, kitchen and
 day, with repeat customers and what needs attention. Use it for "the whole
 US business" questions."""
 
@@ -94,8 +94,8 @@ def register(mcp, read_only) -> None:
                             description="Also list every order (id, channel, day, bucket, "
                                         "kitchen, totals)")] = False) -> Any:
         """The SMO US Dashboard's "Whole US business" figures for a range of
-        US Eastern days (at most 93): completed orders and revenue (no tips;
-        tips and revenue with tips beside it), average order, discounts,
+        US Eastern days (at most 93): completed orders and revenue (tips in;
+        tips and revenue without tips beside it), average order, discounts,
         delivery fees, tax, cancelled, open (paid awaiting delivery / unpaid),
         per channel, revenue by kitchen, day by day, repeat customers across
         channels (same phone), and the Needs attention list."""
@@ -122,7 +122,7 @@ def register(mcp, read_only) -> None:
             return {"completed_orders": f.completed, "revenue": m(f.revenue), "tips": m(f.tips),
                     "dishes_sold": f.items, "list_price": m(f.mrp), "kitchen_payout": m(f.ppp),
                     "revenue_after_kitchens": m(f.after_kitchens),
-                    "revenue_with_tips": m(f.revenue_with_tips), "average_order": m(f.average),
+                    "revenue_without_tips": m(f.revenue_without_tips), "average_order": m(f.average),
                     "discounts": m(f.discount), "delivery_fees": m(f.delivery_fees), "tax": m(f.tax),
                     "cancelled": {"orders": f.cancelled, "total": m(f.cancelled_total)},
                     "open": {"orders": f.open,
@@ -150,7 +150,7 @@ def register(mcp, read_only) -> None:
             "needs_attention": attention,
             "meanings": {
                 "completed": "Paid and delivered, on its delivery day (US Eastern)",
-                "revenue": "What completed orders kept (part refunds off), without tips: tips go to the drivers",
+                "revenue": "What customers paid for completed orders (delivery fees, tax and tips in; part refunds off): the website's total paid",
                 "kitchen_payout": "What Shero pays the kitchens for the completed orders' dishes (the website's PPP)",
                 "money": "Added up exactly and rounded once, half up, as the website rounds",
                 "not_added": "The website's smo channel: its copy of the WhatsApp bot's orders",

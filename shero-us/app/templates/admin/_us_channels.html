@@ -46,10 +46,10 @@
     </div>
     <div data-us-revenue>
     {{ ui.stat('Revenue', locale.money(t.revenue),
-               'with tips %s · tips %s' | format(locale.money(t.revenue_with_tips), locale.money(t.tips)), 'good',
+               'incl. tips %s · without tips %s' | format(locale.money(t.tips), locale.money(t.revenue_without_tips)), 'good',
                icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
     </div>
-    {{ ui.stat('Average order', locale.money(t.average) if t.average is not none else '—', 'revenue ÷ completed orders, no tips', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+    {{ ui.stat('Average order', locale.money(t.average) if t.average is not none else '—', 'revenue ÷ completed orders', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
     {{ ui.stat('Discounts', locale.money(t.discount),
                'delivery fees %s · tax %s' | format(locale.money(t.delivery_fees), locale.money(t.tax)),
                icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
@@ -78,7 +78,7 @@
     <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
       <header class="border-b border-stone-100 px-5 py-3">
         <h2 class="text-sm font-semibold text-stone-900">Revenue by kitchen</h2>
-        <p class="mt-0.5 text-xs text-stone-500">Completed orders, no tips; what the kitchens are paid, and what is left</p>
+        <p class="mt-0.5 text-xs text-stone-500">Completed orders; what the kitchens are paid, and what is left</p>
       </header>
       <table class="w-full text-sm">
         <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
@@ -125,7 +125,7 @@
   <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-days>
     <header class="border-b border-stone-100 px-5 py-3">
       <h2 class="text-sm font-semibold text-stone-900">Day by day</h2>
-      <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue (no tips) on their delivery day; cancelled on the day placed; US Eastern</p>
+      <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue on their delivery day; cancelled on the day placed; US Eastern</p>
     </header>
     <div class="overflow-x-auto no-scrollbar">
     <table class="w-full text-sm">
