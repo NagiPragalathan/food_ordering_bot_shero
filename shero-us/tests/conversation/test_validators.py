@@ -63,9 +63,17 @@ def test_a_name_inside_a_greeting_is_kept(raw, expected):
     "Hungry Now. Order Food", "New menu link", "Price please", "How much",
     "someone@example.com", "https://example.com", "Bye,", "Sorry, not living in MD.",
     "I'm looking for coffee powder", "Single Meal Order",
+    # SMO India, 16 Dec 2026: asked for a name, the customer described what they wanted.
+    "Meals delivered", "Lunch daily", "Dinner combo", "Breakfast tiffin", "Everyday meals",
 ])
 def test_questions_and_replies_are_not_names(raw):
     assert clean_name(raw) is None
+
+
+@pytest.mark.parametrize("raw", ["Swetha Govardhan", "Condoleezza Rice", "Dinesh Kumar",
+                                 "Lakshmi Daisy", "Mealani Kapoor"])
+def test_names_near_the_meal_words_are_still_names(raw):
+    assert clean_name(raw) == raw
 
 
 def test_phone_same_falls_back_to_the_whatsapp_number():

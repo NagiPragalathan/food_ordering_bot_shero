@@ -70,7 +70,11 @@ deliver delivery delivering zip zipcode pincode pin postal code address location
 menu price prices cost order ordering food dish dishes available availability open
 timing timings slot payment pay link want need send show tell
 looking living sorry
+delivered meal meals lunch lunches dinner dinners breakfast tiffin tiffins snack snacks
+combo combos thali everyday daily
 """.split())
+# ("Meals delivered", "Lunch daily" were saved as names, SMO India 16 Dec 2026.
+# Words that are also surnames, such as "Rice", are left out on purpose.)
 # A question or request opens with one of these ("Do you...", "Can I...").
 _QUESTION_START = frozenset("do does did can could would is are was were what where when "
                             "why how which who shall should".split())
