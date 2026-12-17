@@ -604,6 +604,24 @@ async def refund_delivered(session: AsyncSession, order: Order, customer: Custom
     if order.stage != str(OrderStage.DELIVERED):
         raise RefundRefused(f"The order is {order.stage}. Before delivery, cancel it "
                             "instead (/cancel refunds it).")
+    return await _refund_part(session, order, customer, amount, reason,
+                              event="order_refunded_after_delivery")
+
+
+async def refund_part(session: AsyncSession, order: Order, customer: Customer,
+                      amount: Decimal, reason: str) -> Decimal:
+    """Part of a paid order given back before delivery (a dish taken off: out
+    of stock, or the customer asked). The order keeps its stage; the same
+    guards, loyalty, webhook and Refund Processed message as after delivery
+    (owner, 17 Dec 2026: an out-of-stock dish is refunded, the rest goes out)."""
+    if order.stage in (str(OrderStage.CANCELLED), str(OrderStage.REFUNDED)):
+        raise RefundRefused(f"The order is {order.stage}: there is nothing to refund.")
+    return await _refund_part(session, order, customer, amount, reason,
+                              event="order_part_refunded")
+
+
+async def _refund_part(session: AsyncSession, order: Order, customer: Customer,
+                       amount: Decimal | None, reason: str, *, event: str) -> Decimal:
     if order.payment_status not in (str(PaymentStatus.PAID), str(PaymentStatus.REFUNDED)):
         raise RefundRefused("The order was never paid.")
     left = Decimal(order.total or 0) - Decimal(order.refund_amount or 0)
@@ -635,6 +653,6 @@ async def refund_delivered(session: AsyncSession, order: Order, customer: Custom
                                              f"{got:.2f}", order.order_number)
     except Exception as exc:  # noqa: BLE001 - the money has moved; never fail on the message
         log.error("refund_message_failed", order_number=order.order_number, error=str(exc))
-    log.info("order_refunded_after_delivery", order_number=order.order_number,
-             amount=str(got), total_refunded=str(order.refund_amount), test=refund.get("status") == "test")
+    log.info(event, order_number=order.order_number, amount=str(got),
+             total_refunded=str(order.refund_amount), test=refund.get("status") == "test")
     return got

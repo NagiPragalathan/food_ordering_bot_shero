@@ -153,8 +153,9 @@ async def refund(session: AsyncSession, order: Order, customer: Customer, amount
     elif amount == left:
         await payments.refund_order(session, order, customer, amount=None, reason=reason)
     else:
-        amount = payments._record_refund(order, await payments._refund_at_gateway(order, amount),
-                                         reason)
+        # A part refund before delivery: guarded, loyalty and webhook kept in
+        # step, and the customer told (it once went to the gateway alone).
+        amount = await payments.refund_part(session, order, customer, amount, reason)
     record(order, who, f"Refunded {amount}: {reason}")
     return amount
 
@@ -299,8 +300,9 @@ async def quote_dishes(session: AsyncSession, order: Order, quantities: dict[str
     if off_dishes is None:
         raise EditError("This order's bill cannot be worked out again here (its tax does not "
                         "follow the usual rule): change it in the kitchen's system instead.")
-    now_dishes, now_tax, now_total = _bill(order, current, off_dishes)
-    dish_total, tax, total = _bill(order, kept, off_dishes)
+    rate = await _coupon_rate(session, order)
+    now_dishes, now_tax, now_total = _bill(order, current, off_dishes, rate)
+    dish_total, tax, total = _bill(order, kept, off_dishes, rate)
     paid = is_paid(order)
     # The difference is new bill - bill as it stands, so an earlier goodwill
     # refund is never taken back by a dish change.
@@ -308,21 +310,40 @@ async def quote_dishes(session: AsyncSession, order: Order, quantities: dict[str
                 difference=money(total - now_total), changes=changes, paid=paid)
 
 
-def _bill(order: Order, lines: list[dict], off_dishes: bool) -> tuple[Decimal, Decimal, Decimal]:
+def _bill(order: Order, lines: list[dict], off_dishes: bool,
+          coupon_rate: Decimal | None = None) -> tuple[Decimal, Decimal, Decimal]:
     """(dishes, tax, total) for these lines, as checkout works it out
     (pricing._settle): a dish discount lowers what is taxed, free delivery
-    does not; the coupon discount stays what it was, at most the dishes."""
+    does not. A percentage coupon (`coupon_rate`, e.g. 0.30) follows the
+    dishes, never above what it took off at checkout, so a dish taken off
+    gives back what the customer paid for it; any other coupon stays what it
+    was, at most the dishes."""
     dish_total = money(sum((money(Decimal(str(line.get("unit_price") or 0))
                                   * int(line.get("quantity") or 0)) for line in lines), ZERO))
     # An order's `discount` is the coupon plus the loyalty points (orders.create);
     # loyalty_discount is the points' part. Each is taken off once.
     loyalty = money(order.loyalty_discount)
     coupon = min(max(ZERO, money(order.discount) - loyalty), dish_total)
+    if coupon_rate is not None:
+        coupon = min(coupon, money(dish_total * coupon_rate))
     taxable = max(ZERO, (dish_total - coupon if off_dishes else dish_total) - loyalty)
     tax = money(taxable * Decimal(str(settings.tax_percent)) / Decimal("100"))
     total = money(dish_total + money(order.delivery_fee) + money(order.extra_fees) + tax
                   - coupon - loyalty)
     return dish_total, tax, total
+
+
+async def _coupon_rate(session: AsyncSession, order: Order) -> Decimal | None:
+    """The order's coupon as a share of the dishes when it is a percentage
+    coupon (SHERO30: 0.30), else None (flat, free delivery, none, or the
+    promotion since deleted: the coupon then stays what it was)."""
+    if not order.promotion_id:
+        return None
+    from app.db.models.promotion import DiscountType, Promotion
+    promo = await session.get(Promotion, order.promotion_id)
+    if promo is None or promo.discount_type != DiscountType.PERCENT:
+        return None
+    return Decimal(str(promo.discount_value or 0)) / Decimal("100")
 
 
 def _discount_rule(order: Order, current: list[dict]) -> bool | None:
@@ -335,6 +356,12 @@ def _discount_rule(order: Order, current: list[dict]) -> bool | None:
         if tax == money(order.tax) and (order.dish_total is None or dishes == money(order.dish_total)):
             return off_dishes
     return None
+
+
+def note_reason(order: Order, who: str, reason: str) -> None:
+    """Why the dishes change (e.g. "Out of stock: Poornam Boorelu"), in the history."""
+    if reason:
+        record(order, who, f"Reason: {reason}")
 
 
 def apply_bill(order: Order, bill: Bill, who: str) -> None:

@@ -52,8 +52,22 @@ def _edit_url(request: Request, order: Order, tab: str = "") -> str:
     return f"{url}?tab={tab}" if tab else url
 
 
+# Why dishes change, written on the refund and in the order's history.
+REASONS = {"out_of_stock": "Out of stock", "customer": "Customer asked", "other": "Changed by the team"}
+
+
+def _reason_key(form) -> str:
+    """A dish's "Out of stock" button is the reason; else the form's choice."""
+    if form.get("out_of_stock"):
+        return "out_of_stock"
+    key = str(form.get("reason") or "")
+    return key if key in REASONS else "customer"
+
+
 def _quantities(form) -> tuple[dict[str, int], list[tuple[str, int]]]:
-    """qty_<retailer id> for the order's dishes; add_id/add_qty pairs for new ones."""
+    """qty_<retailer id> for the order's dishes; add_id/add_qty pairs for new
+    ones. A dish's "Out of stock" button (out_of_stock=<retailer id>) takes
+    that dish off, whatever its box says."""
     quantities = {}
     for key, value in form.multi_items():
         if key.startswith("qty_"):
@@ -61,6 +75,8 @@ def _quantities(form) -> tuple[dict[str, int], list[tuple[str, int]]]:
                 quantities[key[4:]] = max(0, int(str(value or 0)))
             except ValueError:
                 raise order_edit.EditError("Quantities must be whole numbers.")
+    if form.get("out_of_stock"):
+        quantities[str(form.get("out_of_stock"))] = 0
     adds = []
     for rid, qty in zip(form.getlist("add_id"), form.getlist("add_qty")):
         try:
@@ -210,38 +226,57 @@ async def edit_dishes(request: Request, order_number: str,
         return redirect(_edit_url(request, order, "dishes"), flash=("error", str(exc)))
     if not bill.changes:
         return redirect(_edit_url(request, order, "dishes"), flash=("success", "Nothing changed."))
+    # The dishes that come off, and why (on the refund, the history and the
+    # customer's message).
+    reason_key = _reason_key(form)
+    kept_ids = {str(line.get("retailer_id")) for line in bill.items}
+    removed = [line for line in (order.items or []) if isinstance(line, dict)
+               and int(line.get("quantity") or 0) > 0 and str(line.get("retailer_id")) not in kept_ids]
+    removed_names = [str(line.get("name") or line.get("retailer_id")) for line in removed]
+    reason = REASONS[reason_key] + (": " + ", ".join(removed_names) if removed_names else "")
     money_step = bill.paid and bill.difference != 0
     if money_step and not current_user.is_admin:
         return redirect(_edit_url(request, order, "dishes"), flash=(
             "error", "This changes what the customer pays: only an admin can save it."))
     if form.get("confirm") != "1":
         return await _page(request, session, order, customer, current_user, tab="dishes",
-                           quote=bill, quote_fields=[(k, v) for k, v in form.multi_items()
-                                                     if k != "confirm"])
+                           quote=bill, quote_reason=reason, quote_reason_key=reason_key,
+                           quote_removed=removed_names,
+                           quote_fields=[(k, v) for k, v in form.multi_items()
+                                         if k not in ("confirm", "mark_menu", "tell")])
     # The bill must still be the one the team confirmed.
     if str(bill.difference) != str(form.get("expect") or ""):
         return redirect(_edit_url(request, order, "dishes"), flash=(
             "error", "The order changed while you were looking: check the new bill again."))
     who = _who(current_user)
+    out_of_stock = reason_key == "out_of_stock" and bool(removed)
     if not bill.paid:
+        order_edit.note_reason(order, who, reason)
         notes = await order_edit.save_unpaid_dishes(session, order, bill, who)
+        notes += await _after_out_of_stock(session, order, customer, removed, form, None) \
+            if out_of_stock else []
         return await _done(request, session, order, "dishes", notes,
                            f"Dishes saved. New total {bill.total}.")
     if bill.difference < 0:
         try:
+            order_edit.note_reason(order, who, reason)
             order_edit.apply_bill(order, bill, who)
             got = await order_edit.refund(session, order, customer, -bill.difference,
-                                          "Dishes taken off the order", who)
+                                          reason, who)
         except Exception as exc:
             log.error("order_edit_dishes_refund_failed", order_number=order.order_number,
                       error=str(exc)[:300])
             await session.rollback()
             return redirect(_edit_url(request, order, "dishes"), flash=(
                 "error", f"Nothing was saved: the refund did not go through ({str(exc)[:200]})."))
-        return await _done(request, session, order, "dishes", [],
+        # The money has moved: what follows never undoes it.
+        notes = await _after_out_of_stock(session, order, customer, removed, form, got) \
+            if out_of_stock else []
+        return await _done(request, session, order, "dishes", notes,
                            f"Dishes saved and {got} refunded to the customer.")
     if bill.difference > 0:
         try:
+            order_edit.note_reason(order, who, reason)
             order_edit.apply_bill(order, bill, who)
             entry = await order_edit.send_top_up(session, order, customer, bill.difference, who)
         except Exception as exc:
@@ -253,8 +288,46 @@ async def edit_dishes(request: Request, order_number: str,
         return await _done(request, session, order, "dishes", [],
                            f"Dishes saved. Payment link for {entry['amount']} sent on WhatsApp "
                            f"({entry['number']}).")
+    order_edit.note_reason(order, who, reason)
     order_edit.apply_bill(order, bill, who)
-    return await _done(request, session, order, "dishes", [], "Dishes saved; the bill is the same.")
+    notes = await _after_out_of_stock(session, order, customer, removed, form, None) \
+        if out_of_stock else []
+    return await _done(request, session, order, "dishes", notes, "Dishes saved; the bill is the same.")
+
+
+async def _after_out_of_stock(session: AsyncSession, order: Order, customer, removed: list[dict],
+                              form, refunded: Decimal | None) -> list[str]:
+    """After dishes came off as out of stock: mark them off the menu (if
+    ticked) and tell the customer which dish and what came back (if ticked).
+    Neither can undo the change; a failure is said on the page."""
+    from app.core import locale
+    from app.integrations.gallabox.sender import current_sender
+
+    notes = []
+    names = [str(line.get("name") or line.get("retailer_id")) for line in removed]
+    if form.get("mark_menu") == "1":
+        ids = [str(line.get("retailer_id")) for line in removed if line.get("retailer_id")]
+        dishes = list((await session.execute(
+            select(MenuItem).where(MenuItem.retailer_id.in_(ids)))).scalars()) if ids else []
+        for dish in dishes:
+            dish.is_available = False
+        if dishes:
+            notes.append(f"Marked out of stock on the menu: {', '.join(d.name for d in dishes)}.")
+    if form.get("tell") == "1" and customer is not None and customer.whatsapp_number:
+        dish_text = " and ".join(names)
+        body = (f"Sorry, {dish_text} {'is' if len(names) == 1 else 'are'} out of stock today, so we "
+                f"have taken {'it' if len(names) == 1 else 'them'} off your order #{order.order_number}"
+                + (f" and refunded {locale.money(refunded)}" if refunded else "")
+                + ". The rest of your order is on its way.")
+        try:
+            await current_sender().send_text(customer.whatsapp_number, body)
+            notes.append("The customer was told on WhatsApp which dish is out of stock.")
+        except Exception as exc:     # outside WhatsApp's 24-hour window, or Gallabox down
+            log.warning("out_of_stock_message_failed", order_number=order.order_number,
+                        error=str(exc)[:200])
+            notes.append("The WhatsApp note naming the dish could not be sent"
+                         + (" (the refund message still went)." if refunded else "."))
+    return notes
 
 
 @router.post("/{order_number}/edit/test", name="admin_order_edit_test")

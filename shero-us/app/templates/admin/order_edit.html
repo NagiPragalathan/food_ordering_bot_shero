@@ -5,7 +5,7 @@
 
 {% block subheading %}
 <p class="mt-0.5 text-xs text-stone-500" data-order-edit-sub>
-  {{ (customer.name if customer and customer.name else 'No name') }} · {{ order.slot_label or 'No slot' }}{% if outlet %} · {{ outlet.name }}{% endif %} · the customer is never messaged about an edit, except a refund or a payment link you confirm
+  {{ (customer.name if customer and customer.name else 'No name') }} · {{ order.slot_label or 'No slot' }}{% if outlet %} · {{ outlet.name }}{% endif %} · the customer is never messaged about an edit, except a refund, a payment link or an out-of-stock note you confirm
 </p>
 {% endblock %}
 
@@ -132,6 +132,7 @@
   {% call ui.card('Check the new bill', 'Nothing is saved until you confirm.') %}
   <div data-dishes-quote>
     <ul class="mb-3 list-disc pl-5 text-sm text-stone-700">{% for c in quote.changes %}<li>{{ c }}</li>{% endfor %}</ul>
+    {% if quote_reason %}<p class="mb-3 text-sm text-stone-700" data-quote-reason><span class="text-stone-500">Why:</span> <b>{{ quote_reason }}</b></p>{% endif %}
     <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm tabular-nums sm:max-w-sm">
       <dt class="text-stone-500">Dishes</dt><dd class="text-right">{{ locale.money(quote.dish_total) }}</dd>
       <dt class="text-stone-500">Tax</dt><dd class="text-right">{{ locale.money(quote.tax) }}</dd>
@@ -144,13 +145,21 @@
       {% else %}border-stone-200 bg-stone-50 text-stone-700{% endif %}" data-quote-effect>
       {% if not quote.paid %}The order is not paid: its total becomes {{ locale.money(quote.total) }} and the old payment link is closed.
       {% elif quote.difference > 0 %}The customer owes {{ locale.money(quote.difference) }} more. Confirm sends them a WhatsApp payment link for {{ locale.money(quote.difference) }}.
-      {% elif quote.difference < 0 %}The bill is {{ locale.money(-quote.difference) }} less. Confirm refunds {{ locale.money(-quote.difference) }} to the customer's card (they get the usual refund message).
+      {% elif quote.difference < 0 %}The bill is {{ locale.money(-quote.difference) }} less. Confirm refunds {{ locale.money(-quote.difference) }} to the customer, the way they paid (they get the usual refund message).
       {% else %}The bill is the same: nothing to pay or refund.{% endif %}
     </div>
     <form method="post" action="{{ url_for('admin_order_edit_dishes', order_number=order.order_number) }}" class="mt-3 flex flex-wrap gap-2">
       {% for k, v in quote_fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
       <input type="hidden" name="expect" value="{{ quote.difference }}">
       <input type="hidden" name="confirm" value="1">
+      {% if quote_reason_key == 'out_of_stock' and quote_removed %}
+      <div class="w-full space-y-1.5 text-sm text-stone-700" data-out-of-stock-options>
+        <label class="flex items-start gap-2"><input type="checkbox" name="mark_menu" value="1" checked class="mt-0.5">
+          <span>Also mark {{ quote_removed | join(', ') }} out of stock on the menu, so nobody else orders it</span></label>
+        <label class="flex items-start gap-2"><input type="checkbox" name="tell" value="1" checked class="mt-0.5">
+          <span>Tell the customer on WhatsApp which dish is out of stock{% if quote.paid and quote.difference < 0 %} (the usual refund message goes either way){% endif %}</span></label>
+      </div>
+      {% endif %}
       <button class="{{ primary }}">{% if quote.paid and quote.difference > 0 %}Confirm and send link for {{ locale.money(quote.difference) }}{% elif quote.paid and quote.difference < 0 %}Confirm and refund {{ locale.money(-quote.difference) }}{% else %}Confirm and save{% endif %}</button>
       <a href="{{ edit_url }}?tab=dishes" class="{{ quiet }}">Cancel</a>
     </form>
@@ -160,17 +169,28 @@
   {% call ui.card('Dishes & amounts', 'Dishes keep the price they were sold at; added dishes take the menu price. Set 0 to take a dish off. You see the new bill before anything is saved.') %}
   <form method="post" action="{{ url_for('admin_order_edit_dishes', order_number=order.order_number) }}" data-edit-dishes>
     <table class="w-full text-sm">
-      <thead><tr class="text-left text-[11px] uppercase tracking-wide text-stone-500"><th class="py-1">Dish</th><th class="py-1 text-right">Price</th><th class="w-24 py-1 text-right">Qty</th></tr></thead>
+      <thead><tr class="text-left text-[11px] uppercase tracking-wide text-stone-500"><th class="py-1">Dish</th><th class="py-1 text-right">Price</th><th class="w-24 py-1 text-right">Qty</th><th class="py-1"><span class="sr-only">Out of stock</span></th></tr></thead>
       <tbody>
       {% for line in order.items or [] %}{% if line.retailer_id %}
         <tr class="border-t border-stone-100">
           <td class="py-2 pr-2">{{ line.name or line.retailer_id }}</td>
           <td class="py-2 text-right tabular-nums">{{ locale.money(line.unit_price) }}</td>
           <td class="py-2 text-right"><input name="qty_{{ line.retailer_id }}" type="number" min="0" max="99" value="{{ line.quantity or 0 }}" class="{{ field }} w-20 text-right"></td>
+          {# Its own form (below the table), so Enter in a Qty box never presses it. #}
+          <td class="py-2 pl-2 text-right">{% if (line.quantity or 0) > 0 %}
+            <button form="oos-{{ loop.index }}" name="out_of_stock" value="{{ line.retailer_id }}" data-out-of-stock
+                    class="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold text-red-700 ring-1 ring-red-200 hover:bg-red-50">Out of stock</button>
+          {% endif %}</td>
         </tr>
       {% endif %}{% endfor %}
       </tbody>
     </table>
+    <label class="{{ label }} mt-4 block sm:max-w-xs">Why the dishes change
+      <select name="reason" class="{{ field }}" data-dishes-reason>
+        <option value="customer">Customer asked</option>
+        <option value="out_of_stock">Out of stock</option>
+        <option value="other">Changed by the team</option>
+      </select></label>
     <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_6rem]">
       <label class="{{ label }}">Add a dish
         <select name="add_id" class="{{ field }}">
@@ -182,6 +202,9 @@
     </div>
     <div class="mt-4"><button class="{{ primary }}">Check new bill</button></div>
   </form>
+  {% for line in order.items or [] %}{% if line.retailer_id and (line.quantity or 0) > 0 %}
+  <form id="oos-{{ loop.index }}" method="post" action="{{ url_for('admin_order_edit_dishes', order_number=order.order_number) }}" hidden></form>
+  {% endif %}{% endfor %}
   {% if top_ups %}
   <div class="mt-5 border-t border-stone-100 pt-3" data-top-ups>
     <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Payment links for added dishes</h3>

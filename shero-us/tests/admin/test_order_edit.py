@@ -207,7 +207,10 @@ async def test_taking_a_dish_off_a_paid_order_refunds_after_confirm(admin, sessi
     assert order.total == paid                                           # what was charged
     assert order_edit.money(order.total - order.refund_amount) == bill.total
     assert order.stage == str(OrderStage.PAID_SLOT_BOOKED)               # part refund
-    assert sender.sent == []          # a part refund before delivery sends no message
+    # A part refund before delivery sends the usual refund message (owner's
+    # rule above; it once went to the gateway alone, 17 Dec 2026), and no other.
+    assert [s[0] for s in sender.sent] == ["refund_processed"]
+    assert sender.sent[0][1][0] == f"{-bill.difference:.2f}"
 
 
 async def test_a_stale_confirm_is_refused(admin, session, customer, outlet, menu):
@@ -364,3 +367,74 @@ async def test_an_order_priced_another_way_is_refused(session, customer, outlet,
     order.tax = Decimal("1.11")                     # per-dish GST: not the usual rule
     with pytest.raises(order_edit.EditError):
         await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+
+
+# --- Out of stock (owner, 17 Dec 2026): a dish the kitchen cannot make comes
+# off the paid order and only that dish's share is refunded.
+
+async def _coupon_order(session, customer, outlet, menu, percent="30"):
+    """SHERO30 on a paid order: two Drumstick Sambar (25.00) and a Tomato
+    Rasam (9.50); the coupon took 30% of the dishes."""
+    from app.db.models.promotion import DiscountType, Promotion
+    promo = Promotion(title="30% off", code="SHERO30", discount_type=DiscountType.PERCENT,
+                      discount_value=Decimal(percent))
+    session.add(promo)
+    await session.flush()
+    order = await _order(session, customer, outlet)
+    coupon = order_edit.money(Decimal("34.50") * Decimal(percent) / 100)
+    tax = order_edit.money((Decimal("34.50") - coupon) * Decimal(str(settings.tax_percent)) / 100)
+    order.promotion_id, order.promo_code = promo.id, "SHERO30"
+    order.discount, order.tax = coupon, tax
+    order.total = Decimal("34.50") + Decimal("5.00") + tax - coupon
+    await session.flush()
+    return order
+
+
+async def test_a_percentage_coupon_follows_the_dishes_so_the_refund_is_what_was_paid(
+        session, customer, outlet, menu):
+    order = await _coupon_order(session, customer, outlet, menu)
+    bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+    # The rasam cost the customer 9.50 - 30% plus tax on that, never 9.50 + its tax.
+    paid_for_it = order_edit.money(Decimal("9.50") * Decimal("0.70"))
+    tax_on_it = order_edit.money(order.tax) - bill.tax
+    assert -bill.difference == paid_for_it + tax_on_it
+    assert -bill.difference < Decimal("9.50")
+
+
+async def test_out_of_stock_takes_the_dish_off_refunds_its_share_and_says_why(
+        admin, session, customer, outlet, menu, sender):
+    from app.db.models import MenuItem
+    order = await _coupon_order(session, customer, outlet, menu)
+    gone = RASAM
+    assert (await session.execute(select(MenuItem).where(MenuItem.retailer_id == gone))).scalar_one()
+    check = admin.post(f"/admin/orders/{NUMBER}/edit/dishes", data={"out_of_stock": gone})
+    assert check.status_code == 200 and "data-out-of-stock-options" in check.text
+    assert "Out of stock: Tomato Rasam" in check.text
+    await session.refresh(order)
+    assert len(order.items) == 2                                          # nothing saved yet
+    bill = await order_edit.quote_dishes(session, order, {gone: 0}, [])
+    got = admin.post(f"/admin/orders/{NUMBER}/edit/dishes",
+                     data={"out_of_stock": gone, "confirm": "1", "expect": str(bill.difference),
+                           "mark_menu": "1", "tell": "1"})
+    assert got.status_code == 303
+    await session.refresh(order)
+    assert [line["retailer_id"] for line in order.items] == [SAMBAR]
+    assert order.refunds[-1]["reason"] == "Out of stock: Tomato Rasam"
+    assert any(e["what"] == "Reason: Out of stock: Tomato Rasam" for e in order.edits or [])
+    dish = (await session.execute(select(MenuItem).where(MenuItem.retailer_id == gone))).scalar_one()
+    assert dish.is_available is False
+    kinds = [s[0] for s in sender.sent]
+    assert kinds == ["refund_processed", "text"]
+    assert "Tomato Rasam is out of stock" in sender.sent[1][1][1]
+
+
+async def test_out_of_stock_without_the_boxes_neither_marks_the_menu_nor_writes(
+        admin, session, customer, outlet, menu, sender):
+    from app.db.models import MenuItem
+    order = await _coupon_order(session, customer, outlet, menu)
+    bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+    admin.post(f"/admin/orders/{NUMBER}/edit/dishes",
+               data={"out_of_stock": RASAM, "confirm": "1", "expect": str(bill.difference)})
+    assert [s[0] for s in sender.sent] == ["refund_processed"]
+    dish = (await session.execute(select(MenuItem).where(MenuItem.retailer_id == RASAM))).scalar_one_or_none()
+    assert dish is None or dish.is_available is True
