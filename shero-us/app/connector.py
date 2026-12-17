@@ -31,7 +31,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from app import connector_kob, connector_oauth, connector_website
+from app import connector_kob, connector_oauth, connector_party, connector_website
 from app.api.routes import integration
 from app.core import guards, tenants
 from app.core.config import settings
@@ -82,6 +82,7 @@ gives the admin Dashboard's own figures (its dates are the business's own days,
 not UTC), so never add them up from list_customers or list_orders.
 system_errors is for developers: use it only when asked about errors."""
 INSTRUCTIONS += "\n\n" + connector_kob.INSTRUCTIONS + "\n\n" + connector_website.INSTRUCTIONS
+INSTRUCTIONS += "\n\n" + connector_party.INSTRUCTIONS
 
 # The app the tools call: app.main.app, looked up on first use (it imports
 # this module). Tests point it at their own app.
@@ -380,6 +381,8 @@ def _tools() -> FastMCP:
     connector_kob.register(mcp, READ_ONLY)
     # --- The shero.us website's orders, through its read-only Orders API ---------------
     connector_website.register(mcp, READ_ONLY)
+    # --- Party Orders (PO- orders), from the business's own database ---------------------
+    connector_party.register(mcp, READ_ONLY, BUSINESSES)
 
     return mcp
 

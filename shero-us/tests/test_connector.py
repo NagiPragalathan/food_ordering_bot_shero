@@ -293,3 +293,44 @@ def _orders_on_the_day_paid(monkeypatch):
     from app.core import tenants as _tenants
     from app.core.config import settings_for as _settings_for
     monkeypatch.setattr(_settings_for(_tenants.US), "order_basis", "paid")
+
+
+async def test_party_orders_are_read_through_the_connector(mcp, session, monkeypatch):
+    """Owner, 17 Dec 2026: the Party Orders bot's PO- orders in the MCP."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from app.db import session as db_session
+    from app.db.models import PartyEvent, PartyOrder
+
+    @contextlib.asynccontextmanager
+    async def same_session():
+        yield session
+
+    monkeypatch.setattr(db_session, "factory_for", lambda tenant: same_session)
+    when = datetime(2026, 12, 12, 15, tzinfo=timezone.utc)
+    for n, (stage, paid, test) in enumerate([("PO_PAID", True, False), ("PO_PAID", True, True),
+                                             ("PO_NEW_LEAD", False, False)]):
+        order = PartyOrder(number=f"PO-261212-MCP{n}", token=f"mcp-token-{n}",
+                           whatsapp_number=f"1732555010{n}", customer_name=f"Guest {n}",
+                           stage=stage, total=Decimal("150.00"), currency="USD",
+                           paid_at=when if paid else None,
+                           amount_paid=Decimal("150.00") if paid else None, test_payment=test,
+                           created_at=when, last_activity_at=when)
+        session.add(order)
+        await session.flush()
+        session.add(PartyEvent(party_id=order.id, at=when, kind="stage", stage=stage,
+                               detail="Paid" if paid else "New lead"))
+    await session.flush()
+
+    got = call(mcp, "party_orders", date_from="2026-12-01", date_to="2026-12-15")
+    assert got["orders"] == 3
+    assert {r["stage"]: r["orders"] for r in got["by_stage"]} == {"PO_PAID": 2, "PO_NEW_LEAD": 1}
+    assert got["paid"]["orders"] == 1 and got["paid"]["amount"] == "150.00"   # test left out
+    assert {r["number"] for r in got["list"]} == {"PO-261212-MCP0", "PO-261212-MCP1", "PO-261212-MCP2"}
+    assert call(mcp, "party_orders", date_from="2026-12-13", date_to="2026-12-15")["orders"] == 0
+    assert "error" in call(mcp, "party_orders", date_from="15 Dec")
+
+    one = call(mcp, "party_order", number="po-261212-mcp0")
+    assert one["number"] == "PO-261212-MCP0" and one["timeline"][0]["detail"] == "Paid"
+    assert "error" in call(mcp, "party_order", number="PO-NOPE")
