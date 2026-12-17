@@ -35,3 +35,21 @@ async def test_an_interaction_is_described_without_its_text_or_number(session):
     assert other == {"kind": "other", "nudge_button": False, "text_length": 27,
                      "answers_a_nudge": 0}
     assert await hook._interaction(session, {"id": "x"}) is None
+
+
+async def test_gallabox_s_interaction_copy_is_not_a_warning(session):
+    """Live 17 Dec 2026: every "interaction" event came with the ordinary
+    message event for the same tap, which the bot answered. The copy is
+    counted, never logged as an unreadable warning."""
+    from structlog.testing import capture_logs
+
+    from app.schemas.inbound import parse_inbound
+
+    with capture_logs() as logs:
+        await hook._handle(BODY, parse_inbound(BODY), "", session)
+        await hook._handle({"id": "evt-2", "weird": 1}, parse_inbound({"id": "evt-2", "weird": 1}), "",
+                           session)
+    names = [entry["event"] for entry in logs]
+    assert "gallabox_interaction_copy" in names
+    unreadable = [entry for entry in logs if entry["event"] == "gallabox_webhook_unreadable"]
+    assert len(unreadable) <= 1 and all("interaction" not in str(e.get("body_keys")) for e in unreadable)

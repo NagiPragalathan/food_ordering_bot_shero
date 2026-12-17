@@ -249,7 +249,14 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     log.info("gallabox_webhook_received", kind=str(event.kind),
              message_id=event.message_id, reply_reason=decision.reason)
 
-    if not event.is_actionable:
+    if not event.is_actionable and "interaction" in body and "reply" in body \
+            and not event.whatsapp_number:
+        # Gallabox's "interaction" copy of a tap or reply: the same tap also
+        # arrives, within ~30 ms, as an ordinary message event that the bot
+        # answers (checked on live 17 Dec 2026: 3 of 3 paired, each stored and
+        # answered). Not lost, so not a warning; still counted here.
+        log.info("gallabox_interaction_copy", interaction=await _interaction(session, body))
+    elif not event.is_actionable:
         # An envelope we could not read looks identical to a delivered message
         # from Gallabox's side: it gets its 200 and never retries, while the
         # customer waits for a reply that is never coming. Log the shape (keys
