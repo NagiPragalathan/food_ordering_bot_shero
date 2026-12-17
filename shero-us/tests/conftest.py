@@ -302,6 +302,13 @@ async def customer(session: AsyncSession) -> Customer:
 
 
 @pytest.fixture(autouse=True)
+def _nudges_unpaced(monkeypatch):
+    """Nudge runs send at full speed in tests (services/nudges/runner pacing)."""
+    from app.services.nudges import runner
+    monkeypatch.setattr(runner, "SENDS_PER_SECOND", 0)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_try_limits():
     """The wrong-password and wrong-key counters (app/core/guards.py) live in
     the process: each test starts with none."""

@@ -250,6 +250,39 @@ async def test_turned_off_marketing_stops_nudges_after_one_try(session, customer
     assert phone.nudges() == []
 
 
+async def test_gallabox_s_rate_limit_waits_for_the_next_run(session, customer, phone):
+    """15 Dec 2026: a 429 (too many messages a minute) is not the customer's
+    failure: nothing is recorded or counted, the rest of the run waits, and
+    the next run sends it."""
+    await switch_on(session)
+    at_stage(customer, CART, hours_ago=5)
+    phone.fail = ('POST /messages/whatsapp returned 429: {"status":"RequestLimitHit",'
+                  '"message":"Account rate limit exceeded. Too many requests per minute."}')
+    for minutes in (0, 5, 10):
+        await runner.run(session, NOW + timedelta(minutes=minutes))
+    lead = await lead_of(session, customer)
+    assert await sends(session) == [] and lead.failures == 0 and lead.waiting == runner.BUSY
+    phone.fail = None
+    await runner.run(session, NOW + timedelta(minutes=15))
+    assert [r.status for r in await sends(session)] == ["sent"] and len(phone.nudges()) == 1
+
+
+async def test_sends_are_paced_between_customers(session, monkeypatch):
+    """At most SENDS_PER_SECOND, waited for between customers."""
+    import time as clock
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(round(seconds, 2))
+    monkeypatch.setattr(runner.asyncio, "sleep", sleep)
+    monkeypatch.setattr(runner, "SENDS_PER_SECOND", 2)
+    job = runner.Run(session, NudgeSettings(), NOW)
+    await job.pace()                                   # nothing sent yet: no wait
+    job.last_send = clock.monotonic()
+    await job.pace()
+    assert len(waits) == 1 and 0 < waits[0] <= 0.5
+
+
 # --- the customer's answer ---------------------------------------------------------------
 def tap(title: str) -> InboundEvent:
     return InboundEvent(whatsapp_number="17325550142", message_id=f"tap-{title}-{datetime.now().timestamp()}",

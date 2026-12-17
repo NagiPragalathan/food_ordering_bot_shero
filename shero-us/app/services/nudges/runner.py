@@ -24,6 +24,8 @@ step counts as done, so they still move on to No response as usual.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -50,9 +52,21 @@ CHATTING = timedelta(hours=1)
 IDLE_STEPS = {ConversationStep.START, ConversationStep.COMPLETED, ConversationStep.MAIN_MENU}
 MAX_FAILURES = 3        # a message that fails this often in a row is given up
 MAX_SENDS_PER_RUN = 300
+# Gallabox limits the whole account per minute (bot replies, both businesses'
+# nudges, SFT): 15 Dec 2026 a run sent 300 in one minute and the last 5 were
+# refused with 429 RequestLimitHit. At most this many sends a second, paced
+# between customers (after each commit, so no database lock is held).
+SENDS_PER_SECOND = 2
+BUSY = "Gallabox was busy (too many messages a minute): sent on the next run"
 # What a send step came to (Run._send); empty means it waits.
 SENT, SKIPPED, GAVE_UP, WAITS = "sent", "skipped", "gave_up", ""
 MARKETING_OFF = "Turned off marketing messages in WhatsApp"
+
+
+def rate_limited(exc: Exception) -> bool:
+    """Gallabox's 429: the account sent too many messages this minute."""
+    text = str(exc)
+    return "returned 429" in text or "RequestLimitHit" in text
 
 
 def turned_off_marketing(exc: Exception) -> bool:
@@ -105,6 +119,18 @@ class Run:
         self.counts = {"sent": 0, "failed": 0, "skipped": 0, "moved": 0, "dead": 0}
         # Each message also gets a record in Zoho's Nudge Messages module.
         self.file_messages = file_messages
+        # Pacing (SENDS_PER_SECOND), and Gallabox's 429: the rest of the run waits.
+        self.last_send: float | None = None
+        self.busy = False
+
+    async def pace(self) -> None:
+        """Wait, if needed, so sends stay under SENDS_PER_SECOND. Called
+        between customers, never inside a transaction."""
+        if self.last_send is None or SENDS_PER_SECOND <= 0:
+            return
+        wait = 1 / SENDS_PER_SECOND - (time.monotonic() - self.last_send)
+        if wait > 0:
+            await asyncio.sleep(wait)
 
     # -- one customer --------------------------------------------------------------
     async def customer(self, customer: Customer, lead: NudgeLead | None,
@@ -249,6 +275,9 @@ class Run:
         if sum(self.counts[k] for k in ("sent", "failed")) >= MAX_SENDS_PER_RUN:
             lead.waiting = "Next run (this run sent its limit)"
             return WAITS
+        if self.busy:
+            lead.waiting = BUSY
+            return WAITS
         why = chatting(conversation, self.now)
         if why:
             lead.waiting = why
@@ -273,10 +302,19 @@ class Run:
             return SKIPPED
         send = NudgeSend(customer_id=customer.id, kind=kind, stage=lead.stage, attempt=attempt,
                          template=message.name, sent_at=self.now)
+        self.last_send = time.monotonic()
         try:
             result = await current_sender().send_template_only(
                 customer.whatsapp_number, messages.spec(message), *filled.values)
         except (IntegrationError, ConfigurationError, ValueError) as exc:
+            if rate_limited(exc):
+                # Not this customer's fault and nothing was sent: not recorded,
+                # not a failure. They and everyone after them wait for the next run.
+                self.busy = True
+                lead.waiting = BUSY
+                log.warning("nudge_rate_limited", customer_id=str(customer.id),
+                            template=message.name)
+                return WAITS
             send.status, send.error = "failed", str(exc)[:500]
             self.session.add(send)
             await dst_crm.record_nudge(customer, send, bucket=lead.bucket)   # DST India's CRM only
@@ -373,6 +411,7 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
         # Read now: after a failed step's rollback the customer is unreadable
         # here, and reading its id in the handler raised an error of its own.
         customer_id = customer.id
+        await job.pace()           # after the last commit: no lock held while it waits
         try:
             # Its own savepoint: one customer's failure undoes only their rows.
             async with session.begin_nested():
