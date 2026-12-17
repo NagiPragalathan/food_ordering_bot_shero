@@ -200,6 +200,26 @@ async def test_the_reported_chat_now_gets_one_bot_at_a_time(session, chat):
     assert (await session.execute(select(Customer.name))).scalar_one() == "Mani"
 
 
+async def test_single_meal_order_goes_straight_to_the_menu_after_the_name(
+        session, chat, outlet, menu, monkeypatch):
+    """Shero US's test chat of 2026-12-16: Hi, Single Meal Order, their name -
+    and then a Continue on WhatsApp button to tap before any menu. The tap
+    already chose WhatsApp, so the greeting now comes with the menu itself."""
+    monkeypatch.setattr(settings, "ask_customer_email", "off")      # as on Shero US
+    await chat("Hi")
+    asked = await chat(button=("bce57b95-6b18-45d1-96c4-c8a4ed663494", "Single Meal Order"))
+    assert "full name" in asked[-1].body          # Gallabox's copy of the button: same label
+    after_name = await chat("Abi")
+
+    assert after_name[0].kind == "text"
+    assert after_name[0].body.startswith("Thanks, Abi! You are all set with Shero Home Food.")
+    assert len(after_name) > 1
+    assert not any(("Continue on WhatsApp", "Continue on WhatsApp") in (m.payload or {}).get("buttons", [])
+                   for m in after_name)
+    step = (await session.execute(select(Conversation.step))).scalar_one()
+    assert step == ConversationStep.CUISINE_MENU
+
+
 async def test_party_order_is_gallaboxs_until_they_ask_for_food(session, chat):
     await chat("Hi")
     assert await chat(button=("Party Order", "Party Order")) == []

@@ -104,27 +104,34 @@ async def show_main_menu(ctx: FlowContext, *, returning: bool = False) -> None:
 
     The trigger keyword that started the chat may ask for only one of them
     (Bot replies page, services/reply_triggers.REPLIES): the website alone,
-    or WhatsApp alone, which is then the greeting and the button together.
+    or WhatsApp alone. WhatsApp alone (a welcome-menu button such as Single
+    Meal Order, or a trigger set to Only WhatsApp) is a choice already made:
+    the greeting, then the menu itself - no Continue on WhatsApp to tap first.
     """
+    # Imported here rather than at module level to avoid an import cycle
+    # between the onboarding and menu handlers, which call into each other.
+    from app.services.conversation.handlers import menu
+
     if settings.straight_to_menu:
         # DST India: no greeting and no choice of two buttons - the menu
         # itself, exactly what Continue on WhatsApp would have opened.
-        from app.services.conversation.handlers import menu
-
         await menu.show_cuisines(ctx)
         return
 
     name = ctx.customer.greeting_name
     greeting = (p.WELCOME_BACK if returning else p.WELCOME_READY).format(name=name)
     reply = reply_triggers.welcome_reply(ctx.conversation.get("welcome_reply"))
-    continue_button = [Button(tpl.CONTINUE_ON_WHATSAPP, tpl.CONTINUE_ON_WHATSAPP)]
-
     if reply == reply_triggers.WHATSAPP:
-        await ctx.reply_buttons(f"{greeting}\n\n{p.CONTINUE_ONLY_PROMPT}", continue_button)
-    else:
-        await ctx.reply_cta_url(greeting, url=tpl.SHERO_WEBSITE, display_text=p.BTN_ORDER_NOW)
-        if reply == reply_triggers.BOTH:
-            await ctx.reply_buttons(p.CONTINUE_PROMPT, continue_button)
+        # They already picked ordering on WhatsApp: the menu, not a button
+        # that opens it (Shero US's flow change, 2026-12-17).
+        await ctx.reply_text(greeting)
+        await menu.show_cuisines(ctx)
+        return
+
+    await ctx.reply_cta_url(greeting, url=tpl.SHERO_WEBSITE, display_text=p.BTN_ORDER_NOW)
+    if reply == reply_triggers.BOTH:
+        await ctx.reply_buttons(p.CONTINUE_PROMPT,
+                                [Button(tpl.CONTINUE_ON_WHATSAPP, tpl.CONTINUE_ON_WHATSAPP)])
     ctx.goto(ConversationStep.MAIN_MENU)
 
 

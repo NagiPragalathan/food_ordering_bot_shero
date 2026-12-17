@@ -313,7 +313,8 @@ async def _chat(session, monkeypatch):
     return send
 
 
-async def test_the_reported_chat_a_hi_after_the_welcome_gets_nothing(session, monkeypatch):
+async def test_the_reported_chat_a_hi_after_the_welcome_gets_nothing(
+        session, monkeypatch, outlet, menu):
     """Keywords only, ORDER FOOD -> Only WhatsApp, and a returning customer:
     the chat from the screenshot, where the second "Hi" brought the welcome back."""
     send = await _chat(session, monkeypatch)
@@ -322,15 +323,16 @@ async def test_the_reported_chat_a_hi_after_the_welcome_gets_nothing(session, mo
 
     assert await send("Hi") == []
     welcome = await send("ORDER FOOD")
-    assert [m.kind for m in welcome] == ["buttons"] and "Mani" in welcome[0].body
-    assert welcome[0].payload["buttons"] == [("Continue on WhatsApp", "Continue on WhatsApp")]
+    assert welcome[0].kind == "text" and "Mani" in welcome[0].body   # then the menu itself
+    assert len(welcome) > 1 and not _continue_button(welcome)
     assert await send("Hi") == []
     assert await send("hello, anyone there?") == []
     assert await send(tap="Continue on WhatsApp")          # the button still carries on
     assert await send("order food please")                 # and so does the keyword
 
 
-async def test_a_new_customer_can_still_type_their_name_and_email(session, monkeypatch):
+async def test_a_new_customer_can_still_type_their_name_and_email(
+        session, monkeypatch, outlet, menu):
     send = await _chat(session, monkeypatch)
     assert await send("Hi") == []
     assert await send("I want to order food")              # asks their name
@@ -338,7 +340,8 @@ async def test_a_new_customer_can_still_type_their_name_and_email(session, monke
     step = (await session.execute(select(Conversation.step))).scalar_one()
     if step == ConversationStep.AWAIT_EMAIL:
         assert await send("mani@example.com")
-    assert (await session.execute(select(Conversation.step))).scalar_one() == ConversationStep.MAIN_MENU
+    # ORDER FOOD is Only WhatsApp: the menu itself, no Continue on WhatsApp first.
+    assert (await session.execute(select(Conversation.step))).scalar_one() == ConversationStep.CUISINE_MENU
     assert await send("Hi") == []                          # the welcome is out: a keyword again
 
 
@@ -363,12 +366,18 @@ def test_the_reply_only_applies_in_keyword_mode(monkeypatch):
     assert rt.welcome_reply(None) == rt.BOTH and rt.welcome_reply("rubbish") == rt.BOTH
 
 
+def _continue_button(sent: list) -> bool:
+    return any(("Continue on WhatsApp", "Continue on WhatsApp") in (m.payload or {}).get("buttons", [])
+               for m in sent)
+
+
 @pytest.mark.parametrize("reply, kinds", [
     (rt.BOTH, ["cta_url", "buttons"]),
     (rt.ORDER_NOW, ["cta_url"]),
-    (rt.WHATSAPP, ["buttons"]),
+    (rt.WHATSAPP, None),            # the greeting, then the menu (checked below)
 ])
-async def test_the_welcome_follows_the_triggers_reply(session, monkeypatch, reply, kinds):
+async def test_the_welcome_follows_the_triggers_reply(session, monkeypatch, outlet, menu,
+                                                      reply, kinds):
     from app.integrations.gallabox.sender import use_sender
     from app.services.conversation.engine import handle_event
     from tests.conversation.test_happy_path import FakeGallabox
@@ -384,12 +393,16 @@ async def test_the_welcome_follows_the_triggers_reply(session, monkeypatch, repl
     with use_sender(fake):
         await handle_event(session, text("hi"), fresh_start=True, reply=reply)
 
-    assert [m.kind for m in fake.sent] == kinds
     first = fake.sent[0]
     if reply == rt.WHATSAPP:
-        assert "Nagi" in first.body and "Order right here on WhatsApp" in first.body
-        assert first.payload["buttons"] == [("Continue on WhatsApp", "Continue on WhatsApp")]
+        # Shero US, 2026-12-17: WhatsApp was already chosen, so no Continue on
+        # WhatsApp to tap - the menu comes straight after the greeting.
+        assert first.kind == "text" and first.body.startswith("Welcome back to Shero Home Food, Nagi")
+        assert len(fake.sent) > 1 and not _continue_button(fake.sent)
+        step = (await session.execute(select(Conversation.step))).scalar_one()
+        assert step == ConversationStep.CUISINE_MENU
     else:
+        assert [m.kind for m in fake.sent] == kinds
         assert first.payload["url"] == "https://www.shero.us/"
 
 
