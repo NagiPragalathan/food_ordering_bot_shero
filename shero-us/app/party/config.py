@@ -174,6 +174,10 @@ class PartyConfig(BaseModel):
     send_from_hour: int = Field(default=9, ge=0, le=23)
     send_until_hour: int = Field(default=21, ge=1, le=24)
     nudges_on: bool = True
+    # A stage's reminders switched off on the Nudges tab (its On switch), by
+    # NUDGE_RULES key: its waits stay saved, and the hand-over to an
+    # executive still happens on time.
+    nudges_off: list[str] = Field(default_factory=list)
     nudge_hours: dict[str, list[float]] = Field(
         default_factory=lambda: {k: list(v) for k, v in DEFAULT_NUDGE_HOURS.items()})
     escalate_hours: dict[str, float] = Field(
@@ -283,6 +287,12 @@ class PartyConfig(BaseModel):
             found[key] = hours
         return found
 
+    @field_validator("nudges_off", mode="before")
+    @classmethod
+    def _nudges_off(cls, value):
+        keys = value if isinstance(value, (list, tuple, set)) else []
+        return [key for key in DEFAULT_NUDGE_HOURS if key in {str(k) for k in keys}]
+
     @field_validator("escalate_hours", mode="before")
     @classmethod
     def _escalate_hours(cls, value):
@@ -363,6 +373,10 @@ class PartyConfig(BaseModel):
             note = ("Party orders are for {min} guests or more. For a smaller group, "
                     "order a single meal from us on WhatsApp.")
         return note.replace("{min}", str(self.min_guests))
+
+    def reminds(self, key: str) -> bool:
+        """Do stage rule `key`'s reminders go (Nudges on, its switch on)?"""
+        return self.nudges_on and key not in self.nudges_off
 
     def template_for(self, key: str, which: int) -> str:
         """The template reminder `which` (1, 2...) of stage rule `key` sends

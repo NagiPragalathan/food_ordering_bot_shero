@@ -781,88 +781,350 @@
 
 {# ====================================================================================== #}
 {% elif tab == 'nudges' %}
-{% macro tpl_select(name, current, slot) %}
-<select name="{{ name }}" class="w-full min-w-[11rem] rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-  <option value="" {% if not current %}selected{% endif %}>Nothing</option>
+{# Laid out like the other bots' Nudges page (admin/nudges.html): the on / off
+   bar with the send hours, a warning for templates WhatsApp would not take,
+   then the sections as pills (party/nudge_views.py). #}
+{% import "admin/sft/_bits.html" as sft %}
+{% set nfield = 'rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20' %}
+{% set nnum = nfield ~ ' w-20 tabular-nums' %}
+{% set nbutton = 'rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700' %}
+
+{# A template's approval on this number, as the other Nudges page shows it. #}
+{% macro wa_state(name) -%}
+  {%- if name -%}
+  {%- set row = live.get(name) if live else none -%}
+  <span data-party-wa="{{ name }}" {% if row and row.problem %}title="{{ row.problem }}"{% endif %}>
+  {%- if live is none -%}{{ ui.badge('Status unknown') }}
+  {%- elif row is none -%}{{ ui.badge('Not on this number', 'bad') }}
+  {%- elif row.usable -%}{{ ui.badge('Approved', 'good') }}
+  {%- elif (row.status | lower) == 'approved' -%}{{ ui.badge('Not usable', 'warn') }}
+  {%- elif (row.status | lower) in ('pending', 'in_review', 'submitted') -%}{{ ui.badge('Waiting for approval', 'warn') }}
+  {%- else -%}{{ ui.badge((row.status or 'unknown') | capitalize, 'bad') }}{%- endif -%}
+  </span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro tpl_select(name, current, slot, blank='Nothing') %}
+<select name="{{ name }}" class="{{ nfield }} max-w-[16rem] pr-8">
+  <option value="" {% if not current %}selected{% endif %}>{{ blank }}</option>
   {% for t in choices(slot) %}
   {% set row = live.get(t) if live else none %}
-  <option value="{{ t }}" {% if t == current %}selected{% endif %}>{{ t }}{% if live is not none and (row is none or not row.usable) %} (not usable){% endif %}</option>
+  <option value="{{ t }}" {% if t == current %}selected{% endif %}>{{ t }}{% if live is not none and (row is none or not row.usable) %} - not usable yet{% endif %}</option>
   {% endfor %}
 </select>
 {% endmacro %}
-<form method="post" action="{{ url_for('admin_party_nudges') }}" class="grid gap-5" data-party-nudges>
-  {% call ui.card('Follow-ups', "Like the other bots' Nudges: when a customer goes quiet at a stage they get a reminder, and if they stay quiet an executive takes over.") %}
-  <div class="grid gap-4">
-    {{ toggle('Send the reminders', 'nudges_on', cfg.nudges_on, 'Off: no reminders and no templates. Executives still take over on time.') }}
-    <div class="grid grid-cols-3 gap-3 lg:max-w-xl">
-      {{ field('Timezone', 'timezone', cfg.timezone) }}
-      {{ field('Send from (hour)', 'send_from_hour', cfg.send_from_hour, None, 'number') }}
-      {{ field('Until (hour)', 'send_until_hour', cfg.send_until_hour, None, 'number') }}
-    </div>
-    <p class="text-xs text-stone-500">Inside WhatsApp's 24 hours (from the customer's last message) the bot sends its own reminder, with the button to the party page or Pay Now. After the 24 hours WhatsApp delivers only an approved template, so the template chosen below goes instead. With "Nothing", no message is sent and the order's timeline says so.</p>
-  </div>
-  {% endcall %}
 
-  {% call ui.card('By stage', 'Reminders: hours after their last move, such as 1, 24. The second template is used for every reminder after the first.') %}
-  <div class="overflow-x-auto">
-    <table class="w-full text-sm">
-      <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr>
-        <th class="pb-2 pr-3 font-medium">Stage</th><th class="pb-2 pr-3 font-medium">Reminders after (hours)</th>
-        <th class="pb-2 pr-3 font-medium">After 24 h: 1st reminder</th><th class="pb-2 pr-3 font-medium">After 24 h: later ones</th>
-        <th class="pb-2 font-medium">To an executive after (hours, 0 = never)</th></tr></thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for key, label in c.NUDGE_RULES.items() %}
-        <tr data-stage="{{ key }}"><td class="py-2 pr-3 font-medium text-stone-800">{{ label }}</td>
-          <td class="py-2 pr-3"><input name="nudge_{{ key }}" value="{{ nudge_text[key] }}" class="w-32 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td>
-          <td class="py-2 pr-3">{{ tpl_select('template_' ~ key ~ '_1', stage_templates[key][0], key) }}</td>
-          <td class="py-2 pr-3">{{ tpl_select('template_' ~ key ~ '_2', stage_templates[key][1], key) }}</td>
-          <td class="py-2"><input name="escalate_{{ key }}" value="{{ escalate_text[key] }}" class="w-24 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endcall %}
+{% macro switch(name, on) %}
+<label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-stone-700">
+  <input type="checkbox" name="{{ name }}" value="1" {% if on %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+  On
+</label>
+{% endmacro %}
 
-  <div class="grid gap-5 lg:grid-cols-2">
-  {% call ui.card('Later check-in', 'On the day they asked to be written to again. After 24 hours, this template; their reply brings back "Shall we plan your event?".') %}
-  {{ tpl_select('later_template', cfg.later_template, 'later') }}
-  {% endcall %}
-
-  {% call ui.card('Updates after payment', "Inside 24 hours the bot's own words (Messages tab); after them, these templates.") %}
-  <div class="grid gap-2">
-    {% for key, label in update_labels.items() %}
-    <label class="grid grid-cols-[9rem_1fr] items-center gap-3 text-sm"><span class="text-stone-700">{{ label }}</span>{{ tpl_select('update_' ~ key, cfg.update_templates.get(key, ''), key) }}</label>
-    {% endfor %}
-  </div>
-  {% endcall %}
-  </div>
-
-  <div><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save nudges</button></div>
+{# --- On / off and send hours --------------------------------------------- #}
+<form method="post" action="{{ url_for('admin_party_nudges') }}" data-party-nudge-settings
+      class="mb-5 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border border-stone-200/70 bg-white px-5 py-4 shadow-card">
+  <input type="hidden" name="part" value="settings">
+  <input type="hidden" name="shown" value="{{ part }}">
+  <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-stone-800" title="Off: no reminders and no templates. Executives still take over on time.">
+    <input type="checkbox" name="nudges_on" value="1" {% if cfg.nudges_on %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+    Nudges on
+  </label>
+  {% if not cfg.nudges_on %}{{ ui.badge('Off: nothing is sent', 'warn') }}
+  {% elif not cfg.is_on %}{{ ui.badge('Party Orders is off: nothing is sent', 'warn') }}
+  {% elif cfg.mode == 'test' %}{{ ui.badge('Sending to test numbers only', 'warn') }}
+  {% else %}{{ ui.badge('Sending', 'good') }}{% endif %}
+  <span class="text-sm text-stone-600">Send between
+    <select name="send_from_hour" class="{{ nfield }}">{% for h in hours if h < 24 %}<option value="{{ h }}" {% if h == cfg.send_from_hour %}selected{% endif %}>{{ '%02d' | format(h) }}:00</option>{% endfor %}</select>
+    and
+    <select name="send_until_hour" class="{{ nfield }}">{% for h in hours if h > 0 %}<option value="{{ h }}" {% if h == cfg.send_until_hour %}selected{% endif %}>{{ '%02d' | format(h) }}:00</option>{% endfor %}</select>
+  </span>
+  <label class="text-sm text-stone-600">Time zone <input name="timezone" value="{{ cfg.timezone }}" class="{{ nfield }} w-44"></label>
+  <button class="{{ nbutton }} ml-auto">Save</button>
 </form>
 
-<section class="mt-6 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-templates>
+{% if blocked %}
+<div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3 text-sm text-amber-900" data-party-nudge-blocked>
+  <span><b>{{ blocked | length }} template{{ 's' if blocked | length != 1 }} your rules use {{ 'are' if blocked | length != 1 else 'is' }} not usable on WhatsApp yet:</b>
+    {{ blocked | join(', ') }}. After the 24 hours those reminders are recorded as not sent until {{ 'they are' if blocked | length != 1 else 'it is' }}.</span>
+  <a href="{{ nudge_url(part='messages', fresh='1') }}" class="font-semibold underline">Check now</a>
+</div>
+{% endif %}
+
+{# --- Sections ------------------------------------------------------------------ #}
+<nav class="mb-5 inline-flex flex-wrap gap-1 rounded-xl bg-stone-100 p-1" data-party-nudge-sections>
+  {% for key, label in sections.items() %}
+  <a href="{{ nudge_url(part='' if key == 'rules' else key) }}" {% if part == key %}aria-current="page"{% endif %}
+     class="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-sm font-medium {{ 'bg-white text-stone-900 shadow-sm' if part == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}
+    {%- if key == 'messages' and waiting %}<span class="rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">{{ waiting | length }} waiting</span>{% endif %}</a>
+  {% endfor %}
+</nav>
+
+{% if part == 'rules' %}
+{# --- Targeting rules: each stage's reminders and hand-over -------------------- #}
+<form method="post" action="{{ url_for('admin_party_nudges') }}" data-party-nudges>
+<input type="hidden" name="part" value="rules">
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
   <header class="border-b border-stone-100 px-5 py-4">
-    <h2 class="text-sm font-semibold text-stone-900">The templates{% if channel is defined and channel.number %} on {{ channel.number }}{% endif %}</h2>
-    <p class="mt-1 text-xs text-stone-500">Approved WhatsApp templates Party Orders can fill. Each value is filled per order when it is sent.</p>
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Stage retargeting</h2>
+    <p class="mt-0.5 text-xs text-stone-500">Checked every few minutes. When a customer goes quiet at a stage, each reminder goes after its wait (hours from their last move, such as 1, 24), inside the send hours.
+      Inside WhatsApp's 24 hours the bot sends its own reminder with the party page's button (Pay Now for a quote or a payment); after them only the template chosen here can go, and with "Nothing" no message goes and the order's timeline says so.
+      Never to an order an executive has, or to a customer who sent STOP.</p>
   </header>
-  {% if live is none %}
-  <p class="px-5 py-4 text-sm text-amber-800">Gallabox's template list could not be read just now, so whether each one is approved is not shown.</p>
-  {% endif %}
-  <div class="divide-y divide-stone-100">
-    {% for name, known in catalogue.items() %}
-    {% set row = live.get(name) if live else none %}
-    <div class="grid gap-1 px-5 py-3 text-sm lg:grid-cols-[14rem_1fr]">
-      <div><code class="text-xs">{{ name }}</code>
-        <div class="mt-1">{% if row and row.usable %}{{ ui.badge('Approved', 'good') }}{% elif row %}{{ ui.badge('Not usable', 'warn') }}{% elif live is not none %}{{ ui.badge('Not on this number', 'warn') }}{% endif %}</div></div>
-      <div>
-        {% if row %}<p class="whitespace-pre-line text-stone-800">{{ row.body }}</p>{% endif %}
-        {% if row and row.problem %}<p class="mt-1 text-xs text-amber-800">{{ row.problem }}</p>{% endif %}
-        <p class="mt-1 text-xs text-stone-500">{% if known.values %}{% for v in known.values %}&#123;&#123;{{ loop.index }}&#125;&#125; = {{ fields[v] }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}No values{% endif %}</p>
-      </div>
-    </div>
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-3">Stage</th><th class="px-4 py-3">Wait time</th><th class="px-4 py-3">Trigger condition</th>
+          <th class="px-4 py-3">Message after 24 h</th><th class="px-4 py-3">Status</th></tr>
+    </thead>
+    {% for key, label in c.NUDGE_RULES.items() %}{% set on = key not in cfg.nudges_off %}{% set hand = escalate_text[key] not in ('0', '') %}
+    <tbody class="border-t border-stone-100 {{ '' if on else 'bg-stone-50/40' }}" data-stage="{{ key }}">
+      <tr class="align-top">
+        <td class="px-4 pt-4 font-semibold text-stone-900">{{ label }}
+          <div class="text-[11px] font-normal text-stone-500">{{ rule_stages[key] | join(', ') }}</div></td>
+        <td class="whitespace-nowrap px-4 pt-3"><input name="nudge_{{ key }}" value="{{ nudge_text[key] }}" placeholder="none" class="{{ nfield }} w-28 tabular-nums"> hours quiet</td>
+        <td class="px-4 pt-4 text-stone-600">Still at this stage, no reply or move since</td>
+        <td class="px-4 pt-3">
+          <div class="flex flex-wrap items-center gap-2"><span class="w-12 text-[11px] font-semibold uppercase text-stone-400">1st</span>{{ tpl_select('template_' ~ key ~ '_1', stage_templates[key][0], key) }} {{ wa_state(stage_templates[key][0]) }}</div>
+          <div class="mt-1.5 flex flex-wrap items-center gap-2"><span class="w-12 text-[11px] font-semibold uppercase text-stone-400">Later</span>{{ tpl_select('template_' ~ key ~ '_2', stage_templates[key][1], key, 'Same as the 1st') }} {{ wa_state(stage_templates[key][1] if stage_templates[key][1] != stage_templates[key][0] else '') }}</div>
+        </td>
+        <td class="px-4 pt-4">{{ switch('on_' ~ key, on) }}</td>
+      </tr>
+      <tr class="align-top">
+        <td class="px-4 py-3 text-stone-400">&rarr;</td>
+        <td class="whitespace-nowrap px-4 py-2"><input name="escalate_{{ key }}" type="number" min="0" step="0.5" value="{{ escalate_text[key] }}" class="{{ nnum }}"> hours, 0 = never</td>
+        <td class="px-4 py-3 text-stone-600">Still quiet &rarr; an executive takes over and the team is told</td>
+        <td class="px-4 py-3 font-mono text-xs text-stone-400">&mdash; (hand-over only)</td>
+        <td class="px-4 py-3">{{ ui.badge('Active', 'good') if hand else ui.badge('Off') }}</td>
+      </tr>
+    </tbody>
     {% endfor %}
+  </table>
+  </div>
+  <div class="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 px-5 py-4">
+    <p class="text-xs text-stone-500">The bot's own words inside the 24 hours are on the <a class="font-medium text-brand-700 underline" href="{{ url(tab='messages') }}">Bot replies</a> tab; the templates and their approval on <a class="font-medium text-brand-700 underline" href="{{ nudge_url(part='messages') }}">Messages</a>.</p>
+    <button class="{{ nbutton }}">Save rules</button>
   </div>
 </section>
+</form>
+
+{% elif part == 'sequence' %}
+{# --- The Later check-in and the updates after payment -------------------------- #}
+<form method="post" action="{{ url_for('admin_party_nudges') }}" data-party-nudge-sequence>
+<input type="hidden" name="part" value="sequence">
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-4">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Later check-in</h2>
+    <p class="mt-0.5 text-xs text-stone-500">A customer who taps Later picks a day; on that day, inside the send hours, the bot asks "Shall we plan your event?" again (Yes, Proceed / Later / No). After WhatsApp's 24 hours, the template below goes instead; their reply brings the question back. With "Nothing", an executive is asked to call.</p>
+  </header>
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-3">Nudge</th><th class="px-4 py-3">Wait time</th><th class="px-4 py-3">Trigger condition</th><th class="px-4 py-3">Message after 24 h</th><th class="px-4 py-3">Status</th></tr>
+    </thead>
+    <tbody class="border-t border-stone-100">
+      <tr class="align-top">
+        <td class="px-4 py-3 font-semibold text-stone-900">Later check-in</td>
+        <td class="px-4 py-3 text-stone-600">On the day they chose</td>
+        <td class="px-4 py-3 text-stone-600">Tapped Later and picked a day</td>
+        <td class="px-4 py-3"><div class="flex flex-wrap items-center gap-2">{{ tpl_select('later_template', cfg.later_template, 'later') }} {{ wa_state(cfg.later_template) }}</div></td>
+        <td class="px-4 py-3">{{ ui.badge('Active', 'good') if cfg.nudges_on else ui.badge('Off') }}</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="mt-5 rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-4">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Updates after payment</h2>
+    <p class="mt-0.5 text-xs text-stone-500">Payment received, then the kitchen, packing and delivery updates the team marks on each order. Inside WhatsApp's 24 hours the bot's own words go (<a class="font-medium text-brand-700 underline" href="{{ url(tab='messages') }}">Bot replies</a>); after them, these templates.</p>
+  </header>
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-3">Update</th><th class="px-4 py-3">Trigger condition</th><th class="px-4 py-3">Message after 24 h</th></tr>
+    </thead>
+    <tbody class="divide-y divide-stone-100">
+      {% for key, label in update_labels.items() %}
+      <tr class="align-top" data-update="{{ key }}">
+        <td class="px-4 py-3 font-semibold text-stone-900">{{ label }}</td>
+        <td class="px-4 py-3 text-stone-600">{{ 'The payment comes in' if key == 'paid' else 'The team marks it on the order' }}</td>
+        <td class="px-4 py-3"><div class="flex flex-wrap items-center gap-2">{{ tpl_select('update_' ~ key, cfg.update_templates.get(key, ''), key) }} {{ wa_state(cfg.update_templates.get(key, '')) }}</div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="flex justify-end border-t border-stone-100 px-5 py-4"><button class="{{ nbutton }}">Save</button></div>
+</section>
+</form>
+
+{% elif part == 'messages' %}
+{# --- The WhatsApp templates and their approval --------------------------------- #}
+{% set not_ready = templates | rejectattr('state', 'equalto', 'approved') | list | length %}
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-templates>
+  <header class="flex flex-wrap items-start justify-between gap-2 border-b border-stone-100 px-5 py-4">
+    <div class="min-w-0 flex-1">
+      <h2 class="text-sm font-semibold text-stone-900">Messages <span class="font-normal text-stone-500">· {{ templates | length }}{% if live is not none and not_ready %}, {{ not_ready }} not usable yet{% endif %}</span></h2>
+      <p class="mt-0.5 text-xs text-stone-500">{% if live is none %}Gallabox could not be reached, so approval is not shown right now.{% else %}The approved WhatsApp templates{% if channel is defined and channel.number %} on {{ channel.number }}{% endif %} Party Orders can fill, as WhatsApp reports them. Each value is filled per order when it goes. Choose them on Targeting Rules and Later &amp; updates.{% endif %}</p>
+    </div>
+    <a href="{{ nudge_url(part='messages', fresh='1') }}" class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-200 hover:bg-brand-50">Check approval now</a>
+  </header>
+  <ul class="divide-y divide-stone-100">
+    {% for t in templates %}
+    <li class="flex flex-wrap items-start gap-4 px-5 py-4" data-party-template="{{ t.name }}">
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2"><span class="font-mono text-sm font-semibold text-stone-900">{{ t.name }}</span>{{ wa_state(t.name) }}</div>
+        {% if t.row and t.row.body %}
+        <p class="mt-1.5 max-w-xl whitespace-pre-line rounded-xl rounded-tl-sm bg-emerald-50 px-3 py-2 text-sm text-stone-800">{{ t.row.body }}</p>
+        {% endif %}
+        <p class="mt-1.5 text-[11px] text-stone-500">{% if t.known.values %}Fills in {% for v in t.known.values %}&#123;&#123;{{ loop.index }}&#125;&#125; = {{ fields[v] }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}No values to fill{% endif %}</p>
+        {% if t.row and t.row.problem %}<p class="mt-1 text-xs text-amber-800">{{ t.row.problem[:1] | upper }}{{ t.row.problem[1:] }}.</p>{% endif %}
+        <p class="mt-1.5 text-xs text-stone-500">{% if t.used %}Used by: {{ t.used | join(', ') }}{% else %}Not used yet{% endif %}</p>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="border-t border-stone-100 bg-stone-50 px-5 py-3 text-xs text-stone-500">Only these templates can be chosen: each is approved on this number and holds values a party order has. A new one is added here once WhatsApp approves it.</p>
+</section>
+
+{% elif part == 'leads' %}
+{# --- Leads: the open orders the follow-ups are working on ----------------------- #}
+<div class="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" data-party-nudge-flows>
+  {% for key, (name, hint) in flows.items() %}
+  <a href="{{ nudge_url(part='leads', flow='' if flow == key else key) }}" title="{{ hint }}" class="block {{ 'rounded-2xl ring-2 ring-brand-500' if flow == key else '' }}">
+    {{ ui.stat(name, flow_counts.get(key, 0), 'open orders', 'warn' if key in ('executive', 'stopped') and flow_counts.get(key, 0) else 'default') }}</a>
+  {% endfor %}
+</div>
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-5 py-4">
+    <div><h2 class="text-sm font-semibold text-stone-900">Leads{% if flow %} · {{ flows[flow][0] }}{% endif %}</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Open, unpaid party orders: the reminders each has had at its stage and what happens next by itself. Latest move first.</p></div>
+    {% if flow %}<a href="{{ nudge_url(part='leads') }}" class="text-xs font-medium text-brand-700 hover:underline">Show everyone</a>{% endif %}
+  </header>
+  {% if lead_rows %}
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-2.5">Customer</th><th class="px-4 py-2.5">Stage</th><th class="px-4 py-2.5">Flow</th><th class="px-4 py-2.5">Reminders</th><th class="px-4 py-2.5">Next</th><th class="px-4 py-2.5">Last move</th></tr>
+    </thead>
+    <tbody class="divide-y divide-stone-100">
+      {% for o, key in lead_rows %}{% set n = (o.nudges_sent or {}).get(o.stage, 0) %}
+      <tr class="align-top" data-lead="{{ o.number }}">
+        <td class="px-4 py-2.5"><a href="{{ url(order=o.number) }}" class="font-medium text-stone-900 hover:text-brand-700">{{ o.customer_name or o.profile_name or 'No name' }}</a>
+          <div class="whitespace-nowrap font-mono text-xs text-stone-500">+{{ o.whatsapp_number }} · {{ o.number }}</div>
+          {% if cfg.is_test_number(o.whatsapp_number) %}<div class="mt-0.5">{{ ui.badge('Test number', 'info') }}</div>{% endif %}</td>
+        <td class="px-4 py-2.5">{{ c.STAGES.get(o.stage, o.stage) }}</td>
+        <td class="px-4 py-2.5">{{ ui.badge(flows[key][0], 'warn' if key in ('executive', 'stopped') else 'info') }}</td>
+        <td class="px-4 py-2.5 text-xs text-stone-600"><span class="tabular-nums">{{ n }}</span> sent{% if n and o.nudged_at %}<div class="text-stone-500">last {{ local(o.nudged_at) }}</div>{% endif %}</td>
+        <td class="px-4 py-2.5 text-xs">{% if not cfg.answers(o.whatsapp_number) %}<span class="text-stone-400">Not reached: Party Orders is {{ 'off' if cfg.mode == 'off' else 'in Test mode' }}</span>
+          {% elif next_of[o.id] %}<span class="text-amber-700">{{ next_of[o.id] }}</span>{% else %}<span class="text-stone-400">&mdash;</span>{% endif %}</td>
+        <td class="whitespace-nowrap px-4 py-2.5 text-xs text-stone-500">{{ local(o.last_activity_at) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ ui.pager(pager, pager_url) }}
+  {% else %}{{ ui.empty('Nobody here yet. Leads appear as customers start a party order.') }}{% endif %}
+</section>
+
+{% elif part == 'sent' %}
+{# --- Sent messages: every follow-up, by date ---------------------------------- #}
+{{ sft.range_bar(rng, presets, 'nudges', keep_fields={'part': 'sent', 'status': status}) }}
+<div class="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5" data-party-sent-summary>
+  {% for key, label, tone in [('', 'All', 'default'), ('sent', 'Sent', 'default'), ('template', 'As template', 'default'), ('not_sent', 'Not sent', 'warn'), ('failed', 'Failed', 'warn')] %}
+  {% set n = sent_summary.total if key == '' else sent_summary[key] %}
+  <a href="{{ status_url(key) }}" class="block {{ 'rounded-2xl ring-2 ring-brand-500' if status == key else '' }}">
+    {{ ui.stat(label, n, (sent_summary.orders ~ ' orders') if key == '' else ('of ' ~ sent_summary.total), tone if n else 'default') }}</a>
+  {% endfor %}
+</div>
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-sent-list>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-5 py-4">
+    <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold text-stone-900">Messages sent{% if status %} · {{ statuses[status] }}{% endif %}</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Every reminder and Later check-in in these dates, newest first. Not sent: WhatsApp's 24 hours were over and no usable template was chosen.</p></div>
+    <a href="{{ url_for('admin_party_nudges_sent_csv') }}?{{ csv_query }}" data-party-sent-csv
+       class="whitespace-nowrap rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50">Download CSV</a>
+  </header>
+  {% if sent_rows %}
+  <div class="no-scrollbar overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-2.5">When</th><th class="px-4 py-2.5">Customer</th><th class="px-4 py-2.5">For</th><th class="px-4 py-2.5">Message</th><th class="px-4 py-2.5">Status</th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+      {% for r in sent_rows %}{% set o = r.order %}
+      <tr class="align-top">
+        <td class="whitespace-nowrap px-4 py-2.5 text-xs text-stone-600">{{ local(r.event.at) }}</td>
+        <td class="px-4 py-2.5"><a href="{{ url(order=o.number) }}" class="font-medium text-stone-900 hover:text-brand-700">{{ o.customer_name or o.profile_name or 'No name' }}</a>
+          <div class="whitespace-nowrap font-mono text-xs text-stone-500">+{{ o.whatsapp_number }}</div>
+          {% if cfg.is_test_number(o.whatsapp_number) %}<div class="mt-0.5">{{ ui.badge('Test number', 'info') }}</div>{% endif %}</td>
+        <td class="px-4 py-2.5 text-xs">{{ r.what }}</td>
+        <td class="px-4 py-2.5 text-xs">{% if r.template %}<span class="font-mono">{{ r.template }}</span>{% elif r.status == 'not_sent' %}<span class="text-stone-400">No template chosen</span>{% else %}<span class="text-stone-500">The bot's own message</span>{% endif %}</td>
+        <td class="px-4 py-2.5">
+          {%- if r.status == 'template' -%}{{ ui.badge('Sent as template', 'good') }}
+          {%- elif r.status == 'sent' -%}{{ ui.badge('Sent', 'good') }}
+          {%- elif r.status == 'not_sent' -%}{{ ui.badge('Not sent', 'bad') }}
+          {%- else -%}{{ ui.badge('Failed', 'bad') }}{%- endif -%}
+          {% if r.status in ('not_sent', 'failed') %}<div class="max-w-xs truncate text-xs text-red-600" title="{{ r.event.detail }}">{{ r.event.detail }}</div>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ ui.pager(pager, pager_url) }}
+  {% else %}{{ ui.empty('No follow-ups in these dates.') }}{% endif %}
+</section>
+
+{% else %}
+{# --- Report: what each stage's reminders did, in these dates ------------------- #}
+{{ sft.range_bar(rng, presets, 'nudges', keep_fields={'part': 'report'}) }}
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-nudge-report>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-5 py-4">
+    <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold text-stone-900">Nudges by stage</h2>
+      <p class="mt-0.5 text-xs text-stone-500">Reminders in these dates, by the stage the order was at. Replied / Paid after: orders whose customer wrote on WhatsApp, or paid, after the first reminder of that row. To an executive: handed over for no response.</p></div>
+    <a href="{{ url_for('admin_party_nudges_report_csv') }}?{{ csv_query }}" data-party-report-csv
+       class="whitespace-nowrap rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50">Download CSV</a>
+  </header>
+  {% if report.total.any %}
+  <div class="no-scrollbar overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-2.5">Stage</th>
+        <th class="px-3 py-2.5 text-right">Sent</th><th class="px-3 py-2.5 text-right">As template</th>
+        <th class="px-3 py-2.5 text-right">Not sent</th><th class="px-3 py-2.5 text-right">Failed</th>
+        <th class="px-3 py-2.5 text-right">Orders reached</th><th class="px-3 py-2.5 text-right">Replied after</th>
+        <th class="px-3 py-2.5 text-right">Paid after</th><th class="px-4 py-2.5 text-right">To an executive</th></tr></thead>
+    <tbody class="divide-y divide-stone-100 tabular-nums">
+      {% for r in report.rows %}
+      <tr class="{{ '' if r.any else 'text-stone-400' }}" data-report-stage="{{ r.key }}">
+        <td class="px-4 py-2.5 font-medium {{ 'text-stone-900' if r.any else '' }}">{{ r.name }}</td>
+        <td class="px-3 py-2.5 text-right">{{ r.sent }}</td>
+        <td class="px-3 py-2.5 text-right">{{ r.template }}</td>
+        <td class="px-3 py-2.5 text-right {{ 'text-red-700' if r.not_sent else '' }}">{{ r.not_sent }}</td>
+        <td class="px-3 py-2.5 text-right {{ 'text-red-700' if r.failed else '' }}">{{ r.failed }}</td>
+        <td class="px-3 py-2.5 text-right">{{ r.reached }}</td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-right">{{ r.replied | length }}{% if r.replied_percent is not none %} <span class="text-xs text-stone-500">({{ r.replied_percent }}%)</span>{% endif %}</td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-right">{{ r.paid | length }}{% if r.paid_percent is not none %} <span class="text-xs text-stone-500">({{ r.paid_percent }}%)</span>{% endif %}</td>
+        <td class="px-4 py-2.5 text-right">{{ r.handed }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot class="border-t border-stone-200 bg-stone-50 font-semibold tabular-nums text-stone-900">
+      {% set t = report.total %}
+      <tr data-report-total><td class="px-4 py-2.5">{{ t.name }}</td>
+        <td class="px-3 py-2.5 text-right">{{ t.sent }}</td><td class="px-3 py-2.5 text-right">{{ t.template }}</td>
+        <td class="px-3 py-2.5 text-right">{{ t.not_sent }}</td><td class="px-3 py-2.5 text-right">{{ t.failed }}</td>
+        <td class="px-3 py-2.5 text-right">{{ t.reached }}</td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-right">{{ t.replied | length }}{% if t.replied_percent is not none %} <span class="text-xs font-normal text-stone-500">({{ t.replied_percent }}%)</span>{% endif %}</td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-right">{{ t.paid | length }}{% if t.paid_percent is not none %} <span class="text-xs font-normal text-stone-500">({{ t.paid_percent }}%)</span>{% endif %}</td>
+        <td class="px-4 py-2.5 text-right">{{ t.handed }}</td></tr>
+    </tfoot>
+  </table>
+  </div>
+  {% else %}{{ ui.empty('No nudges were sent in these dates.') }}{% endif %}
+</section>
+{% endif %}
 
 {# ====================================================================================== #}
 {% elif tab == 'messages' %}

@@ -46,7 +46,10 @@ async def _go(session: AsyncSession, order: PartyOrder, what: str, send, detail:
         await send(current_sender())
     except SEND_ERRORS as exc:
         log.error("party_send_failed", what=what, number=order.number, error=str(exc))
-        await event(session, order, "send_failed", f"{what}: {exc}"[:300], data={"what": what})
+        # The template it was (the Nudges report counts a template that failed).
+        kept = {"template": extra["template"]} if extra and "template" in extra else {}
+        await event(session, order, "send_failed", f"{what}: {exc}"[:300],
+                    data={"what": what, **kept})
         return False
     order.last_outbound_at = now()
     await event(session, order, "sent", detail, data={"what": what, **(extra or {})})

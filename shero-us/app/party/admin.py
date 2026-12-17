@@ -15,10 +15,13 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
     Settings     on / test / live, what starts it, the questions on WhatsApp
                  (the email question's switch), the party page, the bulk-order
                  limits, delivery and payment, the team's numbers
-    Nudges       the follow-ups by stage, like the other bots' Nudges: when
-                 each reminder goes, the approved WhatsApp template that goes
-                 instead once the 24-hour window has closed, when an executive
-                 takes over; the Later check-in; the updates after payment
+    Nudges       the follow-ups by stage, laid out like the other bots' Nudges
+                 page: the on / off bar with the send hours, then Targeting
+                 Rules (when each reminder goes, its On switch, the approved
+                 WhatsApp template that goes instead once the 24-hour window
+                 has closed, when an executive takes over), Later & updates,
+                 Messages (the templates and their approval), Leads, Sent
+                 messages and a Report (party/nudge_views.py)
     Bot replies  everything the bot says, editable (?tab=messages)
     Menu         the party menu (party/menu.py): dishes by the tray or by the
                  piece, each size's price and PPP; replaced by uploading a CSV,
@@ -57,10 +60,10 @@ from app.core import locale
 from app.core.config import settings
 from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
-from app.db.models import AdminUser, PartyOrder
+from app.db.models import AdminUser, PartyEvent, PartyOrder
 from app.db.session import get_session
-from app.party import (config, coupons, delivery, editing, flow, imports, loyalty, nudges,
-                       orders, payments, reports, rules, sending)
+from app.party import (config, coupons, delivery, editing, flow, imports, loyalty,
+                       nudge_views, nudges, orders, payments, reports, rules, sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import sessions as meal_sessions
@@ -71,6 +74,7 @@ from app.party import wa_templates
 from app.party.config import MODES, PartyConfigError
 from app.services import customer_admin, media, media_thumbs, promotions
 from app.services import ad_spend as meta_ads
+from app.sft import periods
 
 log = get_logger(__name__)
 def _served_here() -> None:
@@ -255,6 +259,8 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                      q: str = "", page: int = 1,
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
                      by: str = "", edit: str = "", tests: str = "", dish: str = "",
+                     part: str = "", status: str = "", lead_flow: str = Query("", alias="flow"),
+                     fresh: str = "",
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
@@ -394,17 +400,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                                        fresh=request.query_params.get("refresh") == "1")
                       if current_user.is_admin else None))
     elif tab == "nudges":
-        live = await wa_templates.live(fresh=True)
-        context.update(
-            nudge_text={key: ", ".join(format(h, "g") for h in cfg.nudge_hours.get(key, []))
-                        for key in c.NUDGE_RULES},
-            escalate_text={key: format(cfg.escalate_hours.get(key, 0), "g")
-                           for key in c.NUDGE_RULES},
-            # Reminder 1 and 2's template per stage (the last one repeats).
-            stage_templates={key: [cfg.template_for(key, 1), cfg.template_for(key, 2)]
-                             for key in c.NUDGE_RULES},
-            choices=wa_templates.choices, update_labels=UPDATE_LABELS,
-            live=live, fields=wa_templates.FIELDS, catalogue=wa_templates.catalogue())
+        context.update(await _nudges_context(request, session, cfg, part, status=status,
+                                             lead_flow=lead_flow, page=page,
+                                             fresh=fresh == "1"))
     elif tab == "messages":
         context.update(texts=[(key, label, default, (cfg.texts or {}).get(key, ""))
                               for key, (label, default) in c.TEXTS.items()])
@@ -647,6 +645,81 @@ async def save_ad_spend(request: Request, session: AsyncSession = Depends(get_se
                                  if amount > 0 else f"Removed the Google Ads spend for {shown}."))
 
 
+def _nudge_range(request: Request, cfg) -> periods.Range:
+    """The Sent messages and Report dates: a preset (?range=30) or From/To,
+    in Party Orders' own timezone; the last 30 days when nothing is chosen."""
+    q = request.query_params
+    custom = q.get("from") or q.get("to")
+    return periods.resolve(q.get("range") or (periods.CUSTOM if custom else None),
+                           q.get("from"), q.get("to"), tz=cfg.timezone, default="30")
+
+
+async def _nudges_context(request: Request, session: AsyncSession, cfg, part: str, *,
+                          status: str, lead_flow: str, page: int, fresh: bool) -> dict:
+    """The Nudges tab, laid out like the other bots' Nudges page: the on / off
+    bar, a warning for templates WhatsApp would not take, then its sections."""
+    part = part if part in nudge_views.SECTIONS else "rules"
+    # Approval is read again on Messages and on "Check approval now";
+    # elsewhere the last five minutes' answer does.
+    live = await wa_templates.live(fresh=fresh or part == "messages")
+    out: dict = {
+        "part": part, "sections": nudge_views.SECTIONS, "hours": range(0, 25), "live": live,
+        "blocked": nudge_views.blocked(cfg, live), "waiting": nudge_views.waiting(live),
+        "nudge_url": lambda **kw: _url(request, tab="nudges", **kw),
+        "nudge_text": {key: ", ".join(format(h, "g") for h in cfg.nudge_hours.get(key, []))
+                       for key in c.NUDGE_RULES},
+        "escalate_text": {key: format(cfg.escalate_hours.get(key, 0), "g")
+                          for key in c.NUDGE_RULES},
+        # Reminder 1 and 2's template per stage (the last one repeats).
+        "stage_templates": {key: [cfg.template_for(key, 1), cfg.template_for(key, 2)]
+                            for key in c.NUDGE_RULES},
+        # The party stages each rule watches ("Link sent, Event details pending").
+        "rule_stages": {key: [c.STAGES[stage] for stage, (rule, _) in c.NUDGE_STAGES.items()
+                              if rule == key] for key in c.NUDGE_RULES},
+        "choices": wa_templates.choices, "update_labels": UPDATE_LABELS,
+        "fields": wa_templates.FIELDS, "catalogue": wa_templates.catalogue()}
+    if part == "messages":
+        out["templates"] = nudge_views.catalogue_rows(cfg, live)
+    if part == "leads":
+        rows = await nudge_views.leads(session)
+        counts = {key: 0 for key in nudge_views.FLOWS}
+        for _, key in rows:
+            counts[key] = counts.get(key, 0) + 1
+        chosen = lead_flow if lead_flow in nudge_views.FLOWS else ""
+        if chosen:
+            rows = [row for row in rows if row[1] == chosen]
+        paged = listing.Page.of(page, PAGE_SIZE, len(rows))
+        shown = rows[paged.offset:paged.offset + paged.size]
+        out.update(flows=nudge_views.FLOWS, flow=chosen, flow_counts=counts, lead_rows=shown,
+                   next_of={o.id: nudges.next_nudge(o, cfg) for o, _ in shown},
+                   pager=paged,
+                   pager_url=lambda **kw: _url(request, tab="nudges", part="leads",
+                                               flow=chosen, **kw))
+    if part in ("sent", "report"):
+        rng = _nudge_range(request, cfg)
+        where = rng.where(PartyEvent.at)
+        out.update(rng=rng, presets=periods.PRESETS,
+                   csv_query=urlencode(rng.query()))
+        if part == "sent":
+            rows = await nudge_views.sent(session, where)
+            chosen = status if status in nudge_views.STATUSES else ""
+            out["sent_summary"] = nudge_views.summary(rows)
+            if chosen:
+                rows = [row for row in rows if row.status == chosen]
+            paged = listing.Page.of(page, 100, len(rows))
+            kept = {**rng.query(), "status": chosen}
+            out.update(sent_rows=rows[paged.offset:paged.offset + paged.size], status=chosen,
+                       statuses=nudge_views.STATUSES, pager=paged,
+                       pager_url=lambda **kw: _url(request, tab="nudges", part="sent",
+                                                   **{**kept, **kw}),
+                       status_url=lambda key: _url(request, tab="nudges", part="sent",
+                                                   **{**rng.query(), "status": key}),
+                       rule_name=nudge_views.rule_name)
+        else:
+            out["report"] = await nudge_views.report(session, where)
+    return out
+
+
 def _stage_templates(form, key: str) -> list[str]:
     first = str(form.get(f"template_{key}_1") or "").strip()
     second = str(form.get(f"template_{key}_2") or "").strip()
@@ -658,38 +731,92 @@ def _stage_templates(form, key: str) -> list[str]:
 @router.post("/nudges", name="admin_party_nudges")
 async def save_nudges(request: Request, session: AsyncSession = Depends(get_session),
                       current_user: AdminUser = Depends(require_admin)):
-    """The Nudges tab: reminders by stage, their templates after WhatsApp's
-    24 hours, the executive hand-over, the Later check-in, the updates."""
+    """The Nudges tab, one part at a time as on the other bots' Nudges page
+    (`part`): "settings" the on / off bar and the send hours, "rules" the
+    Targeting Rules (reminders, their On switches and templates, the hand-over
+    to an executive), "sequence" the Later check-in and the updates after
+    payment. Without `part`, all of them at once."""
     form = await request.form()
     cfg = await config.load(session, fresh=True)
-    back = _url(request, tab="nudges")
+    part = str(form.get("part") or "")
+    shown = str(form.get("shown") or part)
+    back = _url(request, tab="nudges",
+                part=shown if shown in nudge_views.SECTIONS and shown != "rules" else "")
+    data = cfg.model_dump()
     try:
-        data = {
-            **cfg.model_dump(),
-            "nudges_on": form.get("nudges_on") == "1",
-            "timezone": str(form.get("timezone") or cfg.timezone).strip(),
-            "send_from_hour": _int(form.get("send_from_hour"), "Send from"),
-            "send_until_hour": _int(form.get("send_until_hour"), "Send until"),
-            "nudge_hours": {key: str(form.get(f"nudge_{key}") or "")
-                            for key in c.NUDGE_RULES if f"nudge_{key}" in form},
-            "escalate_hours": {key: str(form.get(f"escalate_{key}") or "0")
-                               for key in c.NUDGE_RULES if f"escalate_{key}" in form},
-            # Reminder 1's and 2's template; an empty second one repeats the
-            # first, an empty first one means none goes after the 24 hours.
-            "nudge_templates": {**cfg.nudge_templates,
-                                **{key: _stage_templates(form, key)
-                                   for key in c.NUDGE_RULES if f"template_{key}_1" in form}},
-            "later_template": str(form.get("later_template", cfg.later_template) or "").strip(),
-            "update_templates": {**cfg.update_templates,
-                                 **{key: str(form.get(f"update_{key}") or "").strip()
-                                    for key in UPDATE_LABELS if f"update_{key}" in form}},
-        }
+        if part in ("", "settings"):
+            data.update({
+                "nudges_on": form.get("nudges_on") == "1",
+                "timezone": str(form.get("timezone") or cfg.timezone).strip(),
+                "send_from_hour": _int(form.get("send_from_hour"), "Send from"),
+                "send_until_hour": _int(form.get("send_until_hour"), "Send until")})
+        if part in ("", "rules"):
+            data.update({
+                "nudge_hours": {key: str(form.get(f"nudge_{key}") or "")
+                                for key in c.NUDGE_RULES if f"nudge_{key}" in form},
+                "escalate_hours": {key: str(form.get(f"escalate_{key}") or "0")
+                                   for key in c.NUDGE_RULES if f"escalate_{key}" in form},
+                # Reminder 1's and 2's template; an empty second one repeats the
+                # first, an empty first one means none goes after the 24 hours.
+                "nudge_templates": {**cfg.nudge_templates,
+                                    **{key: _stage_templates(form, key)
+                                       for key in c.NUDGE_RULES if f"template_{key}_1" in form}}})
+            if part == "rules":
+                # Each stage's On switch (an unticked box is not sent at all).
+                data["nudges_off"] = [key for key in c.NUDGE_RULES if f"on_{key}" not in form]
+        if part in ("", "sequence"):
+            data.update({
+                "later_template": str(form.get("later_template", cfg.later_template) or "").strip(),
+                "update_templates": {**cfg.update_templates,
+                                     **{key: str(form.get(f"update_{key}") or "").strip()
+                                        for key in UPDATE_LABELS if f"update_{key}" in form}}})
         saved = await config.save(session, data, current_user.email)
     except (PartyConfigError, ValueError) as exc:
         return redirect(back, flash=("error", f"Not saved: {exc}"))
-    log.info("party_nudges_saved", on=saved.nudges_on, by=current_user.email)
+    log.info("party_nudges_saved", part=part or "all", on=saved.nudges_on, by=current_user.email)
     state = "on" if saved.nudges_on else "off"
-    return redirect(back, flash=("success", f"Saved. The follow-ups are {state}."))
+    done = {"rules": "Saved the targeting rules.",
+            "sequence": "Saved the Later check-in and the updates."}.get(part, "Saved.")
+    return redirect(back, flash=("success", f"{done} The follow-ups are {state}."))
+
+
+@router.get("/nudges/sent.csv", name="admin_party_nudges_sent_csv")
+async def nudges_sent_csv(request: Request, session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    """The Nudges tab's Sent messages, for the same dates."""
+    cfg = await config.load(session)
+    rng = _nudge_range(request, cfg)
+    rows = await nudge_views.sent(session, rng.where(PartyEvent.at))
+    out = io.StringIO()
+    writer = csv_safe.writer(out)
+    writer.writerow(("When", "Party Order ID", "Customer name", "WhatsApp number", "For",
+                     "Template", "Status", "Detail"))
+    for row in rows:
+        o = row.order
+        writer.writerow([_local(cfg, row.event.at), o.number,
+                         o.customer_name or o.profile_name or "", o.whatsapp_number, row.what,
+                         row.template, nudge_views.STATUSES[row.status], row.event.detail])
+    return _csv(out, f"party-nudges-sent-{rng.key}.csv")
+
+
+@router.get("/nudges/report.csv", name="admin_party_nudges_report_csv")
+async def nudges_report_csv(request: Request, session: AsyncSession = Depends(get_session),
+                            current_user: AdminUser = Depends(require_admin)):
+    """The Nudges tab's Report, for the same dates."""
+    cfg = await config.load(session)
+    rng = _nudge_range(request, cfg)
+    found = await nudge_views.report(session, rng.where(PartyEvent.at))
+    out = io.StringIO()
+    writer = csv_safe.writer(out)
+    writer.writerow(("Stage", *nudge_views.COLUMNS))
+    writer.writerows(row.cells() for row in found.rows if row.any)
+    writer.writerow(found.total.cells())
+    return _csv(out, f"party-nudges-report-{rng.key}.csv")
+
+
+def _csv(out: io.StringIO, name: str) -> StreamingResponse:
+    return StreamingResponse(iter([out.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/import", name="admin_party_import")
