@@ -127,6 +127,31 @@ async def advance(session: AsyncSession, order: Order, stage: OrderStage) -> boo
 COURIER_MESSAGE_HOURS = 6
 
 
+def late_delivered(order: Order, now: datetime | None = None) -> bool:
+    """Set Delivered more than COURIER_MESSAGE_HOURS after the food was due
+    (its slot, else when it was ready, else when it was placed): a close-out,
+    not a fresh delivery."""
+    now = now or datetime.now(timezone.utc)
+    since = order.slot_ends_at or order.slot_starts_at or order.ready_at or order.created_at
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    return since is not None and now - since > timedelta(hours=COURIER_MESSAGE_HOURS)
+
+
+def skip_late_feedback(order: Order, now: datetime | None = None) -> bool:
+    """No "how was your food?" for an order closed out late (17 Dec 2026: seven
+    SMO India orders set Delivered by hand days after their slot each got one
+    30 minutes later, some for food that may never have come). The feedback
+    job asks only where feedback_requested_at is empty, so it is filled now.
+    True if the request was skipped."""
+    now = now or datetime.now(timezone.utc)
+    if order.feedback_requested_at is None and late_delivered(order, now):
+        order.feedback_requested_at = now
+        log.info("feedback_request_skipped_late", order_number=order.order_number)
+        return True
+    return False
+
+
 async def courier_delivered(session: AsyncSession, order: Order, by: str) -> bool:
     """A rider partner (Shiprocket, Shadowfax) says the food is delivered: the
     order moves to Delivered as an Uber delivery does (dispatch.track), with
@@ -154,6 +179,7 @@ async def courier_delivered(session: AsyncSession, order: Order, by: str) -> boo
     else:
         moved = orders.set_stage(order, OrderStage.DELIVERED)
         if moved:
+            skip_late_feedback(order, now)     # moved quietly: no late feedback request either
             await session.flush()
             await crm_sync.push_order_stage(order, OrderStage.DELIVERED,
                                             delivered_at=order.delivered_at)

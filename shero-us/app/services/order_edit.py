@@ -123,6 +123,13 @@ async def set_status(session: AsyncSession, order: Order, stage: str, who: str) 
     record(order, who, f"Status: {before} -> {stage}")
     await _push_stage(order, OrderStage(stage))
     notes = []
+    if stage == str(OrderStage.DELIVERED):
+        from app.services import order_updates
+        if order_updates.skip_late_feedback(order):
+            record(order, who, "No feedback request: set Delivered more than "
+                   f"{order_updates.COURIER_MESSAGE_HOURS} hours after the order was due")
+            notes.append("The customer will not be asked for feedback: this was set Delivered "
+                         f"more than {order_updates.COURIER_MESSAGE_HOURS} hours after it was due.")
     if stage == str(OrderStage.CANCELLED) and is_paid(order) and \
             Decimal(order.refund_amount or 0) < Decimal(order.total or 0):
         notes.append("Cancelled without a refund: the customer was charged "

@@ -489,3 +489,29 @@ async def test_the_confirm_screen_explains_every_rupee_of_the_refund(
     assert "data-bill-compare" in page and "data-refund-explained" in page
     assert "Coupon SHERO30 (30% of the dishes)" in page
     assert "its 30% coupon share" in page and "Delivery" in page
+
+
+async def test_a_late_hand_set_delivered_asks_no_feedback(admin, session, customer, outlet):
+    """17 Dec 2026: seven SMO India orders set Delivered by hand days after their
+    slot each got "how was your food?" 30 minutes later. An order closed out
+    more than COURIER_MESSAGE_HOURS after it was due asks for no feedback."""
+    from app.services import order_updates
+    from app.services import orders as order_service
+
+    slot_old = await _slot(session, outlet, 1)
+    late = await _order(session, customer, outlet, slot=slot_old)
+    # Its slot was three days ago, and it was never marked delivered.
+    late.slot_starts_at = late.slot_ends_at = datetime.now(timezone.utc) - timedelta(days=3)
+    await session.flush()
+    notes = await order_edit.set_status(session, late, "Delivered", "ops@shero.test")
+    assert late.feedback_requested_at is not None and "not be asked for feedback" in notes[0]
+    assert "No feedback request" in late.edits[-1]["what"]
+    # The feedback job finds nothing to ask, even once its delay has passed.
+    due = await order_service.find_orders_for_feedback(
+        session, now=datetime.now(timezone.utc) + timedelta(hours=2))
+    assert late not in due
+
+    # Delivered on time: the request still goes out as before.
+    assert order_updates.late_delivered(late) is True
+    late.slot_starts_at = late.slot_ends_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    assert order_updates.late_delivered(late) is False
