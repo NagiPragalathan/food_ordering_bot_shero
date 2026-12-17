@@ -149,6 +149,7 @@ async def partner_items(session: AsyncSession, order: Order) -> list[str]:
     menu = dict((await session.execute(
         select(MenuItem.retailer_id, MenuItem.cost_price)
         .where(MenuItem.retailer_id.in_(missing)))).all()) if missing else {}
+    contents = await combo_contents(session, lines)
     texts, total, unpriced = [], Decimal("0"), 0
     for line in lines:
         try:
@@ -156,6 +157,9 @@ async def partner_items(session: AsyncSession, order: Order) -> list[str]:
         except (TypeError, ValueError):
             quantity = 1
         name = " ".join(str(line.get("name") or line.get("retailer_id") or "?").split())
+        inside = contents.get(str(line.get("retailer_id")))
+        if inside:
+            name = f"{name}: {inside}"
         ppp = _decimal(line.get("unit_ppp"))
         if ppp is None:
             ppp = _decimal(menu.get(str(line.get("retailer_id"))))
@@ -175,6 +179,31 @@ async def partner_items(session: AsyncSession, order: Order) -> list[str]:
     if unpriced:
         summary += f", plus {unpriced} dish{'' if unpriced == 1 else 'es'} without a PPP"
     return texts + [summary]
+
+
+# A combo's contents, as its menu description lists them, cut to this length.
+COMBO_CONTENTS_MAX = 220
+
+
+async def combo_contents(session: AsyncSession, lines: list[dict]) -> dict[str, str]:
+    """What is in each combo on the order, from its menu description ("White
+    rice 450ml, sundaikai vathakulambu 150ml, ..."), so the kitchen knows what
+    to cook: the alert showed only "1 x Lunch Combo 2" (owner, 17 Dec 2026).
+    A combo is a dish with "combo" in its name; one with no description is
+    left as it is."""
+    ids = [str(line.get("retailer_id")) for line in lines
+           if line.get("retailer_id") and "combo" in str(line.get("name") or "").lower()]
+    if not ids:
+        return {}
+    found = {}
+    for rid, description in (await session.execute(
+            select(MenuItem.retailer_id, MenuItem.description)
+            .where(MenuItem.retailer_id.in_(ids)))).all():
+        text = " ".join(str(description or "").split())
+        if text:
+            found[rid] = text if len(text) <= COMBO_CONTENTS_MAX \
+                else text[:COMBO_CONTENTS_MAX - 1] + "…"
+    return found
 
 
 def sections(texts: list[str]) -> list[str]:

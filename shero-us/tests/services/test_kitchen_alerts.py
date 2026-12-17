@@ -246,6 +246,29 @@ async def test_each_dish_carries_its_ppp_and_never_the_mrp(session, customer, ou
         assert mrp not in joined
 
 
+async def test_a_combo_lists_what_is_in_it_for_the_kitchen(session, customer, outlet, menu):
+    """Owner, 17 Dec 2026: for a combo the kitchen saw only "1 x Lunch Combo 2".
+    Its contents come from the menu's description, before the PPP."""
+    dish = next(iter(menu.values()))
+    from app.db.models import MenuItem
+    session.add(MenuItem(category_id=dish.category_id, retailer_id="combos-lunch-lunch-combo-2",
+                         name="Lunch Combo 2", price=Decimal("180"), cost_price=Decimal("130"),
+                         description="White rice 450ml,\n sundaikai vathakulambu 150ml",
+                         is_available=True))
+    await session.flush()
+    order = await _paid_order(session, customer, outlet)
+    order.items = [
+        {"retailer_id": "combos-lunch-lunch-combo-2", "name": "Lunch Combo 2", "quantity": 1,
+         "unit_price": "180.00", "unit_ppp": "130.00"},
+        {"retailer_id": dish.retailer_id, "name": dish.name, "quantity": 1,
+         "unit_price": "12.50", "unit_ppp": "8.16"}]
+    texts = await kitchen_alerts.partner_items(session, order)
+    assert texts[0] == ("1 x Lunch Combo 2: White rice 450ml, sundaikai vathakulambu 150ml "
+                        "(PPP $130.00)")
+    assert texts[1] == f"1 x {dish.name} (PPP $8.16)"          # not a combo: as before
+    assert texts[-1] == "Total PPP: $138.16"
+
+
 async def test_an_order_from_before_takes_the_menus_ppp(session, customer, outlet, menu):
     """Orders priced before the PPP was kept on the order: the menu's PPP."""
     order = await _paid_order(session, customer, outlet)
