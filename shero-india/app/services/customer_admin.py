@@ -34,12 +34,18 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import (
     Conversation,
+    CrmOutbox,
     Customer,
     CustomerAddress,
+    NudgeLead,
+    NudgeSend,
     Order,
     Outlet,
+    PartyEvent,
+    PartyOrder,
     PaymentStatus,
     SlotHold,
+    WelcomeMenuChat,
 )
 from app.integrations.zoho import crm
 from app.integrations.zoho import fields as f
@@ -309,9 +315,68 @@ async def delete_customer(session: AsyncSession, customer: Customer) -> dict:
         delete(CustomerAddress).where(CustomerAddress.customer_id == customer.id)
     )).rowcount or 0
     await session.execute(delete(Conversation).where(Conversation.customer_id == customer.id))
+    # SQLite does not apply ON DELETE CASCADE here, so these go by hand: a
+    # nudge history left behind would stop the "new lead" nudges, and an
+    # outbox row would keep trying to push a customer who is gone.
+    await session.execute(delete(NudgeSend).where(NudgeSend.customer_id == customer.id))
+    await session.execute(delete(NudgeLead).where(NudgeLead.customer_id == customer.id))
+    await session.execute(delete(CrmOutbox).where(CrmOutbox.customer_id == customer.id))
     await session.delete(customer)
     await session.flush()
     log.info("admin_customer_deleted", customer_id=str(customer.id), **removed)
+    return removed
+
+
+# --- Delete a WhatsApp number (Customers page and Party Orders > Customers) -----
+def _digits(number: str | None) -> str:
+    return "".join(ch for ch in (number or "") if ch.isdigit())
+
+
+async def paid_party_orders(session: AsyncSession, number: str) -> int:
+    """Party orders this number really paid for (not a test payment). They
+    stay: the kitchens' payouts and the sales figures are counted from them."""
+    return int(await session.scalar(select(func.count(PartyOrder.id)).where(
+        PartyOrder.whatsapp_number == _digits(number), PartyOrder.paid_at.is_not(None),
+        PartyOrder.test_payment.is_(False))) or 0)
+
+
+async def can_delete(session: AsyncSession, number: str) -> None:
+    """Raises ValueError (the reason, for the admin) when the number must stay.
+    Called before anything is changed, Zoho included."""
+    paid = await paid_party_orders(session, number)
+    if paid:
+        raise ValueError(f"+{_digits(number)} has {paid} paid party order"
+                         f"{'' if paid == 1 else 's'}. Paid orders stay for the kitchens' "
+                         "payouts and the sales figures, so this number can't be deleted.")
+
+
+async def delete_number(session: AsyncSession, number: str) -> dict:
+    """Everything the bots remember about a WhatsApp number, so its next
+    message is a brand-new lead: the customer with their chat, orders,
+    addresses, points and nudges; their party orders; and the welcome menu's
+    note that it was sent (without which "hi" gets no menu for 24 hours).
+
+    Kept: the log of messages that arrived (it stops Gallabox's retries being
+    answered twice), Shero Food Training's own record (SFT has its own
+    Forget), and Zoho (see forget_in_zoho). Raises ValueError, changing
+    nothing, when the number has a paid party order (can_delete)."""
+    digits = _digits(number)
+    await can_delete(session, digits)
+    removed = {"orders": 0, "addresses": 0, "party_orders": 0, "customer": False}
+    party_ids = list((await session.execute(
+        select(PartyOrder.id).where(PartyOrder.whatsapp_number == digits))).scalars())
+    if party_ids:
+        await session.execute(delete(PartyEvent).where(PartyEvent.party_id.in_(party_ids)))
+        await session.execute(delete(PartyOrder).where(PartyOrder.id.in_(party_ids)))
+        removed["party_orders"] = len(party_ids)
+    customer = await customer_service.get_customer(session, digits)
+    if customer is not None:
+        removed.update(await delete_customer(session, customer))
+        removed["customer"] = True
+    await session.execute(delete(WelcomeMenuChat).where(WelcomeMenuChat.whatsapp_number == digits))
+    await session.flush()
+    log.info("admin_number_deleted", number_tail=digits[-4:],
+             **{k: v for k, v in removed.items() if k != "customer"})
     return removed
 
 

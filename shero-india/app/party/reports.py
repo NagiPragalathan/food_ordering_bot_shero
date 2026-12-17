@@ -52,7 +52,8 @@ async def customers(session: AsyncSession, *, q: str = "", offset: int = 0,
         select(PartyOrder.whatsapp_number, func.count(PartyOrder.id),
                func.coalesce(func.sum(case((paid, 1), else_=0)), 0),
                func.coalesce(func.sum(case((real, PartyOrder.amount_paid), else_=0)), 0),
-               last, func.min(PartyOrder.created_at))
+               last, func.min(PartyOrder.created_at),
+               func.coalesce(func.sum(case((real, 1), else_=0)), 0))
         .where(*where).group_by(PartyOrder.whatsapp_number)
         .order_by(last.desc()).offset(offset).limit(limit))).all()
     numbers = [row[0] for row in rows]
@@ -63,9 +64,11 @@ async def customers(session: AsyncSession, *, q: str = "", offset: int = 0,
                 .order_by(PartyOrder.created_at))).scalars():
             latest[order.whatsapp_number] = order
     found = []
-    for number, count, paid_count, spent, last_at, first_at in rows:
+    for number, count, paid_count, spent, last_at, first_at, real_paid in rows:
         order = latest.get(number)
         found.append({"number": number, "orders": int(count), "paid": int(paid_count or 0),
+                      # Paid for real (not a test payment): such a number can't be deleted.
+                      "real_paid": int(real_paid or 0),
                       "spent": rules.money(spent or 0), "last_at": last_at,
                       "first_at": first_at,
                       "name": (order.customer_name or order.profile_name or "") if order else "",

@@ -301,7 +301,7 @@
     <div class="overflow-x-auto">
       <table class="w-full min-w-[40rem] text-sm" data-party-customer-list>
         <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
-          <tr><th class="px-4 py-2.5 font-medium">Customer</th><th class="px-4 py-2.5 text-right font-medium">Party orders</th><th class="px-4 py-2.5 text-right font-medium">Paid</th><th class="px-4 py-2.5 text-right font-medium">Spent</th>{% if loyalty_on or points %}<th class="px-4 py-2.5 text-right font-medium">Points</th>{% endif %}<th class="px-4 py-2.5 font-medium">Latest</th><th class="px-4 py-2.5 font-medium">Last active</th></tr>
+          <tr><th class="px-4 py-2.5 font-medium">Customer</th><th class="px-4 py-2.5 text-right font-medium">Party orders</th><th class="px-4 py-2.5 text-right font-medium">Paid</th><th class="px-4 py-2.5 text-right font-medium">Spent</th>{% if loyalty_on or points %}<th class="px-4 py-2.5 text-right font-medium">Points</th>{% endif %}<th class="px-4 py-2.5 font-medium">Latest</th><th class="px-4 py-2.5 font-medium">Last active</th><th class="px-4 py-2.5"><span class="sr-only">Delete</span></th></tr>
         </thead>
         <tbody class="divide-y divide-stone-100">
           {% for p in people %}
@@ -314,6 +314,34 @@
             {% if loyalty_on or points %}<td class="px-4 py-3 text-right tabular-nums">{{ '{:,}'.format(points.get(p.number, 0)) }}</td>{% endif %}
             <td class="px-4 py-3"><a href="{{ url(order=p.latest) }}" class="font-medium text-brand-700 hover:underline">{{ p.latest }}</a><span class="block text-xs text-stone-500">{{ c.STAGES.get(p.stage, p.stage) }}</span></td>
             <td class="px-4 py-3 text-xs text-stone-600">{{ local(p.last_at) }}</td>
+            <td class="px-4 py-3">
+              {% set who = (p.name ~ ' (+' ~ p.number ~ ')') if p.name else ('+' ~ p.number) %}
+              {% if p.real_paid %}
+              <span class="block text-right text-xs text-stone-400" title="Paid party orders stay for the kitchens' payouts and the sales figures">Has paid orders</span>
+              {% else %}
+              <div class="flex justify-end gap-1.5">
+                {% if zoho_connected %}
+                <form method="post" action="{{ url_for('admin_party_customer_delete') }}" data-busy="Forgetting…" data-party-customer-forget
+                      data-confirm-title="Forget this customer?" data-confirm-ok="Forget completely"
+                      data-confirm="Forget {{ who }} completely? This deletes their {{ p.orders }} party order{{ '' if p.orders == 1 else 's' }}, their chat, food orders and addresses here AND their Lead/Contact in Zoho (kept in Zoho's Recycle Bin for 60 days). The bot will treat their next message as a brand-new lead.">
+                  <input type="hidden" name="number" value="{{ p.number }}"><input type="hidden" name="q" value="{{ query }}"><input type="hidden" name="forget" value="1">
+                  <button title="Forget completely (here and in Zoho)"
+                          class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-50">Forget</button>
+                </form>
+                {% endif %}
+                <form method="post" action="{{ url_for('admin_party_customer_delete') }}" data-busy="Deleting…" data-party-customer-delete
+                      data-confirm-title="Delete this customer?" data-confirm-ok="Delete"
+                      data-confirm="Delete {{ who }}? This deletes their {{ p.orders }} party order{{ '' if p.orders == 1 else 's' }}, their chat, food orders and addresses here, so the bot treats their next message as a brand-new lead. Zoho is not changed. This cannot be undone.">
+                  <input type="hidden" name="number" value="{{ p.number }}"><input type="hidden" name="q" value="{{ query }}">
+                  <button title="Delete" aria-label="Delete {{ who }}"
+                          class="rounded-lg p-1.5 text-stone-400 ring-1 ring-inset ring-stone-200 hover:bg-red-50 hover:text-red-600 hover:ring-red-200">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg>
+                  </button>
+                </form>
+              </div>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>
@@ -324,5 +352,52 @@
   {% else %}
   <div class="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center text-sm text-stone-500" data-party-customers-empty>{% if query %}Nobody matches "{{ query }}".{% else %}No party customers yet.{% endif %}</div>
   {% endif %}
+  <p class="text-xs text-stone-500"><b>Delete</b> removes everything the bots remember about the number (party orders, chat, food orders, addresses, points, nudges), so their next "Hi" gets the welcome menu as a new lead. <b>Forget</b> also deletes their Lead/Contact in Zoho, so they are not greeted by name. A number with a paid party order can't be deleted.</p>
 </section>
+
+{# Confirms Delete and Forget in the page's own style (as on the Customers page). #}
+<dialog id="party-confirm-dialog" aria-labelledby="party-confirm-title"
+        class="w-[calc(100%-2rem)] max-w-md rounded-2xl border-0 p-0 shadow-xl backdrop:bg-stone-900/50">
+  <div class="p-5">
+    <h2 id="party-confirm-title" class="text-base font-semibold text-stone-900" data-confirm-title>Are you sure?</h2>
+    <p class="mt-2 text-sm text-stone-600" data-confirm-message></p>
+  </div>
+  <div class="flex justify-end gap-2 border-t border-stone-100 bg-stone-50 px-5 py-3">
+    <button type="button" data-confirm-cancel
+            class="min-h-[44px] rounded-lg bg-white px-4 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+    <button type="button" data-confirm-ok
+            class="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2">Confirm</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  const box = document.getElementById('party-confirm-dialog');
+  if (!box) return;
+  let pending = null;
+  box.querySelector('[data-confirm-cancel]').addEventListener('click', () => box.close());
+  box.querySelector('[data-confirm-ok]').addEventListener('click', () => {
+    const form = pending;
+    box.close();
+    if (form) { form.dataset.confirmed = '1'; form.requestSubmit(); }
+  });
+  document.querySelectorAll('[data-party-customers] form[data-confirm]').forEach(form => {
+    form.addEventListener('submit', event => {
+      if (!form.dataset.confirmed) {
+        event.preventDefault();
+        pending = form;
+        box.querySelector('[data-confirm-title]').textContent = form.dataset.confirmTitle || 'Are you sure?';
+        box.querySelector('[data-confirm-message]').textContent = form.dataset.confirm;
+        box.querySelector('[data-confirm-ok]').textContent = form.dataset.confirmOk || 'Confirm';
+        box.showModal();
+        box.querySelector('[data-confirm-cancel]').focus();
+        return;
+      }
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.classList.add('opacity-70', 'cursor-wait');
+      button.textContent = form.dataset.busy;
+    });
+  });
+})();
+</script>
 {% endif %}
