@@ -51,13 +51,29 @@ async def test_reorder_steps_count_after_the_first_payment_and_in_the_dates(sess
 
     rng = periods.resolve("custom", "2026-12-05", "2026-12-15", tz="Asia/Kolkata")
     rows = {r["stage"]: r["count"] for r in await reorder_funnel.counts(session, rng)}
-    assert rows == {"Came back": 3, "Cart created": 3, "Kitchen picked": 3, "Slot picked": 2,
-                    "Payment link sent": 1, "Reordered": 1}
+    assert rows == {"Came back to order again": 3, "Built a new cart": 3, "Picked a kitchen": 3,
+                    "Picked a delivery slot": 2,
+                    "Got a payment link": 1, "Paid again (reordered)": 1}
 
 
 async def test_all_time_counts_every_return(session):
     await person(session, "919800000004", stamps(link=3), [1])
     await person(session, "919800000002", stamps(cart=1), [1, 11])
     rows = await reorder_funnel.counts(session, periods.resolve("all", None, None, tz="Asia/Kolkata"))
-    assert [(r["stage"], r["count"]) for r in rows][::5] == [("Came back", 2), ("Reordered", 1)]
+    assert [(r["stage"], r["count"]) for r in rows][::5] == [("Came back to order again", 2), ("Paid again (reordered)", 1)]
     assert rows[0]["percent"] == 100 and rows[-1]["percent"] == 50
+
+
+async def test_each_step_names_its_customers_and_who_stopped_there(session):
+    """Owner, 17 Dec 2026: each step with what it means and the actual
+    customers in it, those who stopped there first."""
+    await person(session, "919800000001", stamps(cart=10, outlet=10), [1])      # stops at kitchen
+    await person(session, "919800000002", stamps(cart=1), [1, 11])              # paid again
+    rng = periods.resolve("custom", "2026-12-05", "2026-12-15", tz="Asia/Kolkata")
+    rows = {r["stage"]: r for r in await reorder_funnel.counts(session, rng)}
+    kitchen = rows["Picked a kitchen"]
+    assert kitchen["meaning"].startswith("Those who went on to pick a kitchen")
+    assert [p["phone"] for p in kitchen["people"]] == ["0001", "0002"]          # stopped here first
+    assert kitchen["stopped_here"] == 1 and kitchen["people"][0]["stopped"] == kitchen["step"]
+    assert [p["phone"] for p in rows["Paid again (reordered)"]["people"]] == ["0002"]
+    assert "already paid for an order before" in rows["Came back to order again"]["meaning"]

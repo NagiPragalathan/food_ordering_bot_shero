@@ -36,11 +36,22 @@ STEPS = [
     LeadStage.SLOT_SELECTED,
     LeadStage.PAYMENT_LINK_SENT,
 ]
-REORDERED = "Reordered"
-CAME_BACK = "Came back"
-LABELS = {str(LeadStage.CUISINE_SELECTED): "Chose a cuisine", str(LeadStage.CART_CREATED): "Cart created",
-          str(LeadStage.OUTLET_SELECTED): "Kitchen picked", str(LeadStage.SLOT_SELECTED): "Slot picked",
-          str(LeadStage.PAYMENT_LINK_SENT): "Payment link sent"}
+REORDERED = "Paid again (reordered)"
+CAME_BACK = "Came back to order again"
+LABELS = {str(LeadStage.CUISINE_SELECTED): "Chose a cuisine", str(LeadStage.CART_CREATED): "Built a new cart",
+          str(LeadStage.OUTLET_SELECTED): "Picked a kitchen", str(LeadStage.SLOT_SELECTED): "Picked a delivery slot",
+          str(LeadStage.PAYMENT_LINK_SENT): "Got a payment link"}
+# What each step means, shown when the team points at it (owner, 17 Dec
+# 2026: "Came back" was not clear).
+MEANINGS = [
+    "Customers who had already paid for an order before, and started a new one in these dates "
+    "(chose a cuisine, built a cart or paid again).",
+    "Of them, those who added dishes to a new cart.",
+    "Those who went on to pick a kitchen for the new order.",
+    "Those who picked a delivery slot.",
+    "Those who were sent a payment link for the new order.",
+    "Those who paid for the new order: a second (or later) real paid order in these dates.",
+]
 
 
 def _when(raw) -> datetime | None:
@@ -77,30 +88,40 @@ async def counts(session, rng: periods.Range) -> list[dict]:
     """The reorder funnel's rows for the dates: Came back, each step, Reordered;
     each with its count, % of those who came back and a bar width."""
     found = (await session.execute(
-        select(Customer.id, Customer.stage_timestamps, Order.paid_at)
+        select(Customer, Order.paid_at)
         .join(Order, Order.customer_id == Customer.id)
         .where(*metrics.real_paid()).order_by(Order.paid_at))).all()
     people: dict = {}
-    for cid, stamps, paid_at in found:
+    for c, paid_at in found:
         at = _utc(paid_at)
         if at is None:
             continue
-        person = people.setdefault(cid, {"stamps": stamps, "paid": []})
+        person = people.setdefault(c.id, {"customer": c, "paid": []})
         person["paid"].append(at)
-    reached = [0] * (len(STEPS) + 1)
-    came_back = 0
+    steps = len(STEPS) + 1
+    reached: list[list[dict]] = [[] for _ in range(steps)]
     for person in people.values():
         paid = sorted(person["paid"])
-        far = furthest(person["stamps"], paid[0], paid[1:], rng)
+        c = person["customer"]
+        far = furthest(c.stage_timestamps, paid[0], paid[1:], rng)
         if far < 0:
             continue
-        came_back += 1
+        who = {"id": str(c.id), "name": c.shown_name or "No name",
+               "phone": (c.whatsapp_number or "")[-4:], "stopped": far}
         for i in range(far + 1):
-            reached[i] += 1
+            reached[i].append(who)
+    came_back = len(reached[0])
     # The first step is everyone who came back (a later step means they passed it).
     names = [CAME_BACK] + [LABELS[str(s)] for s in STEPS[1:]] + [REORDERED]
-    rows = [{"stage": name, "count": n} for name, n in zip(names, reached)]
-    for row in rows:
-        row["percent"] = round(100 * row["count"] / came_back) if came_back else None
-        row["bar"] = (100 * row["count"] / came_back) if came_back else 0
+    rows = []
+    for i, (name, who) in enumerate(zip(names, reached)):
+        rows.append({
+            "stage": name, "step": i, "count": len(who), "meaning": MEANINGS[i],
+            # The actual customers: those who stopped at this step first.
+            "people": sorted(who, key=lambda p: (p["stopped"] != i, p["name"].lower())),
+            "stopped_here": sum(1 for p in who if p["stopped"] == i),
+            "last": i == steps - 1,
+            "percent": round(100 * len(who) / came_back) if came_back else None,
+            "bar": (100 * len(who) / came_back) if came_back else 0,
+        })
     return rows

@@ -369,14 +369,24 @@
     {# Customers who already paid, ordering again (services/reorder_funnel.py):
        each step on the day it happened, for the same dates. #}
     <div class="mt-5" data-reorder-funnel>
-    {% call ui.card('Reorder funnel', 'Customers who already paid, ordering again: %s' | format(rng.label) if rng.key != 'all'
-                    else 'Customers who already paid, ordering again') %}
+    {% call ui.card('Reorder funnel', 'Customers who paid before, ordering again: %s' | format(rng.label) if rng.key != 'all'
+                    else 'Customers who paid before, ordering again') %}
       {% if reorder_funnel and reorder_funnel[0].count %}
+        {# Point at (or tap) a step: what it means and the actual customers in
+           it, those who stopped there first (owner, 17 Dec 2026). #}
+        <style>
+          [data-reorder-step] { position: relative; outline: none; }
+          [data-reorder-step] .rf-tip { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 30;
+            margin-top: 4px; background: #fff; border-radius: 12px; padding: 10px 12px;
+            box-shadow: 0 10px 25px -5px rgb(0 0 0 / .15); border: 1px solid #e7e5e4; }
+          [data-reorder-step]:hover .rf-tip, [data-reorder-step]:focus-within .rf-tip { display: block; }
+          [data-reorder-step]:hover, [data-reorder-step]:focus-within { z-index: 31; }
+        </style>
         <div class="space-y-3">
           {% for row in reorder_funnel %}
-          <div data-reorder-step="{{ row.stage }}">
+          <div data-reorder-step="{{ row.stage }}" tabindex="0" class="cursor-help rounded-lg">
             <div class="mb-1 flex items-baseline justify-between text-xs">
-              <span class="font-medium text-stone-700">{{ row.stage }}</span>
+              <span class="font-medium text-stone-700">{{ row.stage }} <span class="text-stone-400">ⓘ</span></span>
               <span class="tabular-nums text-stone-500">
                 {{ row.count }}{% if row.percent is not none %} <span class="text-stone-400">· {{ row.percent }}%</span>{% endif %}
               </span>
@@ -385,12 +395,27 @@
               <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
                    style="width: {{ row.bar }}%"></div>
             </div>
+            <div class="rf-tip text-xs" role="tooltip" data-reorder-tip>
+              <p class="text-stone-700">{{ row.meaning }}</p>
+              {% if row.people %}
+              <p class="mt-2 font-semibold text-stone-800">{{ row.count }} customer{{ 's' if row.count != 1 }}{% if not row.last and row.stopped_here %} · {{ row.stopped_here }} stopped here{% endif %}</p>
+              <ul class="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
+                {% for p in row.people %}
+                <li class="flex items-baseline justify-between gap-2">
+                  <a href="{{ url_for('admin_customers') }}?customer={{ p.id }}" class="truncate text-stone-800 hover:text-brand-700 hover:underline">{{ p.name }}</a>
+                  <span class="whitespace-nowrap text-stone-400">…{{ p.phone }}{% if not row.last and p.stopped == row.step %} · <span class="font-semibold text-amber-700">stopped here</span>{% endif %}</span>
+                </li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+            </div>
           </div>
           {% endfor %}
         </div>
         <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-reorder-note>
-          A step counts when a customer who had already paid reached it in these dates; <b>Reordered</b> is a paid
-          order that is not their first. A customer who tried twice counts at their latest try.</p>
+          Point at a step to see what it means and who is in it. A step counts when a customer who had already paid
+          reached it in these dates; <b>Paid again</b> is a paid order that is not their first. A customer who tried
+          twice counts at their latest try.</p>
       {% else %}
         {{ ui.empty('No paid customer came back to order in these dates.') }}
       {% endif %}
