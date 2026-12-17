@@ -73,29 +73,32 @@ class ItemOption:
 
 
 
-def on_sale():
+def on_sale(outlet_ids=None):
     """A dish customers can order: switched on. For a business that requires
     a price (PRICE_REQUIRED: DST India, whose ERP rows can have no Mrp) also
     priced above zero, so nothing is sold at nothing even if switched on by
     mistake. Shero US sells every switched-on dish, as it always has.
 
     In Shero POS mode (SMO India, Settings page) the POS decides instead: a
-    dish is on sale when an open store has it in stock (app/pos/live.py)."""
+    dish is on sale when an open store has it in stock (app/pos/live.py);
+    with `outlet_ids` (the kitchens that deliver to the customer), only one of
+    those. Our own menu has no per-kitchen dishes, so off it changes nothing."""
     from app.pos import live as pos_live
     if pos_live.enabled():
-        return pos_live.on_sale_clause()
+        return pos_live.on_sale_clause(outlet_ids)
     available = MenuItem.is_available.is_(True)
     return available & (MenuItem.price > 0) if settings.price_required else available
 
-async def list_cuisines(session: AsyncSession) -> list[CuisineOption]:
-    """Active cuisines that actually have something available to order."""
+async def list_cuisines(session: AsyncSession, *, outlet_ids=None) -> list[CuisineOption]:
+    """Active cuisines that actually have something available to order
+    (`outlet_ids`: from these kitchens, in POS mode - see on_sale)."""
     rows = await session.execute(
         select(Cuisine, func.count(MenuItem.id))
         .join(Category, Category.cuisine_id == Cuisine.id)
         .join(MenuItem, MenuItem.category_id == Category.id)
         .where(Cuisine.is_active.is_(True),
                Category.is_active.is_(True),
-               on_sale())
+               on_sale(outlet_ids))
         .group_by(Cuisine.id)
         .order_by(Cuisine.position, Cuisine.name)
     )
@@ -105,8 +108,8 @@ async def list_cuisines(session: AsyncSession) -> list[CuisineOption]:
     ]
 
 
-async def list_categories(session: AsyncSession,
-                          cuisine_slug: str) -> list[CategoryOption]:
+async def list_categories(session: AsyncSession, cuisine_slug: str, *,
+                          outlet_ids=None) -> list[CategoryOption]:
     """Categories in a cuisine that have available items."""
     rows = await session.execute(
         select(Category, func.count(MenuItem.id))
@@ -115,7 +118,7 @@ async def list_categories(session: AsyncSession,
         .where(Cuisine.slug == cuisine_slug,
                Cuisine.is_active.is_(True),
                Category.is_active.is_(True),
-               on_sale())
+               on_sale(outlet_ids))
         .group_by(Category.id)
         .order_by(Category.position, Category.name)
     )
@@ -127,29 +130,30 @@ async def list_categories(session: AsyncSession,
 
 
 async def list_items(session: AsyncSession, cuisine_slug: str,
-                     category_slug: str) -> list[ItemOption]:
+                     category_slug: str, *, outlet_ids=None) -> list[ItemOption]:
     rows = await session.execute(
         select(MenuItem)
         .join(Category, MenuItem.category_id == Category.id)
         .join(Cuisine, Category.cuisine_id == Cuisine.id)
         .where(Cuisine.slug == cuisine_slug,
                Category.slug == category_slug,
-               on_sale())
+               on_sale(outlet_ids))
         .order_by(MenuItem.position, MenuItem.name)
     )
-    return await _options(session, list(rows.scalars()))
+    return await _options(session, list(rows.scalars()), outlet_ids=outlet_ids)
 
 
 async def _options(session: AsyncSession, items: list[MenuItem], *,
-                   outlet=None) -> list[ItemOption]:
+                   outlet=None, outlet_ids=None) -> list[ItemOption]:
     """Dishes as options, at our price - or, in Shero POS mode, at the POS's:
     the chosen kitchen's when there is one (dishes it does not sell now are
-    left out), else the lowest of the open stores."""
+    left out), else the lowest of the open stores (of `outlet_ids`, if given)."""
     from app.pos import live as pos_live
     if not pos_live.enabled():
         return [_to_option(item) for item in items]
     price = await pos_live.prices(session, [item.id for item in items],
-                                  outlet_id=outlet.id if outlet is not None else None)
+                                  outlet_id=outlet.id if outlet is not None else None,
+                                  outlet_ids=outlet_ids)
     return [_to_option(item, price[item.id]) for item in items if item.id in price]
 
 

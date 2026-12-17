@@ -64,6 +64,14 @@ async def list_for(session: AsyncSession, customer: Customer) -> list[CustomerAd
     return addresses
 
 
+async def default_for(session: AsyncSession, customer: Customer) -> CustomerAddress | None:
+    """The address the customer orders to first (the default, else the latest
+    changed), or None. Only reads: unlike list_for, the old single address is
+    not carried over here."""
+    found = await _query(session, customer)
+    return found[0] if found else None
+
+
 async def get_owned(session: AsyncSession, customer: Customer,
                     address_id) -> CustomerAddress:
     """One of this customer's addresses, or AddressError.

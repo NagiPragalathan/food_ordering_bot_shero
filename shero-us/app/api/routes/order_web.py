@@ -132,18 +132,25 @@ async def loyalty_json(token: str, session: AsyncSession = Depends(get_session))
 
 
 @router.get("/{token}/menu")
-async def menu_json(token: str, session: AsyncSession = Depends(get_session)) -> dict:
-    """The whole live menu, grouped for the page to render at once."""
+async def menu_json(token: str, address: str | None = None,
+                    session: AsyncSession = Depends(get_session)) -> dict:
+    """The whole live menu, grouped for the page to render at once.
+
+    In Shero POS mode, only the dishes of the open kitchens that deliver to
+    the customer (`area`, see _menu_area); `address` is the saved address the
+    page picked, else their default one."""
     customer = await _customer(session, token)
     if customer is None:
         return order_link.dead_link_response()
 
+    outlet_ids, area = await _menu_area(session, customer, address)
     cuisines = []
-    for cuisine in await menu_service.list_cuisines(session):
+    for cuisine in await menu_service.list_cuisines(session, outlet_ids=outlet_ids):
         categories = []
-        for category in await menu_service.list_categories(session, cuisine.slug):
+        for category in await menu_service.list_categories(session, cuisine.slug,
+                                                           outlet_ids=outlet_ids):
             items = await menu_service.list_items(session, cuisine.slug,
-                                                  category.slug)
+                                                  category.slug, outlet_ids=outlet_ids)
             if not items:
                 continue
             categories.append({
@@ -172,7 +179,63 @@ async def menu_json(token: str, session: AsyncSession = Depends(get_session)) ->
                              "categories": categories})
 
     # Addresses are served by order_addresses.py, not bundled with the menu.
-    return {"ok": True, "cuisines": cuisines}
+    data = {"ok": True, "cuisines": cuisines}
+    if area is not None:
+        data["area"] = area
+    return data
+
+
+async def _menu_area(session: AsyncSession, customer: Customer, address_id: str | None
+                     ) -> tuple[list | None, dict | None]:
+    """Shero POS mode: whose dishes this customer's menu shows - the open
+    kitchens that deliver to their address (the one the page picked, else
+    their default saved address, else where they shared their location),
+    measured as checkout measures it. A closed kitchen's dishes never show.
+
+    (None, None) off POS mode: the whole menu, as always. A place that cannot
+    be found shows every open kitchen's dishes (None, with `area.known`
+    False): checkout still checks the address and the dishes."""
+    from app.pos import live as pos_live
+
+    if not pos_live.enabled():
+        return None, None
+    where = None
+    if address_id:
+        try:
+            where = await addresses.get_owned(session, customer, address_id)
+        except addresses.AddressError:
+            where = None
+    if where is None:
+        where = await addresses.default_for(session, customer)
+
+    point, postal = None, ""
+    try:
+        if where is not None:
+            postal = where.postal_code or ""
+            point = await delivery_address.locate(
+                street=where.address_line1, postal_code=postal,
+                latitude=where.latitude, longitude=where.longitude)
+        elif customer.latitude is not None and customer.longitude is not None:
+            postal = customer.postal_code or ""
+            point = GeoPoint(latitude=float(customer.latitude),
+                             longitude=float(customer.longitude), postal_code=postal)
+    except Exception as exc:   # the geocoder: never a reason for no menu
+        log.warning("menu_area_unlocated", error=str(exc)[:200])
+        point = None
+
+    area = {
+        "address_id": str(where.id) if where is not None else None,
+        "label": (where.label or "Address") if where is not None else
+                 ("Your location" if point is not None else ""),
+        "line": out_of_area.address_line(where) if where is not None else "",
+        "known": point is not None,
+        "kitchens": 0,
+    }
+    if point is None:
+        return None, area
+    kitchens = await pos_live.kitchens_for(session, point, postal)
+    area["kitchens"] = len(kitchens)
+    return [k.id for k in kitchens], area
 
 
 @router.get("/{token}/cart")

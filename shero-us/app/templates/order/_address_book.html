@@ -6,6 +6,9 @@
 window.SheroAddressBook = function (deps) {
   const { api, openSheet, toast, esc, $, checkDelivery, kitchen, googleKey,
           busy, loading, SPINNER } = deps;
+  // Told which address is picked (the menu page: in Shero POS mode its menu
+  // follows the address). Optional: the address-only page has none.
+  const picked = () => { if (deps.onSelect && selected) deps.onSelect(selected); };
 
   // "ZIP code" for Shero US, "PIN code" for DST India.
   const POSTAL = {{ (postal_label if postal_label is defined else locale.postal_label()) | tojson }};
@@ -44,6 +47,7 @@ window.SheroAddressBook = function (deps) {
     if (!LIST.length) { showForm(null); return; }
     if (!LIST.some(a => a.id === selected)) selected = LIST[0].id;
     showList();
+    picked();
   }
 
   // The sheet is already open on the spinner, so say what went wrong there.
@@ -86,7 +90,7 @@ window.SheroAddressBook = function (deps) {
       'Check delivery &amp; show times</button>');
 
     document.querySelectorAll('#sheet-body .addr').forEach(el =>
-      el.addEventListener('click', () => { selected = el.dataset.id; showList(); }));
+      el.addEventListener('click', () => { selected = el.dataset.id; showList(); picked(); }));
     document.querySelectorAll('#sheet-body .edit').forEach(b =>
       b.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -116,6 +120,7 @@ window.SheroAddressBook = function (deps) {
       LIST = data.addresses;
       if (selected === id) selected = LIST.length ? LIST[0].id : null;
       LIST.length ? showList() : showForm(null);
+      picked();
     } catch (err) {
       toast('Could not delete that address: ' + err.message);
     }
@@ -234,6 +239,7 @@ window.SheroAddressBook = function (deps) {
       const list = await api('/addresses');
       LIST = list.ok ? list.addresses : [data.address];
       showList();
+      picked();
     } catch (err) {
       toast('Could not save the address: ' + err.message);
     } finally {

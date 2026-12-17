@@ -3,7 +3,9 @@
 Switched on and off on the Settings page (Shero POS card, POS_SYNC). On, what
 the POS has told us (models/pos.py) decides, in place of our own records:
 
-    dishes on sale   those an open store has in stock         on_sale_clause()
+    dishes on sale   those an open store has in stock: on the order page,
+                     only the stores that deliver to the
+                     customer's address                       on_sale_clause(), kitchens_for()
     prices           the store's price: the chosen store's on an order, the
                      lowest open store's on the menu page     prices()
     kitchens         the stores that sent a menu and are not closed, whose
@@ -86,18 +88,25 @@ def sellable():
     return and_(clause, PosStoreItem.price > 0) if settings.price_required else clause
 
 
-def on_sale_clause():
-    """services/menu.on_sale in POS mode: a dish an open store sells right now."""
+def on_sale_clause(outlet_ids=None):
+    """services/menu.on_sale in POS mode: a dish an open store sells right now.
+
+    `outlet_ids`: only these kitchens' dishes (kitchens_for: the ones that
+    deliver to the customer). None is every open store; empty is nothing."""
     sold = (select(PosStoreItem.menu_item_id)
             .join(PosStore, PosStore.id == PosStoreItem.store_id)
             .where(sellable(), open_store()))
+    if outlet_ids is not None:
+        sold = sold.where(PosStore.outlet_id.in_(list(outlet_ids)))
     return MenuItem.id.in_(sold)
 
 
 async def prices(session: AsyncSession, menu_item_ids, *,
-                 outlet_id: uuid.UUID | None = None) -> dict[uuid.UUID, Decimal]:
+                 outlet_id: uuid.UUID | None = None,
+                 outlet_ids=None) -> dict[uuid.UUID, Decimal]:
     """The POS price of each dish: at that kitchen when one is given (only the
-    dishes it sells now), else the lowest among the open stores."""
+    dishes it sells now), else the lowest among the open stores (only these,
+    with `outlet_ids`)."""
     ids = list(dict.fromkeys(menu_item_ids))
     found: dict[uuid.UUID, Decimal] = {}
     for start in range(0, len(ids), 400):
@@ -107,6 +116,8 @@ async def prices(session: AsyncSession, menu_item_ids, *,
                  .group_by(PosStoreItem.menu_item_id))
         query = (query.where(PosStore.outlet_id == outlet_id) if outlet_id
                  else query.where(open_store()))
+        if outlet_ids is not None and not outlet_id:
+            query = query.where(PosStore.outlet_id.in_(list(outlet_ids)))
         found.update({item_id: Decimal(price) for item_id, price in await session.execute(query)})
     return found
 
@@ -123,6 +134,18 @@ async def serving_kitchens(session: AsyncSession) -> list[Outlet]:
     return list((await session.execute(
         select(Outlet).join(PosStore, PosStore.outlet_id == Outlet.id).where(open_store())
         .order_by(Outlet.is_primary.desc(), Outlet.created_at))).scalars())
+
+
+async def kitchens_for(session: AsyncSession, point, postal_code: str | None = None
+                       ) -> list[Outlet]:
+    """The open stores that deliver to this place, measured as checkout does
+    (services/kitchen.coverage): the kitchens whose dishes a customer there
+    can order, so the only ones their menu shows."""
+    from app.services.kitchen import coverage
+
+    zip_code = postal_code or (point.postal_code if point else "") or ""
+    return [c.kitchen for c in coverage(await serving_kitchens(session), point, zip_code)
+            if c.is_serviceable]
 
 
 async def takes_orders(session: AsyncSession, outlet: Outlet) -> bool:

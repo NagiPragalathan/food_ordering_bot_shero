@@ -58,6 +58,10 @@
   <nav id="chips" class="no-bar mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 py-2.5 sm:px-6"></nav>
 </div>
 
+<!-- Shero POS mode (SMO India): the address whose kitchens' dishes the menu
+     shows, and the way to pick another. Filled by renderArea; hidden off it. -->
+<section id="area-bar" class="mx-auto hidden max-w-6xl px-4 pt-3 sm:px-6" aria-live="polite"></section>
+
 <!-- Offers marked "Menu banner" on the admin Offers page. Filled by
      renderOffers; stays hidden when there are none. -->
 <section id="offers-strip" class="mx-auto hidden max-w-6xl px-4 pt-4 sm:px-6" aria-label="Offers"></section>
@@ -119,6 +123,7 @@
   let activeCuisine = 'all';
   let activeChip = 'all';
   let OFFERS = [];      // offers this customer can use (GET /offers)
+  let AREA = null;      // Shero POS mode: whose dishes the menu shows (the server's `area`)
   let APPLIED = null;   // the coupon they have applied, if any
 
   // --- cart (server is the source of truth) -------------------------------
@@ -352,7 +357,7 @@
 
     if (!groups.length) {
       host.innerHTML =
-        '<div class="py-24 text-center text-sm text-ink-700/45">No dishes match that search.</div>';
+        '<div class="py-24 text-center text-sm text-ink-700/45">' + emptyText() + '</div>';
       return;
     }
 
@@ -375,6 +380,93 @@
       g.items.forEach(item => grid.appendChild(card(item)));
       host.appendChild(grid);
     });
+  }
+
+  // Nothing to list: a search that found nothing, or (Shero POS mode) no
+  // kitchen for this address, or none taking orders.
+  function emptyText() {
+    if (!AREA || Object.keys(ITEMS).length) return 'No dishes match that search.';
+    if (AREA.known && !AREA.kitchens) {
+      return 'Sorry, none of our kitchens deliver to ' + esc(AREA.label) +
+        ' right now. Tap “Change address” above to pick another address.';
+    }
+    return 'No dishes are available right now. Please check back a little later.';
+  }
+
+  // --- whose dishes (Shero POS mode, SMO India) --------------------------
+  // The menu shows only the dishes of the open kitchens that deliver to the
+  // customer's address. Picking another address in the address book loads
+  // that address's menu (book onSelect).
+  function renderArea() {
+    const host = $('area-bar');
+    if (!AREA) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+    const where = '<strong>' + esc(AREA.label) + '</strong>' +
+      (AREA.line ? '<span class="text-ink-700/60"> · ' + esc(AREA.line) + '</span>' : '');
+    let text, action;
+    if (AREA.known && AREA.kitchens) {
+      text = '📍 Dishes from the kitchens that deliver to ' + where;
+      action = 'Change';
+    } else if (AREA.known) {
+      text = '📍 None of our kitchens deliver to ' + where + ' right now';
+      action = 'Change address';
+    } else {
+      text = '📍 Add your delivery address to see the dishes from the kitchen near you';
+      action = AREA.address_id ? 'Change' : 'Add address';
+    }
+    host.innerHTML =
+      '<div class="flex items-center gap-3 rounded-xl border border-mist-200 bg-white px-3 py-2.5 shadow-card">' +
+      '<div class="min-w-0 flex-1 text-[13px] leading-snug [overflow-wrap:anywhere]">' + text + '</div>' +
+      '<button id="area-change" class="shrink-0 rounded-lg border border-brand-300 px-3 py-1.5 ' +
+      'text-xs font-semibold text-brand-600">' + action + '</button></div>';
+    host.classList.remove('hidden');
+    $('area-change').addEventListener('click', () => showAddress());
+  }
+
+  // The menu, for this saved address (null: the customer's default). A later
+  // call wins over an earlier one still on its way.
+  let menuCalls = 0;
+  async function loadMenu(addressId) {
+    const call = ++menuCalls;
+    const menu = await api(addressId ? '/menu?address=' + encodeURIComponent(addressId) : '/menu');
+    if (call !== menuCalls) return null;
+    if (!menu.ok) {
+      $('list').innerHTML =
+        '<p class="py-24 text-center text-sm text-red-600">' + esc(menu.error) + '</p>';
+      return menu;
+    }
+    MENU = menu.cuisines;
+    ITEMS = {};
+    MENU.forEach(c => c.categories.forEach(cat => cat.items.forEach(i => { ITEMS[i.id] = i; })));
+    AREA = menu.area || null;
+    if (activeCuisine !== 'all' && !MENU.some(c => c.slug === activeCuisine)) activeCuisine = 'all';
+    if (activeChip !== 'all' && !allCategories().some(c => c.key === activeChip)) activeChip = 'all';
+
+    const total = Object.keys(ITEMS).length;
+    $('sub').textContent = total + ' dishes · home delivery';
+    renderArea();
+    renderCuisines();
+    renderChips();
+    renderList();
+    return menu;
+  }
+
+  // Another address picked: its kitchens' menu, and a word about cart dishes
+  // those kitchens do not sell (checkout would refuse them).
+  async function followAddress(id) {
+    if (!AREA || !id || id === AREA.address_id) return;
+    try {
+      const menu = await loadMenu(id);
+      if (!menu || !menu.ok) return;
+      renderCart();
+      const gone = Object.keys(CART).filter(dish => !ITEMS[dish]).length;
+      if (gone) {
+        toast(gone + (gone === 1 ? ' dish' : ' dishes') + ' in your cart ' +
+              (gone === 1 ? 'is' : 'are') + ' not sold by the kitchens that deliver to ' +
+              AREA.label + '. Please remove ' + (gone === 1 ? 'it' : 'them') + ' before checkout.');
+      }
+    } catch (err) {
+      toast('Could not load the menu for that address: ' + err.message);
+    }
   }
 
   function card(item) {
@@ -687,7 +779,7 @@
   });
   const book = window.SheroAddressBook({
     api, openSheet, toast, esc, $, checkDelivery: checkout.checkDelivery,
-    busy: ui.busy, loading: ui.loading, SPINNER: ui.SPINNER,
+    busy: ui.busy, loading: ui.loading, SPINNER: ui.SPINNER, onSelect: followAddress,
     kitchen: {{ {"lat": kitchen.latitude, "lng": kitchen.longitude} | tojson if kitchen else "null" }},
     googleKey: {{ maps_browser_key | tojson }},
   });
@@ -727,19 +819,8 @@
 
   (async function load() {
     try {
-      const [menu, cart] = await Promise.all([api('/menu'), api('/cart')]);
-      if (!menu.ok) { $('list').innerHTML =
-        '<p class="py-24 text-center text-sm text-red-600">' + esc(menu.error) + '</p>'; return; }
-
-      MENU = menu.cuisines;
-      MENU.forEach(c => c.categories.forEach(cat => cat.items.forEach(i => { ITEMS[i.id] = i; })));
-
-      const total = Object.keys(ITEMS).length;
-      $('sub').textContent = total + ' dishes · home delivery';
-
-      renderCuisines();
-      renderChips();
-      renderList();
+      const [menu, cart] = await Promise.all([loadMenu(null), api('/cart')]);
+      if (!menu || !menu.ok) return;
       if (cart.ok) applyCart(cart);
       loadOffers();
     } catch (err) {
