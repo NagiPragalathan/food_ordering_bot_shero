@@ -269,14 +269,18 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     if with_spend:
         ads = await ad_spend.spend(await spend_from(session, rng), rng.last, fresh=fresh)
         if ads is not None and ads.error is None:
-            campaigns = ad_report.build(ads, await ad_spend.ad_campaigns(fresh=fresh),
-                                        await campaign_leads(session, rng))
+            leads_with_ads = await campaign_leads(session, rng)
+            campaigns = ad_report.build(ads, await ad_spend.ad_campaigns(fresh=fresh), leads_with_ads)
+            # Unknown only when some lead needed its ad matched to a campaign.
+            campaigns.ad_map_missing = ad_spend.ad_map_missing() and any(
+                lead.ad_id for lead in leads_with_ads)
             meta_leads = campaigns.ad_total.leads     # the table's own count, so the two agree
             costs = {
                 # CPL: the spend over every lead the Leads card counts
                 # (owner, 16 Dec 2026); per Meta ad lead shown beside it.
                 "per_any_lead": ads.total / leads if leads else None,
-                "per_lead": ads.total / meta_leads if meta_leads else None,
+                # Unknown when no lead could be matched to its campaign.
+                "per_lead": ads.total / meta_leads if meta_leads and not campaigns.ad_map_missing else None,
                 "per_order": ads.total / paid_orders if paid_orders else None,
                 # What winning these orders cost in all: the ads plus the discounts.
                 "marketing": ads.total + Decimal(discount or 0),
@@ -302,6 +306,8 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
             "meta_leads": int(meta_leads or 0),
+            # Meta's ad list could not be read: "from our campaigns" is not known.
+            "meta_split_unknown": bool(campaigns is not None and campaigns.ad_map_missing),
             "repeat": repeat,
             "lead_sources": lead_sources,
             "booked_orders": int(booked or 0),

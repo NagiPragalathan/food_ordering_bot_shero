@@ -51,6 +51,44 @@ AD_STATUSES = ["ACTIVE", "PAUSED", "DELETED", "ARCHIVED", "CAMPAIGN_PAUSED", "AD
                "DISAPPROVED", "WITH_ISSUES", "IN_PROCESS", "PENDING_REVIEW", "PREAPPROVED",
                "PENDING_BILLING_INFO"]
 AD_MAP_SECONDS = 3600
+# The last ad list Meta gave, kept on the server's disk (data/, the database's
+# volume) so a restart or a Meta refusal ("User request limit reached", 17 Dec
+# 2026) reuses it instead of counting every ad lead as "ad not known".
+AD_MAP_DIR = "data/cache"
+# Set when the ad list could be read neither from Meta nor from disk, so a
+# page can say the campaign split is unavailable instead of showing a wrong one.
+_ad_map_missing: dict[tuple, bool] = {}
+
+
+def _ad_map_file(key: tuple):
+    from pathlib import Path
+    return Path(AD_MAP_DIR) / f"meta_ad_map_{key[1]}_{key[2]}.json"
+
+
+def _save_ad_map(key: tuple, found: dict[str, str]) -> None:
+    try:
+        path = _ad_map_file(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(found), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:            # a read-only disk (Vercel): keep going in memory
+        log.warning("ad_map_save_failed", error=repr(exc)[:200])
+
+
+def _load_ad_map(key: tuple) -> dict[str, str]:
+    try:
+        data = json.loads(_ad_map_file(key).read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def ad_map_missing() -> bool:
+    """True when this business's ad list could not be read (Meta and disk both failed)."""
+    if not configured():
+        return False
+    return _ad_map_missing.get(("ad_map", tenants.current().key, _account()), False)
 
 
 @dataclass
@@ -188,12 +226,17 @@ async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
         rows = await _fetch_ads(account)
     except Exception as exc:
         log.warning("ad_map_failed", account=account, error=repr(exc)[:300])
-        kept = hit[1] if hit else {}
+        # The last good list: this process's, else the one kept on disk.
+        kept = (hit[1] if hit and hit[1] else None) or _load_ad_map(key)
+        _ad_map_missing[key] = not kept
         _cache[key] = (time.monotonic() - AD_MAP_SECONDS + AD_MAP_RETRY_SECONDS, kept)  # type: ignore[assignment]
         return kept
     found = {str(r["id"]): (r.get("campaign") or {}).get("name") or ""
              for r in rows if r.get("id")}
     _cache[key] = (time.monotonic(), found)  # type: ignore[assignment]
+    _ad_map_missing[key] = False
+    if found:
+        _save_ad_map(key, found)
     return found
 
 

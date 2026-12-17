@@ -106,6 +106,16 @@ def _answer_everyone(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _ad_map_kept_in_tmp(monkeypatch, tmp_path):
+    """Meta's ad list is kept on disk (services/ad_spend.py): in a test it is
+    a temp folder, never the checkout's data/, so no test sees another's."""
+    from app.services import ad_spend
+
+    monkeypatch.setattr(ad_spend, "AD_MAP_DIR", str(tmp_path / "ad-map-cache"))
+    ad_spend._ad_map_missing.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_zip_lookups(monkeypatch):
     """The Uber dropoff's address lookups never reach the network in a test.
     Every address is in Edison, NJ (the test kitchen's town); a test about the

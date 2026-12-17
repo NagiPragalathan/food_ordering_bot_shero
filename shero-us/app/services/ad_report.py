@@ -76,6 +76,9 @@ class Table:
     as_of: datetime | None = None
     settling: bool = False
     has_forms: bool = False
+    # Meta's ad list could not be read (and none was kept): no lead could be
+    # matched to its campaign, so "from our campaigns" is not known.
+    ad_map_missing: bool = False
 
     @property
     def as_of_text(self) -> str:
