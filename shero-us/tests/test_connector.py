@@ -162,7 +162,23 @@ def test_a_refused_request_is_logged_with_the_sdk_s_reason(mcp, monkeypatch):
     assert answer.status_code == 400
     event, said = seen[-1]
     assert event == "mcp_request_refused" and said["protocol"] == "1999-01-01"
-    assert "Unsupported protocol version" in said["reason"]
+    # The SDK's own words (they changed with SDK 2), as it answered them.
+    assert said["reason"] and said["reason"][:40] in answer.text
+
+
+def test_the_claude_app_s_current_protocol_is_spoken(mcp):
+    """17 Dec 2026: SDK 1.12 answered protocol 2026-07-28 with a 400 and the
+    Claude app fell back to an older one. SDK 2 speaks it."""
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"}}
+    answer = mcp.post("/mcp", headers={**ACCEPT, **GOOD, "mcp-protocol-version": "2026-07-28",
+                                       "mcp-method": "tools/list"},
+                      json={"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                            "params": {"_meta": meta}})
+    assert answer.status_code == 200, answer.text
+    names = {t["name"] for t in answer.json()["result"]["tools"]}
+    assert {"daily_report", "party_orders", "us_orders"} <= names
 
 
 # --- SMO US's customers, nudges, offers and payouts: the connector's, not its API key's ----

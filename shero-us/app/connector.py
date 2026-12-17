@@ -27,7 +27,8 @@ from urllib.parse import quote
 
 import anyio
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
@@ -124,9 +125,10 @@ def _ref(value: str) -> str:
     return quote(value.strip(), safe="")
 
 
-def _tools() -> FastMCP:
-    mcp = FastMCP("Shero", instructions=INSTRUCTIONS, stateless_http=True, json_response=True,
-                  streamable_http_path=PATH, log_level="WARNING")
+def _tools() -> MCPServer:
+    # MCP SDK 2 (17 Dec 2026): it speaks the Claude app's protocol 2026-07-28;
+    # 1.12 answered that with a 400 and the app fell back to an older one.
+    mcp = MCPServer("Shero", instructions=INSTRUCTIONS, log_level="WARNING")
     tool = mcp.tool
 
     # --- both businesses ----------------------------------------------------------------
@@ -442,7 +444,13 @@ class Server:
 
     def __init__(self) -> None:
         self.mcp = _tools()
-        self.asgi = self.mcp.streamable_http_app()
+        # How it is served (SDK 2 takes these here, not on MCPServer). The SDK's
+        # Host check (DNS rebinding) is for servers on localhost: this one is
+        # behind nginx at smo.shero.us and every request must carry a listed
+        # bearer token (Connector), as with SDK 1, which had no Host check.
+        self.asgi = self.mcp.streamable_http_app(
+            streamable_http_path=PATH, stateless_http=True, json_response=True,
+            transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 
     def running(self):
         return self.mcp.session_manager.run()
