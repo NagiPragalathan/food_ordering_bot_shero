@@ -797,11 +797,17 @@ def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
                 "quantities, or your special requests.")
     if not order.postal_code or not order.address:
         return "Please add the delivery location."
-    if not rules.lines(order) and not asked:
-        return "Your cart is empty. Please add at least one dish, or ask for a custom menu."
+    # Dishes of their own, not on our menu ("Can't find a dish?"): the team
+    # prices them, so they count as dishes here.
+    own = custom["items"]
+    if not rules.lines(order) and not asked and not own:
+        return "Your cart is empty. Please add at least one dish, or add your own dish."
     if not asked:
-        # Several meals: each needs its own dishes (or "Same as the meal before").
-        empty = [g["label"] for g in rules.groups(order) if g["key"] and not g["lines"]]
+        # Several meals: each needs its own dishes (or "Same as the meal before"),
+        # from our menu or of their own.
+        own_meals = {i.get("session") for i in own}
+        empty = [g["label"] for g in rules.groups(order)
+                 if g["key"] and not g["lines"] and g["key"] not in own_meals]
         if empty:
             return f"Please choose dishes for {empty[0]}."
     return ""

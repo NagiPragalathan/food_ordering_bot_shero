@@ -226,7 +226,7 @@
         {% if order.customisation %}<p class="mt-2 text-sm font-medium text-amber-800">Asked for a customised quote (custom menu or special arrangements).</p>{% endif %}
         {% if custom['items'] or custom.note or custom.diet or custom.cuisines %}
         <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm" data-party-custom>
-          <span class="text-xs uppercase tracking-wide text-amber-800">Customised quote: what they asked for</span>
+          <span class="text-xs uppercase tracking-wide text-amber-800">{% if order.customisation %}Customised quote: what they asked for{% else %}Their own dishes (not on our menu): to price{% endif %}</span>
           {% if custom['items'] %}<ul class="mt-1 list-disc pl-5">{% for i in custom['items'] %}<li>{{ i.name }}{% if i.size %} <span class="text-stone-600" data-party-custom-size>({{ i.size }})</span>{% endif %}{% if i.quantity %} <span class="tabular-nums text-stone-600">x {{ i.quantity }}</span>{% endif %}{% if i.session %} <span class="text-xs font-medium text-brand-700" data-party-custom-meal>· {{ meal_short(i.session) }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
           {% if custom.diet %}<p class="mt-1" data-party-custom-diet><span class="text-stone-500">Dietary preference:</span> {% for d in custom.diet %}{{ diets[d] }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
           {% if custom.cuisines %}<p class="mt-1" data-party-custom-cuisines><span class="text-stone-500">Cuisine preference:</span> {{ custom.cuisines | join(', ') }}</p>{% endif %}

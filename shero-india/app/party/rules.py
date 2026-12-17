@@ -199,6 +199,16 @@ def is_urgent(order: PartyOrder, cfg: PartyConfig) -> bool:
     return order.event_date is not None and order.event_date < earliest_standard_date(cfg)
 
 
+OWN_DISHES = "dishes not on our menu, to price"
+
+
+def own_dishes(order: PartyOrder) -> list[dict]:
+    """The dishes they added that are not on our menu (party page, owner
+    17 Dec 2026), with the tray size and how many: custom_request's items."""
+    raw = order.custom_request if isinstance(order.custom_request, dict) else {}
+    return [i for i in raw.get("items") or [] if isinstance(i, dict) and i.get("name")]
+
+
 def bulk_reasons(order: PartyOrder, cfg: PartyConfig) -> list[str]:
     """Why this order goes to an executive; empty for a standard order."""
     reasons = []
@@ -221,6 +231,10 @@ def bulk_reasons(order: PartyOrder, cfg: PartyConfig) -> list[str]:
     elif order.customisation and not cart:
         # Only a custom menu, no dishes from ours: nothing to price but a quote.
         reasons.append("custom menu only")
+    elif own_dishes(order):
+        # Dishes not on our menu (the page's "Can't find a dish?"): nothing to
+        # charge for them until the team prices them, whatever the setting.
+        reasons.append(OWN_DISHES)
     if is_urgent(order, cfg):
         reasons.append("urgent event date")
     if order.serviceable is False:

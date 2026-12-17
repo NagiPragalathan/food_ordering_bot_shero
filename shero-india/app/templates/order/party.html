@@ -186,6 +186,21 @@
       </div>
       <div id="menu-list" class="mt-4"></div>
       <p id="menu-empty" class="mt-4 hidden rounded-3xl border border-mist-200 bg-white p-8 text-center text-sm text-stone-600"></p>
+      {# A dish that is not on the menu: they add it, with the tray size and how
+         many, at the review step; the team prices it (owner, 17 Dec 2026). #}
+      <div id="menu-own" class="mt-4 hidden rounded-3xl border border-dashed border-brand-300 bg-white p-4 shadow-card sm:p-5" data-menu-own>
+        <div class="flex items-start gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700" aria-hidden="true">
+            <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </span>
+          <div class="min-w-0 flex-1">
+            <p class="text-[15px] font-semibold">Can't find your dish?</p>
+            <p class="mt-0.5 text-xs text-stone-500">Add it with the tray size and how many. Our party team prices it and sends your quote on WhatsApp.</p>
+            <p id="menu-own-count" class="mt-1 hidden text-xs font-medium text-brand-700"></p>
+          </div>
+        </div>
+        <button type="button" id="menu-own-add" class="mt-3 h-11 w-full rounded-xl border border-brand-600 px-4 text-sm font-semibold text-brand-700 transition hover:bg-brand-50">+ Add your own dish</button>
+      </div>
     </div>
 
     {# 4. Review #}
@@ -226,32 +241,24 @@
         </div>
       </div>
 
-      {# Offers and coupon codes: the business's own Offers page #}
-      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6" id="rv-coupon-card">
-        <p class="text-[15px] font-semibold">Offers and coupon</p>
-        <div id="rv-applied" class="mt-3 hidden items-center justify-between gap-3 rounded-xl bg-herb-500/10 px-4 py-3 text-sm"></div>
-        <div id="rv-offers" class="mt-3 space-y-2"></div>
-        <div class="mt-3 flex gap-2">
-          <input type="text" id="rv-code" autocapitalize="characters" autocomplete="off" maxlength="32" aria-label="Coupon code" placeholder="Have a coupon code?" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] uppercase tracking-wide outline-none placeholder:normal-case placeholder:tracking-normal transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
-          <button type="button" id="rv-apply" class="h-12 shrink-0 rounded-xl border border-brand-600 px-5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-60">Apply</button>
-        </div>
-        <p class="mt-2 hidden text-sm font-medium text-red-700" data-error="coupon" role="alert"></p>
-      </div>
-
-      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
-        <div id="rv-notes-box">
-          <label for="rv-notes" class="block text-[15px] font-semibold">Special instructions <span class="text-sm font-normal text-stone-500">(optional)</span></label>
-          <textarea id="rv-notes" rows="3" maxlength="1000" placeholder="Spice level, packing, anything we should know" class="mt-2 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
-        </div>
+      {# Their own dishes: on the menu path a dish not on our menu, with the tray
+         size and how many (the team prices it; owner, 17 Dec 2026); on the quote
+         path the customised quote's questions. #}
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6" id="rv-own-card">
+        <button type="button" role="checkbox" aria-checked="false" id="rv-own" class="flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition">
+          <span class="mt-0.5 shrink-0" data-own-mark></span>
+          <span class="min-w-0"><span class="block text-[15px] font-semibold">Can't find a dish on our menu?</span>
+            <span class="mt-0.5 block text-xs font-normal text-stone-500">Add your own dishes with the tray size and how many. Our party team prices them and sends your quote on WhatsApp.</span></span>
+        </button>
         {# Ticked by the first step's choice (Need a Customised Quote?), never by hand. #}
         <input type="checkbox" id="rv-custom" class="hidden" tabindex="-1" aria-hidden="true">
         {# The Customised Quote Flow of the client's image. #}
         <div id="rv-custom-box" class="hidden space-y-5" data-custom-quote>
-          <div>
+          <div data-quote-only>
             <p class="text-sm font-semibold" id="rv-custom-label">Customised quote: tell us your requirements</p>
             <p class="mt-0.5 text-xs text-stone-500">We'll review your requirements and share a customised quote shortly.</p>
           </div>
-          <div>
+          <div data-quote-only>
             <p class="flex items-center text-sm font-medium" id="rv-source-label"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">1</span>What would you like for your event?</p>
             <div class="mt-2 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-labelledby="rv-source-label">
               <button type="button" role="radio" aria-checked="false" data-custom-source="suggested" class="flex min-h-[48px] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium transition"><span data-source-mark></span>Select from suggested items</button>
@@ -264,12 +271,12 @@
             </div>
           </div>
           <div>
-            <p class="flex items-center text-sm font-medium" id="rv-custom-items-label"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">2</span>Add items &amp; quantities</p>
+            <p class="flex items-center text-sm font-medium" id="rv-custom-items-label"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true" data-quote-only>2</span><span id="rv-custom-items-title">Add items &amp; quantities</span></p>
             <p class="mt-0.5 text-xs text-stone-500" id="rv-custom-items-help">List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the tray size and how many.</p>
             <div id="rv-custom-items" class="mt-2 space-y-2" role="group" aria-labelledby="rv-custom-items-label"></div>
             <button type="button" id="rv-custom-add" class="mt-2 rounded-lg px-1 py-1.5 text-sm font-semibold text-brand-700 hover:underline">+ Add another item</button>
           </div>
-          <div>
+          <div data-quote-only>
             <p class="flex items-center text-sm font-medium"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">3</span>Additional details</p>
             <p class="mt-2 text-xs font-medium text-stone-600" id="rv-diet-label">Dietary preference</p>
             <div class="mt-1.5 flex flex-wrap gap-2" id="rv-diet" role="group" aria-labelledby="rv-diet-label"></div>
@@ -280,7 +287,26 @@
             <label for="rv-custom-note" class="mt-3 block text-xs font-medium text-stone-600">Special requests</label>
             <textarea id="rv-custom-note" rows="2" maxlength="1000" placeholder="e.g. no onion, less spicy, live dosa counter" class="mt-1 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15"></textarea>
           </div>
-          <p class="flex items-start text-xs text-stone-600"><span class="mr-1.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">4</span><span>Tap <b>Submit Quote Request</b> below. We'll review your requirements and share a customised quote on WhatsApp.</span></p>
+          <p class="flex items-start text-xs text-stone-600" data-quote-only><span class="mr-1.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">4</span><span>Tap <b>Submit Quote Request</b> below. We'll review your requirements and share a customised quote on WhatsApp.</span></p>
+        </div>
+      </div>
+
+      {# Offers and coupon codes: the business's own Offers page #}
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6" id="rv-coupon-card">
+        <p class="text-[15px] font-semibold">Offers and coupon</p>
+        <div id="rv-applied" class="mt-3 hidden items-center justify-between gap-3 rounded-xl bg-herb-500/10 px-4 py-3 text-sm"></div>
+        <div id="rv-offers" class="mt-3 space-y-2"></div>
+        <div class="mt-3 flex gap-2">
+          <input type="text" id="rv-code" autocapitalize="characters" autocomplete="off" maxlength="32" aria-label="Coupon code" placeholder="Have a coupon code?" class="h-12 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] uppercase tracking-wide outline-none placeholder:normal-case placeholder:tracking-normal transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button type="button" id="rv-apply" class="h-12 shrink-0 rounded-xl border border-brand-600 px-5 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-60">Apply</button>
+        </div>
+        <p class="mt-2 hidden text-sm font-medium text-red-700" data-error="coupon" role="alert"></p>
+      </div>
+
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6" id="rv-notes-card">
+        <div id="rv-notes-box">
+          <label for="rv-notes" class="block text-[15px] font-semibold">Special instructions <span class="text-sm font-normal text-stone-500">(optional)</span></label>
+          <textarea id="rv-notes" rows="3" maxlength="1000" placeholder="Spice level, packing, anything we should know" class="mt-2 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
         </div>
       </div>
 
@@ -506,13 +532,13 @@
   function firstOpenStep() {
     if (!eventDone()) { return 'event'; }
     if (!S.location.postal_code || !S.location.address) { return 'location'; }
-    return quoteMode || S.cart.length ? 'review' : 'menu';
+    return quoteMode || S.cart.length || ownSaved() ? 'review' : 'menu';
   }
   function reached(name) {
     var order = STEPS.map(function (s) { return s[0]; });
     return order.indexOf(name) <= order.indexOf(firstOpenStep());
   }
-  function afterLocation() { return quoteMode || S.cart.length ? 'review' : 'menu'; }
+  function afterLocation() { return quoteMode || S.cart.length || ownSaved() ? 'review' : 'menu'; }
   function go(name) {
     step = name;
     STEPS.forEach(function (s) { show($('panel-' + s[0]), s[0] === name); });
@@ -609,6 +635,7 @@
     b.addEventListener('click', function () {
       setMode(b.dataset.orderMode === 'quote');
       analysed = null;
+      if (!quoteMode && reviewFilled && ownItems().length) { menuExtra = true; }
       drawMode(); drawStepper();
     });
   });
@@ -1240,6 +1267,7 @@
     loadMenuData().then(function (ok) {
       if (!ok) {
         $('menu-list').innerHTML = '<p class="rounded-3xl bg-white p-8 text-center text-sm text-red-700">The menu could not be loaded. Please reload the page.</p>';
+        show($('menu-own'), false);
         return;
       }
       if (step === 'menu') { drawCuisines(); drawMealTabs(); drawDishes(); }
@@ -1369,9 +1397,10 @@
     $('menu-list').innerHTML = html;
     var empty = $('menu-empty');
     empty.textContent = !menu.length ? 'The party menu is being prepared. Please message us on WhatsApp and our team will help you plan.'
-      : needle ? 'No dishes match “' + query.trim() + '”. Try another word.'
-      : 'No dishes for these cuisines. Choose another cuisine, or ask for a custom menu.';
+      : needle ? 'No dishes match “' + query.trim() + '”. Try another word, or add it as your own dish below.'
+      : 'No dishes for these cuisines. Choose another cuisine, or add your own dish below.';
     show(empty, !found);
+    drawMenuOwn(needle && !found ? query.trim() : '');
   }
   // The menu's dish (or a party-menu dish's size) a cart id is.
   function find(id) {
@@ -1479,11 +1508,15 @@
     var t = localTotals(), main = $('bar-main');
     // A party menu sells trays and packs of pieces; the everyday menu, portions.
     var unit = sized ? [' item', ' items'] : [' portion', ' portions'];
+    fillReview();
+    var own = ownMode() ? ownItems().length : 0;
     $('bar-count').textContent = t.count ? t.dishes + (t.dishes === 1 ? ' dish · ' : ' dishes · ') + t.count + (t.count === 1 ? unit[0] : unit[1])
-      : 'Your cart is empty';
-    $('bar-total').textContent = t.count ? money(t.total) + ' food total' : 'Add dishes and quantities';
+      : own ? own + (own === 1 ? ' dish of your own' : ' dishes of your own') : 'Your cart is empty';
+    $('bar-total').textContent = t.count ? money(t.total) + ' food total' + (own ? ' + ' + own + ' to price' : '')
+      : own ? 'Our team prices these' : 'Add dishes and quantities';
     main.textContent = 'Review order';
-    main.disabled = !t.count;
+    main.disabled = !t.count && !own;
+    drawMenuOwn();
   }
   // A tap is one more or one less. Holding the button keeps going, faster
   // after a moment: party quantities are large. The number itself can be
@@ -1589,41 +1622,26 @@
       ? icon('check', 'h-3.5 w-3.5 shrink-0') + '<span>We deliver here</span>'
       : icon('info', 'h-3.5 w-3.5 shrink-0') + '<span>Outside our usual delivery area: our team will review</span>';
     served.className = 'mt-1 flex items-center gap-1.5 text-xs font-medium ' + (S.location.serviceable ? 'text-herb-700' : 'text-amber-800');
-    // Filled from the saved order once. Refilling on every redraw brought a
-    // cleared note and an unticked "custom menu" back by themselves.
-    if (!reviewFilled) {
-      $('rv-notes').value = S.notes || '';
-      var custom = S.custom || {};
-      customRows = (custom.items || []).map(function (i) {
-        return {name: i.name || '', quantity: i.quantity || '', size: i.size || '', session: i.session || ''};
-      });
-      $('rv-custom-note').value = custom.note || '';
-      customSource = custom.source || '';
-      var saved = (custom.items || []).length || custom.note || (custom.diet || []).length || (custom.cuisines || []).length;
-      // A new request starts from what they already told us: their food
-      // choice and the cuisines they picked on the menu.
-      customDiet = saved ? (custom.diet || []).slice()
-        : ({veg: ['veg'], nonveg: ['nonveg'], both: ['veg', 'nonveg']}[S.event.food] || []);
-      customCuisines = saved ? (custom.cuisines || []).slice() : (S.cuisines || []).slice();
-      reviewFilled = true;
-    }
+    fillReview();
     // A customised quote (the first step's choice): its questions, no
     // coupon (the team prices it); the dishes only if some were chosen before.
     $('rv-custom').checked = quoteMode;
-    show($('rv-notes-box'), !quoteMode);
+    show($('rv-notes-card'), !quoteMode);
     show($('rv-coupon-card'), !quoteMode);
-    show($('rv-dishes-card'), !quoteMode || S.cart.length > 0);
+    drawDishesCard();
     drawCustom();
     var lines = localLines();
     if (meals().length > 1) {
       $('rv-lines').innerHTML = meals().map(function (m) {
         var mine = lines.filter(function (l) { return l.session === m.key; });
+        var own = ownMode() && ownItems().some(function (r) { return r.session === m.key; });
         return '<div class="py-3" data-review-meal="' + esc(m.key) + '"><div class="flex items-center justify-between gap-3"><p class="text-sm font-semibold text-brand-700">' + esc(m.label) + '</p>' +
           '<button type="button" data-change-meal="' + esc(m.key) + '" class="shrink-0 text-xs font-semibold text-brand-700 underline">Change</button></div>' +
           (mine.length ? mine.map(function (line) {
             return '<div class="flex items-center justify-between gap-3 pt-2 text-sm"><span class="min-w-0">' + line.quantity + ' × ' + esc(line.name) +
               '</span><span class="shrink-0 tabular-nums text-stone-600">' + money(line.price * line.quantity) + '</span></div>';
-          }).join('') : '<p class="pt-2 text-sm text-amber-700">No dishes chosen for this meal yet.</p>') + '</div>';
+          }).join('') : own ? '<p class="pt-2 text-sm text-stone-600">Your own dishes for this meal are below.</p>'
+            : '<p class="pt-2 text-sm text-amber-700">No dishes chosen for this meal yet.</p>') + '</div>';
       }).join('');
       drawReviewTotals();
       drawResult();
@@ -1638,6 +1656,28 @@
     drawReviewTotals();
     drawResult();
     loadOffers();
+  }
+  // Filled from the saved order once. Refilling on every redraw brought a
+  // cleared note and an unticked "custom menu" back by themselves.
+  function fillReview() {
+    if (!reviewFilled) {
+      $('rv-notes').value = S.notes || '';
+      var custom = S.custom || {};
+      customRows = (custom.items || []).map(function (i) {
+        return {name: i.name || '', quantity: i.quantity || '', size: i.size || '', session: i.session || ''};
+      });
+      $('rv-custom-note').value = custom.note || '';
+      customSource = custom.source || '';
+      var saved = (custom.items || []).length || custom.note || (custom.diet || []).length || (custom.cuisines || []).length;
+      // A new request starts from what they already told us: their food
+      // choice and the cuisines they picked on the menu.
+      customDiet = saved ? (custom.diet || []).slice()
+        : ({veg: ['veg'], nonveg: ['nonveg'], both: ['veg', 'nonveg']}[S.event.food] || []);
+      customCuisines = saved ? (custom.cuisines || []).slice() : (S.cuisines || []).slice();
+      // Dishes of their own saved on the menu path: the box open with them.
+      menuExtra = !quoteMode && (custom.items || []).length > 0;
+      reviewFilled = true;
+    }
   }
 
   // --- offers and coupon codes ------------------------------------------------------------
@@ -1728,7 +1768,7 @@
     document.querySelectorAll('[data-change-meal]').forEach(function (b) { show(b, !quoteMode); });
     var box = $('rv-result'), button = $('bar-main');
     // No dishes is fine when they ask for a custom menu: the team quotes it.
-    button.disabled = !localTotals().count && !$('rv-custom').checked;
+    button.disabled = !localTotals().count && !$('rv-custom').checked && !(ownMode() && ownItems().length);
     var quote = $('rv-custom').checked;
     if (!analysed) {
       show(box, false);
@@ -1753,8 +1793,8 @@
       box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">This order needs a quick review</p>' +
         '<p class="mt-3 text-sm text-stone-700">Our party team will check it and send your quote on WhatsApp.</p>' +
         '<ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-stone-700">' + analysed.reasons.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul>' +
-        '<div class="mt-3 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm"><span class="text-stone-600">Menu estimate (food)</span><span class="font-semibold tabular-nums">' +
-        money(analysed.bill.dish_total) + '</span></div>';
+        (analysed.bill.dish_total > 0 ? '<div class="mt-3 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm"><span class="text-stone-600">Menu estimate (food)</span><span class="font-semibold tabular-nums">' +
+          money(analysed.bill.dish_total) + '</span></div>' : '');
       button.textContent = 'Send to our party team';
     }
     button.dataset.mode = 'confirm';
@@ -1767,6 +1807,12 @@
   // items, 2 items and quantities, 3 dietary / cuisine preference and special
   // requests, 4 Submit Quote Request (the bar's button). -------------------------------------
   var customRows = [], customSource = '', customDiet = [], customCuisines = [];
+  // The menu path's "Can't find a dish on our menu?": dishes of their own,
+  // with the tray size and how many, that the team prices (owner, 17 Dec 2026).
+  var menuExtra = false;
+  function ownMode() { return !quoteMode && menuExtra; }
+  function ownItems() { return customRows.filter(function (r) { return String(r.name || '').trim(); }); }
+  function ownSaved() { return !quoteMode && !!(S.custom && (S.custom.items || []).length); }
   var DIETS = [['veg', 'Veg'], ['nonveg', 'Non-Veg'], ['jain', 'Jain']], SUGGEST_LIMIT = 40;
   function customHas(name) {
     var key = String(name || '').trim().toLowerCase();
@@ -1825,13 +1871,14 @@
     $('rv-custom-items').innerHTML = customRows.map(function (row, i) {
       return '<div class="space-y-2 rounded-xl border border-mist-200 bg-white p-2.5" data-custom-row="' + i + '">' +
         '<div class="flex items-center gap-2">' +
-        '<input type="text" data-custom-name="' + i + '" maxlength="80" value="' + esc(row.name) + '" aria-label="Item ' + (i + 1) + '" placeholder="Item, e.g. Masala Dosa" class="' + FIELD + ' min-w-0 flex-1 px-3">' +
+        '<input type="text" data-custom-name="' + i + '" maxlength="80" value="' + esc(row.name) + '" aria-label="' + (quoteMode ? 'Item ' : 'Dish ') + (i + 1) + '" placeholder="' + (quoteMode ? 'Item, e.g. Masala Dosa' : 'Dish name, e.g. Pepper Chicken') + '" class="' + FIELD + ' min-w-0 flex-1 px-3">' +
         (customRows.length > 1 ? '<button type="button" data-custom-remove="' + i + '" aria-label="Remove item ' + (i + 1) + '" class="flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-lg text-stone-500 hover:bg-mist-100">×</button>' : '') +
         '</div><div class="flex items-center gap-2">' + sizeField(row, i) +
         '<input type="number" data-custom-qty="' + i + '" min="1" inputmode="numeric" value="' + esc(row.quantity) + '" aria-label="How many of item ' + (i + 1) + '" placeholder="Qty" class="' + FIELD + ' w-20 shrink-0 px-2 text-center tabular-nums">' +
         '</div>' + mealField(row, i) + '</div>';
     }).join('');
     $('rv-custom-add').classList.toggle('hidden', customRows.length >= 30);
+    $('rv-custom-add').textContent = quoteMode ? '+ Add another item' : '+ Add another dish';
   }
   function suggestions() {
     // Our menu's dishes (no repeats), in the cuisines they prefer when they said.
@@ -1895,12 +1942,81 @@
     }).join('');
   }
   function drawCustom() {
-    var on = $('rv-custom').checked, box = $('rv-custom-box');
+    var quote = $('rv-custom').checked, on = quote || ownMode(), box = $('rv-custom-box');
+    // The menu path: the "Can't find a dish?" tick, then only the dishes.
+    drawOwnToggle();                 // (its class first: show() then hides it)
+    show($('rv-own'), !quote);
+    document.querySelectorAll('[data-quote-only]').forEach(function (el) { show(el, quote); });
+    $('rv-custom-items-title').textContent = quote ? 'Add items & quantities' : 'Your own dishes';
+    $('rv-custom-items-help').textContent = quote ? 'List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the tray size and how many.'
+      : 'Each dish with its tray size and how many. Our party team prices them for you.';
     show(box, on);
     if (!on) { return; }
+    if (!quote) {
+      drawCustomRows();
+      // The tray sizes come from our menu.
+      if (!menu) { loadMenuData().then(function (ok) { if (ok && ownMode()) { drawCustomRows(); } }); }
+      return;
+    }
     drawSource(); drawCustomRows(); drawDiet(); drawCuisinePref(); drawSuggestions();
     if (!menu) { loadMenuData().then(function (ok) { if (ok && $('rv-custom').checked) { drawCuisinePref(); drawSuggestions(); } }); }
   }
+  function drawOwnToggle() {
+    var b = $('rv-own'), on = menuExtra;
+    b.setAttribute('aria-checked', String(on));
+    b.className = 'flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition ' +
+      (on ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-500/20' : 'border-mist-200 bg-white hover:border-brand-300');
+    b.querySelector('[data-own-mark]').innerHTML = '<span class="flex h-5 w-5 items-center justify-center rounded-md border ' +
+      (on ? 'border-brand-600 bg-brand-600 text-white' : 'border-stone-300 bg-white') + '">' + (on ? icon('check', 'h-3 w-3') : '') + '</span>';
+  }
+  // The dishes card: hidden when their own dishes are all there is.
+  function drawDishesCard() {
+    show($('rv-dishes-card'), S.cart.length > 0 || !(quoteMode || (ownMode() && ownItems().length)));
+  }
+  // The menu's "Can't find your dish?" card; `missing`: what they searched
+  // for and found nothing, to add as their dish.
+  var ownMissing = '';
+  function drawMenuOwn(missing) {
+    if (missing !== undefined) { ownMissing = missing; }
+    show($('menu-own'), !!menu);
+    var n = ownMode() ? ownItems().length : 0, count = $('menu-own-count');
+    count.textContent = n ? 'You added ' + n + (n === 1 ? ' dish of your own.' : ' dishes of your own.') : '';
+    show(count, n > 0);
+    $('menu-own-add').textContent = ownMissing ? 'Add “' + ownMissing + '” as your own dish'
+      : n ? 'See or add your own dishes' : '+ Add your own dish';
+  }
+  // To the review with a row for their dish (its name when they searched for it).
+  function openOwn(name) {
+    fillReview();
+    menuExtra = true;
+    var row = name && customRows.filter(function (r) { return String(r.name || '').trim().toLowerCase() === name.toLowerCase(); })[0];
+    row = row || customRows.filter(function (r) { return !String(r.name || '').trim(); })[0];
+    if (!row && customRows.length < 30) { row = newRow(); customRows.push(row); }
+    if (row && name && !String(row.name || '').trim()) { row.name = name.slice(0, 80); row.sizes = dishSizes(name); }
+    analysed = null;
+    go('review');
+    var at = row ? customRows.indexOf(row) : -1;
+    var el = at < 0 ? null : document.querySelector(name ? '[data-custom-size="' + at + '"]' : '[data-custom-name="' + at + '"]');
+    if (el) {
+      if (el.scrollIntoView) { el.scrollIntoView({block: 'center'}); }
+      el.focus();
+    }
+  }
+  $('menu-own-add').addEventListener('click', function () {
+    var name = ownMissing;
+    if (name) { query = ''; $('menu-search').value = ''; ownMissing = ''; }
+    openOwn(name);
+  });
+  $('rv-own').addEventListener('click', function () {
+    menuExtra = !menuExtra;
+    if (menuExtra && !ownItems().length) { customRows = [newRow()]; }
+    analysed = null;
+    drawCustom(); drawDishesCard(); drawResult();
+    if (menuExtra) {
+      var first = [].filter.call(document.querySelectorAll('[data-custom-name]'), function (el) { return !el.value.trim(); })[0];
+      if (first) { first.focus(); }
+    }
+  });
   function readCustom() {
     return {items: customRows.filter(function (r) { return String(r.name || '').trim(); }).map(function (r) {
       var item = {name: String(r.name).trim(), quantity: parseInt(r.quantity, 10) || null};
@@ -1910,7 +2026,7 @@
     }), note: $('rv-custom-note').value.trim(), diet: customDiet.slice(), cuisines: customCuisines.slice(),
       source: customSource};
   }
-  function customChanged() { analysed = null; drawResult(); }
+  function customChanged() { analysed = null; if (step === 'review') { drawDishesCard(); } drawResult(); }
   $('rv-custom-items').addEventListener('input', function (e) {
     var el = e.target;
     if (el.dataset.customName != null) { customRows[+el.dataset.customName].name = el.value; }
@@ -1987,8 +2103,25 @@
   function analyse(button) {
     var confirming = button.dataset.mode === 'confirm' && analysed;
     var body = {notes: quoteMode ? '' : $('rv-notes').value, customisation: quoteMode,
-                custom: quoteMode ? readCustom() : {items: [], note: '', diet: [], cuisines: [], source: ''}};
+                custom: quoteMode ? readCustom()
+                  : {items: ownMode() ? readCustom().items : [], note: '', diet: [], cuisines: [], source: ''}};
     fail('review', '');
+    if (ownMode()) {
+      // Their own dish needs how many; the tray size may be "Not sure".
+      var noQty = customRows.map(function (r, i) { return [r, i]; }).filter(function (p) {
+        return String(p[0].name || '').trim() && !(parseInt(p[0].quantity, 10) > 0);
+      })[0];
+      if (noQty) {
+        var qtyField = document.querySelector('[data-custom-qty="' + noQty[1] + '"]');
+        if (qtyField) { qtyField.focus(); }
+        return fail('review', 'How many “' + String(noQty[0].name).trim() + '” do you need? Please add the quantity.');
+      }
+      if (!body.custom.items.length && !localTotals().count) {
+        var firstName = document.querySelector('[data-custom-name]');
+        if (firstName) { firstName.focus(); }
+        return fail('review', 'Please add your dish: its name, tray size and how many.');
+      }
+    }
     if (body.customisation && !body.custom.items.length && !body.custom.note) {
       var first = document.querySelector('[data-custom-name]');
       if (first) { first.focus(); }
@@ -2050,7 +2183,7 @@
         '</span><span class="shrink-0 tabular-nums text-stone-600">' + money(line.line_total) + '</span></div>';
     }
     // A customised quote's items too: what they asked for, with tray size.
-    var asked = S.customisation && S.custom ? (S.custom.items || []) : [];
+    var asked = S.custom ? (S.custom.items || []) : [];
     function quoteLine(item) {
       return '<div class="flex items-center justify-between gap-3 py-2.5"><span>' + (item.quantity ? item.quantity + ' × ' : '') + esc(item.name) +
         (item.size ? ' <span class="text-stone-500">(' + esc(item.size) + ')</span>' : '') + '</span><span class="shrink-0 text-xs text-stone-500">to quote</span></div>';
