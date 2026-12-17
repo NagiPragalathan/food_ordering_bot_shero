@@ -52,6 +52,12 @@ def test_overview_counts_a_late_payment_today_by_default(admin, two_leads):  # n
     assert "Each stage counted on the day it was reached" in page
 
 
+def test_overview_has_a_revenue_card_of_its_own(admin, two_leads):  # noqa: F811
+    # Owner, 17 Dec 2026: revenue was only the Enrolled card's small line.
+    page = admin.get("/admin/sft?tab=overview&range=7").text
+    card = page.split("data-sft-revenue", 1)[1].split("</div>\n</div>", 1)[0]
+    assert ">Revenue<" in card and "499" in card and "paid by 1 enrolment(s)" in card
+
 def test_overview_by_lead_counts_only_this_ranges_leads(admin, two_leads):  # noqa: F811
     page = admin.get("/admin/sft?tab=overview&range=7&by=lead").text
     assert re.search(r'aria-current="true"[^>]*>Lead came in</a>', page)

@@ -2,9 +2,12 @@
 {% import "admin/sft/_bits.html" as sft %}
 {% import "admin/_meta_campaigns.html" as meta %}
 {% set r = report %}
-<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-sft-cards>
   {{ ui.stat('Leads', r.leads, 'came in · ' ~ rng.label | lower ~ (' · %d uploaded, not counted' | format(r.uploaded) if r.uploaded else ''), icon='M17 20h5v-2a4 4 0 00-5-3.9M9 20H4v-2a4 4 0 015-3.9m8-6.1a4 4 0 11-8 0 4 4 0 018 0z') }}
-  {{ ui.stat('Enrolled', r.paid, 'paid · revenue ' ~ r.revenue, 'good', icon='M20 6L9 17l-5-5') }}
+  {{ ui.stat('Enrolled', r.paid, 'paid · ' ~ rng.label | lower, 'good', icon='M20 6L9 17l-5-5') }}
+  {# Its own card (owner, 17 Dec 2026): it was only the Enrolled card's small line.
+     Real payments only, the same ones the Enrolled card counts. #}
+  <div class="grid" data-sft-revenue>{{ ui.stat('Revenue', r.revenue, 'paid by %d enrolment(s)' | format(r.paid), 'good', icon='M12 1v22M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6') }}</div>
   {# The leads of these dates (owner, 17 Dec 2026); the hint says how many are
      open right now whatever the dates, the team's queue (the sidebar badge). #}
   {{ ui.stat('Needs the team', r.needs_attention, 'from these dates · %d open now, all dates' | format(attention_count), 'warn' if r.needs_attention else 'default', icon='M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z') }}
