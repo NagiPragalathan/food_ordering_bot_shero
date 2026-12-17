@@ -145,9 +145,68 @@ def clean(cfg: PartyConfig, raw, *, now: datetime | None = None,
     return made, ""
 
 
+def key(session: dict) -> str:
+    """A meal session's key on the cart's lines (`session`): its date and
+    meal, "2026-12-24|Breakfast". Dishes are chosen per meal (owner, 17 Dec
+    2026: an order for breakfast and lunch on the 24th and dinner on the
+    26th got the same dishes three times)."""
+    return f"{session.get('date') or ''}|{session.get('meal') or ''}"
+
+
+def keys(order: PartyOrder) -> list[str]:
+    """The order's meal keys in order; none when it has one meal or none, so
+    its dishes are one list, as before."""
+    found = [key(s) for s in (order.meal_sessions or []) if isinstance(s, dict)]
+    return found if len(found) > 1 else []
+
+
+def label(order: PartyOrder, wanted: str | None) -> str:
+    """ "Breakfast · Thu 24 Dec, 8:00 AM" for a meal key; "" when unknown."""
+    for s in order.meal_sessions or []:
+        if isinstance(s, dict) and key(s) == wanted:
+            return line(s)
+    return ""
+
+
+def _carry(order: PartyOrder, made: list[dict]) -> None:
+    """The cart follows a change of meals: a dish stays with its meal when
+    that meal is kept (by its date and meal, else at the same place in the
+    list); a dish of a meal taken away goes. Going from one meal to several,
+    the dishes stay with the first; from several to one, they are merged."""
+    old = [key(s) for s in (order.meal_sessions or []) if isinstance(s, dict)]
+    new = [key(s) for s in made]
+    if not order.items or old == new:
+        return
+    several = len(new) > 1
+    kept: dict[tuple, dict] = {}
+    for item in order.items:
+        if not isinstance(item, dict):
+            continue
+        was = item.get("session")
+        if not several:
+            now = None
+        elif was in new:
+            now = was
+        elif was in old and old.index(was) < len(new):
+            now = new[old.index(was)]
+        elif was is None and len(old) <= 1:
+            now = new[0]
+        else:
+            continue                                   # its meal was taken away
+        place = (now, item.get("retailer_id"))
+        if place in kept:                              # two meals merged: add them up
+            kept[place]["quantity"] = int(kept[place].get("quantity") or 0) + \
+                int(item.get("quantity") or 0)
+        else:
+            kept[place] = {**item, "session": now} if now else \
+                {k: v for k, v in item.items() if k != "session"}
+    order.items = list(kept.values())
+
+
 def apply(order: PartyOrder, made: list[dict]) -> None:
     """Keep the sessions, and the one date, time and guest count read
     everywhere else: the first session's, and the most guests at one."""
+    _carry(order, made)
     order.meal_sessions = made
     first = made[0]
     order.event_date = date.fromisoformat(first["date"])

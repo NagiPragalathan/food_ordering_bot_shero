@@ -153,6 +153,9 @@
     <div id="panel-menu" class="hidden">
       <div class="sticky top-0 z-10 -mx-4 border-b border-mist-200/70 bg-mist-100/95 px-4 pb-2 pt-2 backdrop-blur sm:-mx-6 sm:px-6">
         <p class="truncate pb-2 text-xs text-stone-600" id="menu-for"></p>
+        {# Several meals: dishes are chosen per meal (owner, 17 Dec 2026). #}
+        <div class="no-bar -mx-4 mb-2 hidden gap-2 overflow-x-auto px-4 sm:-mx-6 sm:px-6" id="meal-tabs" role="tablist" aria-label="Meals"></div>
+        <div class="mb-2 hidden" id="meal-copy"></div>
         <div class="relative">
           <svg class="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-stone-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input type="search" id="menu-search" enterkeyhint="search" aria-label="Search dishes" placeholder="Search dishes, e.g. biryani" class="h-12 w-full rounded-xl border border-mist-200 bg-white pl-10 pr-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
@@ -302,7 +305,48 @@
   var CFG = S.config, SYM = CFG.symbol;
   var STEPS = [['event', 'Event'], ['location', 'Location'], ['menu', 'Menu'], ['review', 'Review']];
   var step = 'event', menu = null, sized = false, cuisine = '', category = '', query = '', analysed = null;
-  var qty = {};                       // dish id -> quantity, as the page shows it
+  // Dishes are chosen per meal when the order has several (S.meals): one set
+  // of quantities per meal, '' when it has one.
+  var qtys = {'': {}};                // meal key -> {dish id -> quantity}
+  var meal = '';                      // the meal the menu is choosing for
+  var qty = qtys[''];                 // that meal's quantities, as the page shows them
+  function meals() { return S.meals || []; }
+  function useMeal(key) { meal = key || ''; qtys[meal] = qtys[meal] || {}; qty = qtys[meal]; }
+  function fillQtys() {
+    qtys = {'': {}};
+    S.cart.forEach(function (line) {
+      var k = line.session || '';
+      (qtys[k] = qtys[k] || {})[line.id] = line.quantity;
+    });
+    var list = meals();
+    if (!list.length) { meal = ''; }
+    else if (!list.some(function (m) { return m.key === meal; })) { meal = list[0].key; }
+    useMeal(meal);
+  }
+  function shortMeal(label) { return String(label || '').split(' · ').slice(0, 2).join(' · '); }
+  function dishCount(key) {             // portions chosen for one meal (mealCount below counts the event's meals)
+    var q = qtys[key] || {}, n = 0;
+    Object.keys(q).forEach(function (id) { n += q[id] || 0; });
+    return n;
+  }
+  function drawMealTabs() {
+    var list = meals(), tabs = $('meal-tabs'), copy = $('meal-copy');
+    show(tabs, list.length > 1); tabs.classList.toggle('flex', list.length > 1);
+    show(copy, false);
+    if (list.length < 2) { return; }
+    tabs.innerHTML = list.map(function (m) {
+      var on = m.key === meal, n = dishCount(m.key);
+      return '<button type="button" role="tab" aria-selected="' + on + '" data-meal-tab="' + esc(m.key) + '" class="shrink-0 rounded-xl border px-3 py-2 text-left text-sm ' +
+        (on ? 'border-brand-500 bg-white font-semibold text-ink-900 ring-1 ring-brand-500' : 'border-mist-200 bg-white/70 text-stone-700') + '">' +
+        esc(shortMeal(m.label)) + '<span class="ml-1.5 text-xs ' + (n ? 'text-brand-700' : 'text-amber-700') + '">' + (n ? n + ' portions' : 'no dishes yet') + '</span></button>';
+    }).join('');
+    var at = list.map(function (m) { return m.key; }).indexOf(meal);
+    if (at > 0) {
+      var before = list[at - 1];
+      copy.innerHTML = '<button type="button" data-copy-from="' + esc(before.key) + '" class="rounded-lg text-xs font-semibold text-brand-700 underline">Same dishes as ' + esc(shortMeal(before.label)) + '</button>';
+      show(copy, true);
+    }
+  }
   var timers = {};
   var SPINNER = '<svg class="spin h-4 w-4" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
 
@@ -395,7 +439,7 @@
 
   // --- which screen ---------------------------------------------------------------------
   function render() {
-    S.cart.forEach(function (line) { qty[line.id] = line.quantity; });
+    fillQtys();
     var planning = S.view === 'plan';
     show($('view-plan'), planning);
     show($('view-done'), !planning);
@@ -832,7 +876,7 @@
       busy(button, false, 'Continue');
       if (!data.ok) { return data.field === 'guests' ? popup(data.error) : fail('event', data.error); }
       S.event = data.event; analysed = null;
-      if (data.cart) { S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; showServerCart(); }
+      if (data.cart) { S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || []; showServerCart(); }
       // The menu lists only what they chose: drawn again for the new choice.
       if (before !== S.event.food) { menu = null; }
       if (data.removed && data.removed.length) {
@@ -1127,7 +1171,7 @@
   });
   function drawMenu() {
     $('menu-for').textContent = S.event.line ? 'Planning for: ' + S.event.line : '';
-    if (menu) { drawCuisines(); return drawDishes(); }
+    if (menu) { drawCuisines(); drawMealTabs(); return drawDishes(); }
     $('menu-list').innerHTML = '<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">' +
       new Array(7).join('<div class="h-28 animate-pulse rounded-2xl bg-white/70"></div>') + '</div>';
     get('/menu').then(function (data) {
@@ -1142,6 +1186,7 @@
       cuisine = menu.length ? menu[0].slug : '';
       category = '';
       drawCuisines();
+      drawMealTabs();
       drawDishes();
       drawBar();             // the cart's dishes and sizes are known now
     });
@@ -1291,26 +1336,29 @@
       card.classList.toggle('ring-brand-500', on); card.classList.toggle('border-mist-200', !on);
     });
     if (step === 'menu' && menu && !query.trim()) { drawSections(); }
-    drawBar(); drawReviewTotals();
-    waiting[id] = n;
-    clearTimeout(timers[id]);
-    timers[id] = setTimeout(function () { sendNow(id); }, 350);
+    drawBar(); drawReviewTotals(); drawMealTabs();
+    var slot = meal + '\u0001' + id;       // this meal's dish: sent with its meal
+    waiting[slot] = n;
+    clearTimeout(timers[slot]);
+    timers[slot] = setTimeout(function () { sendNow(slot); }, 350);
   }
   // Quantities go to the server one at a time, in the order they were set:
   // two at once would each write the cart back without the other's dish.
   // What the server answers last is what the cart is.
   var waiting = {}, cartQueue = Promise.resolve(), inFlight = 0;
-  function sendNow(id) {
-    if (!(id in waiting)) { return; }
-    var n = waiting[id];
-    delete waiting[id];
-    clearTimeout(timers[id]);
+  function sendNow(slot) {
+    if (!(slot in waiting)) { return; }
+    var n = waiting[slot], parts = slot.split('\u0001'), forMeal = parts[0], id = parts[1];
+    delete waiting[slot];
+    clearTimeout(timers[slot]);
     inFlight++;
-    cartQueue = cartQueue.then(function () { return post('/cart', {id: id, quantity: n}); }).then(function (data) {
+    var body = {id: id, quantity: n};
+    if (forMeal) { body.session = forMeal; }
+    cartQueue = cartQueue.then(function () { return post('/cart', body); }).then(function (data) {
       inFlight--;
       if (!data.ok) { toast(data.error || 'That could not be saved.'); }
       if (!data.cart || inFlight || Object.keys(waiting).length) { return; }   // a newer change is on its way
-      S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal;
+      S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || [];
       if (!data.ok) { showServerCart(); }
       drawBar();
       if (step === 'review') { drawReview(); }
@@ -1323,18 +1371,22 @@
   }
   // The page shows exactly what the server holds.
   function showServerCart() {
-    qty = {};
-    S.cart.forEach(function (line) { qty[line.id] = line.quantity; });
+    fillQtys();
+    drawMealTabs();
     if (step === 'menu' && menu) { drawDishes(); }
   }
   function localLines() {
-    var seen = {}, lines = [];
-    S.cart.forEach(function (line) {
-      seen[line.id] = true;
-      if (qty[line.id]) { lines.push({id: line.id, name: line.name, price: line.price, quantity: qty[line.id]}); }
-    });
-    Object.keys(qty).forEach(function (id) {
-      if (!seen[id] && qty[id]) { var p = price(id); lines.push({id: id, name: p.name, price: p.price, quantity: qty[id]}); }
+    var lines = [], keys = meals().length ? meals().map(function (m) { return m.key; }) : [''];
+    keys.forEach(function (k) {
+      var q = qtys[k] || {}, seen = {};
+      S.cart.forEach(function (line) {           // the cart's order first
+        if ((line.session || '') !== k) { return; }
+        seen[line.id] = true;
+        if (q[line.id]) { lines.push({id: line.id, name: line.name, price: line.price, quantity: q[line.id], session: k}); }
+      });
+      Object.keys(q).forEach(function (id) {
+        if (!seen[id] && q[id]) { var p = price(id); lines.push({id: id, name: p.name, price: p.price, quantity: q[id], session: k}); }
+      });
     });
     return lines;
   }
@@ -1407,6 +1459,31 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-qty]')) { e.target.blur(); }
   });
+  $('meal-tabs').addEventListener('click', function (e) {
+    var tab = e.target.closest('[data-meal-tab]');
+    if (!tab) { return; }
+    useMeal(tab.dataset.mealTab);
+    drawMealTabs(); drawDishes(); drawBar();
+  });
+  $('meal-copy').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-copy-from]');
+    if (!button) { return; }
+    var from = button.dataset.copyFrom, to = meal;
+    busy(button, true);
+    cartSettled().then(function () { return post('/cart/copy', {from: from, to: to}); }).then(function (data) {
+      busy(button, false);
+      if (!data.ok) { toast(data.error || 'That could not be copied.'); return; }
+      S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || [];
+      analysed = null;
+      showServerCart(); drawBar();
+    });
+  });
+  $('rv-lines').addEventListener('click', function (e) {
+    var change = e.target.closest('[data-change-meal]');
+    if (!change) { return; }
+    useMeal(change.dataset.changeMeal);
+    go('menu');
+  });
   $('menu-tabs').addEventListener('click', function (e) {
     var button = e.target.closest('[data-cuisine]');
     if (!button) { return; }
@@ -1452,6 +1529,21 @@
     if (askCustom) { $('rv-custom').checked = true; askCustom = false; analysed = null; }
     drawCustom();
     var lines = localLines();
+    if (meals().length > 1) {
+      $('rv-lines').innerHTML = meals().map(function (m) {
+        var mine = lines.filter(function (l) { return l.session === m.key; });
+        return '<div class="py-3" data-review-meal="' + esc(m.key) + '"><div class="flex items-center justify-between gap-3"><p class="text-sm font-semibold text-brand-700">' + esc(m.label) + '</p>' +
+          '<button type="button" data-change-meal="' + esc(m.key) + '" class="shrink-0 text-xs font-semibold text-brand-700 underline">Change</button></div>' +
+          (mine.length ? mine.map(function (line) {
+            return '<div class="flex items-center justify-between gap-3 pt-2 text-sm"><span class="min-w-0">' + line.quantity + ' × ' + esc(line.name) +
+              '</span><span class="shrink-0 tabular-nums text-stone-600">' + money(line.price * line.quantity) + '</span></div>';
+          }).join('') : '<p class="pt-2 text-sm text-amber-700">No dishes chosen for this meal yet.</p>') + '</div>';
+      }).join('');
+      drawReviewTotals();
+      drawResult();
+      loadOffers();
+      return;
+    }
     $('rv-lines').innerHTML = lines.length ? lines.map(function (line) {
       return '<div class="flex items-center justify-between gap-3 py-3"><div class="min-w-0"><p class="text-sm font-medium leading-snug">' + esc(line.name) +
         '</p><p class="mt-0.5 text-xs text-stone-500">' + money(line.price) + ' each · <span class="font-medium text-ink-800" data-line-total="' + esc(line.id) + '">' + money(line.price * line.quantity) +
@@ -1626,7 +1718,7 @@
       post(confirming ? '/confirm' : '/analyse', body).then(function (data) {
         button.disabled = false;
         if (data.cart) {
-          S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal;
+          S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || [];
           showServerCart();
         }
         if (!data.ok) {
@@ -1667,10 +1759,14 @@
     $('done-title').textContent = title;
     $('done-text').textContent = text;
     $('done-event').textContent = S.event.line;
-    $('done-lines').innerHTML = S.cart.map(function (line) {
+    function doneLine(line) {
       return '<div class="flex items-center justify-between gap-3 py-2.5"><span>' + line.quantity + ' × ' + esc(line.name) +
         '</span><span class="shrink-0 tabular-nums text-stone-600">' + money(line.line_total) + '</span></div>';
-    }).join('');
+    }
+    $('done-lines').innerHTML = meals().length > 1 ? meals().map(function (m) {
+      return '<p class="pt-3 text-sm font-semibold text-brand-700">' + esc(m.label) + '</p>' +
+        S.cart.filter(function (l) { return l.session === m.key; }).map(doneLine).join('');
+    }).join('') : S.cart.map(doneLine).join('');
     $('done-bill').innerHTML = S.bill.total ? billRows(S.bill) + (S.bill.note ? '<p class="pt-1 text-xs text-stone-500">' + esc(S.bill.note) + '</p>' : '') : '';
     show($('done-bill'), !!S.bill.total && S.view !== 'review');
     var payLink = $('done-pay'), wa = $('done-whatsapp');

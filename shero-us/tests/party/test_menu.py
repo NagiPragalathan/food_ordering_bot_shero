@@ -118,7 +118,8 @@ async def test_the_page_sells_the_party_menu_by_size_and_never_shows_the_ppp(
                         json={"id": "P01-small-tray", "quantity": 2}).json()
     assert added["ok"]
     assert added["cart"] == [{"id": "P01-small-tray", "name": "Chicken 65 (boneless) · Small Tray",
-                              "quantity": 2, "price": 55.0, "line_total": 110.0}]
+                              "quantity": 2, "price": 55.0, "line_total": 110.0,
+                              "session": None}]
     assert "ppp" not in str(added).lower()
     client.post(f"/party/{order.token}/cart", json={"id": "P02-20-pcs", "quantity": 1})
     await session.refresh(order)

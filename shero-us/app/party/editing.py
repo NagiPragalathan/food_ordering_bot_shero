@@ -246,6 +246,13 @@ async def _check_kitchen(session: AsyncSession, order: PartyOrder) -> None:
 
 
 # --- the dishes -------------------------------------------------------------------------------
+def dish_field(line: dict) -> str:
+    """The quantity box's name on the admin form: per dish, and per meal when
+    the order has several (the same dish can be in two meals)."""
+    meal = line.get("session") or ""
+    return f"qty:{meal}::{line['retailer_id']}" if meal else f"qty:{line['retailer_id']}"
+
+
 def _quantity(raw, name: str) -> int:
     text = str(raw if raw is not None else "").replace(",", "").strip() or "0"
     try:
@@ -270,7 +277,7 @@ async def dishes(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, for
         if not isinstance(line, dict) or not line.get("retailer_id"):
             continue
         name = str(line.get("name") or line["retailer_id"])
-        field = f"qty:{line['retailer_id']}"
+        field = dish_field(line)
         if field not in form:
             kept.append(dict(line))
             continue
@@ -283,23 +290,30 @@ async def dishes(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, for
             notes.append(f"{name} {before} → {quantity}")
         kept.append({**line, "quantity": quantity})
 
-    for retailer_id, raw in zip(form.getlist("add_id"), form.getlist("add_qty")):
+    meal_keys = meal_sessions.keys(order)
+    adding_meals = form.getlist("add_session") or [""] * len(form.getlist("add_id"))
+    for retailer_id, raw, meal in zip(form.getlist("add_id"), form.getlist("add_qty"),
+                                      adding_meals):
         retailer_id = str(retailer_id or "").strip()
         if not retailer_id:
             continue
+        meal = str(meal or "") if str(meal or "") in meal_keys else \
+            (meal_keys[0] if meal_keys else "")
         priced = (await party_web._priced(session, [retailer_id])).get(retailer_id)
         if priced is None:
             raise ValueError("A dish chosen to add is not on the menu now. Nothing was changed.")
         quantity = _quantity(raw or "1", priced["name"])
         if quantity == 0:
             continue
-        same = next((line for line in kept if line.get("retailer_id") == retailer_id), None)
+        same = next((line for line in kept if line.get("retailer_id") == retailer_id
+                     and (line.get("session") or "") == meal), None)
+        for_meal = f" ({meal_sessions.label(order, meal).split(' · ')[0]})" if meal else ""
         if same is not None:
             same["quantity"] = int(same.get("quantity") or 0) + quantity
-            notes.append(f"{priced['name']} +{quantity}")
+            notes.append(f"{priced['name']}{for_meal} +{quantity}")
         else:
-            kept.append({**priced, "quantity": quantity})
-            notes.append(f"+ {quantity} x {priced['name']}")
+            kept.append({**priced, "quantity": quantity, **({"session": meal} if meal else {})})
+            notes.append(f"+ {quantity} x {priced['name']}{for_meal}")
 
     if not notes:
         return "Nothing changed."
