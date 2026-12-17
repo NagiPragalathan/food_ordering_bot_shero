@@ -366,6 +366,37 @@
       {% endif %}
     {% endcall %}
 
+    {# Customers who already paid, ordering again (services/reorder_funnel.py):
+       each step on the day it happened, for the same dates. #}
+    <div class="mt-5" data-reorder-funnel>
+    {% call ui.card('Reorder funnel', 'Customers who already paid, ordering again: %s' | format(rng.label) if rng.key != 'all'
+                    else 'Customers who already paid, ordering again') %}
+      {% if reorder_funnel and reorder_funnel[0].count %}
+        <div class="space-y-3">
+          {% for row in reorder_funnel %}
+          <div data-reorder-step="{{ row.stage }}">
+            <div class="mb-1 flex items-baseline justify-between text-xs">
+              <span class="font-medium text-stone-700">{{ row.stage }}</span>
+              <span class="tabular-nums text-stone-500">
+                {{ row.count }}{% if row.percent is not none %} <span class="text-stone-400">· {{ row.percent }}%</span>{% endif %}
+              </span>
+            </div>
+            <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+              <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
+                   style="width: {{ row.bar }}%"></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-reorder-note>
+          A step counts when a customer who had already paid reached it in these dates; <b>Reordered</b> is a paid
+          order that is not their first. A customer who tried twice counts at their latest try.</p>
+      {% else %}
+        {{ ui.empty('No paid customer came back to order in these dates.') }}
+      {% endif %}
+    {% endcall %}
+    </div>
+
     <div class="mt-5" data-cuisines-chosen>
     {% call ui.card('Cuisine chosen', ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
                     else 'Last cuisine each customer picked') %}

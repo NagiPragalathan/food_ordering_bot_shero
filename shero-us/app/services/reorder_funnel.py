@@ -1,0 +1,106 @@
+"""The reorder funnel: how far customers who have already paid get with
+their next order (owner, 17 Dec 2026: "funnel stage for the reordering
+customer"). The drop-off funnel stays the first order's.
+
+A paid customer stays Converted on every screen (services/funnel.py), but
+the bot still walks them through each new order and stamps each step it
+enters, with the time it last entered it. So, for the dates:
+
+- a reorder step is reached when its stamp, or a later step's stamp, falls
+  after the customer's first real paid order and inside the dates (a later
+  step means they went through the earlier ones, as the drop-off funnel
+  counts);
+- Reordered: a real paid order in the dates that is not the customer's first
+  (it went through every step);
+- Came back: reached any reorder step.
+
+Stamps keep only the latest entry of each step, so a customer who tried to
+reorder twice and stopped at different steps counts at their latest try.
+Real paid orders only (test payments and orders marked test are left out).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from app.db.models import Customer, LeadStage, Order
+from app.services import metrics
+from app.sft import periods
+
+STEPS = [
+    LeadStage.CUISINE_SELECTED,
+    LeadStage.CART_CREATED,
+    LeadStage.OUTLET_SELECTED,
+    LeadStage.SLOT_SELECTED,
+    LeadStage.PAYMENT_LINK_SENT,
+]
+REORDERED = "Reordered"
+CAME_BACK = "Came back"
+LABELS = {str(LeadStage.CUISINE_SELECTED): "Chose a cuisine", str(LeadStage.CART_CREATED): "Cart created",
+          str(LeadStage.OUTLET_SELECTED): "Kitchen picked", str(LeadStage.SLOT_SELECTED): "Slot picked",
+          str(LeadStage.PAYMENT_LINK_SENT): "Payment link sent"}
+
+
+def _when(raw) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _utc(moment: datetime | None) -> datetime | None:
+    if moment is None:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def furthest(stamps: dict | None, first_paid: datetime, paid_after: list[datetime],
+             rng: periods.Range) -> int:
+    """How far one customer got with a reorder in the dates: -1 not at all,
+    0..len(STEPS)-1 a step, len(STEPS) reordered."""
+    if any(rng.has(p) for p in paid_after):
+        return len(STEPS)
+    best = -1
+    for i, step in enumerate(STEPS):
+        at = _when((stamps or {}).get(str(step)))
+        if at is not None and at > first_paid and rng.has(at):
+            best = i
+    return best
+
+
+async def counts(session, rng: periods.Range) -> list[dict]:
+    """The reorder funnel's rows for the dates: Came back, each step, Reordered;
+    each with its count, % of those who came back and a bar width."""
+    found = (await session.execute(
+        select(Customer.id, Customer.stage_timestamps, Order.paid_at)
+        .join(Order, Order.customer_id == Customer.id)
+        .where(*metrics.real_paid()).order_by(Order.paid_at))).all()
+    people: dict = {}
+    for cid, stamps, paid_at in found:
+        at = _utc(paid_at)
+        if at is None:
+            continue
+        person = people.setdefault(cid, {"stamps": stamps, "paid": []})
+        person["paid"].append(at)
+    reached = [0] * (len(STEPS) + 1)
+    came_back = 0
+    for person in people.values():
+        paid = sorted(person["paid"])
+        far = furthest(person["stamps"], paid[0], paid[1:], rng)
+        if far < 0:
+            continue
+        came_back += 1
+        for i in range(far + 1):
+            reached[i] += 1
+    # The first step is everyone who came back (a later step means they passed it).
+    names = [CAME_BACK] + [LABELS[str(s)] for s in STEPS[1:]] + [REORDERED]
+    rows = [{"stage": name, "count": n} for name, n in zip(names, reached)]
+    for row in rows:
+        row["percent"] = round(100 * row["count"] / came_back) if came_back else None
+        row["bar"] = (100 * row["count"] / came_back) if came_back else 0
+    return rows

@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage
 from app.db.session import get_session
-from app.services import all_orders, business_orders, metrics, website_orders
+from app.services import all_orders, business_orders, metrics, reorder_funnel, website_orders
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -86,6 +86,8 @@ async def dashboard(
         "funnel_query": urlencode({**rng.query(), "date": "came", "at": "reached"}),
         "stats": s.stats,
         "funnel": s.funnel,
+        # How far customers who already paid get with their next order.
+        "reorder_funnel": await reorder_funnel.counts(session, rng),
         "came_in": s.came_in,
         "new_buyers": s.new_buyers,
         "cuisines_chosen": s.cuisines_chosen,
