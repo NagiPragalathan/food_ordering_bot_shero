@@ -315,6 +315,50 @@ async def test_a_refund_goes_back_through_razorpay(session, customer, outlet, ds
     assert stored.stage == OrderStage.REFUNDED
 
 
+def _refund_event(refund_id="rfnd_dash", payment_id="pay_9", amount=56290,
+                  created=1796554110):
+    return {"event": "refund.processed", "payload": {
+        "refund": {"entity": {"id": refund_id, "payment_id": payment_id, "amount": amount,
+                              "status": "processed", "created_at": created}}}}
+
+
+async def test_a_refund_made_in_razorpay_s_dashboard_is_recorded_once(session, customer, outlet,
+                                                                      dst, quiet):
+    """17 Dec 2026: two orders refunded in Razorpay's dashboard on 6 Dec still
+    read as paid here. Razorpay's refund.processed now records it, dated when
+    Razorpay made it, once however often it is sent, with no message to the
+    customer (Razorpay has told them)."""
+    order = await _order(session, customer, outlet, stripe_payment_intent_id="pay_9",
+                         payment_status=PaymentStatus.PAID, stage=OrderStage.SENT_TO_KITCHEN,
+                         paid_at=datetime.now(timezone.utc))
+    first = await _post_webhook(session, _refund_event())
+    assert first.status_code == 200 and first.json()["recorded"] is True
+    assert order.refund_amount == Decimal("562.90")
+    assert order.payment_status == PaymentStatus.REFUNDED and order.stage == OrderStage.REFUNDED
+    assert order.refunded_at == datetime.fromtimestamp(1796554110, timezone.utc)
+    assert order.refunds[-1]["refund_id"] == "rfnd_dash" and "Razorpay" in order.edits[-1]["by"]
+    again = await _post_webhook(session, _refund_event())          # Razorpay retries
+    assert again.json()["recorded"] is False and order.refund_amount == Decimal("562.90")
+    assert quiet == []
+
+
+async def test_a_refund_made_here_is_not_recorded_twice(session, customer, outlet, dst, quiet,
+                                                        razorpay):
+    recorded, answers = razorpay
+    answers[("POST", "/payments/pay_9/refund")] = {"id": "rfnd_here", "amount": 10000,
+                                                  "status": "processed"}
+    order = await _order(session, customer, outlet, stripe_payment_intent_id="pay_9",
+                         payment_status=PaymentStatus.PAID, stage=OrderStage.DELIVERED,
+                         paid_at=datetime.now(timezone.utc))
+    payments._record_refund(order, await payments._refund_at_gateway(order, Decimal("100")), "x")
+    await _post_webhook(session, _refund_event(refund_id="rfnd_here", amount=10000))
+    assert order.refund_amount == Decimal("100.00") and len(order.refunds) == 1
+    # A part refund made in the dashboard on a delivered order: it stays Delivered.
+    await _post_webhook(session, _refund_event(refund_id="rfnd_part", amount=5000))
+    assert order.refund_amount == Decimal("150.00") and order.stage == OrderStage.DELIVERED
+    assert order.payment_status == PaymentStatus.PAID
+
+
 # --- test payments: the bot's test numbers skip Razorpay -----------------------------
 @pytest.fixture
 def test_payments(dst, customer, monkeypatch):

@@ -537,6 +537,47 @@ def _record_refund(order: Order, refund: dict, reason: str | None) -> Decimal:
     return got
 
 
+async def record_outside_refund(session: AsyncSession, order: Order, refund_id: str,
+                                amount: Decimal, when: datetime | None, *,
+                                reason: str = "Refunded in the payment gateway's dashboard",
+                                by: str = "Payment gateway") -> bool:
+    """A refund made outside this service (the team in Razorpay's dashboard),
+    told to us by the gateway: recorded once (by its refund id), dated when the
+    gateway made it, as any other refund. All of what was paid back: the
+    payment shows refunded, and an order not delivered moves to Refunded.
+    No customer message: the gateway has already told them. 17 Dec 2026: two
+    SMO India orders refunded in Razorpay on 6 Dec still read as paid."""
+    if not refund_id or any(r.get("refund_id") == refund_id for r in (order.refunds or [])):
+        return False
+    from app.services import order_edit
+
+    when = when or datetime.now(timezone.utc)
+    got = Decimal(str(amount)).quantize(CENTS)
+    order.stripe_refund_id = refund_id
+    order.refund_amount = Decimal(order.refund_amount or 0) + got
+    order.refunded_at = when
+    order.refund_reason = reason[:300]
+    order.refunds = [*(order.refunds or []),
+                     {"amount": f"{got:.2f}", "reason": reason, "refund_id": refund_id,
+                      "at": when.isoformat().replace("+00:00", "Z"), "test": False}]
+    await loyalty.refund(session, order)
+    if Decimal(order.refund_amount) >= Decimal(order.total or 0):
+        order.payment_status = PaymentStatus.REFUNDED
+        if order.stage != OrderStage.DELIVERED:
+            order.cancelled_at = order.cancelled_at or when
+            orders.set_stage(order, OrderStage.REFUNDED)
+            try:
+                await crm_sync.push_order_stage(order, OrderStage.REFUNDED)
+            except Exception as exc:  # noqa: BLE001 - the refund is recorded whatever the CRM says
+                log.error("outside_refund_crm_failed", order_number=order.order_number,
+                          error=str(exc)[:200])
+    order_edit.record(order, by, f"Refunded {got} outside the dashboard ({refund_id}): {reason}")
+    await session.flush()
+    log.info("outside_refund_recorded", order_number=order.order_number, amount=str(got),
+             refund_id=refund_id)
+    return True
+
+
 async def refund_order(session: AsyncSession, order: Order, customer: Customer,
                        amount: Decimal | None = None, *, reason: str | None = None) -> bool:
     """Refund and notify (order stage Cancelled / Refunded)."""

@@ -4,7 +4,10 @@ Set up in the Razorpay Dashboard -> Accounts & Settings -> Webhooks:
 
     URL     https://<domain>/dst/webhooks/razorpay     (the business's own prefix)
     Secret  the value of DST_RAZORPAY_WEBHOOK_SECRET
-    Events  payment_link.paid (payment_link.expired and .cancelled optional)
+    Events  payment_link.paid and refund.processed (payment_link.expired and
+            .cancelled optional). refund.processed records a refund the team
+            made in Razorpay's own dashboard (17 Dec 2026: without it, two
+            orders refunded there on 6 Dec still read as paid here).
 
 The URL is under the business that uses Razorpay (app/core/tenants.py), so its
 own settings and database answer it. A business on Stripe refuses every call
@@ -20,6 +23,7 @@ the same check as the expiry job, which asks Razorpay itself.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -39,6 +43,7 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 PAID_EVENTS = {"payment_link.paid"}
 CLOSED_EVENTS = {"payment_link.expired", "payment_link.cancelled"}
+REFUND_EVENTS = {"refund.processed"}
 
 
 @router.post("/razorpay", name="razorpay_webhook", status_code=status.HTTP_200_OK)
@@ -61,10 +66,12 @@ async def razorpay_webhook(
 
     kind = str(event.get("event") or "")
     log.info("razorpay_webhook_received", kind=kind)
-    if kind not in PAID_EVENTS | CLOSED_EVENTS:
+    if kind not in PAID_EVENTS | CLOSED_EVENTS | REFUND_EVENTS:
         return {"status": "ignored", "type": kind}
 
     body = event.get("payload") or {}
+    if kind in REFUND_EVENTS:
+        return await _refund(session, (body.get("refund") or {}).get("entity") or {})
     link = (body.get("payment_link") or {}).get("entity") or {}
     payment = (body.get("payment") or {}).get("entity") or {}
 
@@ -108,3 +115,22 @@ async def find_order(session: AsyncSession, link: dict) -> Order | None:
     if number:
         return await order_service.get_by_number(session, number)
     return None
+
+
+async def _refund(session: AsyncSession, refund: dict) -> dict:
+    """A refund Razorpay processed, whoever made it. One made here is already
+    recorded under its id, so only one made in Razorpay's dashboard is added."""
+    payment_id = str(refund.get("payment_id") or "")
+    order = await order_service.get_by_payment_intent(session, payment_id) if payment_id else None
+    if order is None:
+        log.warning("razorpay_refund_no_order", refund_id=refund.get("id"))
+        return {"status": "ignored", "reason": "order not found"}
+    amount = refund.get("amount")
+    if not isinstance(amount, int):
+        return {"status": "ignored", "reason": "no amount"}
+    created = refund.get("created_at")
+    when = datetime.fromtimestamp(created, timezone.utc) if isinstance(created, int) else None
+    added = await payments.record_outside_refund(
+        session, order, str(refund.get("id") or ""), Decimal(amount) / 100, when,
+        reason="Refunded in Razorpay's dashboard", by="Razorpay")
+    return {"status": "ok", "type": "refund.processed", "recorded": added}
