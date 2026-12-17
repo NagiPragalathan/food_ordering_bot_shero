@@ -69,7 +69,7 @@ from app.party import tracking as party_tracking
 from app.party import content as c
 from app.party import wa_templates
 from app.party.config import MODES, PartyConfigError
-from app.services import media, media_thumbs, promotions
+from app.services import customer_admin, media, media_thumbs, promotions
 from app.services import ad_spend as meta_ads
 
 log = get_logger(__name__)
@@ -453,6 +453,7 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                                      if p["number"] == wanted), None)
         context.update(people=people, total=total, query=q, pager=paged,
                        editing_customer=editing_customer,
+                       zoho_connected=customer_admin.zoho_connected(),
                        pager_url=lambda **kw: _url(request, tab="customers", q=q, **kw),
                        points={n: v["balance"] for n, v in points.items()},
                        loyalty_on=(await loyalty.policy(session)).enabled)
@@ -1059,6 +1060,60 @@ async def edit_customer(request: Request, session: AsyncSession = Depends(get_se
                                             f"{'' if changed == 1 else 's'}." if changed
                                  else "Nothing changed."))
 
+
+
+@router.post("/customers/delete", name="admin_party_customer_delete")
+async def delete_customer(request: Request, session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    """Delete a number, so the bot treats its next message as a brand-new lead
+    (customer_admin.delete_number). With forget=1, its Zoho Lead/Contact too,
+    as Forget on the Customers page: otherwise the bot finds that record by
+    phone and greets them by name again."""
+    from app.services import crm_sync
+    from app.services import customers as customer_service
+
+    form = await request.form()
+    q = str(form.get("q") or "")
+    back = _url(request, tab="customers", q=q)
+    number = orders.digits(str(form.get("number") or ""))
+    if not number:
+        return redirect(back, flash=("error", "No number was given."))
+    forget = str(form.get("forget") or "") == "1"
+    found = next((p for p in await reports.customers(session, q=number)
+                  if p["number"] == number), None)
+    who = f"{found['name']} (+{number})" if found and found["name"] else f"+{number}"
+    try:
+        await customer_admin.can_delete(session, number)
+    except ValueError as exc:
+        return redirect(back, flash=("error", f"Not deleted: {exc}"))
+    zoho_records = 0
+    if forget:
+        if not customer_admin.zoho_connected():
+            return redirect(back, flash=("error", "Connect Zoho in Settings first, or use Delete."))
+        customer = await customer_service.get_customer(session, number)
+        if customer is not None:
+            try:
+                zoho_records = await customer_admin.forget_in_zoho(customer)
+            except crm_sync.ZOHO_ERRORS as exc:
+                log.error("admin_party_forget_failed", number_tail=number[-4:], error=str(exc))
+                return redirect(back, flash=(
+                    "error", f"Zoho could not be updated, so nothing was deleted for {who}. "
+                             "Try again in a minute."))
+    removed = await customer_admin.delete_number(session, number)
+    log.info("admin_party_customer_deleted", number_tail=number[-4:], forget=forget,
+             by=current_user.email)
+    parts = [f"{removed['party_orders']} party order{'' if removed['party_orders'] == 1 else 's'}"]
+    if removed["customer"]:
+        parts.append(f"{removed['orders']} food order{'' if removed['orders'] == 1 else 's'}")
+        parts.append("their chat")
+    said = f"Deleted {who}: {', '.join(parts)}."
+    if forget:
+        said += (f" Also {zoho_records} Lead/Contact record{'' if zoho_records == 1 else 's'}"
+                 " in Zoho (in Zoho's Recycle Bin for 60 days).")
+    else:
+        said += " Zoho was not changed."
+    said += " Their next message is treated as a brand-new lead."
+    return redirect(_url(request, tab="customers"), flash=("success", said))
 
 # --- Track rider ------------------------------------------------------------------------------
 async def _tracking_context(request: Request, session: AsyncSession, order: PartyOrder, cfg,

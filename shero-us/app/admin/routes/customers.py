@@ -314,14 +314,22 @@ async def delete_one(
         return redirect(url, flash=("error", "That customer no longer exists."))
 
     who = customer.name or customer.whatsapp_number
-    removed = await customer_admin.delete_customer(session, customer)
+    try:
+        removed = await customer_admin.delete_number(session, customer.whatsapp_number)
+    except ValueError as exc:
+        return redirect(url, flash=("error", f"Not deleted: {exc}"))
     log.info("admin_customer_delete", by=current_user.email)
     return redirect(url, flash=(
         "success",
-        f"Deleted {who} with {removed['orders']} order(s) and "
+        f"Deleted {who} with {removed['orders']} order(s){_party_part(removed)} and "
         f"{removed['addresses']} address(es). Their next message starts fresh. "
         "Zoho was not changed.",
     ))
+
+
+def _party_part(removed: dict) -> str:
+    n = removed.get("party_orders") or 0
+    return f", {n} party order{'' if n == 1 else 's'}" if n else ""
 
 
 @router.post("/{customer_id}/forget", name="admin_customer_forget")
@@ -341,17 +349,21 @@ async def forget_one(
 
     who = customer.name or customer.whatsapp_number
     try:
+        await customer_admin.can_delete(session, customer.whatsapp_number)
+    except ValueError as exc:
+        return redirect(url, flash=("error", f"Not forgotten: {exc}"))
+    try:
         zoho_records = await customer_admin.forget_in_zoho(customer)
     except crm_sync.ZOHO_ERRORS as exc:
         log.error("admin_customer_forget_failed", customer_id=customer_id, error=str(exc))
         return redirect(url, flash=(
             "error", f"Zoho could not be updated, so nothing was deleted for {who}. "
                      "Try again in a minute."))
-    removed = await customer_admin.delete_customer(session, customer)
+    removed = await customer_admin.delete_number(session, customer.whatsapp_number)
     log.info("admin_customer_forget", by=current_user.email)
     return redirect(url, flash=(
         "success",
-        f"Forgot {who}: deleted here with {removed['orders']} order(s), and "
+        f"Forgot {who}: deleted here with {removed['orders']} order(s){_party_part(removed)}, and "
         f"{zoho_records} Lead/Contact record(s) in Zoho (in Zoho's Recycle Bin for 60 days). "
         "Their next message is treated as a brand-new customer.",
     ))
