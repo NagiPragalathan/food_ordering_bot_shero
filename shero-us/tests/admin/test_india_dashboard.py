@@ -101,10 +101,9 @@ async def test_india_dashboard_shows_the_kpi_row_and_kitchen_times_in_ist(admin,
     assert card("delivered") == "1"
     assert card("unpaid") == "1"
     assert card("kitchen") == "4 min"
-    # Each booked order with when it was sent to the kitchen, in India time:
-    # 05:33 UTC is 11:03 IST.
-    row = html.split('data-booked-order="DST-STUCK-1"', 1)[1].split("</tr>", 1)[0]
-    assert "11 Dec, 11:03" in row and "6 min" in row
+    # A summary only (owner, 17 Dec 2026): no list of every booked order here,
+    # each order's times are on the Orders page; stuck orders are still named.
+    assert "data-biz-booked" not in html and "data-booked-order" not in html
     assert 'data-attention="overdue"' in html
     # The cards that moved into the row are not shown twice below it.
     assert html.count('data-us-card="leads"') == 1 and "data-marketing-cards" not in html
