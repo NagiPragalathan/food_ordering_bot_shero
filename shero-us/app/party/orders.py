@@ -57,6 +57,43 @@ async def current(session: AsyncSession, number: str) -> PartyOrder | None:
         .limit(1))).scalars().first()
 
 
+# After the team closes an order, the customer's next words still get an
+# answer for this long (router.after_closing): without it, a "hi" from them
+# reached the ordering bot, which (keywords only) said nothing (17 Dec 2026).
+CLOSED_REPLY_DAYS = 7
+# "Your order was closed" is said at most once in this long; writing again
+# within it hands the chat to the team.
+CLOSED_REPLY_HOURS = 24
+
+
+async def recently_closed(session: AsyncSession, number: str) -> PartyOrder | None:
+    """Their newest party order closed in the last CLOSED_REPLY_DAYS, if any."""
+    number = digits(number)
+    if not number:
+        return None
+    since = now() - timedelta(days=CLOSED_REPLY_DAYS)
+    return (await session.execute(
+        select(PartyOrder).where(PartyOrder.whatsapp_number == number,
+                                 PartyOrder.closed_at.is_not(None),
+                                 PartyOrder.closed_at >= since)
+        .order_by(PartyOrder.closed_at.desc()).limit(1))).scalars().first()
+
+
+async def told_closed_lately(session: AsyncSession, order: PartyOrder) -> bool:
+    """Was "your order was closed" said in the last CLOSED_REPLY_HOURS?"""
+    since = now() - timedelta(hours=CLOSED_REPLY_HOURS)
+    return (await session.execute(
+        select(PartyEvent.id).where(PartyEvent.party_id == order.id,
+                                    PartyEvent.kind == "closed_reply",
+                                    PartyEvent.at >= since).limit(1))).first() is not None
+
+
+async def reopen(session: AsyncSession, order: PartyOrder, why: str) -> None:
+    """A closed order back on the list, so the team sees the customer's message."""
+    order.closed_at, order.closed_reason = None, None
+    await event(session, order, "reopened", why)
+
+
 async def by_token(session: AsyncSession, token: str, *, lock: bool = False) -> PartyOrder | None:
     """The order a link is for. `lock` holds its row until the change is
     committed, where the database has row locks (SQLite has one writer)."""

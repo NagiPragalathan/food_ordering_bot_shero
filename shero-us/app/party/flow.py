@@ -402,6 +402,34 @@ async def resume(session, order, cfg, ev=None, said: str = "") -> str:
 
 
 # --- the team ---------------------------------------------------------------------------
+async def after_closing(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
+                        order: PartyOrder) -> str:
+    """A customer writes after the team closed their party order (router:
+    within orders.CLOSED_REPLY_DAYS). Told once that it is closed, with Start
+    Party Order and Talk to our team; asking for the team, or writing again
+    within orders.CLOSED_REPLY_HOURS, reopens it for the team (owner, 17 Dec
+    2026: before, nobody answered at all)."""
+    said = normalise(ev.text or ev.reply_title or "")
+    order.last_inbound_at = now()
+    await event(session, order, "said", _said(ev), data={"reply_id": ev.reply_id or None})
+    if said in c.STOP_WORDS:
+        order.opted_out = True
+        order.retarget_tag = c.RT_SUPPRESSED
+        order.followup_at = None
+        await sending.text(session, order, c.say(cfg, "stopped"), what="stopped")
+        return "stopped"
+    wants_team = ev.reply_id == c.B_TEAM.id or said in c.TEAM_WORDS
+    if wants_team or await orders.told_closed_lately(session, order):
+        await orders.reopen(session, order, "The customer wrote after the order was closed")
+        await to_team(session, order, cfg, "Wrote again after the order was closed")
+        return "after closing: to the team"
+    await sending.buttons(session, order, c.say(cfg, "closed_again", number=order.number,
+                                                first=orders.first(order)),
+                          (c.B_START, c.B_TEAM), what="closed again")
+    await event(session, order, "closed_reply", "Told the order is closed")
+    return "after closing: told it is closed"
+
+
 async def to_team(session, order, cfg, reason: str, *, tell: bool = True) -> None:
     """Hand the chat to an executive: the bot goes quiet until handed back."""
     if tell:

@@ -203,6 +203,9 @@ TEXTS: dict[str, tuple[str, str]] = {
     "closed": ("An executive closed it",
                "Your party order request *{number}* has been closed. Send *Party Order* any time "
                "to plan a new event."),
+    "closed_again": ("They wrote after it was closed",
+                     "Your party order *{number}* was closed by our team, {first}. Tap *Start "
+                     "Party Order* to plan a new one, or *Talk to our team*."),
     # The nudges, by rule and by how many went before.
     "nudge_details_1": ("Reminder: event details",
                         "Hi {first}, your party page is ready. Add your event date, guests and "
