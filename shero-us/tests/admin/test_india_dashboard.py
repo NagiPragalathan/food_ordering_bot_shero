@@ -101,6 +101,9 @@ async def test_india_dashboard_shows_the_kpi_row_and_kitchen_times_in_ist(admin,
     assert card("delivered") == "1"
     assert card("unpaid") == "1"
     assert card("kitchen") == "4 min"
+    # Leads to orders booked (owner, 17 Dec 2026): no leads in these dates here.
+    assert card("lead-to-order") == "—"
+    assert "data-biz-cards" in html and "-webkit-line-clamp: 1" in html       # compact cards
     # A summary only (owner, 17 Dec 2026): no list of every booked order here,
     # each order's times are on the Orders page; stuck orders are still named.
     assert "data-biz-booked" not in html and "data-booked-order" not in html
@@ -156,6 +159,47 @@ async def test_leads_details_tally_with_meta_results(admin, session, monkeypatch
     assert got["− our new leads matched to those campaigns"] == "2"
     assert got["= repeat chats, or people who wrote before"] == "1"
     ad_spend._cache.clear()
+
+
+async def test_roas_and_leads_to_orders(admin, session, monkeypatch, customer, outlet):
+    """Owner, 17 Dec 2026: ROAS = revenue ÷ ad spend, and leads → orders
+    booked as a percentage, for the same dates."""
+    from app.core.config import settings
+    from app.db.models import Customer
+    from app.services import ad_spend
+
+    day = utc(2026, 12, 5, 6)
+    for n in range(5):
+        session.add(Customer(whatsapp_number=f"9198400033{n:02d}", name=f"L{n}", created_at=day,
+                             lead_source="WhatsApp", stage_timestamps={"New Enquiry": day.isoformat()}))
+    await session.flush()
+    await _order(session, customer, outlet, "DST-ROAS-1", paid=utc(2026, 12, 6, 6),
+                 created=utc(2026, 12, 6, 6), stage=OrderStage.DELIVERED, total="600")
+    with tenants.use(tenants.DST):
+        monkeypatch.setattr(settings, "meta_ads_account_id", "act_278974773282719")
+        monkeypatch.setattr(settings, "meta_ads_token", "test-token-000000")
+        monkeypatch.setattr(settings, "meta_ads_campaign_match", "IN_SMO")
+
+    async def fake_fetch(account, params):
+        return [{"campaign_name": "IN_SMO_Chennai", "spend": "300.00", "account_currency": "INR"}]
+
+    async def no_ads(account):
+        return []
+
+    monkeypatch.setattr(ad_spend, "_fetch", fake_fetch)
+    monkeypatch.setattr(ad_spend, "_fetch_ads", no_ads)
+    ad_spend._cache.clear()
+    html = admin.get(f"/dst/admin/?{RANGE}").text
+    ad_spend._cache.clear()
+
+    def card(key):
+        part = html.split(f'data-us-card="{key}"', 1)[1]
+        return re.search(r'text-2xl[^>]*>\s*([^<]+?)\s*<', part).group(1)
+
+    leads = int(card("leads"))
+    assert leads >= 5
+    assert card("roas") == "2.00×"                                      # 600 ÷ 300
+    assert card("lead-to-order") == "%.1f%%" % (100 / leads)
 
 
 def test_us_dashboard_keeps_its_own_cards(admin):
