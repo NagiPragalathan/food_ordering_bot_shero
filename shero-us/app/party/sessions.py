@@ -168,6 +168,42 @@ def label(order: PartyOrder, wanted: str | None) -> str:
     return ""
 
 
+def meal_of(order: PartyOrder, wanted, meal_keys: list[str] | None = None) -> str | None:
+    """The meal a dish is for: its own, while that meal is on the order; the
+    first meal for a dish saved before dishes were chosen per meal (17 Dec
+    2026) or whose meal is gone; None when the order has one meal or none."""
+    meal_keys = keys(order) if meal_keys is None else meal_keys
+    if not meal_keys:
+        return None
+    return wanted if wanted in meal_keys else meal_keys[0]
+
+
+def settle(order: PartyOrder) -> bool:
+    """Write each dish's meal as meal_of reads it, so the page, the team's
+    page and the cart agree on it; a dish then twice in one meal is added
+    up. Called before the dishes change. True when anything changed."""
+    meal_keys = keys(order)
+    items = [item for item in order.items or [] if isinstance(item, dict)]
+    kept: dict[tuple, dict] = {}
+    changed = len(items) != len(order.items or [])
+    for item in items:
+        meal = meal_of(order, item.get("session"), meal_keys)
+        if (item.get("session") or None) != meal:
+            changed = True
+            item = {**item, "session": meal} if meal else \
+                {k: v for k, v in item.items() if k != "session"}
+        place = (meal, item.get("retailer_id"))
+        if place in kept:
+            changed = True
+            kept[place]["quantity"] = int(kept[place].get("quantity") or 0) + \
+                int(item.get("quantity") or 0)
+        else:
+            kept[place] = dict(item)
+    if changed:
+        order.items = list(kept.values())
+    return changed
+
+
 def _carry(order: PartyOrder, made: list[dict]) -> None:
     """The cart follows a change of meals: a dish stays with its meal when
     that meal is kept (by its date and meal, else at the same place in the
@@ -206,6 +242,7 @@ def _carry(order: PartyOrder, made: list[dict]) -> None:
 def apply(order: PartyOrder, made: list[dict]) -> None:
     """Keep the sessions, and the one date, time and guest count read
     everywhere else: the first session's, and the most guests at one."""
+    settle(order)            # a dish from before per-meal dishes: the first meal's, then carried
     _carry(order, made)
     order.meal_sessions = made
     first = made[0]

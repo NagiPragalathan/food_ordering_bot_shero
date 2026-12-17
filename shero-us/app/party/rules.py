@@ -49,7 +49,11 @@ def show(amount) -> str:
 def lines(order: PartyOrder) -> list[dict]:
     """The cart, well-formed lines only, with each line's total. A dish from
     the party menu (party/menu.py) also has its PPP: `unit_ppp` and
-    `line_ppp`, None when the line has none."""
+    `line_ppp`, None when the line has none. `session` is the dish's meal
+    (sessions.meal_of: the first meal for a dish saved without one)."""
+    from app.party import sessions
+
+    meal_keys = sessions.keys(order)
     found = []
     for line in order.items or []:
         if not isinstance(line, dict):
@@ -66,7 +70,7 @@ def lines(order: PartyOrder) -> list[dict]:
                       "quantity": quantity, "unit_price": price,
                       "line_total": money(price * quantity), "unit_ppp": ppp,
                       "line_ppp": money(ppp * quantity) if ppp is not None else None,
-                      "session": line.get("session") or None})
+                      "session": sessions.meal_of(order, line.get("session"), meal_keys)})
     return found
 
 

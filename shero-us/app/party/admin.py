@@ -313,7 +313,8 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             food_shown=party_menu.FOOD_SHORT.get(found.food_preference or "", ""),
             sessions=meal_sessions.of(found) if found.meal_sessions else [],
             session_line=meal_sessions.line, sessions_text=meal_sessions.as_text(found),
-            custom=orders.custom_of(found), custom_text=orders.custom_text(found))
+            custom=orders.custom_of(found), custom_text=orders.custom_text(found),
+            diets=orders.DIETS, sources=orders.SOURCES, meal_short=orders.meal_short)
         return render(request, "admin/party.html", context)
 
     if tab in ("dashboard", "orders"):

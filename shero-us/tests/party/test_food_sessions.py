@@ -160,7 +160,7 @@ async def test_a_custom_menu_needs_what_they_want_and_goes_to_the_team(
     assert _location(client, order)["ok"]
     url = f"/dst/party/{order.token}/analyse"
     empty = client.post(url, json={"customisation": True, "custom": {"items": [], "note": ""}})
-    assert not empty.json()["ok"] and "custom menu" in empty.json()["error"]
+    assert not empty.json()["ok"] and "customised quote" in empty.json()["error"]
 
     # Only a custom menu, no dishes from ours: sent for a quote.
     body = {"customisation": True,
@@ -169,7 +169,8 @@ async def test_a_custom_menu_needs_what_they_want_and_goes_to_the_team(
     seen = client.post(url, json=body).json()
     assert seen["ok"] and seen["kind"] == rules.BULK
     assert order.custom_request == {"items": [{"name": "Masala Dosa", "quantity": 50}],
-                                    "note": "Live counter"}
+                                    "note": "Live counter", "diet": [], "cuisines": [],
+                                    "source": ""}
     assert orders.custom_line(order) == "Masala Dosa x 50; Live counter"
     rec.clear()
     sent = client.post(f"/dst/party/{order.token}/confirm", json=body).json()
@@ -238,9 +239,12 @@ async def test_the_order_page_shows_and_edits_food_sessions_and_custom_menu(
     assert order.food_preference == "veg" and order.guest_count == 45
     assert order.serving_time == "08:00" and order.event_date.isoformat() == day
     assert [s["meal"] for s in order.meal_sessions] == ["Breakfast", "Lunch"]
-    assert order.custom_request == {"items": [{"name": "Pongal", "quantity": 30},
-                                              {"name": "Filter coffee", "quantity": 45}],
-                                    "note": "Banana leaf"}
+    # Two meals: each quote item is for one; typed by the team, the first.
+    breakfast = f"{day}|Breakfast"
+    assert order.custom_request == {"items": [
+        {"name": "Pongal", "quantity": 30, "session": breakfast},
+        {"name": "Filter coffee", "quantity": 45, "session": breakfast}],
+        "note": "Banana leaf", "diet": [], "cuisines": [], "source": ""}
     bad = client.post(f"/dst/admin/party/order/{order.number}/details", data={
         "meal_sessions": "Lunch, tomorrow, 13:00, 45"})
     assert bad.status_code == 303 and order.guest_count == 45            # nothing changed

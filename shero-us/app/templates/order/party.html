@@ -76,6 +76,21 @@
         <h1 class="text-xl font-semibold tracking-tight" id="event-hello">Tell us about your event</h1>
         <p class="mt-1 text-sm text-stone-600">We'll plan the food around it.</p>
 
+        {# First: from the menu, or a customised quote (Anand, 17 Dec 2026: "custom should come in the front itself, not in the menu"). #}
+        <p class="mt-6 flex items-center gap-2 text-[13px] font-semibold text-ink-800" id="order-mode-label">
+          <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          How would you like to order?</p>
+        <div class="mt-2 grid gap-2.5 sm:grid-cols-2" id="order-mode" role="radiogroup" aria-labelledby="order-mode-label">
+          <button type="button" role="radio" aria-checked="true" data-order-mode="menu" class="flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition">
+            <span data-mode-mark class="mt-0.5"></span>
+            <span class="min-w-0"><span class="block text-sm font-semibold">Order from our menu</span><span class="mt-0.5 block text-xs text-stone-500">Pick dishes and tray sizes, see the price and pay online.</span></span>
+          </button>
+          <button type="button" role="radio" aria-checked="false" data-order-mode="quote" data-ask-quote class="flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition">
+            <span data-mode-mark class="mt-0.5"></span>
+            <span class="min-w-0"><span class="block text-sm font-semibold">Need a Customised Quote?</span><span class="mt-0.5 block text-xs text-stone-500">Dishes not on our menu, Jain food or special arrangements: tell us and our team sends a quote on WhatsApp.</span></span>
+          </button>
+        </div>
+
         <p class="mt-6 flex items-center gap-2 text-[13px] font-semibold text-ink-800">
           <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
           What's the occasion?</p>
@@ -168,7 +183,6 @@
         <p class="text-[15px] font-semibold" id="cuisine-label">Which cuisines would you like?</p>
         <p class="mt-0.5 text-xs text-stone-500">Choose one or more. The menu shows their dishes, with rice, breads, sides and desserts.</p>
         <div class="mt-3 flex flex-wrap gap-2" id="cuisine-chips" role="group" aria-labelledby="cuisine-label"></div>
-        <p class="mt-3 text-xs text-stone-500">Want dishes that are not on our menu? <button type="button" id="ask-custom" class="font-semibold text-brand-700 underline underline-offset-2">Ask for a custom menu</button></p>
       </div>
       <div id="menu-list" class="mt-4"></div>
       <p id="menu-empty" class="mt-4 hidden rounded-3xl border border-mist-200 bg-white p-8 text-center text-sm text-stone-600"></p>
@@ -200,10 +214,10 @@
         </div>
       </div>
 
-      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
+      <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6" id="rv-dishes-card">
         <div class="flex items-center justify-between">
           <p class="text-[15px] font-semibold">Your dishes</p>
-          <button type="button" class="-mr-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50" data-goto="menu">+ Add more</button>
+          <button type="button" class="-mr-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50" data-goto="menu" id="rv-add-more">+ Add more</button>
         </div>
         <div id="rv-lines" class="mt-1 divide-y divide-mist-200"></div>
         <div class="mt-1 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm">
@@ -225,20 +239,48 @@
       </div>
 
       <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
-        <label for="rv-notes" class="block text-[15px] font-semibold">Special instructions <span class="text-sm font-normal text-stone-500">(optional)</span></label>
-        <textarea id="rv-notes" rows="3" maxlength="1000" placeholder="Spice level, packing, anything we should know" class="mt-2 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
-        <label class="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-mist-200 p-3.5 text-sm">
-          <input type="checkbox" id="rv-custom" class="mt-0.5 h-5 w-5 shrink-0 rounded border-mist-200 text-brand-600">
-          <span><span class="font-medium">I need a custom menu, substitutions or special arrangements</span><span class="mt-0.5 block text-xs text-stone-500">Our party team will call you and prepare a quote.</span></span>
-        </label>
-        {# Ticked: what they want, right under the tick. #}
-        <div id="rv-custom-box" class="mt-3 hidden rounded-xl border border-brand-200 bg-brand-50/40 p-3.5">
-          <p class="text-sm font-semibold" id="rv-custom-label">Your custom menu</p>
-          <p class="mt-0.5 text-xs text-stone-500">The dishes you want and how many (trays or pieces), or tell us in the note.</p>
-          <div id="rv-custom-items" class="mt-3 space-y-2" role="group" aria-labelledby="rv-custom-label"></div>
-          <button type="button" id="rv-custom-add" class="mt-2 rounded-lg px-1 py-1.5 text-sm font-semibold text-brand-700 hover:underline">+ Add another dish</button>
-          <label for="rv-custom-note" class="mt-2 block text-xs font-medium text-stone-600">Substitutions or special arrangements</label>
-          <textarea id="rv-custom-note" rows="2" maxlength="1000" placeholder="e.g. less spicy, Jain food for 10 guests, live dosa counter" class="mt-1 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
+        <div id="rv-notes-box">
+          <label for="rv-notes" class="block text-[15px] font-semibold">Special instructions <span class="text-sm font-normal text-stone-500">(optional)</span></label>
+          <textarea id="rv-notes" rows="3" maxlength="1000" placeholder="Spice level, packing, anything we should know" class="mt-2 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></textarea>
+        </div>
+        {# Ticked by the first step's choice (Need a Customised Quote?), never by hand. #}
+        <input type="checkbox" id="rv-custom" class="hidden" tabindex="-1" aria-hidden="true">
+        {# The Customised Quote Flow of the client's image. #}
+        <div id="rv-custom-box" class="hidden space-y-5" data-custom-quote>
+          <div>
+            <p class="text-sm font-semibold" id="rv-custom-label">Customised quote: tell us your requirements</p>
+            <p class="mt-0.5 text-xs text-stone-500">We'll review your requirements and share a customised quote shortly.</p>
+          </div>
+          <div>
+            <p class="flex items-center text-sm font-medium" id="rv-source-label"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">1</span>What would you like for your event?</p>
+            <div class="mt-2 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-labelledby="rv-source-label">
+              <button type="button" role="radio" aria-checked="false" data-custom-source="suggested" class="flex min-h-[48px] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium transition"><span data-source-mark></span>Select from suggested items</button>
+              <button type="button" role="radio" aria-checked="false" data-custom-source="custom" class="flex min-h-[48px] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium transition"><span data-source-mark></span>Enter custom items</button>
+            </div>
+            <div id="rv-suggest" class="mt-3 hidden">
+              <input type="search" id="rv-suggest-q" autocomplete="off" maxlength="40" aria-label="Search our dishes" placeholder="Search our dishes, e.g. dosa" class="h-11 w-full rounded-xl border border-mist-200 bg-white px-3.5 text-[15px] outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15">
+              <p class="mt-1.5 text-xs text-stone-500">Tap a dish to add it to your list below.</p>
+              <div id="rv-suggest-chips" class="mt-2 flex max-h-52 flex-wrap gap-1.5 overflow-y-auto" role="group" aria-label="Suggested items"></div>
+            </div>
+          </div>
+          <div>
+            <p class="flex items-center text-sm font-medium" id="rv-custom-items-label"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">2</span>Add items &amp; quantities</p>
+            <p class="mt-0.5 text-xs text-stone-500" id="rv-custom-items-help">List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the tray size and how many.</p>
+            <div id="rv-custom-items" class="mt-2 space-y-2" role="group" aria-labelledby="rv-custom-items-label"></div>
+            <button type="button" id="rv-custom-add" class="mt-2 rounded-lg px-1 py-1.5 text-sm font-semibold text-brand-700 hover:underline">+ Add another item</button>
+          </div>
+          <div>
+            <p class="flex items-center text-sm font-medium"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">3</span>Additional details</p>
+            <p class="mt-2 text-xs font-medium text-stone-600" id="rv-diet-label">Dietary preference</p>
+            <div class="mt-1.5 flex flex-wrap gap-2" id="rv-diet" role="group" aria-labelledby="rv-diet-label"></div>
+            <div id="rv-cuisine-pref-box">
+              <p class="mt-3 text-xs font-medium text-stone-600" id="rv-cuisine-pref-label">Cuisine preference</p>
+              <div class="mt-1.5 flex flex-wrap gap-2" id="rv-cuisine-pref" role="group" aria-labelledby="rv-cuisine-pref-label"></div>
+            </div>
+            <label for="rv-custom-note" class="mt-3 block text-xs font-medium text-stone-600">Special requests</label>
+            <textarea id="rv-custom-note" rows="2" maxlength="1000" placeholder="e.g. no onion, less spicy, live dosa counter" class="mt-1 w-full rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 text-[15px] leading-snug outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15"></textarea>
+          </div>
+          <p class="flex items-start text-xs text-stone-600"><span class="mr-1.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true">4</span><span>Tap <b>Submit Quote Request</b> below. We'll review your requirements and share a customised quote on WhatsApp.</span></p>
         </div>
       </div>
 
@@ -303,7 +345,12 @@
   var S = JSON.parse(document.getElementById('party-state').textContent);
   var MAPS = JSON.parse(document.getElementById('party-maps').textContent) || {};
   var CFG = S.config, SYM = CFG.symbol;
-  var STEPS = [['event', 'Event'], ['location', 'Location'], ['menu', 'Menu'], ['review', 'Review']];
+  // From the menu: event, location, menu, review. A customised quote (the
+  // first step's choice): event, location, then the quote's questions.
+  var MENU_STEPS = [['event', 'Event'], ['location', 'Location'], ['menu', 'Menu'], ['review', 'Review']];
+  var QUOTE_STEPS = [['event', 'Event'], ['location', 'Location'], ['review', 'Quote']];
+  var STEPS = MENU_STEPS, quoteMode = false;
+  function setMode(quote) { quoteMode = !!quote; STEPS = quoteMode ? QUOTE_STEPS : MENU_STEPS; }
   var step = 'event', menu = null, sized = false, cuisine = '', category = '', query = '', analysed = null;
   // Dishes are chosen per meal when the order has several (S.meals): one set
   // of quantities per meal, '' when it has one.
@@ -444,6 +491,7 @@
     show($('view-plan'), planning);
     show($('view-done'), !planning);
     show($('stepper'), planning);
+    setMode(S.customisation);
     if (planning) { go(firstOpenStep()); } else { show($('action-bar'), false); drawDone(); }
   }
   function eventDone() {
@@ -458,13 +506,13 @@
   function firstOpenStep() {
     if (!eventDone()) { return 'event'; }
     if (!S.location.postal_code || !S.location.address) { return 'location'; }
-    return S.cart.length ? 'review' : 'menu';
+    return quoteMode || S.cart.length ? 'review' : 'menu';
   }
   function reached(name) {
     var order = STEPS.map(function (s) { return s[0]; });
     return order.indexOf(name) <= order.indexOf(firstOpenStep());
   }
-  function afterLocation() { return S.cart.length ? 'review' : 'menu'; }
+  function afterLocation() { return quoteMode || S.cart.length ? 'review' : 'menu'; }
   function go(name) {
     step = name;
     STEPS.forEach(function (s) { show($('panel-' + s[0]), s[0] === name); });
@@ -515,11 +563,11 @@
     main.classList.toggle('shrink-0', step === 'menu');
     main.disabled = false;
     if (step === 'event') { main.textContent = 'Continue'; }
-    if (step === 'location') { main.textContent = locOutside ? 'Continue to the menu' : 'Check delivery'; }
+    if (step === 'location') { main.textContent = locOutside ? (quoteMode ? 'Continue' : 'Continue to the menu') : 'Check delivery'; }
     if (step === 'menu') { drawBar(); }
     if (step === 'review') { drawResult(); }
   }
-  $('bar-back').addEventListener('click', function () { go(step === 'review' ? 'menu' : 'event'); });
+  $('bar-back').addEventListener('click', function () { go(step === 'review' ? (quoteMode ? 'location' : 'menu') : 'event'); });
   $('bar-main').addEventListener('click', function () {
     if (step === 'event') { return saveEvent(this); }
     if (step === 'location') { return locOutside ? go(afterLocation()) : saveLocation(this); }
@@ -547,7 +595,25 @@
   function otherName() {
     return CFG.event_types.filter(isOther)[0] || 'Other';
   }
+  function drawMode() {
+    document.querySelectorAll('[data-order-mode]').forEach(function (b) {
+      var on = (b.dataset.orderMode === 'quote') === quoteMode;
+      b.setAttribute('aria-checked', String(on));
+      b.className = 'flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition ' +
+        (on ? 'border-brand-600 bg-brand-50 text-brand-800 ring-2 ring-brand-500/20' : 'border-mist-200 bg-white text-ink-800 hover:border-brand-300');
+      b.querySelector('[data-mode-mark]').innerHTML = '<span class="flex h-5 w-5 items-center justify-center rounded-full border ' +
+        (on ? 'border-brand-600 bg-brand-600 text-white' : 'border-mist-200 bg-white') + '">' + (on ? icon('check', 'h-3 w-3') : '') + '</span>';
+    });
+  }
+  document.querySelectorAll('[data-order-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      setMode(b.dataset.orderMode === 'quote');
+      analysed = null;
+      drawMode(); drawStepper();
+    });
+  });
   function drawEvent() {
+    drawMode();
     if (!picked && S.event.type) {
       var known = CFG.event_types.indexOf(S.event.type) >= 0 && !isOther(S.event.type);
       picked = known ? S.event.type : otherName();
@@ -872,10 +938,10 @@
     }
     var before = S.event.food;
     busy(button, true, 'Saving…');
-    post('/event', {type: occasion, food: food, sessions: list}).then(function (data) {
+    post('/event', {type: occasion, food: food, sessions: list, quote: quoteMode}).then(function (data) {
       busy(button, false, 'Continue');
       if (!data.ok) { return data.field === 'guests' ? popup(data.error) : fail('event', data.error); }
-      S.event = data.event; analysed = null;
+      S.event = data.event; analysed = null; S.customisation = quoteMode;
       if (data.cart) { S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || []; showServerCart(); }
       // The menu lists only what they chose: drawn again for the new choice.
       if (before !== S.event.food) { menu = null; }
@@ -1166,30 +1232,38 @@
     category = '';
     drawCuisines(); drawDishes(); saveCuisines();
   });
-  $('ask-custom').addEventListener('click', function () {
-    askCustom = true; go('review');
-  });
   function drawMenu() {
     $('menu-for').textContent = S.event.line ? 'Planning for: ' + S.event.line : '';
     if (menu) { drawCuisines(); drawMealTabs(); return drawDishes(); }
     $('menu-list').innerHTML = '<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">' +
       new Array(7).join('<div class="h-28 animate-pulse rounded-2xl bg-white/70"></div>') + '</div>';
-    get('/menu').then(function (data) {
-      if (!data || !data.cuisines) {
+    loadMenuData().then(function (ok) {
+      if (!ok) {
         $('menu-list').innerHTML = '<p class="rounded-3xl bg-white p-8 text-center text-sm text-red-700">The menu could not be loaded. Please reload the page.</p>';
         return;
       }
-      menu = data.cuisines;
-      sized = !!data.sized;
-      cuisineChoices = data.cuisine_choices || [];
-      chosen = (S.cuisines || []).filter(function (name) { return cuisineChoices.indexOf(name) >= 0; });
-      cuisine = menu.length ? menu[0].slug : '';
-      category = '';
-      drawCuisines();
-      drawMealTabs();
-      drawDishes();
+      if (step === 'menu') { drawCuisines(); drawMealTabs(); drawDishes(); }
       drawBar();             // the cart's dishes and sizes are known now
     });
+  }
+  // The menu once, for the menu step and the customised quote's suggested items.
+  var menuLoading = null;
+  function loadMenuData() {
+    if (menu) { return Promise.resolve(true); }
+    if (!menuLoading) {
+      menuLoading = get('/menu').then(function (data) {
+        menuLoading = null;
+        if (!data || !data.cuisines) { return false; }
+        menu = data.cuisines;
+        sized = !!data.sized;
+        cuisineChoices = data.cuisine_choices || [];
+        chosen = (S.cuisines || []).filter(function (name) { return cuisineChoices.indexOf(name) >= 0; });
+        cuisine = menu.length ? menu[0].slug : '';
+        category = '';
+        return true;
+      }, function () { menuLoading = null; return false; });
+    }
+    return menuLoading;
   }
   function stepper(id) {
     var n = qty[id] || 0;
@@ -1519,14 +1593,26 @@
     // cleared note and an unticked "custom menu" back by themselves.
     if (!reviewFilled) {
       $('rv-notes').value = S.notes || '';
-      $('rv-custom').checked = !!S.customisation;
       var custom = S.custom || {};
-      customRows = (custom.items || []).map(function (i) { return {name: i.name || '', quantity: i.quantity || ''}; });
+      customRows = (custom.items || []).map(function (i) {
+        return {name: i.name || '', quantity: i.quantity || '', size: i.size || '', session: i.session || ''};
+      });
       $('rv-custom-note').value = custom.note || '';
+      customSource = custom.source || '';
+      var saved = (custom.items || []).length || custom.note || (custom.diet || []).length || (custom.cuisines || []).length;
+      // A new request starts from what they already told us: their food
+      // choice and the cuisines they picked on the menu.
+      customDiet = saved ? (custom.diet || []).slice()
+        : ({veg: ['veg'], nonveg: ['nonveg'], both: ['veg', 'nonveg']}[S.event.food] || []);
+      customCuisines = saved ? (custom.cuisines || []).slice() : (S.cuisines || []).slice();
       reviewFilled = true;
     }
-    // "Ask for a custom menu" on the menu step: ticked and open.
-    if (askCustom) { $('rv-custom').checked = true; askCustom = false; analysed = null; }
+    // A customised quote (the first step's choice): its questions, no
+    // coupon (the team prices it); the dishes only if some were chosen before.
+    $('rv-custom').checked = quoteMode;
+    show($('rv-notes-box'), !quoteMode);
+    show($('rv-coupon-card'), !quoteMode);
+    show($('rv-dishes-card'), !quoteMode || S.cart.length > 0);
     drawCustom();
     var lines = localLines();
     if (meals().length > 1) {
@@ -1637,12 +1723,16 @@
   }
   function drawResult() {
     if (step !== 'review') { return; }
+    // A quote has no menu step to go back to: no "Add more" or "Change".
+    show($('rv-add-more'), !quoteMode);
+    document.querySelectorAll('[data-change-meal]').forEach(function (b) { show(b, !quoteMode); });
     var box = $('rv-result'), button = $('bar-main');
     // No dishes is fine when they ask for a custom menu: the team quotes it.
     button.disabled = !localTotals().count && !$('rv-custom').checked;
+    var quote = $('rv-custom').checked;
     if (!analysed) {
       show(box, false);
-      button.textContent = 'Analyse order';
+      button.textContent = quote ? 'Review quote request' : 'Analyse order';
       button.dataset.mode = 'analyse';
       return;
     }
@@ -1652,6 +1742,13 @@
         '<div class="mt-3 space-y-1.5 text-sm">' + billRows(analysed.bill) + '</div>' +
         '<p class="mt-3 text-xs text-stone-500">Your payment link will be sent to you on WhatsApp.</p>';
       button.textContent = 'Confirm & get payment link';
+    } else if (quote) {
+      // The client's flow image: B. Quote-first path.
+      box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Customised quote request</p>' +
+        '<p class="mt-3 text-sm text-stone-700">Our party team will review your requirements and share a customised quote on WhatsApp shortly. You can accept it, ask for changes or talk to us there.</p>' +
+        (analysed.bill.dish_total > 0 ? '<div class="mt-3 flex items-center justify-between border-t border-dashed border-mist-200 pt-3 text-sm"><span class="text-stone-600">Menu estimate (food from our menu)</span><span class="font-semibold tabular-nums">' +
+          money(analysed.bill.dish_total) + '</span></div>' : '');
+      button.textContent = 'Submit Quote Request';
     } else {
       box.innerHTML = '<p class="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">This order needs a quick review</p>' +
         '<p class="mt-3 text-sm text-stone-700">Our party team will check it and send your quote on WhatsApp.</p>' +
@@ -1666,50 +1763,236 @@
     $(id).addEventListener('change', function () { analysed = null; drawCustom(); drawResult(); });
   });
 
-  // --- the custom menu: shown under its tick ---------------------------------------------
-  var customRows = [], askCustom = false;
+  // --- the customised quote (the client's flow image): 1 suggested or custom
+  // items, 2 items and quantities, 3 dietary / cuisine preference and special
+  // requests, 4 Submit Quote Request (the bar's button). -------------------------------------
+  var customRows = [], customSource = '', customDiet = [], customCuisines = [];
+  var DIETS = [['veg', 'Veg'], ['nonveg', 'Non-Veg'], ['jain', 'Jain']], SUGGEST_LIMIT = 40;
+  function customHas(name) {
+    var key = String(name || '').trim().toLowerCase();
+    return customRows.some(function (r) { return String(r.name || '').trim().toLowerCase() === key; });
+  }
+  function newRow(name, sizes) {
+    var list = meals();
+    return {name: name || '', quantity: '', size: '', sizes: sizes || null,
+            session: list.length > 1 ? (meal && list.some(function (m) { return m.key === meal; }) ? meal : list[0].key) : ''};
+  }
+  // The tray sizes our menu sells ("Small Tray", "10 pcs"...): a dish's own
+  // when it came from the suggestions, else every size on the menu.
+  function menuSizes() {
+    var seen = {}, found = [];
+    (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
+      (item.sizes || []).forEach(function (sz) { if (sz.label && !seen[sz.label]) { seen[sz.label] = true; found.push(sz.label); } });
+    }); }); });
+    return found;
+  }
+  function dishSizes(name) {
+    var key = String(name || '').trim().toLowerCase(), found = null;
+    (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
+      if (!found && String(item.name || '').toLowerCase() === key && item.sizes && item.sizes.length) {
+        found = item.sizes.map(function (sz) { return sz.label; });
+      }
+    }); }); });
+    return found;
+  }
+  var FIELD = 'h-11 rounded-xl border border-mist-200 bg-white text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
+  function sizeField(row, i) {
+    var options = (row.sizes && row.sizes.length ? row.sizes : (dishSizes(row.name) || menuSizes())).slice();
+    if (!options.length) {           // no sized menu: their own words
+      return '<input type="text" data-custom-size="' + i + '" maxlength="40" value="' + esc(row.size) + '" aria-label="Tray size of item ' + (i + 1) + '" placeholder="Tray size, e.g. Large tray" class="' + FIELD + ' min-w-0 flex-1 px-3">';
+    }
+    if (row.size && options.indexOf(row.size) < 0) { options.push(row.size); }
+    if (options.indexOf('Not sure') < 0) { options.push('Not sure'); }
+    return '<select data-custom-size="' + i + '" aria-label="Tray size of item ' + (i + 1) + '" class="' + FIELD + ' min-w-0 flex-1 px-2.5' + (row.size ? '' : ' text-stone-500') + '">' +
+      '<option value="">Tray size</option>' + options.map(function (label) {
+        return '<option value="' + esc(label) + '"' + (label === row.size ? ' selected' : '') + '>' + esc(label) + '</option>';
+      }).join('') + '</select>';
+  }
+  function mealField(row, i) {
+    var list = meals();
+    if (list.length < 2) { return ''; }
+    return '<select data-custom-meal="' + i + '" aria-label="Which meal is item ' + (i + 1) + ' for" class="' + FIELD + ' w-full px-2.5">' +
+      list.map(function (m) {
+        return '<option value="' + esc(m.key) + '"' + (m.key === row.session ? ' selected' : '') + '>For ' + esc(shortMeal(m.label)) + '</option>';
+      }).join('') + '</select>';
+  }
+  function drawCustomRows() {
+    if (!customRows.length) { customRows = [newRow()]; }
+    var list = meals(), keys = list.map(function (m) { return m.key; });
+    customRows.forEach(function (row) {            // a meal no longer on the event: the first
+      if (list.length > 1 && keys.indexOf(row.session) < 0) { row.session = keys[0]; }
+    });
+    $('rv-custom-items').innerHTML = customRows.map(function (row, i) {
+      return '<div class="space-y-2 rounded-xl border border-mist-200 bg-white p-2.5" data-custom-row="' + i + '">' +
+        '<div class="flex items-center gap-2">' +
+        '<input type="text" data-custom-name="' + i + '" maxlength="80" value="' + esc(row.name) + '" aria-label="Item ' + (i + 1) + '" placeholder="Item, e.g. Masala Dosa" class="' + FIELD + ' min-w-0 flex-1 px-3">' +
+        (customRows.length > 1 ? '<button type="button" data-custom-remove="' + i + '" aria-label="Remove item ' + (i + 1) + '" class="flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-lg text-stone-500 hover:bg-mist-100">×</button>' : '') +
+        '</div><div class="flex items-center gap-2">' + sizeField(row, i) +
+        '<input type="number" data-custom-qty="' + i + '" min="1" inputmode="numeric" value="' + esc(row.quantity) + '" aria-label="How many of item ' + (i + 1) + '" placeholder="Qty" class="' + FIELD + ' w-20 shrink-0 px-2 text-center tabular-nums">' +
+        '</div>' + mealField(row, i) + '</div>';
+    }).join('');
+    $('rv-custom-add').classList.toggle('hidden', customRows.length >= 30);
+  }
+  function suggestions() {
+    // Our menu's dishes (no repeats), in the cuisines they prefer when they said.
+    var needle = $('rv-suggest-q').value.trim().toLowerCase(), seen = {}, found = [];
+    (menu || []).forEach(function (c) {
+      c.categories.forEach(function (cat) {
+        cat.items.forEach(function (item) {
+          var key = String(item.name || '').toLowerCase();
+          if (!key || seen[key]) { return; }
+          if (customCuisines.length && item.cuisine && item.food !== 'side' && customCuisines.indexOf(item.cuisine) < 0) { return; }
+          if (needle && key.indexOf(needle) < 0) { return; }
+          seen[key] = true; found.push(item.name);
+        });
+      });
+    });
+    return found;
+  }
+  function drawSuggestions() {
+    var on = customSource === 'suggested';
+    show($('rv-suggest'), on);
+    if (!on) { return; }
+    if (!menu) {
+      $('rv-suggest-chips').innerHTML = '<p class="text-xs text-stone-500">Loading our dishes…</p>';
+      loadMenuData().then(function (ok) {
+        if (ok) { drawCuisinePref(); drawSuggestions(); }
+        else { $('rv-suggest-chips').innerHTML = '<p class="text-xs text-red-700">Our dishes could not be loaded. Type your items below.</p>'; }
+      });
+      return;
+    }
+    var names = suggestions();
+    $('rv-suggest-chips').innerHTML = names.length ? names.slice(0, SUGGEST_LIMIT).map(function (name) {
+      var on = customHas(name);
+      return chip('data-suggest="' + esc(name) + '" aria-pressed="' + on + '"', (on ? '✓ ' : '+ ') + esc(name), on);
+    }).join('') + (names.length > SUGGEST_LIMIT ? '<p class="w-full pt-1 text-xs text-stone-500">Search to see more of our ' + names.length + ' dishes.</p>' : '')
+      : '<p class="text-xs text-stone-500">No dish matches. Type it in the list below.</p>';
+  }
+  function drawSource() {
+    document.querySelectorAll('[data-custom-source]').forEach(function (b) {
+      var on = b.dataset.customSource === customSource;
+      b.setAttribute('aria-checked', String(on));
+      b.className = 'flex min-h-[48px] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-left text-sm font-medium transition ' +
+        (on ? 'border-brand-600 bg-brand-50 text-brand-800 ring-2 ring-brand-500/20' : 'border-mist-200 bg-white text-ink-800 hover:border-brand-300');
+      b.querySelector('[data-source-mark]').innerHTML = '<span class="flex h-5 w-5 items-center justify-center rounded-full border ' +
+        (on ? 'border-brand-600 bg-brand-600 text-white' : 'border-mist-200 bg-white') + '">' + (on ? icon('check', 'h-3 w-3') : '') + '</span>';
+    });
+  }
+  function drawDiet() {
+    $('rv-diet').innerHTML = DIETS.map(function (d) {
+      var on = customDiet.indexOf(d[0]) >= 0;
+      return chip('data-custom-diet="' + d[0] + '" aria-pressed="' + on + '"', (on ? '✓ ' : '') + d[1], on);
+    }).join('');
+  }
+  function drawCuisinePref() {
+    // Our cuisines, plus any they chose before that we no longer list.
+    var names = cuisineChoices.slice();
+    customCuisines.forEach(function (n) { if (names.indexOf(n) < 0) { names.push(n); } });
+    show($('rv-cuisine-pref-box'), names.length > 0);
+    $('rv-cuisine-pref').innerHTML = names.map(function (name) {
+      var on = customCuisines.indexOf(name) >= 0;
+      return chip('data-custom-cuisine="' + esc(name) + '" aria-pressed="' + on + '"', (on ? '✓ ' : '') + esc(name), on);
+    }).join('');
+  }
   function drawCustom() {
     var on = $('rv-custom').checked, box = $('rv-custom-box');
     show(box, on);
     if (!on) { return; }
-    if (!customRows.length) { customRows = [{name: '', quantity: ''}]; }
-    $('rv-custom-items').innerHTML = customRows.map(function (row, i) {
-      return '<div class="flex items-center gap-2" data-custom-row="' + i + '">' +
-        '<input type="text" data-custom-name="' + i + '" maxlength="80" value="' + esc(row.name) + '" aria-label="Dish ' + (i + 1) + '" placeholder="Dish, e.g. Masala Dosa" class="h-11 min-w-0 flex-1 rounded-xl border border-mist-200 bg-white px-3 text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">' +
-        '<input type="number" data-custom-qty="' + i + '" min="1" inputmode="numeric" value="' + esc(row.quantity) + '" aria-label="How many of dish ' + (i + 1) + '" placeholder="Qty" class="h-11 w-20 shrink-0 rounded-xl border border-mist-200 bg-white px-2 text-center text-[15px] tabular-nums outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">' +
-        (customRows.length > 1 ? '<button type="button" data-custom-remove="' + i + '" aria-label="Remove dish ' + (i + 1) + '" class="flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-lg text-stone-500 hover:bg-mist-100">×</button>' : '') +
-        '</div>';
-    }).join('');
-    $('rv-custom-add').classList.toggle('hidden', customRows.length >= 30);
+    drawSource(); drawCustomRows(); drawDiet(); drawCuisinePref(); drawSuggestions();
+    if (!menu) { loadMenuData().then(function (ok) { if (ok && $('rv-custom').checked) { drawCuisinePref(); drawSuggestions(); } }); }
   }
   function readCustom() {
     return {items: customRows.filter(function (r) { return String(r.name || '').trim(); }).map(function (r) {
-      return {name: String(r.name).trim(), quantity: parseInt(r.quantity, 10) || null};
-    }), note: $('rv-custom-note').value.trim()};
+      var item = {name: String(r.name).trim(), quantity: parseInt(r.quantity, 10) || null};
+      if (r.size) { item.size = r.size; }
+      if (r.session) { item.session = r.session; }
+      return item;
+    }), note: $('rv-custom-note').value.trim(), diet: customDiet.slice(), cuisines: customCuisines.slice(),
+      source: customSource};
   }
+  function customChanged() { analysed = null; drawResult(); }
   $('rv-custom-items').addEventListener('input', function (e) {
     var el = e.target;
     if (el.dataset.customName != null) { customRows[+el.dataset.customName].name = el.value; }
     if (el.dataset.customQty != null) { customRows[+el.dataset.customQty].quantity = el.value; }
-    analysed = null; drawResult();
+    if (el.dataset.customSize != null) { customRows[+el.dataset.customSize].size = el.value; }
+    if (el.dataset.customMeal != null) { customRows[+el.dataset.customMeal].session = el.value; }
+    customChanged();
+  });
+  $('rv-custom-items').addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.dataset.customSize != null) { customRows[+el.dataset.customSize].size = el.value; el.classList.toggle('text-stone-500', !el.value); customChanged(); }
+    if (el.dataset.customMeal != null) { customRows[+el.dataset.customMeal].session = el.value; customChanged(); }
+    if (el.dataset.customName != null) {
+      // A dish of ours typed by name: its own sizes.
+      var row = customRows[+el.dataset.customName], own = dishSizes(row.name);
+      if (own && !(row.sizes && row.sizes.join() === own.join())) {
+        row.sizes = own;
+        if (row.size && own.indexOf(row.size) < 0 && row.size !== 'Not sure') { row.size = ''; }
+        drawCustomRows();
+      }
+      drawSuggestions();
+    }
   });
   $('rv-custom-items').addEventListener('click', function (e) {
     var b = e.target.closest('[data-custom-remove]');
-    if (b) { customRows.splice(+b.dataset.customRemove, 1); analysed = null; drawCustom(); drawResult(); }
+    if (b) { customRows.splice(+b.dataset.customRemove, 1); drawCustomRows(); drawSuggestions(); customChanged(); }
   });
   $('rv-custom-add').addEventListener('click', function () {
-    customRows.push({name: '', quantity: ''}); drawCustom();
+    customRows.push(newRow()); drawCustomRows();
     var inputs = document.querySelectorAll('[data-custom-name]');
     if (inputs.length) { inputs[inputs.length - 1].focus(); }
   });
+  document.querySelectorAll('[data-custom-source]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      customSource = b.dataset.customSource;
+      drawSource(); drawSuggestions(); customChanged();
+      if (customSource === 'custom') {
+        var empty = [].filter.call(document.querySelectorAll('[data-custom-name]'), function (el) { return !el.value.trim(); });
+        if (!empty.length) { customRows.push(newRow()); drawCustomRows(); empty = [].slice.call(document.querySelectorAll('[data-custom-name]'), -1); }
+        empty[0].focus();
+      } else { $('rv-suggest-q').focus(); }
+    });
+  });
+  $('rv-suggest-q').addEventListener('input', drawSuggestions);
+  $('rv-suggest-chips').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-suggest]');
+    if (!b) { return; }
+    var name = b.dataset.suggest, key = name.toLowerCase();
+    if (customHas(name)) {
+      customRows = customRows.filter(function (r) { return String(r.name || '').trim().toLowerCase() !== key; });
+    } else {
+      // Into the first empty row, else a new one.
+      var empty = customRows.filter(function (r) { return !String(r.name || '').trim(); })[0];
+      if (empty) { empty.name = name; empty.sizes = dishSizes(name); empty.size = ''; }
+      else if (customRows.length < 30) { customRows.push(newRow(name, dishSizes(name))); }
+      else { return toast('Up to 30 items: send the rest in Special requests.'); }
+    }
+    drawCustomRows(); drawSuggestions(); customChanged();
+  });
+  $('rv-diet').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-custom-diet]');
+    if (!b) { return; }
+    var key = b.dataset.customDiet, at = customDiet.indexOf(key);
+    if (at >= 0) { customDiet.splice(at, 1); } else { customDiet.push(key); }
+    drawDiet(); customChanged();
+  });
+  $('rv-cuisine-pref').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-custom-cuisine]');
+    if (!b) { return; }
+    var name = b.dataset.customCuisine, at = customCuisines.indexOf(name);
+    if (at >= 0) { customCuisines.splice(at, 1); } else { customCuisines.push(name); }
+    drawCuisinePref(); drawSuggestions(); customChanged();
+  });
   function analyse(button) {
     var confirming = button.dataset.mode === 'confirm' && analysed;
-    var body = {notes: $('rv-notes').value, customisation: $('rv-custom').checked, custom: readCustom()};
+    var body = {notes: quoteMode ? '' : $('rv-notes').value, customisation: quoteMode,
+                custom: quoteMode ? readCustom() : {items: [], note: '', diet: [], cuisines: [], source: ''}};
     fail('review', '');
     if (body.customisation && !body.custom.items.length && !body.custom.note) {
       var first = document.querySelector('[data-custom-name]');
       if (first) { first.focus(); }
-      return fail('review', 'Please tell us about the custom menu you need: the dishes, or a note.');
+      return fail('review', 'Please tell us what you need for your customised quote: the items and quantities, or your special requests.');
     }
     if (confirming) { body.kind = analysed.kind; body.total = analysed.bill.total; }
     busy(button, true, confirming ? 'Sending…' : 'Checking…');
@@ -1746,6 +2029,9 @@
       title = S.bill.quoted ? 'Your quote is ready' : 'Your payment link is on WhatsApp';
       text = 'Party order ' + S.number + ': pay ' + money(S.bill.total) + ' to confirm your order.';
       pay = true; change = S.order_type === 'standard';
+    } else if (S.view === 'review' && S.customisation) {
+      title = "We've received your quote request";
+      text = 'Party order ' + S.number + ': our team will review your requirements and share a customised quote on WhatsApp shortly.';
     } else if (S.view === 'review') {
       title = 'Sent to our party team';
       text = 'Party order ' + S.number + ' is being reviewed. An executive will send your quote on WhatsApp shortly.';
@@ -1763,10 +2049,17 @@
       return '<div class="flex items-center justify-between gap-3 py-2.5"><span>' + line.quantity + ' × ' + esc(line.name) +
         '</span><span class="shrink-0 tabular-nums text-stone-600">' + money(line.line_total) + '</span></div>';
     }
+    // A customised quote's items too: what they asked for, with tray size.
+    var asked = S.customisation && S.custom ? (S.custom.items || []) : [];
+    function quoteLine(item) {
+      return '<div class="flex items-center justify-between gap-3 py-2.5"><span>' + (item.quantity ? item.quantity + ' × ' : '') + esc(item.name) +
+        (item.size ? ' <span class="text-stone-500">(' + esc(item.size) + ')</span>' : '') + '</span><span class="shrink-0 text-xs text-stone-500">to quote</span></div>';
+    }
     $('done-lines').innerHTML = meals().length > 1 ? meals().map(function (m) {
       return '<p class="pt-3 text-sm font-semibold text-brand-700">' + esc(m.label) + '</p>' +
-        S.cart.filter(function (l) { return l.session === m.key; }).map(doneLine).join('');
-    }).join('') : S.cart.map(doneLine).join('');
+        S.cart.filter(function (l) { return l.session === m.key; }).map(doneLine).join('') +
+        asked.filter(function (i) { return i.session === m.key; }).map(quoteLine).join('');
+    }).join('') : S.cart.map(doneLine).join('') + asked.map(quoteLine).join('');
     $('done-bill').innerHTML = S.bill.total ? billRows(S.bill) + (S.bill.note ? '<p class="pt-1 text-xs text-stone-500">' + esc(S.bill.note) + '</p>' : '') : '';
     show($('done-bill'), !!S.bill.total && S.view !== 'review');
     var payLink = $('done-pay'), wa = $('done-whatsapp');

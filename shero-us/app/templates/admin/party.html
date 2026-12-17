@@ -219,12 +219,15 @@
         <p class="text-sm text-stone-500">No dishes chosen yet.</p>
         {% endif %}
         {% if order.special_instructions %}<p class="mt-3 rounded-lg bg-stone-50 px-3 py-2 text-sm"><span class="text-xs uppercase tracking-wide text-stone-500">Special instructions</span><br>{{ order.special_instructions }}</p>{% endif %}
-        {% if order.customisation %}<p class="mt-2 text-sm font-medium text-amber-800">Asked for a custom menu or special arrangements.</p>{% endif %}
-        {% if custom['items'] or custom.note %}
+        {% if order.customisation %}<p class="mt-2 text-sm font-medium text-amber-800">Asked for a customised quote (custom menu or special arrangements).</p>{% endif %}
+        {% if custom['items'] or custom.note or custom.diet or custom.cuisines %}
         <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm" data-party-custom>
-          <span class="text-xs uppercase tracking-wide text-amber-800">Custom menu they asked for</span>
-          {% if custom['items'] %}<ul class="mt-1 list-disc pl-5">{% for i in custom['items'] %}<li>{{ i.name }}{% if i.quantity %} <span class="tabular-nums text-stone-600">x {{ i.quantity }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
-          {% if custom.note %}<p class="mt-1 whitespace-pre-line text-stone-700">{{ custom.note }}</p>{% endif %}
+          <span class="text-xs uppercase tracking-wide text-amber-800">Customised quote: what they asked for</span>
+          {% if custom['items'] %}<ul class="mt-1 list-disc pl-5">{% for i in custom['items'] %}<li>{{ i.name }}{% if i.size %} <span class="text-stone-600" data-party-custom-size>({{ i.size }})</span>{% endif %}{% if i.quantity %} <span class="tabular-nums text-stone-600">x {{ i.quantity }}</span>{% endif %}{% if i.session %} <span class="text-xs font-medium text-brand-700" data-party-custom-meal>· {{ meal_short(i.session) }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+          {% if custom.diet %}<p class="mt-1" data-party-custom-diet><span class="text-stone-500">Dietary preference:</span> {% for d in custom.diet %}{{ diets[d] }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+          {% if custom.cuisines %}<p class="mt-1" data-party-custom-cuisines><span class="text-stone-500">Cuisine preference:</span> {{ custom.cuisines | join(', ') }}</p>{% endif %}
+          {% if custom.note %}<p class="mt-1 whitespace-pre-line text-stone-700"><span class="text-stone-500">Special requests:</span> {{ custom.note }}</p>{% endif %}
+          {% if custom.source %}<p class="mt-1 text-xs text-stone-500">{{ sources[custom.source] }}</p>{% endif %}
         </div>
         {% endif %}
         {% if order.quote_note %}<p class="mt-2 text-sm text-stone-600">Quote note: {{ order.quote_note }}</p>{% endif %}
@@ -245,7 +248,9 @@
                 {% for group in meal_groups %}
                 {% if group.key %}<tr><td colspan="3" class="pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-brand-700">{{ group.label }}</td></tr>{% endif %}
                 {% for line in group.lines %}
-                <tr><td class="py-2 pr-2">{{ line.name }}</td><td class="py-2 text-right tabular-nums text-stone-500">{{ show(line.unit_price) }}</td>
+                <tr><td class="py-2 pr-2">{{ line.name }}
+                    {% if meal_choices %}<label class="mt-1 flex items-center gap-1.5 text-xs text-stone-500">For
+                      <select name="meal:{{ dish_field(line) }}" aria-label="Meal for {{ line.name }}" data-party-dish-meal class="min-w-0 rounded-md border border-stone-300 px-1.5 py-1 text-xs">{% for key, label in meal_choices %}<option value="{{ key }}"{% if key == line.session %} selected{% endif %}>{{ label.split(' · ')[0] }} · {{ label.split(' · ')[1] if label.split(' · ') | length > 1 else '' }}</option>{% endfor %}</select></label>{% endif %}</td><td class="py-2 text-right tabular-nums text-stone-500">{{ show(line.unit_price) }}</td>
                   <td class="py-2 pl-3 text-right"><input type="number" name="{{ dish_field(line) }}" value="{{ line.quantity }}" min="0" aria-label="Quantity of {{ line.name }}" class="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-right text-sm tabular-nums"></td></tr>
                 {% endfor %}
                 {% endfor %}
@@ -325,7 +330,7 @@
     {% if not order.is_paid and not order.closed_at %}
     <section class="rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-quote>
       <h2 class="text-sm font-semibold text-stone-900">Send a quote</h2>
-      <p class="mt-1 text-xs text-stone-500">The customer gets the quote on WhatsApp with a Pay button. Taxes ({{ settings.tax_percent | round(2) }}%) are added to the food amount after the discount.</p>
+      <p class="mt-1 text-xs text-stone-500">The customer gets the quote on WhatsApp with Accept Quote, Request Changes and Talk to Support buttons; Accept Quote sends Pay Now. Taxes ({{ settings.tax_percent | round(2) }}%) are added to the food amount after the discount.</p>
       {% if order.promo_code %}<p class="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800" data-party-coupon>Coupon <b>{{ order.promo_code }}</b> applied by the customer{% if coupon_saving %}: it takes {{ show(coupon_saving) }} off the menu price{% endif %}. Keep or change the discount below.</p>{% endif %}
       <form method="post" action="{{ action('quote') }}" class="mt-3 grid gap-3">
         <div class="grid grid-cols-3 gap-3">

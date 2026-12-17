@@ -211,9 +211,17 @@ def _custom_from(body: dict) -> dict:
             quantity = max(0, min(int(str(row.get("quantity") or "0").strip() or 0), 100000))
         except ValueError:
             quantity = 0
-        items.append({"name": name, "quantity": quantity or None})
+        item = {"name": name, "quantity": quantity or None}
+        # The tray size (the party menu's sizes, or their own words) and,
+        # when the event has several meals, which meal: checked in _take_notes.
+        size = " ".join(str(row.get("size") or "").split())[:orders.CUSTOM_SIZE_MAX]
+        meal = str(row.get("session") or "")[:40]
+        items.append({**item, **({"size": size} if size else {}),
+                      **({"session": meal} if meal else {})})
     note = str(raw.get("note") or "").replace("\r\n", "\n").strip()[:NOTES_MAX]
-    return {"items": items, "note": note}
+    # The customised quote's additional details: dietary and cuisine
+    # preference, and whether they picked suggested items or typed their own.
+    return orders.clean_custom_extras(raw, {"items": items, "note": note})
 
 
 async def _kinds(session: AsyncSession, ids: list[str]) -> dict[str, str]:
@@ -558,6 +566,12 @@ async def save_event(token: str, request: Request,
     removed = await _drop_unwanted_food(session, order)
     orders.touch(order)
     await orders.event(session, order, "page", f"Event: {orders.event_line(order)}")
+    # The first question on the page: order from the menu, or a customised
+    # quote (Anand, 17 Dec 2026: "custom should come in the front itself").
+    if "quote" in body and bool(body.get("quote")) != bool(order.customisation):
+        order.customisation = bool(body.get("quote"))
+        await orders.event(session, order, "page", "Chose: " + (
+            "a customised quote" if order.customisation else "order from the menu"))
     if removed:
         await orders.event(session, order, "page", "Taken out of the cart (not "
                            f"{party_menu.FOOD_SHORT[food]}): " + ", ".join(removed))
@@ -699,6 +713,7 @@ async def _set_quantity(session: AsyncSession, token: str, body: dict) -> dict:
     meal, problem = _meal_of(order, body)
     if problem:
         return {"ok": False, "error": problem, **cart_json(order)}
+    meal_sessions.settle(order)          # a dish saved without its meal: the first meal's
 
     # One line per dish per meal: the same dish can be in two meals.
     def same(line: dict) -> bool:
@@ -742,6 +757,7 @@ async def copy_cart(token: str, request: Request,
         source, target = str(body.get("from") or ""), str(body.get("to") or "")
         if source not in meal_keys or target not in meal_keys or source == target:
             return {"ok": False, "error": "Choose two different meals.", **cart_json(order)}
+        meal_sessions.settle(order)
         lines = [line for line in order.items or [] if isinstance(line, dict)]
         copied = [{**line, "session": target} for line in lines if line.get("session") == source]
         order.items = [line for line in lines if line.get("session") != target] + copied
@@ -767,8 +783,8 @@ def _take_notes(order: PartyOrder, body: dict) -> None:
     if "customisation" in body:
         order.customisation = bool(body.get("customisation"))
     if "custom" in body:
-        custom = _custom_from(body)
-        order.custom_request = custom if (custom["items"] or custom["note"]) else None
+        custom = orders.custom_meals(order, _custom_from(body))
+        order.custom_request = custom if orders.custom_asked(custom) else None
 
 
 def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
@@ -786,7 +802,8 @@ def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
     custom = orders.custom_of(order)
     asked = bool(order.customisation and (custom["items"] or custom["note"]))
     if order.customisation and not asked:
-        return "Please tell us about the custom menu you need: the dishes, or a note."
+        return ("Please tell us what you need for your customised quote: the items and "
+                "quantities, or your special requests.")
     if not order.postal_code or not order.address:
         return "Please add the delivery location."
     if not rules.lines(order) and not asked:
