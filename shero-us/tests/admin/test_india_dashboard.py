@@ -110,6 +110,55 @@ async def test_india_dashboard_shows_the_kpi_row_and_kitchen_times_in_ist(admin,
     assert html.count('data-us-card="leads"') == 1 and "data-marketing-cards" not in html
 
 
+async def test_leads_details_tally_with_meta_results(admin, session, monkeypatch):
+    """The Leads card's Details split the leads the way they tally with Ads
+    Manager: ad leads from our campaigns (the CPL) and from other ads, direct
+    leads, then Meta's own Results and the repeat chats between the two."""
+    from app.core.config import settings
+    from app.db.models import Customer
+    from app.services import ad_spend
+
+    day = utc(2026, 12, 5, 6)
+    for n, (source, ad) in enumerate([("Meta Ad", "111"), ("Meta Ad", "111"), ("Meta Ad", "222"),
+                                      ("Meta Ad", None), ("WhatsApp", None)]):
+        session.add(Customer(whatsapp_number=f"9198400011{n:02d}", name=f"Lead {n}", created_at=day,
+                             lead_source=source, ad_id=ad,
+                             stage_timestamps={"New Enquiry": day.isoformat()}))
+    await session.flush()
+    with tenants.use(tenants.DST):       # SMO India's own settings
+        monkeypatch.setattr(settings, "meta_ads_account_id", "act_278974773282719")
+        monkeypatch.setattr(settings, "meta_ads_token", "test-token-000000")
+        monkeypatch.setattr(settings, "meta_ads_campaign_match", "IN_SMO")
+
+    async def fake_fetch(account, params):
+        return [{"campaign_name": "IN_SMO_Chennai", "spend": "300.00", "account_currency": "INR",
+                 "actions": [{"action_type": ad_spend.CONVERSATIONS, "value": "3"}]},
+                {"campaign_name": "IN_KOB_Locations", "spend": "1000.00"}]
+
+    async def fake_ads(account):
+        return [{"id": "111", "campaign": {"name": "IN_SMO_Chennai"}},
+                {"id": "222", "campaign": {"name": "IN_KOB_Locations"}}]
+
+    monkeypatch.setattr(ad_spend, "_fetch", fake_fetch)
+    monkeypatch.setattr(ad_spend, "_fetch_ads", fake_ads)
+    ad_spend._cache.clear()
+    html = admin.get(f"/dst/admin/?{RANGE}").text
+    panel = html.split('data-us-card="leads"', 1)[1].split("</table>", 1)[0]
+    rows = [(re.sub(r"\s+", " ", a).strip(), b.strip()) for a, b in
+            re.findall(r'<td class="py-1 pr-3[^"]*">(.*?)</td><td[^>]*>(.*?)</td>', panel, re.S)]
+    got = dict(rows)
+    assert got.get("Campaign: IN_SMO_Chennai") == "2", rows
+    assert got["Ads of campaigns not counted here"] == "1"          # KOB's ad
+    assert got["Meta ad, ad not known"] == "1"
+    assert got["Not from an ad (typed the number, shared link)"] == "1"
+    assert got["= Leads (each person once, on the day they first wrote)"] == "5"
+    assert got["Counted for the CPL (all but other businesses&#39; campaigns and direct)"] == "3"
+    assert got["Meta&#39;s Results: chats started by our campaigns"] == "3"
+    assert got["− our new leads matched to those campaigns"] == "2"
+    assert got["= repeat chats, or people who wrote before"] == "1"
+    ad_spend._cache.clear()
+
+
 def test_us_dashboard_keeps_its_own_cards(admin):
     html = admin.get(f"/admin/?{RANGE}").text
     assert "data-biz-cards" not in html

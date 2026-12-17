@@ -167,7 +167,7 @@
 {% set counted = 'Counted on delivery day (ET)' if delivered else None %}
 {% if us %}{{ usc.block(us, ui, locale, request) }}{% endif %}
 {# SMO India: the same KPI row over its own orders (owner, 16 Dec 2026). #}
-{% if biz %}{{ bizc.block(biz, stats, ads, costs, ui, locale, rng) }}{% endif %}
+{% if biz %}{{ bizc.block(biz, stats, ads, costs, ui, locale, rng, campaigns) }}{% endif %}
 {% if show_bot %}
 {% if us %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>WhatsApp bot: conversion, funnel and ads</h3>{% endif %}
 {% if biz %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>Conversion, funnel and ads</h3>{% endif %}
