@@ -54,7 +54,8 @@ async def test_the_page_lists_the_orders_with_the_split(admin, session, customer
     one = admin.get(f"/admin/payouts?kitchen={outlet.id}&period=all").text
     assert "SHO-PAY-1" in one and "SHO-PAY-2" not in one
     orders = admin.get("/admin/orders").text
-    assert "Kitchen $65.00 · Shero $35.00" in orders                       # on each paid order
+    # On each paid order, each amount kept whole on its line (17 Dec 2026).
+    assert "Kitchen $65.00</span>" in orders and "· Shero $35.00</span>" in orders
 
 
 async def test_saving_the_shared_split(admin, session, customer, outlet):
