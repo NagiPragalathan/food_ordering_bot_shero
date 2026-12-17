@@ -52,22 +52,33 @@ def _edit_url(request: Request, order: Order, tab: str = "") -> str:
     return f"{url}?tab={tab}" if tab else url
 
 
-# Why dishes change, written on the refund and in the order's history.
-REASONS = {"out_of_stock": "Out of stock", "customer": "Customer asked", "other": "Changed by the team"}
+# Why dishes change, written on the refund, in the order's history and in
+# the customer's WhatsApp note. Chosen on the confirm screen (owner, 17 Dec
+# 2026: a dish that was not delivered is not out of stock, and marking it so
+# blocks orders).
+REASONS = {"not_delivered": "Not delivered", "kitchen": "Kitchen not making it today",
+           "customer": "Customer asked", "out_of_stock": "Out of stock",
+           "other": "Changed by the team"}
 
 
 def _reason_key(form) -> str:
-    """A dish's "Out of stock" button is the reason; else the form's choice."""
-    if form.get("out_of_stock"):
-        return "out_of_stock"
+    """The reason picked on the confirm screen. Before it is picked: a dish's
+    Remove & refund button means "not delivered", any other change "customer"."""
     key = str(form.get("reason") or "")
-    return key if key in REASONS else "customer"
+    if key in REASONS:
+        return key
+    return "not_delivered" if _remove_id(form) else "customer"
+
+
+def _remove_id(form) -> str:
+    """The dish a Remove & refund button took off ("out_of_stock" was its old name)."""
+    return str(form.get("remove") or form.get("out_of_stock") or "")
 
 
 def _quantities(form) -> tuple[dict[str, int], list[tuple[str, int]]]:
     """qty_<retailer id> for the order's dishes; add_id/add_qty pairs for new
-    ones. A dish's "Out of stock" button (out_of_stock=<retailer id>) takes
-    that dish off, whatever its box says."""
+    ones. A dish's Remove & refund button (remove=<retailer id>) takes that
+    dish off, whatever its box says."""
     quantities = {}
     for key, value in form.multi_items():
         if key.startswith("qty_"):
@@ -75,8 +86,8 @@ def _quantities(form) -> tuple[dict[str, int], list[tuple[str, int]]]:
                 quantities[key[4:]] = max(0, int(str(value or 0)))
             except ValueError:
                 raise order_edit.EditError("Quantities must be whole numbers.")
-    if form.get("out_of_stock"):
-        quantities[str(form.get("out_of_stock"))] = 0
+    if _remove_id(form):
+        quantities[_remove_id(form)] = 0
     adds = []
     for rid, qty in zip(form.getlist("add_id"), form.getlist("add_qty")):
         try:
@@ -243,18 +254,19 @@ async def edit_dishes(request: Request, order_number: str,
                            quote=bill, quote_reason=reason, quote_reason_key=reason_key,
                            quote_removed=removed_names,
                            quote_fields=[(k, v) for k, v in form.multi_items()
-                                         if k not in ("confirm", "mark_menu", "tell")])
+                                         if k not in ("confirm", "mark_menu", "tell", "reason")],
+                           quote_reasons=REASONS)
     # The bill must still be the one the team confirmed.
     if str(bill.difference) != str(form.get("expect") or ""):
         return redirect(_edit_url(request, order, "dishes"), flash=(
             "error", "The order changed while you were looking: check the new bill again."))
     who = _who(current_user)
-    out_of_stock = reason_key == "out_of_stock" and bool(removed)
+    follow_up = bool(removed)          # a dish came off: menu mark and note, if ticked
     if not bill.paid:
         order_edit.note_reason(order, who, reason)
         notes = await order_edit.save_unpaid_dishes(session, order, bill, who)
-        notes += await _after_out_of_stock(session, order, customer, removed, form, None) \
-            if out_of_stock else []
+        notes += await _after_removal(session, order, customer, removed, form, reason_key, None) \
+            if follow_up else []
         return await _done(request, session, order, "dishes", notes,
                            f"Dishes saved. New total {bill.total}.")
     if bill.difference < 0:
@@ -270,8 +282,8 @@ async def edit_dishes(request: Request, order_number: str,
             return redirect(_edit_url(request, order, "dishes"), flash=(
                 "error", f"Nothing was saved: the refund did not go through ({str(exc)[:200]})."))
         # The money has moved: what follows never undoes it.
-        notes = await _after_out_of_stock(session, order, customer, removed, form, got) \
-            if out_of_stock else []
+        notes = await _after_removal(session, order, customer, removed, form, reason_key, got) \
+            if follow_up else []
         return await _done(request, session, order, "dishes", notes,
                            f"Dishes saved and {got} refunded to the customer.")
     if bill.difference > 0:
@@ -290,40 +302,58 @@ async def edit_dishes(request: Request, order_number: str,
                            f"({entry['number']}).")
     order_edit.note_reason(order, who, reason)
     order_edit.apply_bill(order, bill, who)
-    notes = await _after_out_of_stock(session, order, customer, removed, form, None) \
-        if out_of_stock else []
+    notes = await _after_removal(session, order, customer, removed, form, reason_key, None) \
+        if follow_up else []
     return await _done(request, session, order, "dishes", notes, "Dishes saved; the bill is the same.")
 
 
-async def _after_out_of_stock(session: AsyncSession, order: Order, customer, removed: list[dict],
-                              form, refunded: Decimal | None) -> list[str]:
-    """After dishes came off as out of stock: mark them off the menu (if
-    ticked) and tell the customer which dish and what came back (if ticked).
-    Neither can undo the change; a failure is said on the page."""
+def removal_note(reason_key: str, names: list[str], order: Order, refunded: Decimal | None) -> str:
+    """The customer's WhatsApp note for dishes taken off, in the reason's words."""
     from app.core import locale
+
+    dish = " and ".join(names)
+    one = len(names) == 1
+    back = f" and refunded {locale.money(refunded)}" if refunded else ""
+    days = " It reaches your account in 5-7 working days." if refunded else ""
+    rest = "" if order.stage == "Delivered" else " The rest of your order is on its way."
+    n = order.order_number
+    if reason_key == "not_delivered":
+        return f"Sorry, {dish} {'was' if one else 'were'} missing from your order #{n}, so we have taken {'it' if one else 'them'} off{back}.{days}"
+    if reason_key == "kitchen":
+        return f"Sorry, the kitchen is not making {dish} today, so we have taken {'it' if one else 'them'} off your order #{n}{back}.{rest}{days}"
+    if reason_key == "out_of_stock":
+        return f"Sorry, {dish} {'is' if one else 'are'} out of stock today, so we have taken {'it' if one else 'them'} off your order #{n}{back}.{rest}{days}"
+    if reason_key == "customer":
+        return f"As you asked, {dish} {'is' if one else 'are'} taken off your order #{n}{back}.{days}"
+    return f"We have taken {dish} off your order #{n}{back}.{rest}{days}"
+
+
+async def _after_removal(session: AsyncSession, order: Order, customer, removed: list[dict],
+                         form, reason_key: str, refunded: Decimal | None) -> list[str]:
+    """After dishes came off: mark them off the menu (only for Out of stock,
+    and only if ticked: it stops every order of the dish) and tell the
+    customer in the reason's words (if ticked). Neither can undo the change;
+    a failure is said on the page."""
     from app.integrations.gallabox.sender import current_sender
 
     notes = []
     names = [str(line.get("name") or line.get("retailer_id")) for line in removed]
-    if form.get("mark_menu") == "1":
+    if reason_key == "out_of_stock" and form.get("mark_menu") == "1":
         ids = [str(line.get("retailer_id")) for line in removed if line.get("retailer_id")]
         dishes = list((await session.execute(
             select(MenuItem).where(MenuItem.retailer_id.in_(ids)))).scalars()) if ids else []
         for dish in dishes:
             dish.is_available = False
         if dishes:
-            notes.append(f"Marked out of stock on the menu: {', '.join(d.name for d in dishes)}.")
+            notes.append(f"Marked out of stock on the menu: {', '.join(d.name for d in dishes)} "
+                         "(turn it back on from the Menu page).")
     if form.get("tell") == "1" and customer is not None and customer.whatsapp_number:
-        dish_text = " and ".join(names)
-        body = (f"Sorry, {dish_text} {'is' if len(names) == 1 else 'are'} out of stock today, so we "
-                f"have taken {'it' if len(names) == 1 else 'them'} off your order #{order.order_number}"
-                + (f" and refunded {locale.money(refunded)}" if refunded else "")
-                + ". The rest of your order is on its way.")
         try:
-            await current_sender().send_text(customer.whatsapp_number, body)
-            notes.append("The customer was told on WhatsApp which dish is out of stock.")
+            await current_sender().send_text(customer.whatsapp_number,
+                                             removal_note(reason_key, names, order, refunded))
+            notes.append("The customer was told on WhatsApp which dish came off and why.")
         except Exception as exc:     # outside WhatsApp's 24-hour window, or Gallabox down
-            log.warning("out_of_stock_message_failed", order_number=order.order_number,
+            log.warning("dish_removal_message_failed", order_number=order.order_number,
                         error=str(exc)[:200])
             notes.append("The WhatsApp note naming the dish could not be sent"
                          + (" (the refund message still went)." if refunded else "."))

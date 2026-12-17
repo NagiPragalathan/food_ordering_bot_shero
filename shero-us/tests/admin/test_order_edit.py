@@ -8,6 +8,7 @@ link for the difference, after a confirm naming the amount.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -401,43 +402,75 @@ async def test_a_percentage_coupon_follows_the_dishes_so_the_refund_is_what_was_
     assert -bill.difference < Decimal("9.50")
 
 
-async def test_out_of_stock_takes_the_dish_off_refunds_its_share_and_says_why(
-        admin, session, customer, outlet, menu, sender):
+async def _available(session, rid):
     from app.db.models import MenuItem
+    dish = (await session.execute(select(MenuItem).where(MenuItem.retailer_id == rid))).scalar_one()
+    await session.refresh(dish)
+    return dish.is_available
+
+
+async def test_remove_and_refund_defaults_to_not_delivered_and_never_blocks_the_menu(
+        admin, session, customer, outlet, menu, sender):
+    """Owner, 17 Dec 2026: the dish was not delivered, not out of stock, and
+    marking it so blocked its orders. The button is Remove & refund; the
+    reason is picked on the confirm screen; the menu box starts unticked and
+    works only with "Out of stock"."""
     order = await _coupon_order(session, customer, outlet, menu)
-    gone = RASAM
-    assert (await session.execute(select(MenuItem).where(MenuItem.retailer_id == gone))).scalar_one()
-    check = admin.post(f"/admin/orders/{NUMBER}/edit/dishes", data={"out_of_stock": gone})
-    assert check.status_code == 200 and "data-out-of-stock-options" in check.text
-    assert "Out of stock: Tomato Rasam" in check.text
+    check = admin.post(f"/admin/orders/{NUMBER}/edit/dishes", data={"remove": RASAM})
+    assert check.status_code == 200 and "data-removal-options" in check.text
+    assert '<option value="not_delivered" selected>Not delivered</option>' in check.text
+    assert "Kitchen not making it today" in check.text
+    assert re.search(r'name="mark_menu" value="1" class="mt-0.5"', check.text)    # not checked
     await session.refresh(order)
     assert len(order.items) == 2                                          # nothing saved yet
-    bill = await order_edit.quote_dishes(session, order, {gone: 0}, [])
+    bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+    # Even with the menu box ticked, "Not delivered" leaves the dish on the menu.
     got = admin.post(f"/admin/orders/{NUMBER}/edit/dishes",
-                     data={"out_of_stock": gone, "confirm": "1", "expect": str(bill.difference),
-                           "mark_menu": "1", "tell": "1"})
+                     data={"remove": RASAM, "reason": "not_delivered", "confirm": "1",
+                           "expect": str(bill.difference), "mark_menu": "1", "tell": "1"})
     assert got.status_code == 303
     await session.refresh(order)
     assert [line["retailer_id"] for line in order.items] == [SAMBAR]
-    assert order.refunds[-1]["reason"] == "Out of stock: Tomato Rasam"
-    assert any(e["what"] == "Reason: Out of stock: Tomato Rasam" for e in order.edits or [])
-    dish = (await session.execute(select(MenuItem).where(MenuItem.retailer_id == gone))).scalar_one()
-    assert dish.is_available is False
-    kinds = [s[0] for s in sender.sent]
-    assert kinds == ["refund_processed", "text"]
-    assert "Tomato Rasam is out of stock" in sender.sent[1][1][1]
+    assert order.refunds[-1]["reason"] == "Not delivered: Tomato Rasam"
+    assert any(e["what"] == "Reason: Not delivered: Tomato Rasam" for e in order.edits or [])
+    assert await _available(session, RASAM) is True
+    assert [s[0] for s in sender.sent] == ["refund_processed", "text"]
+    assert "Tomato Rasam was missing from your order" in sender.sent[1][1][1]
 
 
-async def test_out_of_stock_without_the_boxes_neither_marks_the_menu_nor_writes(
+async def test_kitchen_not_making_it_today_says_so_and_keeps_the_menu(
         admin, session, customer, outlet, menu, sender):
-    from app.db.models import MenuItem
     order = await _coupon_order(session, customer, outlet, menu)
     bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
     admin.post(f"/admin/orders/{NUMBER}/edit/dishes",
-               data={"out_of_stock": RASAM, "confirm": "1", "expect": str(bill.difference)})
+               data={"remove": RASAM, "reason": "kitchen", "confirm": "1",
+                     "expect": str(bill.difference), "tell": "1"})
+    await session.refresh(order)
+    assert order.refunds[-1]["reason"] == "Kitchen not making it today: Tomato Rasam"
+    assert "the kitchen is not making Tomato Rasam today" in sender.sent[-1][1][1]
+    assert await _available(session, RASAM) is True
+
+
+async def test_out_of_stock_turns_the_dish_off_only_when_ticked(
+        admin, session, customer, outlet, menu, sender):
+    order = await _coupon_order(session, customer, outlet, menu)
+    bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+    admin.post(f"/admin/orders/{NUMBER}/edit/dishes",
+               data={"remove": RASAM, "reason": "out_of_stock", "confirm": "1",
+                     "expect": str(bill.difference), "mark_menu": "1"})
+    assert await _available(session, RASAM) is False
+    assert [s[0] for s in sender.sent] == ["refund_processed"]            # note not ticked
+
+
+async def test_without_the_boxes_nothing_but_the_refund_message_goes(
+        admin, session, customer, outlet, menu, sender):
+    order = await _coupon_order(session, customer, outlet, menu)
+    bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+    admin.post(f"/admin/orders/{NUMBER}/edit/dishes",
+               data={"remove": RASAM, "reason": "out_of_stock", "confirm": "1",
+                     "expect": str(bill.difference)})
     assert [s[0] for s in sender.sent] == ["refund_processed"]
-    dish = (await session.execute(select(MenuItem).where(MenuItem.retailer_id == RASAM))).scalar_one_or_none()
-    assert dish is None or dish.is_available is True
+    assert await _available(session, RASAM) is True
 
 
 async def test_the_confirm_screen_explains_every_rupee_of_the_refund(
@@ -452,7 +485,7 @@ async def test_the_confirm_screen_explains_every_rupee_of_the_refund(
         "Tomato Rasam", Decimal("9.50"), Decimal("2.85"), Decimal("6.65"))
     assert d["refund"] == -bill.difference                       # adds up to the refund
     assert bill.now.total == order.total and bill.now.coupon == order.discount
-    page = admin.post(f"/admin/orders/{NUMBER}/edit/dishes", data={"out_of_stock": RASAM}).text
+    page = admin.post(f"/admin/orders/{NUMBER}/edit/dishes", data={"remove": RASAM}).text
     assert "data-bill-compare" in page and "data-refund-explained" in page
     assert "Coupon SHERO30 (30% of the dishes)" in page
     assert "its 30% coupon share" in page and "Delivery" in page
