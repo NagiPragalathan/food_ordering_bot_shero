@@ -166,8 +166,9 @@ async def test_the_serving_time_is_a_twelve_hour_picker(session, cfg, rec, clien
     order = await to_link(session, cfg)
     page = client.get(f"/dst/party/{order.token}").text
     assert 'type="time"' not in page
-    assert 'id="time-hour"' in page and 'id="time-minute"' in page
-    assert 'data-ampm="AM"' in page and 'data-ampm="PM"' in page
+    # One for each meal session, drawn by the page's script.
+    assert 'data-s-hour="' in page and 'data-s-minute="' in page
+    assert "['AM', 'PM']" in page and 'data-s-ampm="' in page
 
 
 async def test_the_team_can_open_the_pin_in_a_map(session, cfg, rec, client, kitchen):

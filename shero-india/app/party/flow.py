@@ -102,6 +102,11 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
         order.opted_out = False
         order.retarget_tag = None
 
+    # Track Existing Order answers even while the team has the chat: it only
+    # tells them where their order is.
+    if tap == c.B_TRACK.id or (said in c.TRACK_WORDS and order.step not in c.TYPING_STEPS):
+        return await track(session, order, cfg)
+
     if order.with_team and wants_start and not order.needs_executive:
         # The executive closed the task without handing the chat back, and the
         # customer is starting again: the bot answers, or nobody ever would.
@@ -141,9 +146,77 @@ def _said(ev: InboundEvent) -> str:
 
 # --- 1-2: entry and details ---------------------------------------------------------
 async def welcome(session, order, cfg) -> str:
-    await sending.buttons(session, order, c.say(cfg, "welcome"), [c.B_START], what="welcome")
+    await sending.buttons(session, order, c.say(cfg, "welcome"), [c.B_START, c.B_TRACK],
+                          what="welcome")
     order.step = c.WELCOME
     return "welcome"
+
+
+# --- Track Existing Order ---------------------------------------------------------------
+TRACK_SHOWN = 3
+
+
+def status_of(order: PartyOrder) -> str:
+    """Where a party order is, in the customer's words."""
+    stage = order.stage
+    if order.fulfilment == "delivered" or stage == c.DELIVERED:
+        return "Delivered 🎉"
+    if order.is_paid:
+        return {"allocated": "Confirmed - the kitchen has your order",
+                "preparing": "Being prepared 👩‍🍳",
+                "packed": "Packed and ready",
+                "dispatched": "On the way 🚚"}.get(order.fulfilment or "",
+                                                   "Confirmed and paid ✅")
+    if order.closed_at is not None:
+        return "Closed"
+    if stage in (c.BULK_REVIEW, c.EXECUTIVE):
+        return "With our party team - your quote will come here shortly"
+    if stage in (c.QUOTE_SENT, c.PAYMENT_PENDING):
+        return "Waiting for your payment"
+    return "Being planned - not confirmed yet"
+
+
+def _worth_tracking(order: PartyOrder) -> bool:
+    """An order with something in it: not a lead that only said hello."""
+    return bool(order.is_paid or order.items or order.event_date or order.submitted_at)
+
+
+async def track(session, order, cfg) -> str:
+    """Track Existing Order: the status of their latest party orders, with
+    the one thing they can do next (open the page, pay, follow the rider)."""
+    from sqlalchemy import select
+
+    rows = (await session.execute(
+        select(PartyOrder).where(PartyOrder.whatsapp_number == order.whatsapp_number)
+        .order_by(PartyOrder.created_at.desc()).limit(12))).scalars().all()
+    found = [row for row in rows if _worth_tracking(row)][:TRACK_SHOWN]
+    if not found:
+        await sending.buttons(session, order, c.say(cfg, "track_none"), [c.B_START],
+                              what="track_none")
+        return "tracked: none"
+    body = "\n\n".join(
+        c.say(cfg, "track", number=row.number, status=status_of(row),
+              event=orders.event_line(row) or "Event details not added yet",
+              first=orders.first(row))
+        for row in found)
+    latest = found[0]
+    tracking_url = (latest.courier or {}).get("tracking_url") if latest.is_paid else None
+    if tracking_url and latest.fulfilment == "dispatched":
+        await sending.link(session, order, body, url=tracking_url, label="Track delivery",
+                           what="track")
+    elif latest.closed_at is None and not latest.is_paid \
+            and latest.stage in (c.QUOTE_SENT, c.PAYMENT_PENDING):
+        await sending.link(session, order, body, url=sending.pay_url(latest), label=c.PAY_NOW,
+                           what="track")
+    elif latest.closed_at is None and not latest.is_paid \
+            and latest.stage not in (c.BULK_REVIEW, c.EXECUTIVE):
+        await sending.link(session, order, body, url=sending.page_url(latest),
+                           label=c.OPEN_MENU, what="track")
+    else:
+        await sending.buttons(session, order, body, [c.B_START, c.B_TEAM], what="track")
+    await event(session, order, "page", f"Tracked {len(found)} order(s): "
+                + ", ".join(f"{row.number} {status_of(row)}" for row in found))
+    return f"tracked: {len(found)}"
 
 
 async def start(session, order, cfg) -> str:

@@ -63,6 +63,7 @@ from app.party import (config, coupons, delivery, editing, flow, imports, loyalt
                        orders, payments, reports, rules, sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
+from app.party import sessions as meal_sessions
 from app.party import shadowfax as party_shadowfax
 from app.party import tracking as party_tracking
 from app.party import content as c
@@ -278,7 +279,14 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             kitchens=await _kitchen_choices(session, found),
             menu_choices=editing.menu_choices(await party_menu.load(session)),
             event_types=[t for t in cfg.event_types if t != found.event_type],
-            pin=editing.pin_text(found), auto_kitchen=editing.AUTO)
+            pin=editing.pin_text(found), auto_kitchen=editing.AUTO,
+            # What the party page's first steps collected: Veg / Non-veg, the
+            # meal sessions, the cuisines and the custom menu.
+            food_choices=party_menu.FOOD_CHOICES,
+            food_shown=party_menu.FOOD_SHORT.get(found.food_preference or "", ""),
+            sessions=meal_sessions.of(found) if found.meal_sessions else [],
+            session_line=meal_sessions.line, sessions_text=meal_sessions.as_text(found),
+            custom=orders.custom_of(found), custom_text=orders.custom_text(found))
         return render(request, "admin/party.html", context)
 
     if tab in ("dashboard", "orders"):
@@ -381,7 +389,10 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                        dish_form=current_user.is_admin and (dish == "new" or editing_dish),
                        editing_dish=editing_dish, max_sizes=party_menu.MAX_SIZES,
                        next_code=party_menu.next_code(party),
-                       menu_categories=[name for name, _ in party.categories(hidden=True)])
+                       menu_categories=[name for name, _ in party.categories(hidden=True)],
+                       food_labels=party_menu.FOOD_LABELS,
+                       menu_cuisines=sorted({*party.cuisines(),
+                                             *(c for c, _ in party_menu.CUISINE_WORDS)}))
     elif tab == "offers":
         found = await party_offers.load(session)
         today = rules.today(cfg)
@@ -544,6 +555,18 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
             "min_lead_days": _int(form.get("min_lead_days"), "Lead days"),
             "max_days_ahead": _int(form.get("max_days_ahead"), "Days ahead"),
             "max_item_quantity": _int(form.get("max_item_quantity"), "Most of one dish"),
+            "min_guests": _int(form.get("min_guests") or cfg.min_guests, "Fewest guests"),
+            "notice_hours_day": _int(form.get("notice_hours_day", cfg.notice_hours_day),
+                                     "Notice for daytime serving"),
+            "notice_hours_night": _int(form.get("notice_hours_night", cfg.notice_hours_night),
+                                       "Notice for night serving"),
+            "night_from": str(form.get("night_from") or cfg.night_from),
+            "night_until": str(form.get("night_until") or cfg.night_until),
+            "multi_sessions": (form.get("multi_sessions") == "1") if "min_guests" in form
+                              else cfg.multi_sessions,
+            "min_guests_note": " ".join(str(form.get("min_guests_note")
+                                            if "min_guests_note" in form
+                                            else cfg.min_guests_note).split()),
             "bulk_item_quantity": _int(form.get("bulk_item_quantity"), "One dish's quantity"),
             "bulk_total_quantity": _int(form.get("bulk_total_quantity"), "Total quantity"),
             "bulk_guest_count": _int(form.get("bulk_guest_count"), "Guest count"),
@@ -959,7 +982,9 @@ async def save_dish(request: Request, session: AsyncSession = Depends(get_sessio
         menu = party_menu.with_dish(
             menu, original=original, code=str(form.get("code") or ""),
             name=str(form.get("name") or ""), category=str(form.get("category") or ""),
-            description=str(form.get("description") or ""), sizes=sizes, picture=picture)
+            description=str(form.get("description") or ""), sizes=sizes, picture=picture,
+            food=str(form.get("food") or "") if "food" in form else None,
+            cuisine=str(form.get("cuisine") or "") if "cuisine" in form else None)
     except party_menu.MenuError as exc:
         return redirect(back, flash=("error", str(exc)))
     await party_menu.save(session, menu, current_user.email)
@@ -1268,9 +1293,11 @@ async def _act(session, order: PartyOrder, cfg, action: str, form, who: str) -> 
 
 # --- the CRM fields ---------------------------------------------------------------------------
 CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "Event type",
-               "Event date", "Guest count", "Serving time", "Delivery address", "PIN code",
+               "Event date", "Guest count", "Serving time", "Meal sessions", "Veg / Non-veg",
+               "Cuisines", "Delivery address", "PIN code",
                "Serviceable", "Items (quantity x name @ unit price)", "Cart value",
-               "Order type", "Customisation", "Special instructions", "Journey stage tag",
+               "Order type", "Customisation", "Custom menu", "Special instructions",
+               "Journey stage tag",
                "Response tag", "Retargeting tag", "Executive", "Intervention reason",
                "Next follow-up", "Follow-ups sent", "Payment status", "Coupon", "Discount",
                "Total", "Amount paid",
@@ -1301,12 +1328,16 @@ async def export(view: str = "all",
         writer.writerow([
             o.number, o.customer_name or "", f"+{o.whatsapp_number}", o.email or "",
             o.event_type or "", o.event_date.isoformat() if o.event_date else "",
-            o.guest_count or "", o.serving_time or "", o.address or "", o.postal_code or "",
+            o.guest_count or "", o.serving_time or "",
+            "; ".join(meal_sessions.line(x) for x in (o.meal_sessions or [])
+                      if isinstance(x, dict)),
+            party_menu.FOOD_SHORT.get(o.food_preference or "", ""),
+            ", ".join(o.cuisines or []), o.address or "", o.postal_code or "",
             {True: "yes", False: "no"}.get(o.serviceable, ""),
             "; ".join(f"{l['quantity']} x {l['name']} @ {l['unit_price']}"
                       for l in rules.lines(o)),
             rules.subtotal(o), o.order_type or "", "yes" if o.customisation else "no",
-            o.special_instructions or "", o.stage, o.response_tag or "", o.retarget_tag or "",
+            orders.custom_line(o), o.special_instructions or "", o.stage, o.response_tag or "", o.retarget_tag or "",
             o.executive_name or "", o.executive_reason or "", _local(cfg, o.followup_at),
             sum(v for k, v in (o.nudges_sent or {}).items() if ":" not in k),
             o.payment_status, o.promo_code or "", o.discount if o.discount else "",

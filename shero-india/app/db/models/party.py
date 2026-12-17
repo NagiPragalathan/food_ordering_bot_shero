@@ -63,6 +63,17 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     event_date: Mapped[date | None] = mapped_column(Date, index=True)
     guest_count: Mapped[int | None] = mapped_column(Integer)
     serving_time: Mapped[str | None] = mapped_column(String(20))
+    # Each session of the event (party page, app/party/sessions.py):
+    # [{"meal": "Lunch", "date": "2026-12-25", "time": "12:30", "guests": 40}].
+    # event_date / serving_time are the earliest session's, guest_count the
+    # most guests at one. None on orders from before sessions.
+    meal_sessions: Mapped[list | None] = mapped_column(JSONB)
+    # "veg", "nonveg" or "both" (party/menu.py FOOD_CHOICES): which dishes
+    # the page lists, and the cart may hold.
+    food_preference: Mapped[str | None] = mapped_column(String(10))
+    # The cuisines chosen before the menu (["South Indian", "North Indian"]):
+    # the menu lists only their dishes. None or []: every cuisine.
+    cuisines: Mapped[list | None] = mapped_column(JSONB)
 
     # --- Where ----------------------------------------------------------------
     postal_code: Mapped[str | None] = mapped_column(String(12))
@@ -83,6 +94,9 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     items: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     special_instructions: Mapped[str | None] = mapped_column(Text)
     customisation: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The custom menu they asked for (customisation ticked):
+    # {"items": [{"name": "Masala Dosa", "quantity": 50}], "note": "less spicy"}.
+    custom_request: Mapped[dict | None] = mapped_column(JSONB)
 
     # "standard" (pays at once) or "bulk" (an executive reviews and quotes),
     # and why: ["120 guests (limit 100)", ...].

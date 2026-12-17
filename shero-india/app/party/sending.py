@@ -194,6 +194,7 @@ async def alert_team(session, order: PartyOrder, cfg: PartyConfig, headline: str
         f"{order.quantity} items · {order.currency} {rules.subtotal(order)}"
         if order.items else "",
         f"Why: {order.executive_reason}" if order.executive_reason else "",
+        f"Custom menu: {orders.custom_line(order)}" if orders.custom_line(order) else "",
         f"{settings.public_base_url.rstrip('/')}/admin/party?order={order.number}",
     ) if p)
     told = 0

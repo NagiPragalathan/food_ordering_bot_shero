@@ -99,6 +99,7 @@ class Button:
 
 
 B_START = Button("party:start", "Start Party Order")
+B_TRACK = Button("party:track", "Track Existing Order")
 B_YES = Button("party:yes", "Yes, Proceed")
 B_LATER = Button("party:later", "Later")
 B_NO = Button("party:no", "No")
@@ -114,6 +115,8 @@ PAY_NOW = "Pay Now"
 VIEW_QUOTE = "View & Pay"
 
 # Typed anywhere in the journey.
+TRACK_WORDS = {"track existing order", "track order", "track my order", "order status",
+               "where is my order", "my order status"}
 TEAM_WORDS = {"help", "agent", "executive", "talk to us", "talk to our team", "call me",
               "human", "support"}
 STOP_WORDS = {"stop", "unsubscribe", "opt out"}
@@ -125,7 +128,13 @@ LATER_WORDS = {"later", "maybe later", "remind me", "not today"}
 TEXTS: dict[str, tuple[str, str]] = {
     "welcome": ("Welcome",
                 "Hi! Welcome to *Shero Party Orders*! 🎉\n"
-                "Plan your event food with authentic Indian cuisine."),
+                "Planning a celebration or gathering? Let us handle your party food with "
+                "authentic Indian cuisine."),
+    "track": ("Track Existing Order: an order's status",
+              "Your party order *{number}*\n{event}\n\nStatus: *{status}*"),
+    "track_none": ("Track Existing Order: no order yet",
+                   "We couldn't find a party order from this number yet. Tap *Start Party "
+                   "Order* to plan one. 🎉"),
     "ask_name": ("Asking the name", "Lovely! May I know your name?"),
     "name_reask": ("Name not understood", "Sorry, I didn't catch that. Please type your name."),
     "proceed": ("Confirming the number",

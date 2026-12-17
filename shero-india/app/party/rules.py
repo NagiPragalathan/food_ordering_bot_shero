@@ -181,6 +181,9 @@ def bulk_reasons(order: PartyOrder, cfg: PartyConfig) -> list[str]:
         reasons.append(f"cart value {show(value)} (high value)")
     if cfg.bulk_on_customisation and order.customisation:
         reasons.append("custom menu or special request")
+    elif order.customisation and not cart:
+        # Only a custom menu, no dishes from ours: nothing to price but a quote.
+        reasons.append("custom menu only")
     if is_urgent(order, cfg):
         reasons.append("urgent event date")
     if order.serviceable is False:

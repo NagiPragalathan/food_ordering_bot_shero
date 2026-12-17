@@ -99,6 +99,19 @@ class PartyConfig(BaseModel):
     max_days_ahead: int = Field(default=365, ge=7, le=730)
     # The most of one dish the page accepts at all.
     max_item_quantity: int = Field(default=5000, ge=10, le=100000)
+    # Fewer guests than this: the page shows min_guests_note in a popup and
+    # does not go on ("" = the standard note, see min_guests_text()).
+    min_guests: int = Field(default=10, ge=1, le=10000)
+    min_guests_note: str = Field(default="", max_length=400)
+    # Notice needed before a session is served (app/party/sessions.py): this
+    # many hours for daytime, and notice_hours_night for a serving between
+    # night_from and night_until ("21:00" to "06:00": 9 PM to 6 AM).
+    notice_hours_day: int = Field(default=8, ge=0, le=720)
+    notice_hours_night: int = Field(default=12, ge=0, le=720)
+    night_from: str = "21:00"
+    night_until: str = "06:00"
+    # The page offers more than one meal session (breakfast, lunch...).
+    multi_sessions: bool = True
     # Which cuisines are on the party menu (their slugs). Empty: all of them.
     cuisines: list[str] = Field(default_factory=list)
 
@@ -204,6 +217,19 @@ class PartyConfig(BaseModel):
     def _need_event_type(cls, value):
         return value or list(DEFAULT_EVENT_TYPES)
 
+    @field_validator("night_from", "night_until", mode="before")
+    @classmethod
+    def _clock(cls, value):
+        text = str(value or "").strip()
+        parts = text.split(":")
+        try:
+            hour, minute = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+        except ValueError:
+            raise ValueError(f"{text!r} is not a time (HH:MM)") from None
+        if not (0 <= hour < 24 and 0 <= minute < 60):
+            raise ValueError(f"{text!r} is not a time (HH:MM)")
+        return f"{hour:02d}:{minute:02d}"
+
     @field_validator("nudge_hours", mode="before")
     @classmethod
     def _nudge_hours(cls, value):
@@ -291,6 +317,15 @@ class PartyConfig(BaseModel):
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    def min_guests_text(self) -> str:
+        """The popup for fewer guests than min_guests: the team's own words
+        ({min} is the number), or the standard ones."""
+        note = " ".join((self.min_guests_note or "").split())
+        if not note:
+            note = ("Party orders are for {min} guests or more. For a smaller group, "
+                    "order a single meal from us on WhatsApp.")
+        return note.replace("{min}", str(self.min_guests))
 
     def template_for(self, key: str, which: int) -> str:
         """The template reminder `which` (1, 2...) of stage rule `key` sends

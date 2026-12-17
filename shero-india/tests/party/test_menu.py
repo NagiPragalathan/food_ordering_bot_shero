@@ -96,6 +96,10 @@ def test_the_download_reads_back_as_the_same_menu():
     menu = party_menu.from_csv(CSV.encode())
     menu.dishes[0].description = "-Spicy, =hot"           # a cell a spreadsheet would run
     again = party_menu.from_csv(party_menu.to_csv(menu).encode())
+    # The download writes what each dish is taken to be (Veg / Non-veg, the
+    # cuisine), worked out from its name when the file did not say.
+    for dish in menu.dishes:
+        dish.food, dish.cuisine = dish.kind, dish.cuisine_shown
     assert again == menu
 
 
@@ -138,7 +142,7 @@ async def test_a_price_change_reaches_the_cart_at_review_and_without_a_party_men
     await _saved(session)
     day = (rules.today(cfg) + timedelta(days=10)).isoformat()
     client.post(f"/dst/party/{order.token}/event", json={
-        "type": "Birthday", "date": day, "guests": 20, "time": "13:00"})
+        "food": "both", "type": "Birthday", "date": day, "guests": 20, "time": "13:00"})
     client.post(f"/dst/party/{order.token}/location", json={
         "postal_code": "600001", "address": "Lakshmi Hall, 4 Mount Road, Chennai"})
     client.post(f"/dst/party/{order.token}/cart", json={"id": "P01-3000-ml", "quantity": 1})
