@@ -133,12 +133,59 @@
   <div data-dishes-quote>
     <ul class="mb-3 list-disc pl-5 text-sm text-stone-700">{% for c in quote.changes %}<li>{{ c }}</li>{% endfor %}</ul>
     {% if quote_reason %}<p class="mb-3 text-sm text-stone-700" data-quote-reason><span class="text-stone-500">Why:</span> <b>{{ quote_reason }}</b></p>{% endif %}
-    <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm tabular-nums sm:max-w-sm">
-      <dt class="text-stone-500">Dishes</dt><dd class="text-right">{{ locale.money(quote.dish_total) }}</dd>
-      <dt class="text-stone-500">Tax</dt><dd class="text-right">{{ locale.money(quote.tax) }}</dd>
-      <dt class="font-semibold text-stone-800">New bill</dt><dd class="text-right font-semibold">{{ locale.money(quote.total) }}</dd>
-      <dt class="text-stone-500">Bill now</dt><dd class="text-right">{{ locale.money(quote.charged) }}</dd>
-    </dl>
+    {% set m = locale.money %}
+    {% set pct = ('%g' | format(quote.tax_percent | float)) ~ '%' %}
+    {% set rate_pct = ('%g' | format((quote.coupon_rate * 100) | float)) ~ '%' if quote.coupon_rate is not none else '' %}
+    {% if quote.now and quote.new %}
+    {# Both bills line by line, so the team can explain every rupee to the customer. #}
+    <div class="overflow-x-auto no-scrollbar sm:max-w-xl" data-bill-compare>
+    <table class="w-full text-sm tabular-nums">
+      <thead><tr class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <th class="py-1 pr-3 font-semibold"></th><th class="py-1 pr-3 text-right font-semibold">Paid now</th>
+        <th class="py-1 text-right font-semibold">New bill</th></tr></thead>
+      <tbody class="divide-y divide-stone-100">
+        <tr><td class="py-1.5 pr-3 text-stone-600">Dishes at list price</td>
+            <td class="py-1.5 pr-3 text-right">{{ m(quote.now.dishes) }}</td><td class="py-1.5 text-right">{{ m(quote.new.dishes) }}</td></tr>
+        {% if quote.now.coupon or quote.new.coupon %}
+        <tr><td class="py-1.5 pr-3 text-stone-600">Coupon{% if order.promo_code %} {{ order.promo_code }}{% endif %}{% if rate_pct %} ({{ rate_pct }} of the dishes){% endif %}</td>
+            <td class="py-1.5 pr-3 text-right">− {{ m(quote.now.coupon) }}</td><td class="py-1.5 text-right">− {{ m(quote.new.coupon) }}</td></tr>
+        {% endif %}
+        {% if quote.now.loyalty %}
+        <tr><td class="py-1.5 pr-3 text-stone-600">Loyalty points</td>
+            <td class="py-1.5 pr-3 text-right">− {{ m(quote.now.loyalty) }}</td><td class="py-1.5 text-right">− {{ m(quote.new.loyalty) }}</td></tr>
+        {% endif %}
+        <tr><td class="py-1.5 pr-3 text-stone-600">Delivery</td>
+            <td class="py-1.5 pr-3 text-right">+ {{ m(quote.now.delivery) }}</td><td class="py-1.5 text-right">+ {{ m(quote.new.delivery) }}</td></tr>
+        <tr><td class="py-1.5 pr-3 text-stone-600">Tax {{ pct }}
+              <div class="text-xs text-stone-500">on {{ m(quote.now.taxable) }} now, {{ m(quote.new.taxable) }} after{% if quote.off_dishes and (quote.now.coupon or quote.now.loyalty) %} (the dishes after the discount){% endif %}</div></td>
+            <td class="py-1.5 pr-3 text-right align-top">+ {{ m(quote.now.tax) }}</td><td class="py-1.5 text-right align-top">+ {{ m(quote.new.tax) }}</td></tr>
+        <tr class="font-semibold text-stone-900"><td class="py-1.5 pr-3">Total</td>
+            <td class="py-1.5 pr-3 text-right">{{ m(quote.charged) }}</td><td class="py-1.5 text-right">{{ m(quote.total) }}</td></tr>
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    {% if quote.paid and quote.difference < 0 and quote.removed %}
+    {# Each dish taken off, as what the customer paid for it. #}
+    <div class="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm sm:max-w-xl" data-refund-explained>
+      <div class="mb-2 font-semibold text-stone-800">Where {{ m(-quote.difference) }} comes from</div>
+      {% for d in quote.removed %}
+      <table class="w-full tabular-nums {{ 'mt-2' if not loop.first else '' }}">
+        <tr><td class="py-0.5 text-stone-700" colspan="2"><b>{{ d.name }}</b>{% if d.units > 1 %} × {{ d.units }}{% endif %}</td></tr>
+        <tr><td class="py-0.5 pl-3 text-stone-600">List price</td><td class="py-0.5 text-right">{{ m(d.price) }}</td></tr>
+        {% if d.coupon %}<tr><td class="py-0.5 pl-3 text-stone-600">− its {{ rate_pct }} coupon share</td><td class="py-0.5 text-right">− {{ m(d.coupon) }}</td></tr>
+        <tr><td class="py-0.5 pl-3 text-stone-600">= what the customer paid for it</td><td class="py-0.5 text-right">{{ m(d.paid) }}</td></tr>{% endif %}
+        <tr><td class="py-0.5 pl-3 text-stone-600">+ {{ pct }} tax on that</td><td class="py-0.5 text-right">+ {{ m(d.tax) }}</td></tr>
+        <tr class="font-semibold text-stone-900"><td class="py-0.5 pl-3">Refund for this dish</td><td class="py-0.5 text-right">{{ m(d.refund) }}</td></tr>
+      </table>
+      {% endfor %}
+      {% set added = quote.removed | sum(attribute='refund') %}
+      {% if (added + quote.difference) | abs >= 0.01 %}
+      <p class="mt-2 text-xs text-stone-500">Rounding across the whole bill: {{ m(-quote.difference - added) }}.</p>
+      {% endif %}
+      <p class="mt-2 text-xs text-stone-600">{% if quote.coupon_rate is not none %}Why not the full list price: the customer had {{ rate_pct }} off with the coupon, so they never paid it. {% endif %}Delivery ({{ m(quote.new.delivery) }}) is not refunded: the rest of the order is still delivered.</p>
+    </div>
+    {% endif %}
     <div class="mt-3 rounded-xl border p-3 text-sm
       {% if quote.paid and quote.difference > 0 %}border-amber-200 bg-amber-50 text-amber-900
       {% elif quote.paid and quote.difference < 0 %}border-red-200 bg-red-50 text-red-900

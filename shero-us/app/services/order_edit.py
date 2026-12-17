@@ -243,6 +243,14 @@ class Bill:
     difference: Decimal             # new bill - charged: > 0 owed, < 0 to refund
     changes: list[str] = field(default_factory=list)
     paid: bool = False
+    # For the confirm screen: both bills line by line, the coupon's rate and
+    # each dish taken off explained (removed_explained).
+    now: "BillParts | None" = None
+    new: "BillParts | None" = None
+    coupon_rate: Decimal | None = None
+    off_dishes: bool = True
+    tax_percent: Decimal = ZERO
+    removed: list[dict] = field(default_factory=list)
 
 
 async def quote_dishes(session: AsyncSession, order: Order, quantities: dict[str, int],
@@ -301,23 +309,38 @@ async def quote_dishes(session: AsyncSession, order: Order, quantities: dict[str
         raise EditError("This order's bill cannot be worked out again here (its tax does not "
                         "follow the usual rule): change it in the kitchen's system instead.")
     rate = await _coupon_rate(session, order)
-    now_dishes, now_tax, now_total = _bill(order, current, off_dishes, rate)
-    dish_total, tax, total = _bill(order, kept, off_dishes, rate)
+    now = _parts(order, current, off_dishes, rate)
+    new = _parts(order, kept, off_dishes, rate)
     paid = is_paid(order)
     # The difference is new bill - bill as it stands, so an earlier goodwill
     # refund is never taken back by a dish change.
-    return Bill(items=kept, dish_total=dish_total, tax=tax, total=total, charged=now_total,
-                difference=money(total - now_total), changes=changes, paid=paid)
+    return Bill(items=kept, dish_total=new.dishes, tax=new.tax, total=new.total, charged=now.total,
+                difference=money(new.total - now.total), changes=changes, paid=paid,
+                now=now, new=new, coupon_rate=rate, off_dishes=off_dishes,
+                tax_percent=Decimal(str(settings.tax_percent)),
+                removed=removed_explained(order, kept, rate, off_dishes) if not wanted else [])
 
 
-def _bill(order: Order, lines: list[dict], off_dishes: bool,
-          coupon_rate: Decimal | None = None) -> tuple[Decimal, Decimal, Decimal]:
-    """(dishes, tax, total) for these lines, as checkout works it out
-    (pricing._settle): a dish discount lowers what is taxed, free delivery
-    does not. A percentage coupon (`coupon_rate`, e.g. 0.30) follows the
-    dishes, never above what it took off at checkout, so a dish taken off
-    gives back what the customer paid for it; any other coupon stays what it
-    was, at most the dishes."""
+@dataclass
+class BillParts:
+    """One bill, line by line, as the confirm screen explains it."""
+    dishes: Decimal          # dishes at their list price
+    coupon: Decimal          # the coupon's part of the discount
+    loyalty: Decimal         # the loyalty points' part
+    delivery: Decimal        # delivery fee plus any extra fees
+    taxable: Decimal         # what the tax is worked out on
+    tax: Decimal
+    total: Decimal
+
+
+def _parts(order: Order, lines: list[dict], off_dishes: bool,
+           coupon_rate: Decimal | None = None) -> BillParts:
+    """The bill for these lines, as checkout works it out (pricing._settle):
+    a dish discount lowers what is taxed, free delivery does not. A
+    percentage coupon (`coupon_rate`, e.g. 0.30) follows the dishes, never
+    above what it took off at checkout, so a dish taken off gives back what
+    the customer paid for it; any other coupon stays what it was, at most
+    the dishes."""
     dish_total = money(sum((money(Decimal(str(line.get("unit_price") or 0))
                                   * int(line.get("quantity") or 0)) for line in lines), ZERO))
     # An order's `discount` is the coupon plus the loyalty points (orders.create);
@@ -328,9 +351,41 @@ def _bill(order: Order, lines: list[dict], off_dishes: bool,
         coupon = min(coupon, money(dish_total * coupon_rate))
     taxable = max(ZERO, (dish_total - coupon if off_dishes else dish_total) - loyalty)
     tax = money(taxable * Decimal(str(settings.tax_percent)) / Decimal("100"))
-    total = money(dish_total + money(order.delivery_fee) + money(order.extra_fees) + tax
-                  - coupon - loyalty)
-    return dish_total, tax, total
+    delivery = money(order.delivery_fee) + money(order.extra_fees)
+    total = money(dish_total + delivery + tax - coupon - loyalty)
+    return BillParts(dish_total, coupon, loyalty, delivery, taxable, tax, total)
+
+
+def _bill(order: Order, lines: list[dict], off_dishes: bool,
+          coupon_rate: Decimal | None = None) -> tuple[Decimal, Decimal, Decimal]:
+    """(dishes, tax, total) for these lines (_parts)."""
+    p = _parts(order, lines, off_dishes, coupon_rate)
+    return p.dishes, p.tax, p.total
+
+
+def removed_explained(order: Order, kept: list[dict], coupon_rate: Decimal | None,
+                      off_dishes: bool) -> list[dict]:
+    """Each dish taken off (or fewer of it), as what the customer paid for
+    it: list price, its share of a percentage coupon, then the tax on what
+    is left. These add up to the refund but for a paisa of rounding."""
+    pct = Decimal(str(settings.tax_percent)) / Decimal("100")
+    left = {str(line.get("retailer_id")): int(line.get("quantity") or 0) for line in kept}
+    out = []
+    for line in order.items or []:
+        if not isinstance(line, dict):
+            continue
+        before = int(line.get("quantity") or 0)
+        units = before - left.get(str(line.get("retailer_id")), 0)
+        if units <= 0:
+            continue
+        price = money(Decimal(str(line.get("unit_price") or 0)) * units)
+        share = money(price * coupon_rate) if coupon_rate is not None else ZERO
+        paid = price - share
+        tax = money((paid if off_dishes else price) * pct)
+        out.append({"name": str(line.get("name") or line.get("retailer_id")), "units": units,
+                    "price": price, "coupon": share, "paid": paid, "tax": tax,
+                    "refund": paid + tax})
+    return out
 
 
 async def _coupon_rate(session: AsyncSession, order: Order) -> Decimal | None:

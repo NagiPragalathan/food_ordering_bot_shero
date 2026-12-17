@@ -438,3 +438,21 @@ async def test_out_of_stock_without_the_boxes_neither_marks_the_menu_nor_writes(
     assert [s[0] for s in sender.sent] == ["refund_processed"]
     dish = (await session.execute(select(MenuItem).where(MenuItem.retailer_id == RASAM))).scalar_one_or_none()
     assert dish is None or dish.is_available is True
+
+
+async def test_the_confirm_screen_explains_every_rupee_of_the_refund(
+        admin, session, customer, outlet, menu, sender):
+    """Both bills line by line and the dish taken off as list price - its
+    coupon share + tax = its refund (owner, 17 Dec 2026: "explain all these
+    things fully in this screen")."""
+    order = await _coupon_order(session, customer, outlet, menu)
+    bill = await order_edit.quote_dishes(session, order, {RASAM: 0}, [])
+    d = bill.removed[0]
+    assert (d["name"], d["price"], d["coupon"], d["paid"]) == (
+        "Tomato Rasam", Decimal("9.50"), Decimal("2.85"), Decimal("6.65"))
+    assert d["refund"] == -bill.difference                       # adds up to the refund
+    assert bill.now.total == order.total and bill.now.coupon == order.discount
+    page = admin.post(f"/admin/orders/{NUMBER}/edit/dishes", data={"out_of_stock": RASAM}).text
+    assert "data-bill-compare" in page and "data-refund-explained" in page
+    assert "Coupon SHERO30 (30% of the dishes)" in page
+    assert "its 30% coupon share" in page and "Delivery" in page
