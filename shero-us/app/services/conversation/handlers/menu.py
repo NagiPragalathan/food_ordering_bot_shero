@@ -12,6 +12,7 @@ to hundreds of dishes.
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from app.core.config import settings
@@ -34,6 +35,9 @@ log = get_logger(__name__)
 
 MAX_CUISINE_ROWS = 9      # one row is kept for Check Availability
 MAX_QUANTITY = 20
+# The customer's Veg / Non-veg answer for this chat (Shero US, ask_veg_first).
+FOOD_CHOICE = "food_choice"
+VEG, NONVEG = "veg", "nonveg"
 
 
 # --- step 6: cuisine ---------------------------------------------------------
@@ -106,7 +110,11 @@ async def _send_menu_template(ctx: FlowContext, suffix: str) -> bool:
 
 
 async def show_cuisines(ctx: FlowContext) -> None:
-    """Cuisine list plus the optional Check Availability entry."""
+    """Cuisine list plus the optional Check Availability entry.
+
+    Shero US asks Veg or Non-veg first (settings.ask_veg_first): Veg opens the
+    menu, Non-veg goes to the website. Asked once per chat start (onboarding.
+    start forgets the answer), so a fresh link does not ask again."""
     cuisines = await menu_service.list_cuisines(ctx.session)
 
     if not cuisines:
@@ -115,11 +123,65 @@ async def show_cuisines(ctx: FlowContext) -> None:
         ctx.goto(ConversationStep.COMPLETED)
         return
 
+    if settings.ask_veg_first and ctx.get(FOOD_CHOICE) != VEG:
+        await ask_food_type(ctx)
+        return
+
     if settings.order_mode == "web":
         await send_order_link(ctx)
         return
 
     await _show_cuisine_list(ctx)
+
+
+# --- step 6, Shero US: Veg or Non-veg first ------------------------------------
+async def ask_food_type(ctx: FlowContext) -> None:
+    await ctx.reply_buttons(p.FOOD_TYPE_PROMPT, [Button(p.FOOD_VEG, p.BTN_VEG),
+                                                 Button(p.FOOD_NONVEG, p.BTN_NONVEG)])
+    ctx.goto(ConversationStep.AWAIT_FOOD_TYPE)
+
+
+def food_type_of(answer: str) -> str | None:
+    """VEG, NONVEG or None, from a tapped button or typed words ("non veg")."""
+    said = (answer or "").strip().lower()
+    if said == p.FOOD_VEG:
+        return VEG
+    if said == p.FOOD_NONVEG:
+        return NONVEG
+    key = re.sub(r"[\s\-_.]+", "", said)
+    if key in p.NONVEG_WORDS:          # before Veg: "nonveg" ends in "veg"
+        return NONVEG
+    if key in p.VEG_WORDS:
+        return VEG
+    return None
+
+
+async def handle_food_type(ctx: FlowContext) -> None:
+    kind = food_type_of(ctx.choice)
+    log.info("food_type_answer", customer_id=str(ctx.customer.id), answer=kind or "unclear")
+    if kind == VEG:
+        ctx.put(**{FOOD_CHOICE: VEG})
+        await show_cuisines(ctx)
+        return
+    if kind == NONVEG:
+        await send_nonveg(ctx)
+        return
+    await ask_food_type(ctx)
+
+
+async def send_nonveg(ctx: FlowContext) -> None:
+    """Non-veg is ordered on the website (settings.nonveg_order_url): a button
+    that opens it, or the link itself when a button cannot be sent. The chat
+    stays on the question, so typing "veg" still opens the menu."""
+    ctx.drop(FOOD_CHOICE)
+    url = settings.nonveg_order_url
+    try:
+        await ctx.reply_cta_url(p.NONVEG_BODY, url=url, display_text=p.NONVEG_BUTTON_LABEL,
+                                footer=p.NONVEG_FOOTER)
+    except IntegrationError as exc:
+        log.warning("nonveg_button_failed", error=str(exc))
+        await ctx.reply_text(p.NONVEG_LINK_TEXT.format(url=url))
+    ctx.goto(ConversationStep.AWAIT_FOOD_TYPE)
 
 
 async def _show_cuisine_list(ctx: FlowContext) -> None:

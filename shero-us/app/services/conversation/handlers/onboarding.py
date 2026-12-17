@@ -24,6 +24,8 @@ async def start(ctx: FlowContext) -> None:
     """
     await ensure_record(ctx.customer)
     await dst_crm.record_new_enquiry(ctx.customer)     # DST India's own CRM, once
+    # A new start asks Veg or Non-veg again before the menu (Shero US).
+    ctx.drop("food_choice")
 
     if ctx.customer.has_details:
         await show_main_menu(ctx, returning=True)

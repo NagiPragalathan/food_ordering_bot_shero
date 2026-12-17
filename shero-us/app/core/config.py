@@ -400,6 +400,11 @@ class Settings(BaseSettings):
     # Continue on WhatsApp; DST India goes straight to the menu, which is
     # what Continue on WhatsApp opens (onboarding.show_main_menu).
     straight_to_menu: bool = False
+    # Shero US: "Veg or Non-veg?" before the menu (handlers/menu.show_cuisines).
+    # Veg opens the menu as usual; Non-veg is sent to NONVEG_ORDER_URL, the
+    # website's own page for it. Off for DST India.
+    ask_veg_first: bool = True
+    nonveg_order_url: str = "https://www.shero.us/pickup"
     outlet_source: SourceMode = "local"
     slot_source: SourceMode = "local"
     client_backend_base_url: str = ""
@@ -587,6 +592,7 @@ class DstSettings(Settings):
     zoho_required: bool = False
     price_required: bool = True
     straight_to_menu: bool = True
+    ask_veg_first: bool = False
     # Customers order for now (delivered in about instant_lead_minutes) or a
     # later time, like any food delivery app; not a day ahead as in the US.
     instant_orders: bool = True

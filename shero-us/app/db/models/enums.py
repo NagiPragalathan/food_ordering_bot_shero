@@ -59,6 +59,7 @@ class ConversationStep(StrEnum):
     AWAIT_EMAIL = "await_email"            # step 4
     MAIN_MENU = "main_menu"                # step 5: Order Online / Talk to Us
     CUISINE_MENU = "cuisine_menu"          # step 6: cuisines + Check Availability
+    AWAIT_FOOD_TYPE = "await_food_type"    # step 6, Shero US: Veg or Non-veg first
     AWAIT_AVAILABILITY_LOCATION = "await_availability_location"  # step 6a
     # Step 7 browsing. The menu has ~290 items and a WhatsApp list holds 10
     # rows, so it is navigated cuisine -> category -> item.

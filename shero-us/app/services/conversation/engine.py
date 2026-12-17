@@ -59,6 +59,7 @@ STEP_HANDLERS = {
     ConversationStep.AWAIT_EMAIL: onboarding.handle_email,
     ConversationStep.MAIN_MENU: onboarding.handle_main_menu,
     ConversationStep.CUISINE_MENU: menu.handle_cuisine_menu,
+    ConversationStep.AWAIT_FOOD_TYPE: menu.handle_food_type,
     ConversationStep.AWAIT_AVAILABILITY_LOCATION: menu.handle_availability_location,
     ConversationStep.BROWSING_CATEGORIES: menu.handle_categories,
     ConversationStep.BROWSING_ITEMS: menu.handle_items,

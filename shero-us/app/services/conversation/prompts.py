@@ -120,6 +120,23 @@ ORDER_LINK_BUTTON_BODY = (
     "here."
 )
 ORDER_LINK_BUTTON_LABEL = "View Menu"
+# Shero US asks this before the menu (settings.ask_veg_first). Button titles
+# are at most 20 characters.
+FOOD_TYPE_PROMPT = "Would you like *Veg* or *Non-veg* food today? \U0001F37D\ufe0f"
+FOOD_VEG = "food:veg"
+FOOD_NONVEG = "food:nonveg"
+BTN_VEG = "Veg"
+BTN_NONVEG = "Non-veg"
+# Typed answers, compared after lower-casing and dropping spaces and dashes.
+VEG_WORDS = {"veg", "vegetarian", "pureveg"}
+NONVEG_WORDS = {"nonveg", "nonvegetarian", "chicken", "mutton", "fish", "egg", "meat"}
+NONVEG_BODY = (
+    "Our non-veg dishes are on our website \U0001F357\n\n"
+    "Tap below to see them and place your order."
+)
+NONVEG_BUTTON_LABEL = "Order Non-veg"
+NONVEG_FOOTER = "For veg dishes, just type: veg"
+NONVEG_LINK_TEXT = "Our non-veg dishes are on our website \U0001F357 {url}"
 # Footer limit is 60 characters. The plain link message has no room for a
 # Get new link button, so it says what to type instead.
 ORDER_LINK_FOOTER = "Link expired? Just type: new link"

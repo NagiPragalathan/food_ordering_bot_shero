@@ -106,6 +106,14 @@ def _answer_everyone(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_veg_question(monkeypatch):
+    """Shero US asks Veg or Non-veg before the menu (handlers/menu.py). The
+    flow tests walk straight to the menu; tests of the question turn it on
+    (tests/conversation/test_veg_first.py)."""
+    monkeypatch.setattr(settings, "ask_veg_first", False)
+
+
+@pytest.fixture(autouse=True)
 def _ad_map_kept_in_tmp(monkeypatch, tmp_path):
     """Meta's ad list is kept on disk (services/ad_spend.py): in a test it is
     a temp folder, never the checkout's data/, so no test sees another's."""
