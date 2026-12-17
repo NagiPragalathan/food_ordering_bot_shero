@@ -195,7 +195,13 @@ async def details(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, fo
     if customisation != bool(order.customisation):
         changed.append("custom menu " + ("asked" if customisation else "not asked"))
         order.customisation = customisation
-    if has_custom and custom != (order.custom_request or None):
+    if has_custom and custom is not None:
+        # The team edits the items and the note; the customer's dietary and
+        # cuisine preference stay with them.
+        before = orders.custom_of(order) if order.custom_request else {}
+        custom = orders.custom_meals(order, orders.clean_custom_extras(
+            before, orders.keep_custom_details(before, custom)))
+    if has_custom and custom != (orders.custom_of(order) if order.custom_request else None):
         changed.append("custom menu: " + (orders.custom_line_of(custom) if custom else "cleared"))
         order.custom_request = custom
 
@@ -246,6 +252,18 @@ async def _check_kitchen(session: AsyncSession, order: PartyOrder) -> None:
 
 
 # --- the dishes -------------------------------------------------------------------------------
+def dish_field(line: dict) -> str:
+    """The quantity box's name on the admin form: per dish, and per meal when
+    the order has several (the same dish can be in two meals)."""
+    meal = line.get("session") or ""
+    return f"qty:{meal}::{line['retailer_id']}" if meal else f"qty:{line['retailer_id']}"
+
+
+def _meal_day(order: PartyOrder, meal: str) -> str:
+    """ "Sat 26 Dec" for a meal key."""
+    return meal_sessions.day(meal.split("|")[0]) if meal and "|" in meal else ""
+
+
 def _quantity(raw, name: str) -> int:
     text = str(raw if raw is not None else "").replace(",", "").strip() or "0"
     try:
@@ -264,13 +282,23 @@ async def dishes(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, for
 
     if order.closed_at is not None:
         raise ValueError("This party order is closed: reopen it first.")
+    # A dish saved before dishes were chosen per meal is the first meal's,
+    # as the form shows it. Written so only if something else changes.
+    items = [dict(line) for line in order.items or [] if isinstance(line, dict)]
+    meal_keys = meal_sessions.keys(order)
+    for line in items:
+        meal = meal_sessions.meal_of(order, line.get("session"), meal_keys)
+        if meal:
+            line["session"] = meal
+        else:
+            line.pop("session", None)
     kept: list[dict] = []
     notes: list[str] = []
-    for line in order.items or []:
-        if not isinstance(line, dict) or not line.get("retailer_id"):
+    for line in items:
+        if not line.get("retailer_id"):
             continue
         name = str(line.get("name") or line["retailer_id"])
-        field = f"qty:{line['retailer_id']}"
+        field = dish_field(line)
         if field not in form:
             kept.append(dict(line))
             continue
@@ -281,25 +309,42 @@ async def dishes(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, for
             continue
         if quantity != before:
             notes.append(f"{name} {before} → {quantity}")
-        kept.append({**line, "quantity": quantity})
+        # Moved to another meal (the meal box beside it, several meals only).
+        moved = str(form.get(f"meal:{field}") or "")
+        if moved in meal_keys and moved != line.get("session"):
+            notes.append(f"{name} moved to {meal_sessions.label(order, moved).split(' · ')[0]} "
+                         f"({_meal_day(order, moved)})")
+            line = {**line, "session": moved}
+        same = next((other for other in kept if other.get("retailer_id") == line["retailer_id"]
+                     and other.get("session") == line.get("session")), None)
+        if same is not None:                       # moved where the same dish already is
+            same["quantity"] = int(same.get("quantity") or 0) + quantity
+        else:
+            kept.append({**line, "quantity": quantity})
 
-    for retailer_id, raw in zip(form.getlist("add_id"), form.getlist("add_qty")):
+    adding_meals = form.getlist("add_session") or [""] * len(form.getlist("add_id"))
+    for retailer_id, raw, meal in zip(form.getlist("add_id"), form.getlist("add_qty"),
+                                      adding_meals):
         retailer_id = str(retailer_id or "").strip()
         if not retailer_id:
             continue
+        meal = str(meal or "") if str(meal or "") in meal_keys else \
+            (meal_keys[0] if meal_keys else "")
         priced = (await party_web._priced(session, [retailer_id])).get(retailer_id)
         if priced is None:
             raise ValueError("A dish chosen to add is not on the menu now. Nothing was changed.")
         quantity = _quantity(raw or "1", priced["name"])
         if quantity == 0:
             continue
-        same = next((line for line in kept if line.get("retailer_id") == retailer_id), None)
+        same = next((line for line in kept if line.get("retailer_id") == retailer_id
+                     and (line.get("session") or "") == meal), None)
+        for_meal = f" ({meal_sessions.label(order, meal).split(' · ')[0]})" if meal else ""
         if same is not None:
             same["quantity"] = int(same.get("quantity") or 0) + quantity
-            notes.append(f"{priced['name']} +{quantity}")
+            notes.append(f"{priced['name']}{for_meal} +{quantity}")
         else:
-            kept.append({**priced, "quantity": quantity})
-            notes.append(f"+ {quantity} x {priced['name']}")
+            kept.append({**priced, "quantity": quantity, **({"session": meal} if meal else {})})
+            notes.append(f"+ {quantity} x {priced['name']}{for_meal}")
 
     if not notes:
         return "Nothing changed."

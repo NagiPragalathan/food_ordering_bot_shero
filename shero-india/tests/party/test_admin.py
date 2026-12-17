@@ -275,13 +275,20 @@ async def test_an_executive_takes_a_bulk_order_quotes_it_and_the_customer_pays(
     rec.clear()
     client.post(f"{PAGE}/order/{order.number}/quote",
                 data={"food": "8,000", "delivery": "500", "note": "10% off for 150 guests"})
-    kind, body, (url, label) = rec.last()
-    assert kind == "link" and label == "View & Pay" and url.endswith(f"/party/pay/{order.token}")
-    assert "here is the quote" in body and "₹8,900" in body and "10% off" in body
+    kind, body, choices = rec.last()
+    # The client's flow image, 17B: Accept Quote / Request Changes / Talk to Support.
+    assert kind == "buttons" and [t for _, t in choices] == [
+        "Accept Quote", "Request Changes", "Talk to Support"]
+    assert "your quote is ready" in body and "₹8,900" in body and "10% off" in body
     assert (order.dish_total, order.delivery_fee, order.tax, order.total) == (
         Decimal("8000.00"), Decimal("500.00"), Decimal("400.00"), Decimal("8900.00"))
     assert order.stage == c.QUOTE_SENT and order.quoted_by == "Ops"
     assert not order.needs_executive and not order.with_team          # the bot answers again
+
+    await say(session, cfg, button=c.B_QUOTE_OK.id, title="Accept Quote")
+    kind, body, (url, label) = rec.last()
+    assert kind == "link" and label == "Pay Securely" and url.endswith(f"/party/pay/{order.token}")
+    assert "Proceed to payment for the approved quote" in body and "₹8,900" in body
 
     page = client.get(f"/dst/party/pay/{order.token}").text
     assert "Your quote" in page and "Pay ₹8,900 (test)" in page and "10% off" in page

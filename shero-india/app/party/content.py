@@ -105,6 +105,12 @@ B_LATER = Button("party:later", "Later")
 B_NO = Button("party:no", "No")
 B_SKIP_EMAIL = Button("party:skip_email", "Skip")
 B_TEAM = Button("party:team", "Talk to our team")
+# The team's quote (as in the client's flow image, step 17B): Accept Quote
+# sends Pay Now; Talk to Support is B_TEAM's hand-over under the image's name.
+B_QUOTE_OK = Button("party:quote_ok", "Accept Quote")
+B_QUOTE_CHANGE = Button("party:quote_change", "Request Changes")
+B_SUPPORT = Button(B_TEAM.id, "Talk to Support")
+QUOTE_BUTTONS = (B_QUOTE_OK, B_QUOTE_CHANGE, B_SUPPORT)
 B_PLAN_NEXT = Button("party:start", "Plan next event")
 LATER_CHOICES = (Button("party:later:1", "Tomorrow"), Button("party:later:3", "In 3 days"),
                  Button("party:later:7", "Next week"))
@@ -113,6 +119,7 @@ RATINGS = {"great": "Great", "good": "Good", "poor": "Poor"}
 OPEN_MENU = "Open Party Menu"
 PAY_NOW = "Pay Now"
 VIEW_QUOTE = "View & Pay"
+PAY_SECURELY = "Pay Securely"
 
 # Typed anywhere in the journey.
 TRACK_WORDS = {"track existing order", "track order", "track my order", "order status",
@@ -123,6 +130,10 @@ STOP_WORDS = {"stop", "unsubscribe", "opt out"}
 YES_WORDS = {"yes", "y", "ok", "okay", "proceed", "yes proceed", "sure", "continue"}
 NO_WORDS = {"no", "n", "not now", "no thanks", "cancel"}
 LATER_WORDS = {"later", "maybe later", "remind me", "not today"}
+# Typed instead of tapping the quote's buttons.
+ACCEPT_WORDS = {"accept", "accept quote", "accepted", "approve", "approved", "confirm quote"}
+CHANGE_WORDS = {"request changes", "request change", "change quote", "changes", "change",
+                "revise", "revise quote", "modify"}
 
 # --- Messages: {key: (label for the admin page, default text)} ------------------------------
 TEXTS: dict[str, tuple[str, str]] = {
@@ -170,9 +181,17 @@ TEXTS: dict[str, tuple[str, str]] = {
                 "Your party order *{number}* is ready ✅\n\n{summary}\n\n*Total: {total}*\n\n"
                 "Tap below to pay securely. The link is valid for {hours} hours."),
     "quote": ("The executive's quote",
-              "Hi {first}, here is the quote for your party order *{number}* 📝\n\n{summary}\n\n"
-              "*Total: {total}*{note}\n\nTap below to confirm and pay. The link is valid for "
-              "{hours} hours."),
+              "Hi {first}, your quote is ready! 📝\nParty order *{number}*\n\n{summary}\n\n"
+              "*Total Amount: {total}*{note}\n\nTap *Accept Quote* to pay, *Request Changes* "
+              "to change something, or *Talk to Support*."),
+    "quote_accepted": ("Quote accepted: the payment link",
+                       "Thank you, {first}! 🎉 Proceed to payment for the approved quote.\n\n"
+                       "Party order *{number}*\n*Total: {total}*\n\nTap below to pay securely. "
+                       "The link is valid for {hours} hours."),
+    "quote_changes": ("Quote: changes asked",
+                      "Sure, {first}. Please type what you'd like to change in your quote "
+                      "(dishes, quantities, date or anything else). Our party team will send "
+                      "you a revised quote here."),
     "pay_again": ("Payment still open",
                   "Your payment link for party order *{number}* is still open ({total}). Tap "
                   "below to pay, or type *help* to talk to our team."),

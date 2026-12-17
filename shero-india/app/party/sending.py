@@ -146,6 +146,10 @@ async def pay_request(session, order: PartyOrder, cfg: PartyConfig, key: str, bo
     WhatsApp's 24 hours; after them (an executive quoting the next day, a
     customer confirming on the page two days on) only a template arrives."""
     if in_window(order):
+        if key == "quote":
+            # Accept Quote / Request Changes / Talk to Support (the client's
+            # flow image); Accept Quote then sends the pay link (flow.py).
+            return await buttons(session, order, body, list(c.QUOTE_BUTTONS), what=key)
         return await link(session, order, body, url=pay_url(order), label=label, what=key)
     name = pay_template(cfg, key)
     if not name:

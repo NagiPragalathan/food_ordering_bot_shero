@@ -258,6 +258,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         context.update(
             coupon_saving=rules.totals(found, cfg, promotion).discount,
             tab="orders", order=found, lines=rules.lines(found), ppp_total=rules.ppp_total(found),
+            # Several meals: the dishes under each (dishes are chosen per meal).
+            meal_groups=rules.groups(found), dish_field=editing.dish_field,
+            meal_choices=[(g["key"], g["label"]) for g in rules.groups(found) if g["key"]],
             event_line=orders.event_line(found), tags=orders.tags(found),
             timeline=await orders.timeline(session, found),
             next_nudge=nudges.next_nudge(found, cfg), reasons=rules.bulk_reasons(found, cfg),
@@ -286,7 +289,8 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             food_shown=party_menu.FOOD_SHORT.get(found.food_preference or "", ""),
             sessions=meal_sessions.of(found) if found.meal_sessions else [],
             session_line=meal_sessions.line, sessions_text=meal_sessions.as_text(found),
-            custom=orders.custom_of(found), custom_text=orders.custom_text(found))
+            custom=orders.custom_of(found), custom_text=orders.custom_text(found),
+            diets=orders.DIETS, sources=orders.SOURCES, meal_short=orders.meal_short)
         return render(request, "admin/party.html", context)
 
     if tab in ("dashboard", "orders"):

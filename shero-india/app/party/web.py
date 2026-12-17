@@ -92,12 +92,31 @@ def editable(order: PartyOrder) -> bool:
 
 
 def cart_json(order: PartyOrder) -> dict:
+    """The cart for the page. `session` on a line is its meal's key; `meals`
+    lists each meal (key, label, count, subtotal) when there are several,
+    dishes being chosen per meal."""
     cart = rules.lines(order)
+    meals = [{"key": g["key"], "label": g["label"],
+              "count": sum(l["quantity"] for l in g["lines"]),
+              "subtotal": float(g["subtotal"])}
+             for g in rules.groups(order) if g["key"]]
     return {"cart": [{"id": line["retailer_id"], "name": line["name"],
                       "quantity": line["quantity"], "price": float(line["unit_price"]),
-                      "line_total": float(line["line_total"])} for line in cart],
+                      "line_total": float(line["line_total"]), "session": line["session"]}
+                     for line in cart],
             "count": sum(line["quantity"] for line in cart),
-            "subtotal": float(rules.subtotal(order))}
+            "subtotal": float(rules.subtotal(order)), "meals": meals}
+
+
+def _meal_of(order: PartyOrder, body: dict) -> tuple[str | None, str]:
+    """The meal a cart change is for: (key, problem). One meal or none: None."""
+    meal_keys = meal_sessions.keys(order)
+    if not meal_keys:
+        return None, ""
+    wanted = str(body.get("session") or "")
+    if wanted not in meal_keys:
+        return None, "Choose which meal this dish is for."
+    return wanted, ""
 
 
 def state(order: PartyOrder, cfg: PartyConfig) -> dict:
@@ -184,9 +203,17 @@ def _custom_from(body: dict) -> dict:
             quantity = max(0, min(int(str(row.get("quantity") or "0").strip() or 0), 100000))
         except ValueError:
             quantity = 0
-        items.append({"name": name, "quantity": quantity or None})
+        item = {"name": name, "quantity": quantity or None}
+        # The tray size (the party menu's sizes, or their own words) and,
+        # when the event has several meals, which meal: checked in _take_notes.
+        size = " ".join(str(row.get("size") or "").split())[:orders.CUSTOM_SIZE_MAX]
+        meal = str(row.get("session") or "")[:40]
+        items.append({**item, **({"size": size} if size else {}),
+                      **({"session": meal} if meal else {})})
     note = str(raw.get("note") or "").replace("\r\n", "\n").strip()[:NOTES_MAX]
-    return {"items": items, "note": note}
+    # The customised quote's additional details: dietary and cuisine
+    # preference, and whether they picked suggested items or typed their own.
+    return orders.clean_custom_extras(raw, {"items": items, "note": note})
 
 
 async def _kinds(session: AsyncSession, ids: list[str]) -> dict[str, str]:
@@ -530,6 +557,12 @@ async def save_event(token: str, request: Request,
     removed = await _drop_unwanted_food(session, order)
     orders.touch(order)
     await orders.event(session, order, "page", f"Event: {orders.event_line(order)}")
+    # The first question on the page: order from the menu, or a customised
+    # quote (Anand, 17 Dec 2026: "custom should come in the front itself").
+    if "quote" in body and bool(body.get("quote")) != bool(order.customisation):
+        order.customisation = bool(body.get("quote"))
+        await orders.event(session, order, "page", "Chose: " + (
+            "a customised quote" if order.customisation else "order from the menu"))
     if removed:
         await orders.event(session, order, "page", "Taken out of the cart (not "
                            f"{party_menu.FOOD_SHORT[food]}): " + ", ".join(removed))
@@ -668,9 +701,16 @@ async def _set_quantity(session: AsyncSession, token: str, body: dict) -> dict:
         return {"ok": False, "error": f"The most we can take of one dish here is "
                                       f"{cfg.max_item_quantity}. For more, talk to our team.",
                 **cart_json(order)}
+    meal, problem = _meal_of(order, body)
+    if problem:
+        return {"ok": False, "error": problem, **cart_json(order)}
+    meal_sessions.settle(order)          # a dish saved without its meal: the first meal's
 
-    kept = [line for line in order.items or []
-            if isinstance(line, dict) and line.get("retailer_id") != retailer_id]
+    # One line per dish per meal: the same dish can be in two meals.
+    def same(line: dict) -> bool:
+        return line.get("retailer_id") == retailer_id and (line.get("session") or None) == meal
+
+    kept = [line for line in order.items or [] if isinstance(line, dict) and not same(line)]
     if quantity > 0:
         # Name and price come from the menu, never from the browser.
         item = (await _priced(session, [retailer_id])).get(retailer_id)
@@ -683,14 +723,41 @@ async def _set_quantity(session: AsyncSession, token: str, body: dict) -> dict:
             return {"ok": False, "error": f"That dish is not {choice}. To add it, change Veg / "
                                           "Non-veg on the first step.", **cart_json(order)}
         place = next((i for i, line in enumerate(order.items or [])
-                      if isinstance(line, dict) and line.get("retailer_id") == retailer_id),
-                     len(kept))
-        kept.insert(place, {**item, "quantity": quantity})
+                      if isinstance(line, dict) and same(line)), len(kept))
+        kept.insert(place, {**item, "quantity": quantity, **({"session": meal} if meal else {})})
     order.items = kept
     orders.touch(order)
     if kept:
         await orders.move(session, order, c.CART, forward_only=True)
     return {"ok": True, **cart_json(order)}
+
+
+@router.post("/{token}/cart/copy")
+async def copy_cart(token: str, request: Request,
+                    session: AsyncSession = Depends(get_session)) -> dict:
+    """"Same as the meal before": one meal's dishes and quantities, copied to
+    another, in place of what that one had."""
+    body = await _body(request)
+    async with _cart_lock(token):
+        order = await orders.by_token(session, token, lock=True)
+        if order is None:
+            return GONE
+        if not editable(order):
+            return LOCKED
+        meal_keys = meal_sessions.keys(order)
+        source, target = str(body.get("from") or ""), str(body.get("to") or "")
+        if source not in meal_keys or target not in meal_keys or source == target:
+            return {"ok": False, "error": "Choose two different meals.", **cart_json(order)}
+        meal_sessions.settle(order)
+        lines = [line for line in order.items or [] if isinstance(line, dict)]
+        copied = [{**line, "session": target} for line in lines if line.get("session") == source]
+        order.items = [line for line in lines if line.get("session") != target] + copied
+        orders.touch(order)
+        if copied:
+            await orders.move(session, order, c.CART, forward_only=True)
+        reply = {"ok": True, **cart_json(order)}
+        await session.commit()
+    return reply
 
 
 def _amount(raw):
@@ -707,8 +774,8 @@ def _take_notes(order: PartyOrder, body: dict) -> None:
     if "customisation" in body:
         order.customisation = bool(body.get("customisation"))
     if "custom" in body:
-        custom = _custom_from(body)
-        order.custom_request = custom if (custom["items"] or custom["note"]) else None
+        custom = orders.custom_meals(order, _custom_from(body))
+        order.custom_request = custom if orders.custom_asked(custom) else None
 
 
 def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
@@ -726,11 +793,17 @@ def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
     custom = orders.custom_of(order)
     asked = bool(order.customisation and (custom["items"] or custom["note"]))
     if order.customisation and not asked:
-        return "Please tell us about the custom menu you need: the dishes, or a note."
+        return ("Please tell us what you need for your customised quote: the items and "
+                "quantities, or your special requests.")
     if not order.postal_code or not order.address:
         return "Please add the delivery location."
     if not rules.lines(order) and not asked:
         return "Your cart is empty. Please add at least one dish, or ask for a custom menu."
+    if not asked:
+        # Several meals: each needs its own dishes (or "Same as the meal before").
+        empty = [g["label"] for g in rules.groups(order) if g["key"] and not g["lines"]]
+        if empty:
+            return f"Please choose dishes for {empty[0]}."
     return ""
 
 
@@ -769,7 +842,8 @@ async def _reprice(session: AsyncSession, order: PartyOrder) -> list[str]:
         if item is None:
             gone.append(line["name"])
             continue
-        kept.append({**item, "quantity": line["quantity"]})
+        kept.append({**item, "quantity": line["quantity"],
+                     **({"session": line["session"]} if line.get("session") else {})})
     order.items = kept
     return gone
 

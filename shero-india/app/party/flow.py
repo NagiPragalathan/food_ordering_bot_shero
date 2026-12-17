@@ -352,9 +352,21 @@ async def _on_page(session, order, cfg, ev, said) -> str:
 
 
 async def _at_pay(session, order, cfg, ev, said) -> str:
+    tap = (ev.reply_id or "") if ev is not None else ""
+    quoted = order.quoted_at is not None
+    if tap == c.B_QUOTE_CHANGE.id or (quoted and not tap and said in c.CHANGE_WORDS):
+        return await quote_changes(session, order, cfg)
     if not payments.link_open(order):
         await to_team(session, order, cfg, "Wrote after the payment link expired")
         return "to team"
+    if tap == c.B_QUOTE_OK.id or (quoted and not tap and said in c.ACCEPT_WORDS):
+        await event(session, order, "quote", f"Accepted the quote ({rules.show(order.total)})")
+        await sending.link(
+            session, order,
+            c.say(cfg, "quote_accepted", first=orders.first(order), number=order.number,
+                  total=rules.show(order.total), hours=cfg.payment_link_hours),
+            url=sending.pay_url(order), label=c.PAY_SECURELY, what="quote_accepted")
+        return "quote accepted"
     await sending.link(
         session, order,
         c.say(cfg, "pay_again", number=order.number, total=rules.show(order.total)),
@@ -399,6 +411,16 @@ async def resume(session, order, cfg, ev=None, said: str = "") -> str:
         # Back sooner than the date they chose.
         return await _after_yes(session, order, cfg)
     return await welcome(session, order, cfg)
+
+
+async def quote_changes(session, order, cfg) -> str:
+    """Request Changes on the quote: they type what to change, and the team
+    (who sees it in Gallabox and on the order's timeline) sends a new quote."""
+    await sending.text(session, order, c.say(cfg, "quote_changes", first=orders.first(order)),
+                       what="quote_changes")
+    await event(session, order, "quote", "Asked for changes to the quote")
+    await to_team(session, order, cfg, "Asked for changes to the quote", tell=False)
+    return "quote changes"
 
 
 # --- the team ---------------------------------------------------------------------------
