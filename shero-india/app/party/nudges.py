@@ -123,19 +123,24 @@ async def _later(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> 
                 session, order, cfg.later_template, sending.template_values(order),
                 what="later_due"):
             order.step = c.PROCEED
-            await event(session, order, "nudge", "Later check-in sent (template)")
+            await event(session, order, "nudge", "Later check-in sent (template)",
+                        data={"what": "later_due", "how": "template",
+                              "template": cfg.later_template})
             return True
         # Nothing could go: a person calls.
         await event(session, order, "not_sent",
-                    "The Later check-in is due, but WhatsApp's 24-hour window is closed")
+                    "The Later check-in is due, but WhatsApp's 24-hour window is closed",
+                    data={"what": "later_due"})
         if await orders.need_executive(session, order,
                                        "Asked to be contacted later: follow up now"):
             await sending.alert_team(session, order, cfg, "asked to be contacted today")
         return True
-    await sending.buttons(session, order, c.say(cfg, "later_due", first=orders.first(order)),
-                          [c.B_YES, c.B_LATER, c.B_NO], what="later_due")
+    ok = await sending.buttons(session, order,
+                               c.say(cfg, "later_due", first=orders.first(order)),
+                               [c.B_YES, c.B_LATER, c.B_NO], what="later_due")
     order.step = c.PROCEED
-    await event(session, order, "nudge", "Later check-in sent")
+    await event(session, order, "nudge", "Later check-in sent" if ok else "Later check-in (failed)",
+                data={"what": "later_due", "how": "buttons" if ok else ""})
     return True
 
 
@@ -168,7 +173,7 @@ def plan(order: PartyOrder, cfg: PartyConfig) -> Plan | None:
         asked = aware(order.payment_requested_at)
         if asked is not None and asked > since:
             since = asked
-    waits = [float(w) for w in (cfg.nudge_hours.get(key) or [])] if cfg.nudges_on else []
+    waits = [float(w) for w in (cfg.nudge_hours.get(key) or [])] if cfg.reminds(key) else []
     sent = int((order.nudges_sent or {}).get(order.stage, 0))
     last = aware(order.nudged_at) if sent else None
     before = waits[min(sent, len(waits)) - 1] if sent and waits else None
@@ -235,7 +240,7 @@ async def _nudge(session, order: PartyOrder, cfg: PartyConfig, key: str, which: 
             sending.template_values(order, pay=key in ("quote", "payment")), what=name)
         if ok:
             await event(session, order, "nudge", f"{c.TEXTS[name][0]} (template {template})",
-                        data={"what": name, "template": template})
+                        data={"what": name, "how": "template", "template": template})
         return ok
     body = c.say(cfg, name, first=orders.first(order), number=order.number,
                  event=orders.event_line(order) or "your event",
@@ -249,7 +254,7 @@ async def _nudge(session, order: PartyOrder, cfg: PartyConfig, key: str, which: 
         ok = await sending.link(session, order, body, url=sending.page_url(order),
                                 label=c.OPEN_MENU, what=name)
     await event(session, order, "nudge", f"{c.TEXTS[name][0]} ({'sent' if ok else 'failed'})",
-                data={"what": name})
+                data={"what": name, "how": "link" if ok else ""})
     return ok
 
 

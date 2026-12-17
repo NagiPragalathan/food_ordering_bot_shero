@@ -193,8 +193,9 @@ async def test_the_nudges_tab_saves_hours_templates_and_the_hand_over(
         session, cfg, client, templates_on_the_number):
     approve(templates_on_the_number, "dst_rnr_1", RNR_1)
     page = client.get(f"{PAGE}?tab=nudges").text
-    assert "Later check-in" in page and "dst_quotation_party" in page
+    assert "Stage retargeting" in page and "dst_quotation_party" in page
     assert "Approved" in page and "Not on this number" in page
+    assert "Later check-in" in client.get(f"{PAGE}?tab=nudges&part=sequence").text
     form = {"nudges_on": "1", "timezone": "Asia/Kolkata", "send_from_hour": "9",
             "send_until_hour": "21", "nudge_details": "2, 20", "escalate_details": "30",
             "template_details_1": "dst_rnr_final", "template_details_2": "",
