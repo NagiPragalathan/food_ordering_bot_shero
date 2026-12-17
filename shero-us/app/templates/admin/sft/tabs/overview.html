@@ -3,12 +3,12 @@
 {% import "admin/_meta_campaigns.html" as meta %}
 {% set r = report %}
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-  {{ ui.stat('Leads', r.leads, 'came in · ' ~ rng.label | lower, icon='M17 20h5v-2a4 4 0 00-5-3.9M9 20H4v-2a4 4 0 015-3.9m8-6.1a4 4 0 11-8 0 4 4 0 018 0z') }}
+  {{ ui.stat('Leads', r.leads, 'came in · ' ~ rng.label | lower ~ (' · %d uploaded, not counted' | format(r.uploaded) if r.uploaded else ''), icon='M17 20h5v-2a4 4 0 00-5-3.9M9 20H4v-2a4 4 0 015-3.9m8-6.1a4 4 0 11-8 0 4 4 0 018 0z') }}
   {{ ui.stat('Enrolled', r.paid, 'paid · revenue ' ~ r.revenue, 'good', icon='M20 6L9 17l-5-5') }}
-  {# Open right now, whatever the dates (a queue, not a count of the period):
-     the hint says how many of them came in during these dates. #}
-  {{ ui.stat('Needs the team', attention_count, 'open now, all dates · %d from these dates' | format(r.needs_attention), 'warn' if attention_count else 'default', icon='M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z') }}
-  {{ ui.stat('With the team', team_count, 'bot silent for them now · %d from these dates' | format(r.with_team), 'accent', icon='M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z') }}
+  {# The leads of these dates (owner, 17 Dec 2026); the hint says how many are
+     open right now whatever the dates, the team's queue (the sidebar badge). #}
+  {{ ui.stat('Needs the team', r.needs_attention, 'from these dates · %d open now, all dates' | format(attention_count), 'warn' if r.needs_attention else 'default', icon='M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z') }}
+  {{ ui.stat('With the team', r.with_team, 'from these dates · %d with the team now, all dates' | format(team_count), 'accent', icon='M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z') }}
 </div>
 
 {# Ad spend on SFT's own campaigns, and what a lead and an enrolment cost: admins
@@ -32,7 +32,7 @@
   <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ money(ads.other) }}{% endif %}" data-ad-spend>
     {{ ui.stat('Ad spend', money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
   </div>
-  {{ ui.stat('Cost per lead', money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d lead(s) from Meta ads' | format(r.ad_leads), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+  {{ ui.stat('Cost per lead', money(costs.per_lead) if costs.per_lead is not none else '—', 'spend ÷ %d lead(s)' | format(r.leads) ~ (' · %s per Meta-ad lead' | format(money(costs.per_ad_lead)) if costs.per_ad_lead is not none else ''), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
   {{ ui.stat('Cost per enrolment', money(costs.per_enrolment) if costs.per_enrolment is not none else '—', 'spend ÷ %d enrolment(s)' | format(r.paid), icon='M20 6L9 17l-5-5') }}
   {% endif %}
 </div>

@@ -80,8 +80,10 @@ def test_admin_sees_spend_and_costs(session, enrolments, meta):
     page = client(session, "admin").get("/admin/sft?tab=overview").text
     assert stat(page, "Enrolled") == "2"                      # the test payment is not counted
     assert stat(page, "Ad spend") == "$60"                    # SMO US's 1000 is not SFT's
-    # Over the leads an ad brought (none: these three typed the keyword).
-    assert "spend ÷ 0 lead(s) from Meta ads" in page
+    # Over every lead, as SMO's dashboards count it (owner, 17 Dec 2026):
+    # 60 / the three who came in. None came from an ad, so no per-ad-lead cost.
+    assert stat(page, "Cost per lead") == "$20" and "spend ÷ 3 lead(s)" in page
+    assert "per Meta-ad lead" not in page
     assert stat(page, "Cost per enrolment") == "$30"          # 60 / 2 real enrolments
     assert "still settling" in page                           # the range reaches today
     account, params = meta[0]
@@ -150,3 +152,42 @@ async def test_sfts_campaign_words_are_saved_on_its_settings_page(session, cfg):
     row = (await session.execute(
         select(AppSetting).where(AppSetting.key == "META_ADS_SFT_CAMPAIGN_MATCH"))).scalar_one()
     assert row.value == "SFT, Training" and not row.is_secret
+
+
+async def test_an_uploaded_blast_list_is_not_leads_nor_ad_leads(session, enrolments, meta):
+    """17 Dec 2026: an 837-number blast list ("Upload") counted as leads, and as
+    ad leads because "Upload" has the letters "ad". A lead-form upload
+    ("Upload: Facebook ad") is still a lead from an ad."""
+    from app.sft import analytics
+    from app.db.models import SftLead
+    assert analytics.from_ad(SftLead(source="Upload")) is False
+    assert analytics.from_ad(SftLead(source="Upload: Facebook ad")) is True
+    assert analytics.uploaded_list(SftLead(source="Upload")) is True
+    assert analytics.uploaded_list(SftLead(source="Upload: Instagram ad")) is False
+    for n in range(4):
+        await leads.create(session, f"1555199900{n}", source="Upload", source_detail="blast.csv")
+    await leads.create(session, "15551999100", source="Upload: Facebook ad")
+    await session.flush()
+    page = client(session, "admin").get("/admin/sft?tab=overview").text
+    assert stat(page, "Leads") == "4"                         # 3 who wrote + 1 lead form
+    assert "4 uploaded, not counted" in page
+    assert stat(page, "Cost per lead") == "$15"               # 60 / 4
+    assert "$60 per Meta-ad lead" in page                      # the one lead-form lead
+
+
+async def test_the_team_cards_follow_the_dates(session, enrolments, meta):
+    """Owner, 17 Dec 2026: the big number is the leads of these dates; how many
+    are open now, whatever the dates, is underneath."""
+    from datetime import datetime, timedelta, timezone
+    old = await leads.create(session, "15551888000")
+    old.created_at = datetime.now(timezone.utc) - timedelta(days=60)
+    old.needs_attention = True
+    await session.flush()
+    from sqlalchemy import func
+    from app.db.models import SftLead
+    open_now = await session.scalar(select(func.count()).select_from(SftLead).where(
+        SftLead.needs_attention.is_(True)))
+    page = client(session, "admin").get("/admin/sft?tab=overview&range=7").text
+    # The 60-day-old one is open now but not of these dates.
+    assert stat(page, "Needs the team") == str(open_now - 1)
+    assert f"{open_now} open now, all dates" in page

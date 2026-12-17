@@ -190,21 +190,26 @@ async def _ad_cards(request, session, current_user: AdminUser, rng: periods.Rang
     if ads is not None and ads.error is None:
         # Cost per lead over the leads an ad brought (clicked or a lead form),
         # as SMO's dashboards count it: the spend did not buy the others.
-        costs = {"per_lead": ads.total / report.ad_leads if report.ad_leads else None,
+        # Cost per lead over every lead, as SMO's dashboards count it (owner,
+        # 17 Dec 2026); what one from a Meta ad cost is shown beside it.
+        costs = {"per_lead": ads.total / report.leads if report.leads else None,
+                 "per_ad_lead": ads.total / report.ad_leads if report.ad_leads else None,
                  "per_enrolment": ads.total / report.paid if report.paid else None}
         rows = (await session.execute(
             select(SftLead.ad_id, SftLead.source, SftLead.paid_at, SftLead.test_payment,
                    SftLead.amount_paid)
             .where(SftLead.source != analytics.TEST_SOURCE, *rng.where(SftLead.created_at)))).all()
+        # A blast list (uploaded, not from an ad's form) is no lead of any row.
         facts = [ad_report.Lead(
             ad_id=(ad_id or "").strip() or None, from_ad=source == "Meta Ad",
             uploaded=(source or "").startswith("Upload"),
             paid=bool(paid_at) and not test, revenue=Decimal(amount or 0))
-            for ad_id, source, paid_at, test, amount in rows]
+            for ad_id, source, paid_at, test, amount in rows
+            if not analytics.uploaded_list(SftLead(source=source))]
         campaigns = ad_report.build(ads, await ad_spend.ad_campaigns(fresh=fresh), facts)
         # The card and the table's "From Meta ads" row divide by one number.
         report.ad_leads = campaigns.ad_total.leads
-        costs["per_lead"] = ads.total / report.ad_leads if report.ad_leads else None
+        costs["per_ad_lead"] = ads.total / report.ad_leads if report.ad_leads else None
     return {"ads": ads, "costs": costs, "campaigns": campaigns, "ads_unset": False,
             "refresh_url": str(request.url.include_query_params(refresh="1"))}
 

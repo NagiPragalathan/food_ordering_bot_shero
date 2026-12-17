@@ -363,9 +363,11 @@ async def sft_leads_in(session: AsyncSession, rng: periods.Range) -> int | None:
     most write to SFT's bot only and never reach the customers list."""
     if tenants.current().key != tenants.US.key:
         return None
-    from app.sft.analytics import TEST_SOURCE
-    return int(await session.scalar(select(func.count(SftLead.id)).where(
-        SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at))) or 0)
+    from app.sft.analytics import TEST_SOURCE, uploaded_list
+    sources = (await session.execute(select(SftLead.source).where(
+        SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at)))).scalars().all()
+    # An uploaded list is not leads, there as on SFT's own page.
+    return sum(1 for source in sources if not uploaded_list(SftLead(source=source)))
 
 
 async def campaign_leads(session: AsyncSession, rng: periods.Range) -> list[ad_report.Lead]:

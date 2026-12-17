@@ -219,8 +219,9 @@ def test_sft_overview_campaigns_and_cost_per_ad_lead(session, sft_leads, meta):
     row = campaign_row(page, "US_SFT_Leads</div>")
     assert row[0].endswith("30") and row[1:4] == ["4", "2", "1"]
     assert "US_SMO_NJ" not in page
-    # 30 spend over the 3 leads an ad brought (2 clicked + 1 lead form), not all 4.
-    assert "spend ÷ 3 lead(s) from Meta ads" in page
+    # Owner, 17 Dec 2026: over every lead (30 / 4), as SMO's dashboards count it;
+    # over the 3 an ad brought (2 clicked + 1 lead form) beside it.
+    assert "spend ÷ 4 lead(s)" in page and "$10 per Meta-ad lead" in page
 
 
 def test_main_dashboard_leaves_sft_to_its_own_page(session, sft_leads, smo_leads):

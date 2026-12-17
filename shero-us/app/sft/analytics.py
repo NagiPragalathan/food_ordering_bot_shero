@@ -10,6 +10,7 @@ enrollments by the day they paid, either way.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
@@ -25,11 +26,23 @@ from app.sft.periods import CONVERTED, LEAD, Range, when
 TEST_SOURCE = "Test chat"
 
 
+# "ad" as a word: "Upload" itself has the letters (17 Dec 2026: an 837-number
+# blast list counted as ad leads, and cost per lead with it).
+AD_WORD = re.compile(r"\bad\b", re.IGNORECASE)
+
+
 def from_ad(lead: SftLead) -> bool:
     """A lead a Meta ad brought: clicked through (Meta Ad) or filled an ad's
     lead form and was uploaded ("Upload: Facebook ad")."""
     source = lead.source or ""
-    return source == "Meta Ad" or (source.startswith("Upload") and "ad" in source.lower())
+    return source == "Meta Ad" or (source.startswith("Upload") and bool(AD_WORD.search(source)))
+
+
+def uploaded_list(lead: SftLead) -> bool:
+    """Someone added from an uploaded list who did not come from an ad's lead
+    form (a blast list): not a lead, as on SMO's dashboards (owner, 16-17 Dec
+    2026). Kept in the Leads list; counted apart as uploaded."""
+    return (lead.source or "").startswith("Upload") and not from_ad(lead)
 
 
 def passed_through(stage: str) -> tuple[str, ...]:
@@ -78,6 +91,8 @@ class Report:
     revenue: str = "-"
     with_team: int = 0
     needs_attention: int = 0
+    # Added from an uploaded list in these dates (uploaded_list): not leads.
+    uploaded: int = 0
     paid: int = 0
     # (day, leads who came in, enrollments paid) for the chart.
     daily: list[tuple[date, int, int]] = field(default_factory=list)
@@ -95,8 +110,9 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     money = money or (lambda amount: f"${Decimal(amount or 0):,.2f}".removesuffix(".00"))
     by_event = by == CONVERTED and (rng.start is not None or rng.end is not None)
     query = select(SftLead).where(SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at))
-    rows = (await session.execute(query)).scalars().all()
-    out = Report(leads=len(rows))
+    everyone = (await session.execute(query)).scalars().all()
+    rows = [r for r in everyone if not uploaded_list(r)]
+    out = Report(leads=len(rows), uploaded=len(everyone) - len(rows))
     out.ad_leads = sum(1 for r in rows if from_ad(r))
     paid_query = select(SftLead).where(SftLead.source != TEST_SOURCE,
                                        SftLead.paid_at.is_not(None), *rng.where(SftLead.paid_at))
@@ -159,7 +175,7 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
         row = by_source.setdefault(r.source, {"source": r.source, "leads": 0, "brochure": 0,
                                               "links": 0, "paid": 0})
         row["leads"] += 1
-        row["brochure"] += int(c.BROCHURE_SENT in (r.stage_times or {}))
+        row["brochure"] += int(bool(reached_at(r, c.BROCHURE_SENT)))       # as the funnel
         row["links"] += int(bool(r.link_sent_at))
         row["paid"] += int(bool(r.paid_at) and not r.test_payment)
     for row in by_source.values():
@@ -204,10 +220,10 @@ async def _count_by_event(session: AsyncSession, rng: Range, out: Report, real: 
     Conversion stay on the leads who came in during it - as do the top of the
     funnel rates and "sitting at each stage"."""
     # Any lead with a step inside the range was updated at or after its start.
-    pool = (await session.execute(select(SftLead).where(
+    pool = [r for r in (await session.execute(select(SftLead).where(
         SftLead.source != TEST_SOURCE,
         *([SftLead.updated_at >= rng.start] if rng.start is not None else []))
-    )).scalars().all()
+    )).scalars().all() if not uploaded_list(r)]
 
     def happened(lead: SftLead, stage: str) -> bool:
         return rng.has(when(reached_at(lead, stage)))
