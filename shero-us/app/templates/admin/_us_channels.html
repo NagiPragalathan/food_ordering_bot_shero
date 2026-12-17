@@ -14,11 +14,13 @@
     <div class="line-clamp-2 min-h-[2.25rem] text-[13px] font-medium leading-[1.15rem] text-stone-500">{{ label }}</div>
     <div class="mt-1 text-2xl font-semibold tracking-tight tabular-nums
       {% if tone == 'good' %}text-emerald-700{% elif tone == 'warn' %}text-amber-700{% else %}text-stone-900{% endif %}">{{ value }}</div>
-    <div class="mt-0.5 truncate text-xs text-stone-500" title="{{ short }}">{{ short }}</div>
+    {# Short lines under the value (the Leads split): room for two on every card, three at most. #}
+    <div class="mt-0.5 line-clamp-3 min-h-[2rem] whitespace-pre-line text-xs leading-4 text-stone-500" title="{{ short }}" data-kpi-short>{{ short }}</div>
   </a>
-  <details class="absolute bottom-2 left-4 sm:left-5" data-kpi-details>
+  {# A closed panel takes no room: laid out, it widened the page on a phone (scrolled sideways). #}
+  <details class="group absolute bottom-2 left-4 sm:left-5" data-kpi-details>
     <summary class="cursor-pointer list-none rounded-md text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Details</summary>
-    <div class="absolute left-0 top-6 z-30 w-[min(20rem,80vw)] rounded-xl bg-white p-3 text-xs shadow-lg ring-1 ring-stone-200" role="dialog" aria-label="{{ label }}" data-kpi-panel>
+    <div class="absolute left-0 top-6 z-30 hidden w-[min(20rem,80vw)] rounded-xl group-open:block bg-white p-3 text-xs shadow-lg ring-1 ring-stone-200" role="dialog" aria-label="{{ label }}" data-kpi-panel>
       <div class="mb-2 font-semibold text-stone-900">{{ label }}</div>
       <table class="w-full">
         {% for name, amount in details %}
@@ -82,7 +84,9 @@
     {% endif %}
     {% if bot %}
     {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
-    {{ kpi('leads', 'Leads', stats.leads, '%d from our Meta ads' | format(stats.meta_leads),
+    {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
+    {% set lead_more = ['%d from our campaigns' | format(stats.meta_leads)] %}
+    {{ kpi('leads', 'Leads', stats.leads, [lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
            url_for('admin_customers') ~ '?' ~ us.leads_query,
            src + [('From our Meta campaigns (the CPL)', stats.meta_leads), ('Uploaded people, not counted', stats.uploaded)], tone='accent') }}
     {% endif %}
@@ -171,11 +175,13 @@
   {% endif %}
   <div class="mt-3 grid gap-3 lg:grid-cols-2">
     {# Revenue by cuisine: every channel's kitchens under their cuisine. #}
-    <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
+    <section class="min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
       <header class="border-b border-stone-100 px-5 py-3">
         <h2 class="text-sm font-semibold text-stone-900">Revenue by cuisine</h2>
         <p class="mt-0.5 text-xs text-stone-500">Completed orders, every kitchen of a cuisine together; what the kitchens are paid, and what is left</p>
       </header>
+      {# Its own sideways scroll on a phone, the bar hidden, never the page's. #}
+      <div class="overflow-x-auto no-scrollbar">
       <table class="w-full text-sm">
         <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
           <tr><th class="px-5 py-2 font-semibold">Cuisine</th><th class="px-3 py-2 text-right font-semibold">Orders</th>
@@ -202,6 +208,7 @@
           <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ locale.money(t.after_kitchens) }}</td></tr></tfoot>
         {% endif %}
       </table>
+      </div>
     </section>
 
     <section id="alerts_page" class="scroll-mt-20 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-attention>

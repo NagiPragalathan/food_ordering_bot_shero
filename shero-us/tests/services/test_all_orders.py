@@ -557,3 +557,30 @@ def test_every_admin_template_compiles():
     root = Path(__file__).resolve().parents[2] / "app" / "templates"
     for path in sorted((root / "admin").rglob("*.html")):
         templates.env.get_template(path.relative_to(root).as_posix())
+
+
+async def test_the_leads_card_writes_its_split_under_the_number(session, everything):
+    """Owner, 17 Dec: the source split is written under Leads, not only in Details."""
+    import re
+    from app.db.models import Customer
+
+    for n, source in enumerate(["Meta Ad", "Meta Ad", "WhatsApp"]):
+        session.add(Customer(whatsapp_number=f"1301555100{n}", name=f"Lead {n}", lead_source=source,
+                             created_at=datetime(2026, 12, 5, 15, tzinfo=timezone.utc)))
+    await session.flush()
+    page = _client(session).get(f"/admin/?{QUERY}").text
+    card = page.split('data-us-card="leads"', 1)[1].split("data-kpi-details", 1)[0]
+    short = re.search(r"data-kpi-short>([^<]*)<", card).group(1)
+    assert "Meta Ad 2" in short and "WhatsApp 1" in short, short
+    assert short.endswith("from our campaigns"), short
+
+
+async def test_nothing_widens_the_dashboard_on_a_phone(session, everything):
+    """17 Dec: at 390 px the page scrolled sideways: the closed Details panels
+    were still laid out, and Revenue by cuisine had no scroll box of its own."""
+    import re
+    page = _client(session).get(f"/admin/?{QUERY}").text
+    panels = re.findall(r'<div class="([^"]*)"[^>]*data-kpi-panel', page)
+    assert panels and all("hidden" in c.split() and "group-open:block" in c.split() for c in panels)
+    cuisines = page.split("data-us-cuisines", 1)[1].split("</section>", 1)[0]
+    assert re.search(r'class="overflow-x-auto[^"]*">\s*<table', cuisines)
