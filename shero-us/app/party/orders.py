@@ -232,17 +232,52 @@ def tags(order: PartyOrder) -> list[str]:
     return [t for t in (order.stage, order.response_tag, order.retarget_tag) if t]
 
 
+def custom_of(order: PartyOrder) -> dict:
+    """The custom menu they asked for: {"items": [{name, quantity}], "note"}."""
+    raw = order.custom_request if isinstance(order.custom_request, dict) else {}
+    items = [i for i in raw.get("items") or [] if isinstance(i, dict) and i.get("name")]
+    return {"items": items, "note": str(raw.get("note") or "")}
+
+
+def custom_line(order: PartyOrder) -> str:
+    """The custom menu in one line, for the team: "Masala Dosa x 50, Veg
+    Biryani x 30; less spicy"."""
+    return custom_line_of(custom_of(order))
+
+
+def custom_line_of(custom: dict) -> str:
+    items = ", ".join(f"{i['name']} x {i['quantity']}" if i.get("quantity") else i["name"]
+                      for i in custom.get("items") or [] if i.get("name"))
+    return "; ".join(part for part in (items, custom.get("note") or "") if part)
+
+
 def event_line(order: PartyOrder) -> str:
-    """"Birthday · Sat 12 Dec 2026 · 60 guests · serving 1:00 PM"."""
+    """"Birthday · Sat 12 Dec 2026 · 60 guests · serving 1:00 PM"; with the
+    meal ("Lunch · ...") and the food ("· Veg") when the page has them, and
+    every session when there are several: "Birthday · Lunch Fri 25 Dec
+    12:30 PM (40 guests), Dinner Fri 25 Dec 7:30 PM (60 guests) · Veg"."""
+    from app.party import menu as party_menu
+    from app.party import sessions as meal_sessions
+
     parts = []
     if order.event_type:
         parts.append(order.event_type)
-    if order.event_date:
-        parts.append(order.event_date.strftime("%a %d %b %Y").replace(" 0", " "))
-    if order.guest_count:
-        parts.append(f"{order.guest_count} guests")
-    if order.serving_time:
-        parts.append(f"serving {clock(order.serving_time)}")
+    made = meal_sessions.of(order) if order.meal_sessions else []
+    if len(made) > 1:
+        parts.append(", ".join(
+            f"{s['meal']} {meal_sessions.day(s['date'])[:-5]} {meal_sessions.clock(s['time'])}"
+            f" ({s['guests']} guests)" for s in made))
+    else:
+        if made and made[0].get("meal") not in (None, "", "Party"):
+            parts.append(made[0]["meal"])
+        if order.event_date:
+            parts.append(order.event_date.strftime("%a %d %b %Y").replace(" 0", " "))
+        if order.guest_count:
+            parts.append(f"{order.guest_count} guests")
+        if order.serving_time:
+            parts.append(f"serving {clock(order.serving_time)}")
+    if order.food_preference in party_menu.FOOD_SHORT:
+        parts.append(party_menu.FOOD_SHORT[order.food_preference])
     return " · ".join(parts)
 
 
@@ -254,3 +289,38 @@ def clock(value: str | None) -> str:
         return value or ""
     suffix = "AM" if hour < 12 else "PM"
     return f"{hour % 12 or 12}:{minute:02d} {suffix}"
+
+
+CUSTOM_ITEMS_MAX, CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX = 30, 80, 1000
+
+
+def custom_text(order: PartyOrder) -> str:
+    """The custom menu's dishes as the admin box shows them: "Masala Dosa x 50"
+    one a line."""
+    return "\n".join(f"{i['name']} x {i['quantity']}" if i.get("quantity") else i["name"]
+                     for i in custom_of(order)["items"])
+
+
+def custom_from_text(items_text: str, note: str) -> dict | None:
+    """The admin boxes back to a custom request ({"items", "note"}); None
+    when both are empty. "Masala Dosa x 50", "Masala Dosa, 50" and
+    "Masala Dosa" all work. Raises ValueError."""
+    import re
+
+    items = []
+    for number, raw in enumerate(
+            (r for r in str(items_text or "").replace("\r\n", "\n").split("\n") if r.strip()),
+            start=1):
+        raw = " ".join(raw.split())
+        match = re.match(r"^(.*?)(?:\s*[x×,]\s*|\s+)(\d{1,6})$", raw, flags=re.IGNORECASE)
+        name, quantity = (match.group(1), int(match.group(2))) if match else (raw, None)
+        name = name.strip(" ,-")[:CUSTOM_NAME_MAX]
+        if not name:
+            raise ValueError(f"Custom menu line {number}: give the dish name.")
+        items.append({"name": name, "quantity": quantity})
+        if len(items) > CUSTOM_ITEMS_MAX:
+            raise ValueError(f"Keep the custom menu to {CUSTOM_ITEMS_MAX} dishes.")
+    note = str(note or "").replace("\r\n", "\n").strip()[:CUSTOM_NOTE_MAX]
+    if not items and not note:
+        return None
+    return {"items": items, "note": note}

@@ -105,8 +105,7 @@ async def _awaiting_payment(session, client):
     cfg = await _live(session)
     order = await _to_link(session, cfg)
     day = (rules.today(cfg) + timedelta(days=10)).isoformat()
-    assert client.post(f"/party/{order.token}/event", json={
-        "type": "Birthday", "date": day, "guests": 40, "time": "13:00"}).json()["ok"]
+    assert client.post(f"/party/{order.token}/event", json={"food": "both", "type": "Birthday", "date": day, "guests": 40, "time": "13:00"}).json()["ok"]
     assert client.post(f"/party/{order.token}/location", json={
         "postal_code": "08817", "address": "12 Oak Ave, Edison NJ"}).json()["ok"]
     assert client.post(f"/party/{order.token}/cart",

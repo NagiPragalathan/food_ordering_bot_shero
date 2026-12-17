@@ -26,7 +26,8 @@ async def test_test_mode_answers_only_the_test_numbers(session, cfg, rec):
 async def test_the_keyword_starts_it_also_as_a_welcome_menu_button(session, cfg, rec):
     taken = await router.route(session, event(button="menu:3", title="Party Order"))
     assert taken["reason"] == "party: welcome"
-    assert rec.last()[2] == [("party:start", "Start Party Order")]
+    assert rec.last()[2] == [("party:start", "Start Party Order"),
+                             ("party:track", "Track Existing Order")]
 
 
 async def test_an_unrelated_message_is_left_to_the_ordering_bot(session, cfg, rec):

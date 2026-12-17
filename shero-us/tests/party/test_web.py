@@ -17,8 +17,7 @@ def _day(cfg, days: int) -> str:
 
 
 def _event(client, order, cfg, *, guests=50, days=10, kind="Birthday"):
-    return client.post(f"/dst/party/{order.token}/event", json={
-        "type": kind, "date": _day(cfg, days), "guests": guests, "time": "13:00"}).json()
+    return client.post(f"/dst/party/{order.token}/event", json={"food": "both", "type": kind, "date": _day(cfg, days), "guests": guests, "time": "13:00"}).json()
 
 
 def _location(client, order, pin="600001"):
@@ -76,10 +75,10 @@ async def test_the_event_details_are_checked_and_kept(session, cfg, rec, client)
     order = await to_link(session, cfg)
     url = f"/dst/party/{order.token}/event"
     assert "choose the type" in client.post(url, json={}).json()["error"]
-    past = client.post(url, json={"type": "Wedding", "date": _day(cfg, -1), "guests": 80,
+    past = client.post(url, json={"food": "both", "type": "Wedding", "date": _day(cfg, -1), "guests": 80,
                                   "time": "12:30"}).json()
     assert not past["ok"] and "passed" in past["error"]
-    assert "guests" in client.post(url, json={"type": "Wedding", "date": _day(cfg, 9),
+    assert "guests" in client.post(url, json={"food": "both", "type": "Wedding", "date": _day(cfg, 9),
                                               "guests": 0, "time": "12:30"}).json()["error"]
 
     saved = _event(client, order, cfg, guests=80, kind="Wedding")

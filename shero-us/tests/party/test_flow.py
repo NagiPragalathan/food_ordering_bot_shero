@@ -17,7 +17,7 @@ async def test_party_order_gets_the_welcome_then_the_name_then_the_link(session,
     assert await say(session, cfg, "Party Order") == "welcome"
     kind, body, buttons = rec.last()
     assert kind == "buttons" and "Welcome to *Shero Party Orders*" in body
-    assert buttons == [("party:start", "Start Party Order")]
+    assert buttons == [("party:start", "Start Party Order"), ("party:track", "Track Existing Order")]
 
     assert await say(session, cfg, button="party:start", title="Start Party Order") == "asked name"
     assert "May I know your name" in rec.last()[1]

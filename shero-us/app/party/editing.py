@@ -2,9 +2,10 @@
 page and Customers tab): every detail the customer gave, the dishes, a closed
 order opened again, a customer's name and email.
 
-    details     the name, email, event (type, date, guests, serving time), the
-                address, PIN code and map pin, the kitchen, the special
-                instructions. A new address is checked against the kitchens'
+    details     the name, email, event (type, date, guests, serving time, the
+                meal sessions, Veg / Non-veg), the address, PIN code and map
+                pin, the kitchen, the special instructions and the custom
+                menu they asked for. A new address is checked against the kitchens'
                 delivery areas again, unless a kitchen is chosen by hand
     dishes      each dish's quantity (0 takes it off) and dishes added from the
                 menu, priced by the menu. Before payment the bill follows:
@@ -33,6 +34,8 @@ from app.core import locale
 from app.core.logging import get_logger
 from app.db.models import Outlet, PartyOrder
 from app.party import coupons, delivery, orders, payments, rules
+from app.party import menu as party_menu
+from app.party import sessions as meal_sessions
 from app.party import content as c
 from app.party.config import PartyConfig
 
@@ -125,6 +128,18 @@ async def details(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, fo
     notes = notes[:NOTES_MAX] or None
     customisation = form.get("customisation") == "1"
 
+    # Fields an older form may not have are left as they are.
+    has_food = "food_preference" in form
+    food = str(form.get("food_preference") or "").strip() or None
+    if food and food not in party_menu.FOOD_CHOICES:
+        raise ValueError("Choose Veg, Non-veg or Both.")
+    has_sessions = "meal_sessions" in form
+    sessions = meal_sessions.from_text(str(form.get("meal_sessions") or "")) \
+        if has_sessions else None
+    has_custom = "custom_items" in form or "custom_note" in form
+    custom = orders.custom_from_text(str(form.get("custom_items") or ""),
+                                     str(form.get("custom_note") or "")) if has_custom else None
+
     kitchen = str(form.get("kitchen") or AUTO).strip()
     chosen = None
     if kitchen != AUTO:
@@ -146,9 +161,26 @@ async def details(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, fo
     put("customer_name", "name", name)
     put("email", "email", email)
     put("event_type", "event", event_type)
-    put("event_date", "date", event_date)
-    put("guest_count", "guests", guests)
-    put("serving_time", "serving", serving)
+    if has_food and food != order.food_preference:
+        changed.append(f"food {party_menu.FOOD_SHORT.get(order.food_preference or '', 'none')} → "
+                       f"{party_menu.FOOD_SHORT.get(food or '', 'none')}")
+        order.food_preference = food
+    if sessions:
+        # The sessions set the one date, time and guest count read elsewhere.
+        same = sessions == (order.meal_sessions or [])
+        before = (order.event_date, order.serving_time, order.guest_count)
+        meal_sessions.apply(order, sessions)
+        if not same:
+            changed.append("meal sessions " + "; ".join(meal_sessions.line(x) for x in sessions))
+        elif (order.event_date, order.serving_time, order.guest_count) != before:
+            changed.append("date, serving and guests from the sessions")
+    else:
+        if has_sessions and order.meal_sessions:
+            changed.append("meal sessions removed (one date, time and guest count)")
+            order.meal_sessions = None
+        put("event_date", "date", event_date)
+        put("guest_count", "guests", guests)
+        put("serving_time", "serving", serving)
     moved = (address != order.address or code != order.postal_code
              or (latitude, longitude) != (order.latitude, order.longitude))
     put("address", "address", address)
@@ -163,6 +195,9 @@ async def details(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, fo
     if customisation != bool(order.customisation):
         changed.append("custom menu " + ("asked" if customisation else "not asked"))
         order.customisation = customisation
+    if has_custom and custom != (order.custom_request or None):
+        changed.append("custom menu: " + (orders.custom_line_of(custom) if custom else "cleared"))
+        order.custom_request = custom
 
     before = order.outlet_name
     if chosen is not None:

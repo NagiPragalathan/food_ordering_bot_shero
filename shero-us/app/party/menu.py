@@ -9,10 +9,19 @@ size with its price and its PPP.
 Saved as one setting (PARTY_MENU) and uploaded on the admin page's Menu tab as
 a CSV, one row per dish and size:
 
-    Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu
+    Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu,
+    Veg / Non-veg, Cuisine
 
-A dish's rows share its code, and its name, category, description and picture
-are read from its first row. One dish can also be added, changed or taken off
+A dish's rows share its code, and its name, category, description, picture
+and Veg / Non-veg are read from its first row. Veg / Non-veg is Veg, Non-veg
+or Veg side (rice, breads, sambar, chutneys, desserts: they go with any
+order); left empty it is worked out from the dish's name and category
+(guess_food). What the party page lists follows the customer's choice
+(FOOD_CHOICES, shows()): Veg sees veg dishes and sides, Non-veg sees non-veg
+dishes and sides, Both sees everything. Cuisine (South Indian, North Indian,
+Indo-Chinese...) is what the customer picks before the menu; left empty it is
+worked out from the name too (guess_cuisine), and a dish with none shows
+whichever cuisines are picked. One dish can also be added, changed or taken off
 on the Menu tab itself (with_dish, without_dish): the same checks as a row. A size is sold under the dish's code and the
 size ("P01-small-tray"): that is what a cart keeps. With no party menu saved,
 or none of it on the menu, the party page shows the everyday menu as before
@@ -43,7 +52,7 @@ MAX_ROWS = 3000
 MAX_SIZES = 6
 MAX_PRICE = Decimal("100000")
 COLUMNS = ["Code", "Category", "Dish", "Description", "Size", "Price", "PPP", "Picture",
-           "On menu"]
+           "On menu", "Veg / Non-veg", "Cuisine"]
 DEFAULT_CATEGORY = "Party menu"
 
 # The file's columns, matched by name in any case and spacing.
@@ -57,8 +66,127 @@ HEADERS: dict[str, tuple[str, ...]] = {
     "ppp": ("ppp", "ppp price", "partner price"),
     "picture": ("picture", "image", "image url", "photo", "picture url", "photo url"),
     "on_menu": ("on menu", "available", "active"),
+    "veg": ("veg / non-veg", "veg/non-veg", "veg / non veg", "veg/non veg", "veg or non-veg",
+            "veg or non veg", "veg", "veg non veg", "food type", "diet", "type"),
+    "cuisine": ("cuisine", "cuisines", "cuisine type", "style"),
 }
 NO = {"no", "n", "false", "0", "off", "hidden", "hide"}
+
+# A dish is one of these (Dish.food), as typed in the file or chosen on the
+# Menu tab; a side is veg and goes with any order.
+VEG, NON_VEG, SIDE = "veg", "nonveg", "side"
+FOOD_LABELS = {VEG: "Veg", NON_VEG: "Non-veg", SIDE: "Veg side"}
+_FOOD_WORDS = {
+    VEG: {"veg", "v", "vegetarian", "pure veg", "green"},
+    NON_VEG: {"non-veg", "non veg", "nonveg", "nv", "non-vegetarian", "non vegetarian", "egg",
+              "red"},
+    SIDE: {"veg side", "side", "sides", "veg sides", "accompaniment", "any", "both"},
+}
+# What the customer chose on the party page (PartyOrder.food_preference), and
+# which dishes each sees.
+BOTH = "both"
+FOOD_CHOICES = {VEG: "Veg", NON_VEG: "Non-veg", BOTH: "Both (Veg & Non-veg)"}
+FOOD_SHORT = {VEG: "Veg", NON_VEG: "Non-veg", BOTH: "Veg & Non-veg"}
+_SEEN_BY = {VEG: {VEG, SIDE}, NON_VEG: {NON_VEG, SIDE}, BOTH: {VEG, NON_VEG, SIDE}}
+# A dish whose name has one of these is non-veg (Tamil, Telugu, Malayalam and
+# Hindi names too: muttai and anda are egg, meen fish, eral prawn, kodi and
+# kozhi chicken, murgh chicken, gosht meat).
+MEAT_WORDS = {
+    "chicken", "mutton", "lamb", "goat", "beef", "pork", "fish", "prawn", "prawns", "shrimp",
+    "shrimps", "crab", "lobster", "squid", "egg", "eggs", "meen", "eral", "nandu", "muttai",
+    "mutta", "anda", "kodi", "kozhi", "koli", "murgh", "murg", "keema", "kheema", "gosht",
+    "meat", "seafood", "omelette", "omelet", "boti", "nalli", "salmon", "tuna", "cod",
+    "duck", "turkey", "bacon", "ham", "sausage", "pepperoni"}
+
+
+# A veg dish is a side (goes with a non-veg order too) when its category is
+# one of these, or its name has one of SIDE_WORDS - unless the category is
+# starters, curries or mains, where only the name counts.
+SIDE_CATEGORY_WORDS = {"rice", "tiffin", "bread", "breads", "roti", "rotis", "dessert",
+                       "desserts", "sweet", "sweets", "chutney", "chutneys", "accompaniment",
+                       "accompaniments", "salad", "salads", "beverage", "beverages", "drink",
+                       "drinks", "side", "sides", "extras"}
+MAIN_CATEGORY_WORDS = {"starter", "starters", "curry", "curries", "main", "mains", "gravy",
+                       "gravies", "appetizer", "appetizers", "snacks"}
+SIDE_WORDS = {"rice", "pulav", "pulao", "chapati", "chappati", "chapathi", "poori", "puri",
+              "roti", "naan", "paratha", "parotta", "idli", "dosa", "pongal", "upma", "sambar",
+              "chutney", "raita", "curd", "pickle", "papad", "appalam", "dal", "dhal", "pappu",
+              "paruppu", "payasam", "kheer", "halwa", "kesari", "gulab", "jamun", "salad"}
+
+
+def guess_food(name: str, category: str = "") -> str:
+    """Non-veg when the category says so or the name has a meat, fish or egg
+    in it; otherwise a side (rice, breads, sambar, chutneys, desserts) or
+    veg. For a dish nobody has marked (Dish.food None)."""
+    cat = set(re.findall(r"[a-z]+", (category or "").lower()))
+    words = set(re.findall(r"[a-z]+", (name or "").lower()))
+    joined = " ".join(re.findall(r"[a-z]+", (category or "").lower()))
+    if "non veg" in joined or "nonveg" in joined or words & MEAT_WORDS:
+        return NON_VEG
+    if cat & SIDE_CATEGORY_WORDS and not cat & MAIN_CATEGORY_WORDS:
+        return SIDE
+    if words & SIDE_WORDS and not cat & {"starter", "starters", "appetizer", "appetizers"}:
+        return SIDE
+    return VEG
+
+
+# The cuisines a dish is worked out to be, by words in its name (checked in
+# this order). The team can set any cuisine on a dish; these are only for
+# dishes left empty.
+CUISINE_WORDS: tuple[tuple[str, set[str]], ...] = (
+    ("Indo-Chinese", {"manchurian", "schezwan", "szechuan", "hakka", "noodles", "chowmein",
+                      "chilli", "chili", "fried"}),
+    # A region in the name decides first: "Andhra Prawn Pulao" is South Indian.
+    ("South Indian", {"chettinad", "kerala", "andhra", "madurai", "malabar", "madras", "kongu",
+                      "nadan", "guntur", "telangana", "hyderabadi", "karnataka", "mangalore",
+                      "udupi", "tamil", "65"}),
+    ("North Indian", {"makhani", "makhni", "butter", "paneer", "tikka", "dhaba", "aloo", "matar",
+                      "naan", "kulcha", "paratha", "rajma", "chole", "chana", "dal", "korma",
+                      "kadai", "kadhai", "jeera", "pulav", "pulao", "chapati", "chappati",
+                      "chapathi", "poori", "puri", "halwa", "kheer", "jamun", "lassi",
+                      "tandoori", "murgh", "kofta", "biryani", "punjabi"}),
+    ("South Indian", {"milagu", "varuval", "kuzhambu", "kulambu", "thokku", "podimas", "poriyal",
+                      "kootu", "pulusu", "kura", "pappu", "dosa", "idli", "pongal", "upma",
+                      "sambar", "rasam", "vada", "appam", "payasam", "kesari", "chutney", "curd",
+                      "tamarind", "lemon", "coconut", "sona", "biriyani", "mezhukkupuratti",
+                      "ghee", "roast", "kodi", "meen", "eral", "muttai", "keera", "vatha",
+                      "seeraga", "samba", "pepper"}),
+)
+
+
+def guess_cuisine(name: str, category: str = "") -> str:
+    """South Indian, North Indian or Indo-Chinese by words in the dish's name
+    and category; "" when nothing says (the dish shows for any cuisine)."""
+    words = set(re.findall(r"[a-z0-9]+", f"{name} {category}".lower()))
+    # "Fried rice" is Indo-Chinese; "Chicken fry" is not.
+    for cuisine, marks in CUISINE_WORDS:
+        hits = words & marks
+        if cuisine == "Indo-Chinese" and hits == {"fried"} and "rice" not in words:
+            continue
+        if cuisine == "Indo-Chinese" and hits == {"chilli"} and len(words & {"chicken", "paneer",
+                                                                            "gobi", "fish"}) == 0:
+            continue
+        if hits:
+            return cuisine
+    return ""
+
+
+def food_from(text: str) -> str | None:
+    """"Veg" / "Non-veg" / "Veg side" as typed -> VEG / NON_VEG / SIDE; ""
+    -> None (worked out from the name); ValueError for anything else."""
+    said = " ".join((text or "").lower().replace("_", " ").split())
+    if not said or said in {"auto", "-"}:
+        return None
+    for food, words in _FOOD_WORDS.items():
+        if said in words or said == food:
+            return food
+    raise ValueError(f"{text!r} is not Veg, Non-veg or Veg side")
+
+
+def shows(food: str, choice: str | None) -> bool:
+    """Does a customer who chose `choice` (Veg, Non-veg, Both; None: not yet
+    chosen) see a dish of this kind?"""
+    return food in _SEEN_BY.get(choice or BOTH, _SEEN_BY[BOTH])
 
 
 class MenuError(ValueError):
@@ -87,6 +215,22 @@ class Dish(BaseModel):
     description: str = ""
     picture: str = ""
     sizes: list[Size] = Field(default_factory=list)
+    # VEG, NON_VEG or SIDE as the team marked it; None: worked out (guess_food).
+    food: str | None = None
+    # "South Indian", "North Indian"...; "": worked out (guess_cuisine).
+    cuisine: str = ""
+
+    @property
+    def cuisine_shown(self) -> str:
+        return self.cuisine or guess_cuisine(self.name, self.category)
+
+    @property
+    def kind(self) -> str:
+        return self.food if self.food in FOOD_LABELS else guess_food(self.name, self.category)
+
+    @property
+    def is_veg(self) -> bool:
+        return self.kind != NON_VEG
 
     def size_id(self, size: Size) -> str:
         return f"{self.code}-{size.key}"
@@ -123,6 +267,14 @@ class PartyMenu(BaseModel):
             if hidden or dish.on_sale():
                 found.setdefault(dish.category or DEFAULT_CATEGORY, []).append(dish)
         return list(found.items())
+
+    def cuisines(self) -> list[str]:
+        """The cuisines of the dishes on sale, in the menu's order."""
+        found: list[str] = []
+        for dish in self.dishes:
+            if dish.on_sale() and dish.cuisine_shown and dish.cuisine_shown not in found:
+                found.append(dish.cuisine_shown)
+        return found
 
     def counts(self) -> dict[str, int]:
         return {"dishes": len(self.dishes),
@@ -247,6 +399,12 @@ def from_csv(data: bytes) -> PartyMenu:
         price, ppp_text = _money(get(row, "price")), get(row, "ppp")
         ppp = _money(ppp_text) if ppp_text else None
         picture = get(row, "picture")
+        try:
+            food = food_from(get(row, "veg"))
+        except ValueError:
+            problems.append(f"line {number}: Veg / Non-veg of {name or 'a dish'} should be "
+                            "Veg, Non-veg or Veg side (or empty)")
+            continue
         if not name:
             problems.append(f"line {number}: no dish name")
             continue
@@ -277,7 +435,8 @@ def from_csv(data: bytes) -> PartyMenu:
             dish = dishes[key] = Dish(code=code, name=name[:200],
                                       category=(get(row, "category") or DEFAULT_CATEGORY)[:80],
                                       description=get(row, "description")[:600],
-                                      picture=picture[:500])
+                                      picture=picture[:500], food=food,
+                                      cuisine=get(row, "cuisine")[:40])
         elif code and slug(dish.name) != slug(name):
             problems.append(f"line {number}: the code {code} is already {dish.name}")
             continue
@@ -317,11 +476,14 @@ def next_code(menu: PartyMenu) -> str:
 
 
 def with_dish(menu: PartyMenu, *, original: str, code: str, name: str, category: str,
-              description: str, sizes: list[dict], picture: str | None = None) -> PartyMenu:
+              description: str, sizes: list[dict], picture: str | None = None,
+              food: str | None = None, cuisine: str | None = None) -> PartyMenu:
     """The menu with one dish added (`original` empty) or changed (its code
     `original`), from the Menu tab's dish form: the same checks as a CSV row.
     `sizes` are {label, price, ppp, on_menu} as typed; a row with nothing
     typed is skipped. `picture` None keeps the dish's picture, "" removes it.
+    `food` is "veg", "nonveg", "side" or "" (worked out from the name); None
+    keeps it. `cuisine` likewise: "" works it out, None keeps it.
     MenuError, and the menu unchanged, when anything is wrong."""
     menu = menu.model_copy(deep=True)
     current = next((d for d in menu.dishes if d.code == original), None) if original else None
@@ -366,9 +528,17 @@ def with_dish(menu: PartyMenu, *, original: str, code: str, name: str, category:
         problems.append("give it at least one size with its price")
     if len(made) > MAX_SIZES:
         problems.append(f"{MAX_SIZES} sizes at most")
+    if food is None:
+        marked = current.food if current else None
+    else:
+        try:
+            marked = food_from(food)
+        except ValueError:
+            problems.append("choose Veg, Non-veg, Veg side or Work it out")
     if problems:
         raise MenuError("Not saved: " + "; ".join(problems) + ".")
-    dish = Dish(code=code, name=name,
+    kept_cuisine = (current.cuisine if current else "") if cuisine is None else _text(cuisine)[:40]
+    dish = Dish(code=code, name=name, food=marked, cuisine=kept_cuisine,
                 category=(_text(category) or DEFAULT_CATEGORY)[:80],
                 description=_text(description)[:600],
                 picture=(current.picture if current else "") if picture is None else picture[:500],
@@ -399,5 +569,6 @@ def to_csv(menu: PartyMenu) -> str:
         for size in dish.sizes:
             writer.writerow([dish.code, dish.category, dish.name, dish.description, size.label,
                              f"{size.price:.2f}", "" if size.ppp is None else f"{size.ppp:.2f}",
-                             dish.picture, "yes" if size.on_menu else "no"])
+                             dish.picture, "yes" if size.on_menu else "no",
+                             FOOD_LABELS[dish.kind], dish.cuisine_shown])
     return out.getvalue()

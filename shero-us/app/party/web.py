@@ -31,6 +31,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import locale
@@ -44,6 +45,7 @@ from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geo
 from app.party import config, coupons, flow, orders, payments, rules
 from app.party import content as c
 from app.party import menu as party_menu
+from app.party import sessions as meal_sessions
 from app.party.config import PartyConfig
 from app.services import delivery_address
 from app.services import kitchen as kitchen_service
@@ -116,13 +118,17 @@ def state(order: PartyOrder, cfg: PartyConfig) -> dict:
         "event": {"type": order.event_type or "",
                   "date": order.event_date.isoformat() if order.event_date else "",
                   "guests": order.guest_count or "", "time": order.serving_time or "",
+                  "food": order.food_preference or "",
+                  "sessions": [s for s in (order.meal_sessions or []) if isinstance(s, dict)],
                   "line": orders.event_line(order)},
+        "cuisines": list(order.cuisines or []),
         "location": {"postal_code": order.postal_code or "", "address": order.address or "",
                      "serviceable": order.serviceable, "kitchen": order.outlet_name or "",
                      "latitude": order.latitude, "longitude": order.longitude},
         **cart_json(order),
         "notes": order.special_instructions or "",
         "customisation": bool(order.customisation),
+        "custom": orders.custom_of(order),
         "order_type": order.order_type or "",
         "reasons": list(order.bulk_reasons or []),
         "bill": bill_json(order),
@@ -137,6 +143,14 @@ def state(order: PartyOrder, cfg: PartyConfig) -> dict:
             "max_date": (today + timedelta(days=cfg.max_days_ahead)).isoformat(),
             "lead_days": cfg.min_lead_days,
             "max_quantity": cfg.max_item_quantity,
+            "food_choices": party_menu.FOOD_CHOICES,
+            "meals": list(meal_sessions.MEALS),
+            "meal_times": meal_sessions.MEAL_TIMES,
+            "multi_sessions": cfg.multi_sessions,
+            "max_sessions": meal_sessions.MAX_SESSIONS,
+            "min_guests": cfg.min_guests,
+            "min_guests_text": cfg.min_guests_text(),
+            "notice_text": meal_sessions.notice_text(cfg),
             "symbol": locale.symbol(),
             "postal_label": locale.postal_label(),
             "postal_digits": locale.postal_digits(),
@@ -158,6 +172,70 @@ def _bill(bill: rules.Totals, promotion) -> dict:
             "tax": float(bill.tax), "total": float(bill.total),
             "discount": float(bill.discount),
             "discount_label": f"Coupon {promotion.code}" if promotion is not None else "Discount"}
+
+
+CUSTOM_ITEMS_MAX, CUSTOM_NAME_MAX = 30, 80
+
+
+def _custom_from(body: dict) -> dict:
+    """The custom menu as the page sent it, cleaned: rows without a name are
+    dropped, quantities are whole numbers (blank: not said)."""
+    raw = body.get("custom") if isinstance(body.get("custom"), dict) else {}
+    items = []
+    for row in (raw.get("items") or [])[:CUSTOM_ITEMS_MAX]:
+        if not isinstance(row, dict):
+            continue
+        name = " ".join(str(row.get("name") or "").split())[:CUSTOM_NAME_MAX]
+        if not name:
+            continue
+        try:
+            quantity = max(0, min(int(str(row.get("quantity") or "0").strip() or 0), 100000))
+        except ValueError:
+            quantity = 0
+        items.append({"name": name, "quantity": quantity or None})
+    note = str(raw.get("note") or "").replace("\r\n", "\n").strip()[:NOTES_MAX]
+    return {"items": items, "note": note}
+
+
+async def _kinds(session: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """Each cart id's kind of dish (party/menu.py VEG / NON_VEG / SIDE)."""
+    party = await party_menu.load(session)
+    found = {}
+    if party.active:
+        for retailer_id in ids:
+            hit = party.find(retailer_id)
+            if hit is not None:
+                found[retailer_id] = hit[0].kind
+        return found
+    # The everyday menu: as the page's menu judges it, by name and section.
+    from app.db.models import Category, MenuItem
+
+    rows = await session.execute(
+        select(MenuItem.retailer_id, MenuItem.name, Category.name)
+        .join(Category, MenuItem.category_id == Category.id)
+        .where(MenuItem.retailer_id.in_([i for i in ids if i])))
+    for retailer_id, name, category in rows.all():
+        found[retailer_id] = party_menu.guess_food(name, category)
+    return found
+
+
+async def _drop_unwanted_food(session: AsyncSession, order: PartyOrder) -> list[str]:
+    """Take out of the cart what the food choice does not show (a chicken
+    dish once they chose Veg); the names taken out."""
+    cart = [line for line in order.items or [] if isinstance(line, dict)]
+    if not order.food_preference or not cart:
+        return []
+    kinds = await _kinds(session, [line.get("retailer_id") for line in cart])
+    kept, gone = [], []
+    for line in cart:
+        kind = kinds.get(line.get("retailer_id"))
+        if kind is not None and not party_menu.shows(kind, order.food_preference):
+            gone.append(str(line.get("name") or ""))
+        else:
+            kept.append(line)
+    if gone:
+        order.items = kept
+    return gone
 
 
 async def _load(session: AsyncSession, token: str) -> tuple[PartyOrder | None, PartyConfig]:
@@ -291,6 +369,7 @@ def _dish_json(dish: party_menu.Dish) -> dict:
     (never its PPP)."""
     sizes = dish.on_sale()
     return {"id": dish.code, "name": dish.name, "price": float(min(s.price for s in sizes)),
+            "food": dish.kind, "cuisine": dish.cuisine_shown,
             "pack_size": "", "serves": "", "image_url": dish.picture,
             "thumb_url": media_thumbs.thumb_url(dish.picture), "description": dish.description,
             "sizes": [{"id": dish.size_id(s), "label": s.label, "price": float(s.price)}
@@ -306,11 +385,24 @@ async def menu_json(token: str, session: AsyncSession = Depends(get_session)) ->
     if order is None:
         return GONE
     party = await party_menu.load(session)
+    choice = order.food_preference
     if party.active:
-        categories = [{"name": name, "slug": party_menu.slug(name) or f"section-{index}",
-                       "items": [_dish_json(dish) for dish in dishes]}
-                      for index, (name, dishes) in enumerate(party.categories(), start=1)]
-        return {"ok": True, "sized": True,
+        # Only what their Veg / Non-veg / Both choice shows (the cart holds
+        # nothing else either: _set_quantity).
+        categories = []
+        for index, (name, dishes) in enumerate(party.categories(), start=1):
+            items = [_dish_json(dish) for dish in dishes if party_menu.shows(dish.kind, choice)]
+            if items:
+                categories.append({"name": name, "slug": party_menu.slug(name)
+                                   or f"section-{index}", "items": items,
+                                   # Only rice, breads, sides and desserts.
+                                   "sides": all(i["food"] == party_menu.SIDE for i in items)})
+        if choice == party_menu.NON_VEG:
+            # Non-veg: their dishes first, then the veg rice, breads, sides
+            # and desserts to go with them, under their own heading.
+            categories.sort(key=lambda cat: cat["sides"])
+        return {"ok": True, "sized": True, "food": choice or "",
+                "cuisine_choices": party.cuisines(),
                 "cuisines": [{"name": "Party menu", "slug": "party", "categories": categories}]}
     wanted = {slug.lower() for slug in cfg.cuisines}
     cuisines = []
@@ -321,17 +413,27 @@ async def menu_json(token: str, session: AsyncSession = Depends(get_session)) ->
         for category in await menu_service.list_categories(session, cuisine.slug):
             items = await menu_service.list_items(session, cuisine.slug, category.slug)
             if items:
-                categories.append({"name": category.name, "slug": category.slug, "items": [{
+                shown = [item for item in items if party_menu.shows(
+                    party_menu.guess_food(item.name, category.name), choice)]
+                if not shown:
+                    continue
+                categories.append({"name": category.name, "slug": category.slug,
+                                   "sides": all(party_menu.guess_food(item.name, category.name)
+                                                == party_menu.SIDE for item in shown),
+                                   "items": [{
                     "id": item.retailer_id, "name": item.name, "price": float(item.price),
+                    "food": party_menu.guess_food(item.name, category.name),
+                    "cuisine": cuisine.name,
                     "pack_size": item.pack_size or "", "serves": item.serves or "",
                     "image_url": item.image_url or "",
                     "thumb_url": media_thumbs.thumb_url(item.image_url),
                     "description": item.description or "",
-                } for item in items]})
+                } for item in shown]})
         if categories:
             cuisines.append({"name": cuisine.name, "slug": cuisine.slug,
                              "categories": categories})
-    return {"ok": True, "cuisines": cuisines}
+    return {"ok": True, "food": choice or "", "cuisines": cuisines,
+            "cuisine_choices": [c["name"] for c in cuisines] if len(cuisines) > 1 else []}
 
 
 @router.get("/{token}/locate")
@@ -415,26 +517,57 @@ async def save_event(token: str, request: Request,
         return LOCKED
     body = await _body(request)
     event_type = " ".join(str(body.get("type") or "").split())[:60]
-    try:
-        event_date = date.fromisoformat(str(body.get("date") or ""))
-    except ValueError:
-        event_date = None
-    try:
-        guests = int(body.get("guests"))
-    except (TypeError, ValueError):
-        guests = None
-    serving_time = str(body.get("time") or "").strip()[:5]
-    problem = rules.event_problem(cfg, event_type=event_type, event_date=event_date,
-                                  guest_count=guests, serving_time=serving_time)
+    food = str(body.get("food") or "").strip().lower()
+    raw = body.get("sessions")
+    if raw is None and body.get("date"):
+        # An older page: one date, time and guests.
+        raw = [{"meal": body.get("meal") or "Party", "date": body.get("date"),
+                "time": body.get("time"), "guests": body.get("guests")}]
+    if not event_type:
+        return {"ok": False, "error": "Please choose the type of event.", "field": "type"}
+    if food not in party_menu.FOOD_CHOICES:
+        return {"ok": False, "error": "Please choose Veg, Non-veg or Both.", "field": "food"}
+    if isinstance(raw, list) and len(raw) > 1 and not cfg.multi_sessions:
+        raw = raw[:1]
+    made, problem = meal_sessions.clean(cfg, raw)
     if problem:
-        return {"ok": False, "error": problem}
-    order.event_type, order.event_date = event_type, event_date
-    order.guest_count, order.serving_time = guests, serving_time
+        # Too few guests: the page shows it in a popup, not under the form.
+        few = problem == cfg.min_guests_text()
+        return {"ok": False, "error": problem, "field": "guests" if few else "sessions"}
+    order.event_type, order.food_preference = event_type, food
+    meal_sessions.apply(order, made)
+    removed = await _drop_unwanted_food(session, order)
     orders.touch(order)
     await orders.event(session, order, "page", f"Event: {orders.event_line(order)}")
+    if removed:
+        await orders.event(session, order, "page", "Taken out of the cart (not "
+                           f"{party_menu.FOOD_SHORT[food]}): " + ", ".join(removed))
     await orders.move(session, order, c.LOCATION_PENDING, forward_only=True)
-    return {"ok": True, "event": state(order, cfg)["event"],
-            "urgent": rules.is_urgent(order, cfg)}
+    return {"ok": True, "event": state(order, cfg)["event"], "removed": removed,
+            **cart_json(order), "urgent": rules.is_urgent(order, cfg)}
+
+
+
+@router.post("/{token}/cuisines")
+async def save_cuisines(token: str, request: Request,
+                        session: AsyncSession = Depends(get_session)) -> dict:
+    """The cuisines they want before the menu (none: all of them). The menu
+    lists only those cuisines' dishes; the cart keeps what is already in it."""
+    order, cfg = await _load(session, token)
+    if order is None:
+        return GONE
+    if not editable(order):
+        return LOCKED
+    body = await _body(request)
+    party = await party_menu.load(session)
+    offered = party.cuisines() if party.active else [
+        cuisine.name for cuisine in await menu_service.list_cuisines(session)]
+    wanted = [name for name in offered
+              if name in {str(n) for n in (body.get("cuisines") or [])}]
+    order.cuisines = wanted
+    orders.touch(order)
+    await orders.event(session, order, "page", "Cuisines: " + (", ".join(wanted) or "all"))
+    return {"ok": True, "cuisines": wanted}
 
 
 @router.post("/{token}/location")
@@ -552,6 +685,12 @@ async def _set_quantity(session: AsyncSession, token: str, body: dict) -> dict:
         item = (await _priced(session, [retailer_id])).get(retailer_id)
         if item is None:
             return {"ok": False, "error": "That dish is no longer available.", **cart_json(order)}
+        kind = (await _kinds(session, [retailer_id])).get(retailer_id)
+        if kind is not None and order.food_preference \
+                and not party_menu.shows(kind, order.food_preference):
+            choice = party_menu.FOOD_SHORT[order.food_preference]
+            return {"ok": False, "error": f"That dish is not {choice}. To add it, change Veg / "
+                                          "Non-veg on the first step.", **cart_json(order)}
         place = next((i for i, line in enumerate(order.items or [])
                       if isinstance(line, dict) and line.get("retailer_id") == retailer_id),
                      len(kept))
@@ -576,19 +715,31 @@ def _take_notes(order: PartyOrder, body: dict) -> None:
         order.special_instructions = str(body.get("notes") or "").strip()[:NOTES_MAX] or None
     if "customisation" in body:
         order.customisation = bool(body.get("customisation"))
+    if "custom" in body:
+        custom = _custom_from(body)
+        order.custom_request = custom if (custom["items"] or custom["note"]) else None
 
 
 def _ready_problem(order: PartyOrder, cfg: PartyConfig) -> str:
     """What the order still lacks before it can be analysed, or ""."""
-    problem = rules.event_problem(cfg, event_type=order.event_type or "",
-                                  event_date=order.event_date, guest_count=order.guest_count,
-                                  serving_time=order.serving_time or "")
+    if not order.event_type:
+        return "Please choose the type of event."
+    if order.food_preference not in party_menu.FOOD_CHOICES:
+        return "Please choose Veg, Non-veg or Both."
+    # An order from before meal sessions: its one date, time and guests are
+    # one session ("Party").
+    made, problem = meal_sessions.clean(cfg, [{**s, "meal": s.get("meal") or "Party"}
+                                              for s in meal_sessions.of(order)])
     if problem:
         return problem
+    custom = orders.custom_of(order)
+    asked = bool(order.customisation and (custom["items"] or custom["note"]))
+    if order.customisation and not asked:
+        return "Please tell us about the custom menu you need: the dishes, or a note."
     if not order.postal_code or not order.address:
         return "Please add the delivery location."
-    if not rules.lines(order):
-        return "Your cart is empty. Please add at least one dish."
+    if not rules.lines(order) and not asked:
+        return "Your cart is empty. Please add at least one dish, or ask for a custom menu."
     return ""
 
 
@@ -643,6 +794,7 @@ async def analyse(token: str, request: Request,
         return LOCKED
     _take_notes(order, await _body(request))
     gone = await _reprice(session, order)
+    gone += await _drop_unwanted_food(session, order)
     problem = _ready_problem(order, cfg)
     if problem:
         return {"ok": False, "error": problem, **cart_json(order)}
@@ -717,6 +869,7 @@ async def confirm(token: str, request: Request,
     body = await _body(request)
     _take_notes(order, body)
     gone = await _reprice(session, order)
+    gone += await _drop_unwanted_food(session, order)
     problem = _ready_problem(order, cfg)
     if problem:
         return {"ok": False, "error": problem, **cart_json(order)}
