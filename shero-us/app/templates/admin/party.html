@@ -128,7 +128,7 @@
       {% endif %}
 
       {# Every detail the customer gave, changed by hand (app/party/editing.py). #}
-      <details class="group mt-4 rounded-xl border border-stone-200" data-party-edit-details>
+      <details class="group mt-4 rounded-xl border border-stone-200" data-party-edit-details{% if request.query_params.get('fix') == 'name' %} open{% endif %}>
         <summary class="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-brand-700 hover:bg-stone-50">
           <span class="inline-flex items-center gap-2"><svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Edit details</span>
           <span class="text-xs font-normal text-stone-500 group-open:hidden">name, email, event, sessions, food, address, kitchen, custom menu</span>
@@ -549,7 +549,7 @@
       <li class="flex items-start justify-between gap-3 px-5 py-3">
         <div class="min-w-0">
           <a href="{{ url(order=o.number) }}" class="font-semibold text-brand-700 hover:underline">{{ o.number }}</a>
-          <span class="text-stone-700">· {{ o.customer_name or o.profile_name or 'Unknown' }}</span>
+          <span class="text-stone-700">· <a href="{{ url(order=o.number, fix='name') }}" class="hover:text-brand-700 hover:underline" data-edit-name>{{ o.customer_name or o.profile_name or 'Unknown' }}</a></span>
           <span class="block truncate text-xs text-stone-500">{{ o.executive_reason or c.STAGES.get(o.stage, o.stage) }}</span>
         </div>
         <span class="shrink-0 text-xs text-stone-500">{{ local(o.last_activity_at) }}</span>
@@ -650,7 +650,7 @@
         <tr class="hover:bg-stone-50">
           <td class="px-4 py-3"><a class="font-semibold text-brand-700 hover:underline" href="{{ url(order=o.number) }}">{{ o.number }}</a>
             <span class="block text-xs text-stone-500">{{ local(o.created_at) }}</span></td>
-          <td class="px-4 py-3">{{ o.customer_name or o.profile_name or 'Unknown' }}<span class="block text-xs text-stone-500">***{{ o.whatsapp_number[-4:] }}</span></td>
+          <td class="px-4 py-3"><a href="{{ url(order=o.number, fix='name') }}" class="hover:text-brand-700 hover:underline" data-edit-name>{{ o.customer_name or o.profile_name or 'Unknown' }}</a><span class="block text-xs text-stone-500">***{{ o.whatsapp_number[-4:] }}</span></td>
           <td class="px-4 py-3">{{ o.event_type or '—' }}<span class="block text-xs text-stone-500">{% if o.event_date %}{{ o.event_date.strftime('%d %b %Y') }}{% endif %}{% if o.guest_count %} · {{ o.guest_count }} guests{% endif %}</span></td>
           <td class="px-4 py-3 text-right tabular-nums">{{ o.quantity or '—' }}<span class="block text-xs text-stone-500">{{ show(o.total if o.total else subtotals[o.number]) if (o.total or subtotals[o.number]) else '' }}</span></td>
           <td class="px-4 py-3"><div class="flex flex-wrap gap-1">{{ ui.badge(c.STAGES.get(o.stage, o.stage), stage_tone(o)) }}

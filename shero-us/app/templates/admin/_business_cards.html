@@ -163,7 +163,7 @@
         {% for row in (biz.orders | reverse | list)[:25] %}{% set o = row.order %}
         <tr data-booked-order="{{ o.order_number }}">
           <td class="px-5 py-2"><a href="{{ url_for('admin_orders') }}?q={{ o.order_number }}" class="whitespace-nowrap font-medium text-stone-900 hover:text-brand-700">{{ o.order_number }}</a>
-            <div class="truncate text-xs text-stone-500">{{ row.customer.shown_name or '—' }}{% if row.type == 'new' %} · first order{% endif %}</div></td>
+            <div class="truncate text-xs text-stone-500">{{ ui.name_link(row.customer, url_for('admin_customers')) }}{% if row.type == 'new' %} · first order{% endif %}</div></td>
           <td class="whitespace-nowrap px-3 py-2 tabular-nums text-stone-700">{{ o.paid_at | local('%d %b, %H:%M', zone=False) }}</td>
           <td class="whitespace-nowrap px-3 py-2 tabular-nums text-stone-700" data-sent-to-kitchen>{% if o.sent_to_kitchen_at %}{{ o.sent_to_kitchen_at | local('%d %b, %H:%M', zone=False) }}{% if row.kitchen_minutes is not none %} <span class="text-xs text-stone-500">· {{ row.kitchen_minutes }} min</span>{% endif %}{% else %}—{% endif %}</td>
           <td class="whitespace-nowrap px-3 py-2 tabular-nums text-stone-700">{{ (o.delivered_at | local('%d %b, %H:%M', zone=False)) or '—' }}</td>

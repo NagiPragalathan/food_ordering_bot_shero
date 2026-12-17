@@ -127,7 +127,7 @@
             </ul>
           </td>
           <td class="min-w-[14rem] max-w-[18rem] px-4 py-3" data-order-address>
-            <div class="font-medium text-stone-900">{{ row.customer.shown_name or '—' if row.customer else '—' }}</div>
+            <div class="font-medium text-stone-900">{{ ui.name_link(row.customer, url_for('admin_customers')) }}</div>
             {% set phone = row.order.contact_number or (row.customer.whatsapp_number if row.customer else '') %}
             {% if phone %}<div class="font-mono text-[11px] text-stone-500">+{{ phone | replace('+', '') }}</div>{% endif %}
             {% if row.order.delivery_address %}

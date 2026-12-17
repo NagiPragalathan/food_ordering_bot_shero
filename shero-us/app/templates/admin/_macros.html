@@ -184,3 +184,12 @@
                 'bg-rose-100 text-rose-800', 'bg-violet-100 text-violet-800', 'bg-emerald-100 text-emerald-800'] %}
 <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold {{ tones[(text | length) % 6] }}">{{ initials }}</span>
 {% endmacro %}
+
+{# A customer's name on any list, as a link to their Edit tab on the Customers
+   page, so the team can correct a name typed wrongly in the chat (owner, 17 Dec
+   2026). `customers_url` is url_for('admin_customers'): macros here have no
+   request of their own. #}
+{% macro name_link(customer, customers_url, fallback='—', cls='') -%}
+{%- if customer -%}<a href="{{ customers_url }}?customer={{ customer.id }}&amp;edit=1" class="{{ cls }} hover:text-brand-700 hover:underline focus-visible:underline" title="Open to correct the name" data-edit-name>{{ customer.shown_name or fallback }}</a>
+{%- else -%}{{ fallback }}{%- endif -%}
+{%- endmacro %}

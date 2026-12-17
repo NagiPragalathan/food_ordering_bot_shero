@@ -193,7 +193,7 @@
     {% for e, lead in sends %}{% set data = e.data or {} %}
       <tr>
         <td class="whitespace-nowrap px-4 py-2.5 text-xs text-stone-600">{{ local(e.at) }}</td>
-        <td class="px-4 py-2.5">{{ lead.name or lead.profile_name or 'No name' }} <span class="font-mono text-xs text-stone-500">+{{ lead.whatsapp_number }}</span></td>
+        <td class="px-4 py-2.5"><a href="{{ url_for('admin_sft_lead', lead_id=lead.id) }}?edit=1" class="hover:text-brand-700 hover:underline" data-edit-name>{{ lead.name or lead.profile_name or 'No name' }}</a> <span class="font-mono text-xs text-stone-500">+{{ lead.whatsapp_number }}</span></td>
         <td class="px-4 py-2.5 text-xs">{{ e.detail }}</td>
         <td class="px-4 py-2.5 font-mono text-xs">{{ data.template or '-' }}</td>
         <td class="px-4 py-2.5">{% if e.kind == 'nudge_skip' %}{{ ui.badge('Skipped (off)') }}

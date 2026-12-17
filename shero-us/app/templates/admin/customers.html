@@ -493,7 +493,7 @@
 
   const setParam = id => {
     const url = new URL(location.href);
-    if (id) url.searchParams.set('customer', id); else url.searchParams.delete('customer');
+    if (id) url.searchParams.set('customer', id); else { url.searchParams.delete('customer'); url.searchParams.delete('edit'); }
     history.replaceState(null, '', url);
   };
 
@@ -570,8 +570,17 @@
       openCustomer(row.dataset.customerRow);
     });
   });
-  const linked = new URL(location.href).searchParams.get('customer');
-  if (linked) openCustomer(linked);
+  const params = new URL(location.href).searchParams;
+  const linked = params.get('customer');
+  // From a name on another list (ui.name_link): straight to the Edit tab, name box ready.
+  if (linked) openCustomer(linked).then(() => {
+    if (params.get('edit') !== '1') return;
+    const tab = body.querySelector('#tab-edit');
+    if (!tab) return;
+    tab.click();
+    const box = body.querySelector('[data-customer-edit] input[name="name"]');
+    if (box) { box.focus(); box.select(); }
+  });
 })();
 </script>
 {% endblock %}
