@@ -163,34 +163,88 @@
 
     {# Orders #}
     <div role="tabpanel" id="panel-orders" aria-labelledby="tab-orders" data-panel="orders" hidden>
-      {% if d.orders %}
-      <div class="overflow-x-auto rounded-xl border border-stone-200 bg-white">
-        <table class="w-full text-sm">
-          <thead class="border-b border-stone-200 bg-stone-50 text-left text-[11px] uppercase tracking-wide text-stone-500">
-            <tr><th class="px-4 py-2.5 font-semibold">Order</th><th class="px-4 py-2.5 font-semibold">Stage</th>
-                <th class="px-4 py-2.5 font-semibold">Payment</th><th class="px-4 py-2.5 text-right font-semibold">Total</th></tr>
-          </thead>
-          <tbody class="divide-y divide-stone-100">
-            {% for o in d.orders %}
-            <tr>
-              <td class="px-4 py-2.5">
-                <div class="whitespace-nowrap font-mono text-xs font-semibold text-stone-800">{{ o.order_number }}</div>
-                <div class="whitespace-nowrap text-[11px] text-stone-500">{{ local(o.created_at) }}{% if o.kitchen_name %} · {{ o.kitchen_name }}{% endif %}</div>
-                {% if o.slot_label %}<div class="text-[11px] text-stone-500">Slot: {{ o.slot_label }}</div>{% endif %}
-              </td>
-              <td class="px-4 py-2.5">{{ ui.stage_badge(o.stage) }}</td>
-              <td class="px-4 py-2.5">{{ ui.payment_badge(o.payment_status) }}
-                {% if o.promo_code %}<div class="mt-1 text-[11px] text-stone-500">Code {{ o.promo_code }}</div>{% endif %}</td>
-              <td class="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
-                <div class="font-semibold text-stone-900">{{ money(o.total) }}</div>
-                {% if o.discount %}<div class="text-[11px] text-stone-500">−{{ money(o.discount) }} off</div>{% endif %}
-                {% if o.refund_amount %}<div class="text-[11px] font-medium text-red-700">{{ money(o.refund_amount) }} refunded</div>{% endif %}
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+      {% if d.tree %}
+      {# Every order, first to last, in full (owner, 17 Dec 2026): paid orders
+         numbered and open, with how long they took to come back; an unpaid
+         try or a test order in its place, closed. #}
+      <ol class="relative" data-order-tree>
+        {% for n in d.tree %}{% set o = n.order %}
+        {% if n.gap_days is not none %}
+        <li class="relative pb-2 pl-8 text-xs font-medium text-brand-700" data-order-gap>
+          <span class="absolute bottom-0 left-[11px] top-0 w-px bg-stone-200" aria-hidden="true"></span>
+          came back after {{ n.gap_days }} day{{ '' if n.gap_days == 1 else 's' }}
+        </li>
+        {% endif %}
+        <li class="relative pb-4 pl-8">
+          {% if not loop.last %}<span class="absolute bottom-0 left-[11px] top-4 w-px bg-stone-200" aria-hidden="true"></span>{% endif %}
+          <span class="absolute left-[6px] top-[18px] h-3 w-3 rounded-full ring-4 ring-stone-50 {{ 'bg-brand-600' if n.number else 'bg-stone-300' }}" aria-hidden="true"></span>
+          <details class="group rounded-xl border border-stone-200 bg-white" data-order-node="{{ o.order_number }}"{% if n.number %} open{% endif %}>
+            <summary class="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+              <span class="font-semibold {{ 'text-stone-900' if n.number else 'text-stone-500' }}">{{ n.label }}</span>
+              <span class="font-mono text-xs text-stone-600">{{ o.order_number }}</span>
+              <span class="text-xs text-stone-500">{{ local(o.created_at) }}</span>
+              <span class="ml-auto flex items-center gap-2">
+                {{ ui.stage_badge(o.stage) }}
+                <span class="whitespace-nowrap font-semibold tabular-nums text-stone-900">{{ money(o.total) }}</span>
+              </span>
+            </summary>
+            <div class="grid gap-4 border-t border-stone-100 px-4 py-3 text-sm sm:grid-cols-2">
+              <section>
+                <h4 class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Items</h4>
+                {% if n.lines %}
+                <ul class="mt-1.5 space-y-1">
+                  {% for line in n.lines %}
+                  <li class="flex justify-between gap-3"><span class="text-stone-800">{{ line.qty }} × {{ line.name }}</span>
+                      <span class="whitespace-nowrap tabular-nums text-stone-600">{{ money(line.total) }}</span></li>
+                  {% endfor %}
+                </ul>
+                {% else %}<p class="mt-1.5 text-xs text-stone-500">No dishes recorded.</p>{% endif %}
+              </section>
+              <section>
+                <h4 class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Bill</h4>
+                <dl class="mt-1.5 space-y-1 tabular-nums">
+                  {% for label, amount, kind in n.bill %}
+                  <div class="flex justify-between gap-3 {{ 'border-t border-stone-100 pt-1 font-semibold text-stone-900' if kind == 'total' else 'text-stone-700' }}">
+                    <dt>{{ label }}</dt>
+                    <dd class="whitespace-nowrap {{ 'text-emerald-700' if kind == 'off' else ('text-red-700' if kind == 'back' else '') }}">{{ '−' if kind in ('off', 'back') else '' }}{{ money(amount) }}</dd>
+                  </div>
+                  {% endfor %}
+                  {% if n.kept is not none and o.refund_amount %}
+                  <div class="flex justify-between gap-3 font-semibold text-stone-900"><dt>Kept</dt><dd class="whitespace-nowrap">{{ money(n.kept) }}</dd></div>
+                  {% endif %}
+                </dl>
+                <div class="mt-2 flex flex-wrap items-center gap-2">{{ ui.payment_badge(o.payment_status) }}
+                  {% if o.marked_test %}{{ ui.badge('Marked test', 'warn') }}{% endif %}</div>
+              </section>
+              <section>
+                <h4 class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">Delivery</h4>
+                <dl class="mt-1.5 space-y-1 text-stone-700">
+                  {% if o.slot_label %}<div><dt class="inline text-stone-500">Slot:</dt> <dd class="inline">{{ o.slot_label }}</dd></div>{% endif %}
+                  {% if o.kitchen_name %}<div><dt class="inline text-stone-500">Kitchen:</dt> <dd class="inline">{{ o.kitchen_name }}</dd></div>{% endif %}
+                  {% if o.delivery_address %}<div><dt class="inline text-stone-500">Address:</dt> <dd class="inline">{{ o.delivery_address }}{% if o.apartment_unit %}, {{ o.apartment_unit }}{% endif %}{% if o.postal_code %}, {{ o.postal_code }}{% endif %}</dd></div>{% endif %}
+                  {% if o.delivery_instructions %}<div><dt class="inline text-stone-500">Note:</dt> <dd class="inline italic">“{{ o.delivery_instructions }}”</dd></div>{% endif %}
+                  {% if o.uber_tracking_url %}<div><a href="{{ o.uber_tracking_url }}" target="_blank" rel="noopener" class="text-xs font-semibold text-brand-700 hover:underline">Courier tracking</a></div>{% endif %}
+                </dl>
+              </section>
+              <section>
+                <h4 class="text-[11px] font-semibold uppercase tracking-wide text-stone-500">What happened</h4>
+                <ol class="mt-1.5 space-y-1">
+                  {% for name, when in n.steps %}
+                  <li class="flex justify-between gap-3"><span class="text-stone-700">{{ name }}</span><span class="whitespace-nowrap text-xs text-stone-500">{{ local(when) }}</span></li>
+                  {% endfor %}
+                </ol>
+                {% if o.feedback_rating %}
+                <p class="mt-2 text-xs text-stone-700"><span class="font-semibold">Feedback:</span> {{ o.feedback_rating }}{% if o.feedback_comment %} · “{{ o.feedback_comment }}”{% endif %}</p>
+                {% endif %}
+              </section>
+              <div class="sm:col-span-2">
+                <a href="{{ url_for('admin_order_edit', order_number=o.order_number) }}" class="text-xs font-semibold text-brand-700 hover:underline" data-edit-order>Edit order</a>
+              </div>
+            </div>
+          </details>
+        </li>
+        {% endfor %}
+      </ol>
       {% else %}
       <p class="py-10 text-center text-sm text-stone-500">No orders yet.</p>
       {% endif %}

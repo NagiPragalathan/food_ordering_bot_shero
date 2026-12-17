@@ -349,8 +349,10 @@ async def test_the_bill_follows_checkout_for_loyalty_and_free_delivery(session, 
                                                                       menu, monkeypatch):
     monkeypatch.setattr(settings, "tax_percent", 10)
     order = await _order(session, customer, outlet)
-    # Free delivery ($5 off): checkout taxes the whole dishes total.
-    order.discount, order.loyalty_discount = Decimal("5.00"), Decimal("2.00")
+    # Free delivery ($5 off) and $2 of loyalty points; an order's discount holds
+    # both (orders.create), so each is taken off once. Checkout taxes the dishes
+    # less the points only: free delivery is not a dish discount.
+    order.discount, order.loyalty_discount = Decimal("7.00"), Decimal("2.00")
     order.tax = Decimal("3.25")                                   # (34.50 - 2.00) x 10%
     unchanged = await order_edit.quote_dishes(session, order, {SAMBAR: 2}, [])
     assert unchanged.charged == Decimal("34.50") + 5 + Decimal("3.25") - 5 - 2

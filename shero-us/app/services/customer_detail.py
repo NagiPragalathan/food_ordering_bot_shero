@@ -62,6 +62,8 @@ class CustomerDetail:
     nudge_lead: NudgeLead | None
     events: list[Event] = field(default_factory=list)
     older_events: int = 0
+    # Every order, first to last, in full (order_tree): the Orders tab.
+    tree: list["OrderNode"] = field(default_factory=list)
 
     @property
     def repeat_orders(self) -> int:
@@ -126,6 +128,7 @@ async def load(session: AsyncSession, customer_id: uuid.UUID) -> CustomerDetail 
         loyalty_balance=account.balance if account else None, ad=ad, nudge_lead=nudge_lead)
     for order in orders:
         order.kitchen_name = outlets.get(order.outlet_id)          # for the Orders tab
+    detail.tree = order_tree(orders)
     events = await _timeline(session, c, orders, referral, latest or {})
     events.sort(key=lambda e: e.at, reverse=True)
     detail.events = events[:TIMELINE_LIMIT]
@@ -206,3 +209,80 @@ async def _timeline(session: AsyncSession, c: Customer, orders: list[Order],
                                 f"Told Meta: {ev.name}", state + (f" · {ev.error[:120]}" if ev.error and not ev.sent_at else ""),
                                 "bad" if ev.gave_up else "default"))
     return [e for e in events if e.at is not None]
+
+
+# --- The Orders tab: every order, first to last, in full (owner, 17 Dec 2026) ------------
+
+def ordinal(number: int) -> str:
+    """1 -> "1st", 2 -> "2nd", 11 -> "11th"."""
+    if 10 <= number % 100 <= 20:
+        return f"{number}th"
+    return f"{number}{ {1: 'st', 2: 'nd', 3: 'rd'}.get(number % 10, 'th') }"
+
+
+@dataclass
+class OrderNode:
+    """One order as the Orders tab draws it. `number` counts real paid orders
+    only (1 = their first); a test order or one never paid is shown in place
+    without a number."""
+    order: Order
+    number: int | None
+    label: str                                  # "1st order", "Not paid", "Test order"
+    gap_days: int | None                        # days since their paid order before this one
+    lines: list[dict]                           # qty, name, unit, total
+    bill: list[tuple[str, Decimal, str]]        # (label, amount, "add" | "off" | "total" | "back")
+    kept: Decimal | None                        # what was kept after refunds (paid orders)
+    steps: list[tuple[str, datetime]]           # what happened, when
+
+
+STEPS = (("Placed", "created_at"), ("Paid", "paid_at"), ("Kitchen accepted", "kitchen_accepted_at"),
+         ("Sent to kitchen", "sent_to_kitchen_at"), ("Food ready", "ready_at"),
+         ("Out for delivery", "out_for_delivery_at"), ("Delivered", "delivered_at"),
+         ("Cancelled", "cancelled_at"), ("Refunded", "refunded_at"),
+         ("Feedback", "feedback_received_at"))
+
+
+def _money(value) -> Decimal:
+    return Decimal(str(value or 0)).quantize(Decimal("0.01"))
+
+
+def order_tree(orders: list[Order]) -> list[OrderNode]:
+    """Oldest first, each with its items, bill, steps and the gap since the
+    paid order before it."""
+    nodes: list[OrderNode] = []
+    paid_count, last_paid = 0, None
+    for o in sorted(orders, key=lambda o: _aware(o.created_at) or datetime.min.replace(tzinfo=timezone.utc)):
+        real_paid = o.paid_at is not None and _is_real(o)
+        gap = None
+        if real_paid:
+            paid_count += 1
+            when = _aware(o.paid_at)
+            if last_paid is not None and when is not None:
+                gap = max((when - last_paid).days, 0)
+            last_paid = when or last_paid
+        label = (f"{ordinal(paid_count)} order" if real_paid
+                 else "Test order" if o.paid_at is not None else "Not paid")
+        lines = [{"qty": int(line.get("quantity") or 0), "name": line.get("name") or line.get("retailer_id") or "-",
+                  "unit": _money(line.get("unit_price")), "total": _money(line.get("line_total"))}
+                 for line in (o.items or []) if isinstance(line, dict)]
+        loyalty = _money(o.loyalty_discount)
+        coupon = max(Decimal("0.00"), _money(o.discount) - loyalty)   # discount = coupon + loyalty
+        bill = [("Dishes", _money(o.dish_total), "add")]
+        if coupon:
+            bill.append((f"Coupon {o.promo_code}" if o.promo_code else "Discount", coupon, "off"))
+        if loyalty:
+            bill.append(("Loyalty points", loyalty, "off"))
+        bill.append(("Delivery fee", _money(o.delivery_fee), "add"))
+        if _money(o.extra_fees):
+            bill.append(("Other fees", _money(o.extra_fees), "add"))
+        if _money(o.tax):
+            bill.append(("Tax", _money(o.tax), "add"))
+        bill.append(("Total charged", _money(o.total), "total"))
+        if _money(o.refund_amount):
+            bill.append(("Refunded", _money(o.refund_amount), "back"))
+        kept = _money(o.total) - _money(o.refund_amount) if o.paid_at is not None else None
+        steps = sorted(((name, _aware(getattr(o, attr, None))) for name, attr in STEPS
+                        if getattr(o, attr, None)), key=lambda s: s[1])
+        nodes.append(OrderNode(order=o, number=paid_count if real_paid else None, label=label,
+                               gap_days=gap, lines=lines, bill=bill, kept=kept, steps=steps))
+    return nodes

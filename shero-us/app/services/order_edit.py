@@ -314,12 +314,14 @@ def _bill(order: Order, lines: list[dict], off_dishes: bool) -> tuple[Decimal, D
     does not; the coupon discount stays what it was, at most the dishes."""
     dish_total = money(sum((money(Decimal(str(line.get("unit_price") or 0))
                                   * int(line.get("quantity") or 0)) for line in lines), ZERO))
-    discount = min(money(order.discount), dish_total)
+    # An order's `discount` is the coupon plus the loyalty points (orders.create);
+    # loyalty_discount is the points' part. Each is taken off once.
     loyalty = money(order.loyalty_discount)
-    taxable = max(ZERO, (dish_total - discount if off_dishes else dish_total) - loyalty)
+    coupon = min(max(ZERO, money(order.discount) - loyalty), dish_total)
+    taxable = max(ZERO, (dish_total - coupon if off_dishes else dish_total) - loyalty)
     tax = money(taxable * Decimal(str(settings.tax_percent)) / Decimal("100"))
     total = money(dish_total + money(order.delivery_fee) + money(order.extra_fees) + tax
-                  - discount - loyalty)
+                  - coupon - loyalty)
     return dish_total, tax, total
 
 
