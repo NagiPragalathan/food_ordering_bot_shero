@@ -1,0 +1,76 @@
+{# The whole of one party-menu dish on the Menu tab: its name, code, category,
+   Veg / Non-veg, cuisine, picture, description and sizes. "Add a dish" with
+   d none; a dish's "Edit full details" with d. #}
+{% macro dish_fields(d) -%}
+{% set rows = (d.sizes | length if d else 0) %}
+{% set blanks = [[max_sizes - rows, 1 if d else 3] | min, 0] | max %}
+{% set box = 'mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-normal outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20' %}
+<form method="post" action="{{ url_for('admin_party_menu_dish') }}" enctype="multipart/form-data"
+      class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 {{ 'mt-3 rounded-lg bg-stone-50 p-4' if d else '' }}" data-party-dish-form="{{ d.code if d else 'new' }}"
+      onsubmit="this.querySelector('[data-save]').disabled = true;">
+  <input type="hidden" name="original" value="{{ d.code if d else '' }}">
+  <input type="hidden" name="back_cuisine" value="{{ menu_back.cuisine }}"><input type="hidden" name="back_q" value="{{ menu_back.q }}">
+  <label class="block text-xs font-medium text-stone-600 sm:col-span-2 {{ 'lg:col-span-2' if d else 'lg:col-span-1' }}">Dish name *
+    <input name="name" value="{{ d.name if d else '' }}" required maxlength="200" placeholder="{{ '' if d else 'Chicken 65 (boneless)' }}" class="{{ box }}"></label>
+  {% if not d %}
+  <label class="block text-xs font-medium text-stone-600">Code
+    <input name="code" maxlength="12" placeholder="{{ next_code }}" class="{{ box }} font-mono">
+    <span class="mt-1 block text-[11px] font-normal text-stone-400">Blank gives {{ next_code }}. A picture's file is named by it.</span></label>
+  {% endif %}
+  <label class="block text-xs font-medium text-stone-600">Category
+    <input name="category" value="{{ d.category if d else '' }}" list="party-menu-categories" maxlength="80" placeholder="Party menu" class="{{ box }}">
+    <span class="mt-1 block text-[11px] font-normal text-stone-400">Pick one, or type a new one to start it.</span></label>
+  <label class="block text-xs font-medium text-stone-600">Veg / Non-veg
+    <select name="food" class="{{ box }}" data-party-dish-food>
+      <option value="" {{ 'selected' if not (d and d.food) }}>Work it out from the name{% if d %} ({{ food_labels[d.kind] }}){% endif %}</option>
+      {% for value, label in food_labels.items() %}<option value="{{ value }}" {{ 'selected' if d and d.food == value }}>{{ label }}</option>{% endfor %}
+    </select>
+    <span class="mt-1 block text-[11px] font-normal text-stone-400">Veg side (rice, breads, sambar, desserts) shows with any order.</span></label>
+  <label class="block text-xs font-medium text-stone-600">Cuisine
+    <input name="cuisine" value="{{ d.cuisine if d else (menu_pill.name if menu_pill and menu_pill.slug != 'any' else '') }}" list="party-menu-cuisines" maxlength="40"
+           placeholder="{{ (d.cuisine_shown if d else '') or 'Work it out from the name' }}" class="{{ box }}" data-party-dish-cuisine>
+    <span class="mt-1 block text-[11px] font-normal text-stone-400">What the customer picks before the menu.</span></label>
+  <label class="block text-xs font-medium text-stone-600">{{ 'Replace photo' if d and d.picture else 'Photo' }}
+    <span class="mt-1 flex items-center gap-2">
+      {% if d and d.picture %}<img src="{{ thumb(d.picture) }}" alt="" width="36" height="36" class="h-9 w-9 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}
+      <input type="file" name="picture" accept="image/jpeg,image/png,image/webp"
+             class="w-full min-w-0 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-normal file:mr-2 file:rounded file:border-0 file:bg-stone-100 file:px-2 file:py-1 file:text-xs file:font-medium hover:file:bg-stone-200"></span>
+    {% if d and d.picture %}
+    <span class="mt-1 flex items-center gap-1.5 text-[11px] font-normal text-stone-500"><input type="checkbox" name="picture_remove" value="1" class="h-3.5 w-3.5 rounded border-stone-300"> Remove the picture · empty keeps it</span>
+    {% else %}<span class="mt-1 block text-[11px] font-normal text-stone-400">JPG, PNG or WebP.</span>{% endif %}</label>
+  <label class="block text-xs font-medium text-stone-600 sm:col-span-2 lg:col-span-4">Description
+    <textarea name="description" rows="2" maxlength="600" placeholder="{{ '' if d else 'Crispy boneless chicken, curry leaves and green chilli.' }}" class="{{ box }}">{{ d.description if d else '' }}</textarea></label>
+
+  <div class="sm:col-span-2 lg:col-span-4">
+    <p class="text-xs font-medium text-stone-600">Sizes * <span class="font-normal text-stone-400">· up to {{ max_sizes }}: a tray, so many pieces, so many ml. Untick On menu to hide one{% if d %}; tick Remove to drop one{% endif %}.</span></p>
+    {# A row per size on a computer; a small card per size on a phone. #}
+    {% set cols = 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_4.5rem_4.5rem]' if d else 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_4.5rem]' %}
+    <div class="mt-2 hidden gap-2 text-[11px] font-medium uppercase tracking-wide text-stone-500 sm:grid {{ cols }}">
+      <span>Size</span><span>Price ({{ locale.symbol() }})</span><span>PPP ({{ locale.symbol() }})</span><span class="text-center">On menu</span>{% if d %}<span class="text-center">Remove</span>{% endif %}
+    </div>
+    <div class="mt-1.5 grid gap-2" data-party-dish-sizes>
+      {% for i in range(rows + blanks) %}
+      {% set size = d.sizes[i] if d and i < rows else none %}
+      <div class="grid grid-cols-2 gap-2 rounded-lg border border-stone-200 bg-white p-2.5 sm:items-center sm:border-0 sm:bg-transparent sm:p-0 {{ cols }}" data-size-row>
+        <label class="col-span-2 block sm:col-span-1"><span class="text-[11px] font-medium text-stone-500 sm:sr-only" data-size-number>Size {{ i + 1 }}</span>
+          <input name="size_label" value="{{ size.label if size else '' }}" maxlength="40" placeholder="{{ 'Small Tray' if i == 0 and not size else '' }}" class="{{ box }} sm:mt-0"></label>
+        <label class="block"><span class="text-[11px] font-medium text-stone-500 sm:sr-only">Price ({{ locale.symbol() }})</span>
+          <input name="size_price" value="{{ '%.2f' | format(size.price) if size else '' }}" inputmode="decimal" class="{{ box }} text-right tabular-nums sm:mt-0"></label>
+        <label class="block"><span class="text-[11px] font-medium text-stone-500 sm:sr-only">PPP ({{ locale.symbol() }})</span>
+          <input name="size_ppp" value="{{ '%.2f' | format(size.ppp) if size and size.ppp is not none else '' }}" inputmode="decimal" class="{{ box }} text-right tabular-nums sm:mt-0"></label>
+        <label class="flex items-center gap-2 text-xs text-stone-700 sm:justify-center"><input type="checkbox" name="size_on" value="{{ i }}" {% if not size or size.on_menu %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-brand-600"><span class="sm:sr-only">On menu</span></label>
+        {% if d %}<label class="flex items-center gap-2 text-xs text-red-700 sm:justify-center">{% if size %}<input type="checkbox" name="size_remove" value="{{ i }}" class="h-4 w-4 rounded border-stone-300 text-red-600"><span class="sm:sr-only">Remove</span>{% endif %}</label>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% if rows + blanks < max_sizes %}
+    <button type="button" data-party-size-more data-max="{{ max_sizes }}" class="mt-2 text-xs font-semibold text-brand-700 hover:underline">+ Another size</button>
+    {% endif %}
+  </div>
+
+  <div class="flex flex-wrap items-end justify-between gap-3 sm:col-span-2 lg:col-span-4">
+    <span class="text-[11px] text-stone-400">{% if d %}Saved at once on the party page. Orders already made keep their dishes and prices.{% else %}On the party page as soon as it is saved with a size on the menu.{% endif %}</span>
+    <button data-save class="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700">{% if d %}Save all details{% else %}Add dish{% endif %}</button>
+  </div>
+</form>
+{%- endmacro %}

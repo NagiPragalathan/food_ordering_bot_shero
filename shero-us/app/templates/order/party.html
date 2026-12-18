@@ -112,7 +112,7 @@
           <svg class="h-4 w-4 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
           Meal sessions</p>
         <div class="mt-2 space-y-3" id="sessions"></div>
-        <button type="button" id="session-add" class="mt-3 hidden h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-brand-500 text-sm font-semibold text-brand-700 transition hover:bg-brand-50">+ Add another day</button>
+        <button type="button" id="session-add" class="mt-3 hidden h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-brand-500 text-sm font-semibold text-brand-700 transition hover:bg-brand-50">+ Add another session</button>
         <p id="notice-text" class="mt-3 flex items-start gap-2 rounded-xl bg-mist-100 px-3.5 py-2.5 text-xs leading-relaxed text-stone-600"></p>
 
         <p class="mt-4 hidden rounded-xl bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700" data-error="event" role="alert"></p>
@@ -694,8 +694,8 @@
   // --- the meal sessions -----------------------------------------------------------------
   // A card a day: its date, its guests and the meals on it (breakfast,
   // lunch, snacks, dinner: one or several, each with its own serving time on
-  // a 12-hour clock, whatever the phone's own setting). More days with "Add
-  // another day". What is sent is a session a meal: {meal, date, time:
+  // a 12-hour clock, whatever the phone's own setting). More with "Add
+  // another session". What is sent is a session a meal: {meal, date, time:
   // "18:15", guests}. With several sessions turned off on the Party admin
   // page, it is one day and one meal.
   var days = null;
@@ -791,7 +791,7 @@
     var id = 's' + i, several = !!CFG.multi_sessions;
     var on = function (meal) { return d.meals.some(function (m) { return m.meal === meal; }); };
     return '<div class="rounded-2xl border border-mist-200 bg-white p-3.5 sm:p-4" data-session="' + i + '">' +
-      (days.length > 1 ? '<div class="mb-2 flex items-center justify-between gap-2"><p class="text-[13px] font-semibold text-ink-800">Day ' + (i + 1) + '</p>' +
+      (days.length > 1 ? '<div class="mb-2 flex items-center justify-between gap-2"><p class="text-[13px] font-semibold text-ink-800">Session ' + (i + 1) + '</p>' +
         '<button type="button" data-s-remove="' + i + '" class="-mr-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50">Remove</button></div>' : '') +
       '<p class="text-xs font-medium text-stone-600" id="' + id + '-meal-label">' + (several ? 'Meals <span class="font-normal text-stone-500">(choose one or more)</span>' : 'Meal') + '</p>' +
       '<div class="mt-1.5 grid grid-cols-4 gap-1.5" role="' + (several ? 'group' : 'radiogroup') + '" aria-labelledby="' + id + '-meal-label">' + CFG.meals.map(function (meal) {
@@ -953,7 +953,7 @@
     // A session a meal: each meal on a day, with that day's date and guests.
     var list = [];
     for (var i = 0; i < days.length; i++) {
-      var d = days[i], name = days.length > 1 ? 'Day ' + (i + 1) + ': ' : '';
+      var d = days[i], name = days.length > 1 ? 'Session ' + (i + 1) + ': ' : '';
       if (!d.meals.length) { return fail('event', name + 'Please choose the meal (breakfast, lunch, snacks or dinner).'); }
       if (!d.date) { return fail('event', name + 'Please choose the date.'); }
       for (var j = 0; j < d.meals.length; j++) {
@@ -1823,33 +1823,52 @@
     return {name: name || '', quantity: '', size: '', sizes: sizes || null,
             session: list.length > 1 ? (meal && list.some(function (m) { return m.key === meal; }) ? meal : list[0].key) : ''};
   }
-  // The tray sizes our menu sells ("Small Tray", "10 pcs"...): a dish's own
-  // when it came from the suggestions, else every size on the menu.
-  function menuSizes() {
+  // The tray sizes to choose from: only the trays, not the packs of pieces
+  // (Anand, 18 Dec 2026). The US menu's trays are Small, Medium and Large
+  // Tray; India's are its 1000, 2000 and 3000 ml containers. A dish of
+  // ours: its own trays; else every tray on the menu.
+  var TRAY_ORDER = ['small', 'medium', 'large'];
+  var VOLUME = /(\d+(?:\.\d+)?)\s*(ml|ltr|litres?|liters?|l)\b/i;
+  function isTray(label) { return /tray/i.test(label) || VOLUME.test(label); }
+  function trays(labels) {
     var seen = {}, found = [];
+    labels.forEach(function (label) {
+      if (label && isTray(label) && !seen[label.toLowerCase()]) { seen[label.toLowerCase()] = true; found.push(label); }
+    });
+    function rank(label) {
+      for (var i = 0; i < TRAY_ORDER.length; i++) { if (label.toLowerCase().indexOf(TRAY_ORDER[i]) >= 0) { return i; } }
+      return TRAY_ORDER.length;
+    }
+    function volume(label) {         // in ml: 1000 ml before 2000 ml
+      var m = VOLUME.exec(label);
+      return m ? parseFloat(m[1]) * (/^m/i.test(m[2]) ? 1 : 1000) : 0;
+    }
+    return found.sort(function (a, b) { return rank(a) - rank(b) || volume(a) - volume(b); });
+  }
+  function menuSizes() {
+    var labels = [];
     (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
-      (item.sizes || []).forEach(function (sz) { if (sz.label && !seen[sz.label]) { seen[sz.label] = true; found.push(sz.label); } });
+      (item.sizes || []).forEach(function (sz) { labels.push(sz.label); });
     }); }); });
-    return found;
+    return trays(labels);
   }
   function dishSizes(name) {
     var key = String(name || '').trim().toLowerCase(), found = null;
     (menu || []).forEach(function (c) { c.categories.forEach(function (cat) { cat.items.forEach(function (item) {
       if (!found && String(item.name || '').toLowerCase() === key && item.sizes && item.sizes.length) {
-        found = item.sizes.map(function (sz) { return sz.label; });
+        found = trays(item.sizes.map(function (sz) { return sz.label; }));
       }
     }); }); });
-    return found;
+    return found && found.length ? found : null;       // pieces only: the menu's trays
   }
-  var FIELD = 'h-11 rounded-xl border border-mist-200 bg-white text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
+  var ROW_FIELD = 'h-11 rounded-xl border border-mist-200 bg-white text-[15px] outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
   function sizeField(row, i) {
     var options = (row.sizes && row.sizes.length ? row.sizes : (dishSizes(row.name) || menuSizes())).slice();
     if (!options.length) {           // no sized menu: their own words
-      return '<input type="text" data-custom-size="' + i + '" maxlength="40" value="' + esc(row.size) + '" aria-label="Tray size of item ' + (i + 1) + '" placeholder="Tray size, e.g. Large tray" class="' + FIELD + ' min-w-0 flex-1 px-3">';
+      return '<input type="text" data-custom-size="' + i + '" maxlength="40" value="' + esc(row.size) + '" aria-label="Tray size of item ' + (i + 1) + '" placeholder="Tray size, e.g. Large tray" class="' + ROW_FIELD + ' min-w-0 flex-1 px-3">';
     }
-    if (row.size && options.indexOf(row.size) < 0) { options.push(row.size); }
-    if (options.indexOf('Not sure') < 0) { options.push('Not sure'); }
-    return '<select data-custom-size="' + i + '" aria-label="Tray size of item ' + (i + 1) + '" class="' + FIELD + ' min-w-0 flex-1 px-2.5' + (row.size ? '' : ' text-stone-500') + '">' +
+    if (row.size && options.indexOf(row.size) < 0) { options.push(row.size); }   // saved before
+    return '<select data-custom-size="' + i + '" aria-label="Tray size of item ' + (i + 1) + '" class="' + ROW_FIELD + ' min-w-0 flex-1 px-2.5' + (row.size ? '' : ' text-stone-500') + '">' +
       '<option value="">Tray size</option>' + options.map(function (label) {
         return '<option value="' + esc(label) + '"' + (label === row.size ? ' selected' : '') + '>' + esc(label) + '</option>';
       }).join('') + '</select>';
@@ -1857,7 +1876,7 @@
   function mealField(row, i) {
     var list = meals();
     if (list.length < 2) { return ''; }
-    return '<select data-custom-meal="' + i + '" aria-label="Which meal is item ' + (i + 1) + ' for" class="' + FIELD + ' w-full px-2.5">' +
+    return '<select data-custom-meal="' + i + '" aria-label="Which meal is item ' + (i + 1) + ' for" class="' + ROW_FIELD + ' w-full px-2.5">' +
       list.map(function (m) {
         return '<option value="' + esc(m.key) + '"' + (m.key === row.session ? ' selected' : '') + '>For ' + esc(shortMeal(m.label)) + '</option>';
       }).join('') + '</select>';
@@ -1871,10 +1890,10 @@
     $('rv-custom-items').innerHTML = customRows.map(function (row, i) {
       return '<div class="space-y-2 rounded-xl border border-mist-200 bg-white p-2.5" data-custom-row="' + i + '">' +
         '<div class="flex items-center gap-2">' +
-        '<input type="text" data-custom-name="' + i + '" maxlength="80" value="' + esc(row.name) + '" aria-label="' + (quoteMode ? 'Item ' : 'Dish ') + (i + 1) + '" placeholder="' + (quoteMode ? 'Item, e.g. Masala Dosa' : 'Dish name, e.g. Pepper Chicken') + '" class="' + FIELD + ' min-w-0 flex-1 px-3">' +
+        '<input type="text" data-custom-name="' + i + '" maxlength="80" value="' + esc(row.name) + '" aria-label="' + (quoteMode ? 'Item ' : 'Dish ') + (i + 1) + '" placeholder="' + (quoteMode ? 'Item, e.g. Masala Dosa' : 'Dish name, e.g. Pepper Chicken') + '" class="' + ROW_FIELD + ' min-w-0 flex-1 px-3">' +
         (customRows.length > 1 ? '<button type="button" data-custom-remove="' + i + '" aria-label="Remove item ' + (i + 1) + '" class="flex h-11 w-9 shrink-0 items-center justify-center rounded-xl text-lg text-stone-500 hover:bg-mist-100">×</button>' : '') +
         '</div><div class="flex items-center gap-2">' + sizeField(row, i) +
-        '<input type="number" data-custom-qty="' + i + '" min="1" inputmode="numeric" value="' + esc(row.quantity) + '" aria-label="How many of item ' + (i + 1) + '" placeholder="Qty" class="' + FIELD + ' w-20 shrink-0 px-2 text-center tabular-nums">' +
+        '<input type="number" data-custom-qty="' + i + '" min="1" inputmode="numeric" value="' + esc(row.quantity) + '" aria-label="How many of item ' + (i + 1) + '" placeholder="Qty" class="' + ROW_FIELD + ' w-20 shrink-0 px-2 text-center tabular-nums">' +
         '</div>' + mealField(row, i) + '</div>';
     }).join('');
     $('rv-custom-add').classList.toggle('hidden', customRows.length >= 30);
@@ -1959,7 +1978,15 @@
       return;
     }
     drawSource(); drawCustomRows(); drawDiet(); drawCuisinePref(); drawSuggestions();
-    if (!menu) { loadMenuData().then(function (ok) { if (ok && $('rv-custom').checked) { drawCuisinePref(); drawSuggestions(); } }); }
+    if (!menu) {
+      loadMenuData().then(function (ok) {
+        if (!ok || !$('rv-custom').checked) { return; }
+        drawCuisinePref(); drawSuggestions();
+        // The rows drawn before the menu came had no tray sizes to offer.
+        var typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#rv-custom-items');
+        if (!typing) { drawCustomRows(); }
+      });
+    }
   }
   function drawOwnToggle() {
     var b = $('rv-own'), on = menuExtra;
@@ -2044,7 +2071,7 @@
       var row = customRows[+el.dataset.customName], own = dishSizes(row.name);
       if (own && !(row.sizes && row.sizes.join() === own.join())) {
         row.sizes = own;
-        if (row.size && own.indexOf(row.size) < 0 && row.size !== 'Not sure') { row.size = ''; }
+        if (row.size && own.indexOf(row.size) < 0) { row.size = ''; }
         drawCustomRows();
       }
       drawSuggestions();

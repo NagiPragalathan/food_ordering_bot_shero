@@ -276,7 +276,10 @@ async def test_one_day_can_have_several_meals(session, cfg, rec, client):
     # The page: meals are chosen one or more a day, each with its own time.
     order = await to_link(session, cfg)
     page = client.get(f"/dst/party/{order.token}").text
-    assert "choose one or more" in page and "+ Add another day" in page
+    assert "choose one or more" in page and "+ Add another session" in page and "+ Add another day" not in page
+    # One FIELD in the script: a second one took min-w-0 off the guests box
+    # and pushed its "+" off a phone screen (18 Dec 2026).
+    assert page.count("var FIELD = ") == 1
     assert "' serving time" in page and 'id="session-mode"' not in page
     # Sent as a session a meal: the same date and guests, a time each.
     saved = _sessions(client, order, [_one(cfg, meal="Lunch", guests=60),

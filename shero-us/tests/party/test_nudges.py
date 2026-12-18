@@ -164,7 +164,7 @@ async def test_later_checks_back_on_the_day_they_chose(session, cfg, rec):
     assert await nudges.run(session, at=due + timedelta(minutes=5)) == 1
     kind, body, buttons = rec.last()
     assert kind == "buttons" and "You asked me to check back" in body
-    assert [t for _, t in buttons] == ["Yes, Proceed", "Later", "No"]
+    assert [t for _, t in buttons] == ["Yes, Proceed"]
     assert order.followup_at is None and order.step == c.PROCEED
 
     assert await say(session, cfg, button="party:yes") == "link sent"

@@ -54,6 +54,10 @@ async def test_the_page_asks_the_images_customised_quote_questions(session, cfg,
         if "What&#39;s the occasion?" in page else page.index("What's the occasion?")
     assert 'id="ask-custom"' not in page
     assert "Tray size" in page and "the tray size and how many" in page
+    # Only the trays (Small, Medium, Large), not the packs of pieces (Anand, 18 Dec);
+    # on India's menu the trays are its 1000/2000/3000 ml containers.
+    assert "/tray/i.test(label)" in page and "'Not sure'" not in page
+    assert "VOLUME.test(label)" in page and "volume(a) - volume(b)" in page
     assert "data-custom-quote" in page and "What would you like for your event?" in page
     assert "Select from suggested items" in page and "Enter custom items" in page
     assert "Add items &amp; quantities" in page and "+ Add another item" in page

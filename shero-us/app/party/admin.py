@@ -32,7 +32,8 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
     Loyalty      Party Orders' own points (party/loyalty.py): the rules (off
                  until switched on), who has points, every change, a hand
                  adjustment
-    Kitchens     the kitchens and the party orders each has had (party/reports.py)
+    Kitchens     the kitchens (SMO's, laid out like its Kitchens page) and the party
+                 orders each has had (party/kitchen_views.py, party/reports.py)
     Payouts      what each kitchen is owed for its paid party orders (PPP), by
                  dates, and as a CSV - admins only, as the PPP is
     Customers    everyone who started a party order, by WhatsApp number; their
@@ -44,9 +45,10 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -62,8 +64,9 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyEvent, PartyOrder
 from app.db.session import get_session
-from app.party import (config, coupons, delivery, editing, flow, imports, loyalty,
-                       nudge_views, nudges, orders, payments, reports, rules, sending)
+from app.party import (config, coupons, delivery, editing, flow, imports, kitchen_views,
+                       loyalty, nudge_views, nudges, orders, payments, reports, rules,
+                       sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import sessions as meal_sessions
@@ -216,6 +219,38 @@ def _between(first: date | None, last: date | None, by: str = "event", tz=None) 
     return where
 
 
+def _kitchen_filter(kitchen: str | None) -> list:
+    """?kitchen= on the Orders tab (the Kitchens tab's "View party orders"):
+    one kitchen's party orders; `none`, those with no kitchen yet."""
+    kitchen = (kitchen or "").strip()
+    if kitchen == "none":
+        return [PartyOrder.outlet_id.is_(None)]
+    try:
+        return [PartyOrder.outlet_id == uuid.UUID(kitchen)] if kitchen else []
+    except ValueError:
+        return []
+
+
+async def _kitchen_name(session, kitchen: str) -> str:
+    """The kitchen the Orders tab is filtered to, for its chip."""
+    from app.db.models import Outlet
+
+    if kitchen == "none":
+        return reports.NO_KITCHEN
+    outlet = await session.get(Outlet, uuid.UUID(kitchen))
+    if outlet is not None:
+        return outlet.name
+    # A kitchen since removed: the name its orders kept.
+    return await session.scalar(select(PartyOrder.outlet_name).where(
+        PartyOrder.outlet_id == uuid.UUID(kitchen)).limit(1)) or "A removed kitchen"
+
+
+def _path(url: str) -> str:
+    """A page's path and query only: what a form sends as `back`."""
+    parts = urlsplit(url)
+    return parts.path + (f"?{parts.query}" if parts.query else "")
+
+
 def _search(q: str | None) -> list:
     """The search box: order number, name or WhatsApp number (list and CSV)."""
     q = (q or "").strip()
@@ -260,7 +295,7 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
                      by: str = "", edit: str = "", tests: str = "", dish: str = "",
                      part: str = "", status: str = "", lead_flow: str = Query("", alias="flow"),
-                     fresh: str = "",
+                     fresh: str = "", cuisine: str = "", find: str = "", kitchen: str = "",
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
@@ -327,7 +362,10 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         first, last = event_days(day_from, day_to)
         between = _between(first, last, by, cfg.tz)
         open_ = PartyOrder.closed_at.is_(None)
-        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
+        # The Orders tab's stage chips count the kitchen it is filtered to.
+        one_kitchen = _kitchen_filter(kitchen) if tab == "orders" else []
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between,
+                                      *one_kitchen)
                   for stage in c.STAGES}
         context.update(
             stages=stages, by=by, date_by=DATE_BY,
@@ -339,7 +377,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             shortcuts=_shortcuts(datetime.now(cfg.tz).date()))
 
     if tab == "orders":
-        where = _filter(view) + between + _search(q)
+        by_kitchen = _kitchen_filter(kitchen)
+        kitchen = kitchen.strip() if by_kitchen else ""
+        where = _filter(view) + between + _search(q) + by_kitchen
         total = await _count(session, *where)
         paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
         page = paged.number
@@ -348,12 +388,15 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             .order_by(PartyOrder.needs_executive.desc(), PartyOrder.last_activity_at.desc())
             .offset(paged.offset).limit(paged.size))).scalars().all()
         kept = {"from": first.isoformat() if first else "", "to": last.isoformat() if last else "",
-                **({"by": by} if by != "event" else {})}
+                **({"by": by} if by != "event" else {}), **({"kitchen": kitchen} if kitchen else {})}
+        # The view links and the CSV keep the kitchen too.
+        context["days"] = {**context["days"], **({"kitchen": kitchen} if kitchen else {})}
         context.update(
             rows=rows, total=total, page=page, pages=paged.pages, pager=paged,
             # The pager's links keep the tab, the view, the search and the dates.
             pager_url=lambda **kw: _url(request, tab="orders", view=view, q=q, **{**kept, **kw}),
-            view=view, views=VIEWS, query=q,
+            view=view, views=VIEWS, query=q, kitchen_filter=kitchen,
+            kitchen_filter_name=await _kitchen_name(session, kitchen) if kitchen else "",
             next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
             subtotals={row.number: rules.subtotal(row) for row in rows})
     elif tab == "dashboard":
@@ -412,17 +455,27 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         # ?dish=P01 opens that dish's form, ?dish=new an empty one (admins).
         editing_dish = (next((d for d in party.dishes if d.code == dish), None)
                         if dish and dish != "new" else None)
+        # Laid out as the SMO Menu page: a pill per cuisine, a search, a
+        # folding section per category; each dish's prices changed on its row.
+        form_context = _menu_form_context(party, cuisine, q)
+        groups = party_menu.browse(party, cuisine=form_context["menu_back"]["cuisine"],
+                                   query=q, keep=editing_dish.code if editing_dish else "")
+        whole = dict(party.categories(hidden=True))
+        context.update(form_context, menu_pills=form_context["menu_pills"],
+                       menu_cuisine=form_context["menu_back"]["cuisine"],
+                       menu_query=form_context["menu_back"]["q"], menu_groups=groups,
+                       menu_shown=sum(len(dishes) for _, dishes in groups),
+                       # Each category as a whole (its footer's Hide all / Show all).
+                       menu_whole={name: {"dishes": len(dishes),
+                                          "on": any(s.on_menu for d in dishes for s in d.sizes),
+                                          "off": any(not s.on_menu for d in dishes
+                                                     for s in d.sizes)}
+                                   for name, dishes in whole.items()})
         context.update(party_menu=party, menu_counts=party.counts(), menu_by=saved_by,
                        menu_at=_local(cfg, saved_at) if saved_at else "",
-                       thumb=media_thumbs.thumb_url,
                        with_pictures=sum(1 for dish in party.dishes if dish.picture),
                        dish_form=current_user.is_admin and (dish == "new" or editing_dish),
-                       editing_dish=editing_dish, max_sizes=party_menu.MAX_SIZES,
-                       next_code=party_menu.next_code(party),
-                       menu_categories=[name for name, _ in party.categories(hidden=True)],
-                       food_labels=party_menu.FOOD_LABELS,
-                       menu_cuisines=sorted({*party.cuisines(),
-                                             *(c for c, _ in party_menu.CUISINE_WORDS)}))
+                       editing_dish=editing_dish)
     elif tab == "offers":
         found = await party_offers.load(session)
         today = rules.today(cfg)
@@ -460,8 +513,12 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                        points={n: v["balance"] for n, v in points.items()},
                        loyalty_on=(await loyalty.policy(session)).enabled)
     elif tab == "kitchens":
-        context.update(kitchen_lines=await reports.kitchens(session),
-                       kitchens_url=str(request.url_for("admin_kitchens")))
+        # Laid out like SMO's Kitchens page, with each kitchen's party orders
+        # (party/kitchen_views.py). Edit, Pause and Add come back here (`back`).
+        found = await kitchen_views.context(session, find=find, status=status, q=q)
+        context.update(found, kitchens_url=str(request.url_for("admin_kitchens")),
+                       kitchens_back=_path(_url(request, tab="kitchens", find=find,
+                                                status=found["status"])))
     elif tab == "payouts":
         first, last = event_days(day_from, day_to)
         if not (day_from or day_to):
@@ -1111,6 +1168,43 @@ async def clear_menu(request: Request, session: AsyncSession = Depends(get_sessi
                                       "everyday menu (Settings: Cuisines)."))
 
 
+def _menu_form_context(party: party_menu.PartyMenu, cuisine: str, q: str) -> dict:
+    """What the Menu tab's dish form needs (admin/_party_dish_form.html): on
+    the tab itself, and alone for a dish's Edit full details when it opens."""
+    pills = party_menu.cuisine_tabs(party)
+    pill = next((p for p in pills if p["slug"] == cuisine), None)
+    return {"menu_pills": pills, "menu_pill": pill,
+            "menu_back": {"cuisine": pill["slug"] if pill else "", "q": (q or "").strip()},
+            "thumb": media_thumbs.thumb_url, "max_sizes": party_menu.MAX_SIZES,
+            "next_code": party_menu.next_code(party), "food_labels": party_menu.FOOD_LABELS,
+            "menu_categories": [name for name, _ in party.categories(hidden=True)],
+            "menu_cuisines": sorted({*party.cuisines(),
+                                     *(c_ for c_, _ in party_menu.CUISINE_WORDS)})}
+
+
+@router.get("/menu/dish/form", name="admin_party_menu_dish_form")
+async def dish_form(request: Request, code: str = "", cuisine: str = "", q: str = "",
+                    session: AsyncSession = Depends(get_session),
+                    current_user: AdminUser = Depends(require_admin)):
+    """One dish's Edit full details on the Menu tab, fetched when it is opened
+    (61 dishes' whole forms at once would make the page heavy)."""
+    _admins_only(current_user)
+    party = await party_menu.load(session, fresh=True)
+    found = next((d for d in party.dishes if d.code == code.strip().upper()), None)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No such dish on the party menu")
+    return render(request, "admin/_party_dish_form_one.html",
+                  {"current_user": current_user, "d": found,
+                   **_menu_form_context(party, cuisine, q)})
+
+
+def _menu_url(request: Request, form, **query) -> str:
+    """Back to the Menu tab as it was: the cuisine pill and search the form
+    was sent from (its back_cuisine / back_q fields)."""
+    return _url(request, tab="menu", cuisine=str(form.get("back_cuisine") or ""),
+                q=str(form.get("back_q") or ""), **query)
+
+
 @router.post("/menu/dish", name="admin_party_menu_dish")
 async def save_dish(request: Request, session: AsyncSession = Depends(get_session),
                     current_user: AdminUser = Depends(require_admin)):
@@ -1120,7 +1214,7 @@ async def save_dish(request: Request, session: AsyncSession = Depends(get_sessio
     _admins_only(current_user)
     form = await request.form()
     original = str(form.get("original") or "").strip().upper()
-    back = _url(request, tab="menu", dish=original or "new")
+    back = _menu_url(request, form, dish=original or "new")
     sizes = [{"label": label, "price": price, "ppp": ppp,
               "on_menu": str(index) in form.getlist("size_on")}
              for index, (label, price, ppp) in enumerate(zip(
@@ -1154,7 +1248,7 @@ async def save_dish(request: Request, session: AsyncSession = Depends(get_sessio
     said = f"{saved.name} ({saved.code}) {'saved' if original else 'added to the party menu'}."
     if not menu.active:
         said += " Nothing on the menu is on sale, so the party page shows the everyday menu."
-    return redirect(_url(request, tab="menu") + f"#dish-{saved.code}", flash=("success", said))
+    return redirect(_menu_url(request, form) + f"#dish-{saved.code}", flash=("success", said))
 
 
 @router.post("/menu/dish/delete", name="admin_party_menu_dish_delete")
@@ -1162,17 +1256,77 @@ async def delete_dish(request: Request, session: AsyncSession = Depends(get_sess
                       current_user: AdminUser = Depends(require_admin)):
     """One dish taken off the party menu. Orders that have it keep their lines."""
     _admins_only(current_user)
-    code = str((await request.form()).get("code") or "").strip().upper()
+    form = await request.form()
+    code = str(form.get("code") or "").strip().upper()
     try:
         menu, gone = party_menu.without_dish(await party_menu.load(session, fresh=True), code)
     except party_menu.MenuError as exc:
-        return redirect(_url(request, tab="menu"), flash=("error", str(exc)))
+        return redirect(_menu_url(request, form), flash=("error", str(exc)))
     await party_menu.save(session, menu, current_user.email)
     log.info("party_menu_dish_deleted", code=code, by=current_user.email)
     said = f"{gone.name} ({gone.code}) is off the party menu. Orders that have it keep it."
     if not menu.active:
         said += " Nothing is left on sale, so the party page shows the everyday menu."
-    return redirect(_url(request, tab="menu"), flash=("success", said))
+    return redirect(_menu_url(request, form), flash=("success", said))
+
+
+@router.post("/menu/dish/prices", name="admin_party_menu_dish_prices")
+async def dish_prices(request: Request, session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """One dish's prices, PPP and On menu saved from its row on the Menu tab,
+    as the SMO Menu page's quick edit: it sends nothing else, so it cannot
+    blank a description. Admins only, as the PPP is."""
+    _admins_only(current_user)
+    form = await request.form()
+    code = str(form.get("code") or "").strip().upper()
+    on = set(form.getlist("size_on"))
+    rows = [{"key": key, "price": price, "ppp": ppp, "on_menu": str(index) in on}
+            for index, (key, price, ppp) in enumerate(zip(
+                form.getlist("size_key"), form.getlist("size_price"), form.getlist("size_ppp")))]
+    try:
+        menu, saved = party_menu.with_prices(await party_menu.load(session, fresh=True),
+                                             code, rows)
+    except party_menu.MenuError as exc:
+        # No #dish-: the message is at the top of the page.
+        return redirect(_menu_url(request, form), flash=("error", str(exc)))
+    await party_menu.save(session, menu, current_user.email)
+    log.info("party_menu_prices_saved", code=code, by=current_user.email)
+    said = f"{saved.name} ({saved.code}) saved."
+    if not saved.on_sale():
+        said += " None of its sizes is on the menu now, so the party page does not show it."
+    if not menu.active:
+        said += " Nothing on the menu is on sale, so the party page shows the everyday menu."
+    return redirect(_menu_url(request, form) + f"#dish-{code}", flash=("success", said))
+
+
+@router.post("/menu/category", name="admin_party_menu_category")
+async def menu_category(request: Request, session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """A whole category of the party menu renamed, or every size of its dishes
+    put on the menu or taken off it (its section's footer on the Menu tab)."""
+    _admins_only(current_user)
+    form = await request.form()
+    name, action = str(form.get("category") or ""), str(form.get("action") or "")
+    back = _menu_url(request, form)
+    if action not in ("rename", "show", "hide"):
+        return redirect(back, flash=("error", "Choose Rename, Show all or Hide all."))
+    try:
+        menu, count = party_menu.with_category(
+            await party_menu.load(session, fresh=True), name,
+            rename=str(form.get("new_name") or "") if action == "rename" else None,
+            on_menu=None if action == "rename" else action == "show")
+    except party_menu.MenuError as exc:
+        return redirect(back, flash=("error", str(exc)))
+    await party_menu.save(session, menu, current_user.email)
+    log.info("party_menu_category", category=name, action=action, dishes=count,
+             by=current_user.email)
+    dishes = f"{count} dish{'es' if count != 1 else ''}"
+    said = {"rename": f"{name} is now {str(form.get('new_name') or '').strip()} ({dishes}).",
+            "show": f"Every size of {name} is on the menu ({dishes}).",
+            "hide": f"{name} is off the menu ({dishes}); the party page does not show it."}[action]
+    if not menu.active:
+        said += " Nothing on the menu is on sale, so the party page shows the everyday menu."
+    return redirect(back, flash=("success", said))
 
 
 @router.post("/customers/edit", name="admin_party_customer")
@@ -1525,14 +1679,14 @@ CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "E
 @router.get("/export.csv", name="admin_party_export")
 async def export(view: str = "all",
                  day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
-                 by: str = "", q: str = "",
+                 by: str = "", q: str = "", kitchen: str = "",
                  session: AsyncSession = Depends(get_session),
                  current_user: AdminUser = Depends(require_admin)):
-    """The rows the list shows: its view, dates and search. With no `view` at
-    all (a bare link) it is everything."""
+    """The rows the list shows: its view, dates, search and kitchen. With no
+    `view` at all (a bare link) it is everything."""
     cfg = await config.load(session)
     rows = (await session.execute(
-        select(PartyOrder).where(*_filter(view), *_search(q),
+        select(PartyOrder).where(*_filter(view), *_search(q), *_kitchen_filter(kitchen),
                                  *_between(*event_days(day_from, day_to), date_by(by), cfg.tz))
         .order_by(PartyOrder.created_at.desc())
         .limit(5000))).scalars().all()

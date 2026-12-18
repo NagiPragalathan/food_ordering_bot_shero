@@ -1,5 +1,5 @@
 """The Party Orders conversation on WhatsApp: the welcome, the name, the
-number confirmed (Yes, Proceed / Later / No), the email only when its
+number confirmed (Yes, Proceed), the email only when its
 question is switched on, and then one link to the party page."""
 
 from __future__ import annotations
@@ -20,12 +20,12 @@ async def test_party_order_gets_the_welcome_then_the_name_then_the_link(session,
     assert buttons == [("party:start", "Start Party Order"), ("party:track", "Track Existing Order")]
 
     assert await say(session, cfg, button="party:start", title="Start Party Order") == "asked name"
-    assert "May I know your name" in rec.last()[1]
+    assert rec.last()[1] == "May I know your name?"          # no "Lovely!" (Anand, 18 Dec)
 
     assert await say(session, cfg, "priya raman") == "asked to proceed"
     kind, body, buttons = rec.last()
     assert body.startswith("Thanks Priya!") and "••••• 0001" in body
-    assert [t for _, t in buttons] == ["Yes, Proceed", "Later", "No"]
+    assert [t for _, t in buttons] == ["Yes, Proceed"]       # no Later / No (Anand, 18 Dec)
 
     # The email question is off by default: Yes goes straight to the link.
     assert await say(session, cfg, button="party:yes", title="Yes, Proceed") == "link sent"
@@ -62,12 +62,21 @@ async def test_the_email_question_can_be_skipped(session, cfg, rec):
 
 
 async def test_no_closes_the_journey_politely(session, cfg, rec):
+    # No is no longer a button; typed (or tapped in an older chat) it still works.
     await say(session, cfg, "party order")
     await say(session, cfg, button="party:start")
     await say(session, cfg, "Priya")
     assert await say(session, cfg, button="party:no", title="No") == "declined"
     assert "No problem, Priya" in rec.last()[1]
     assert await _order(session) is None            # closed: nothing open for the number
+
+
+async def test_typed_later_and_no_still_work(session, cfg, rec):
+    await say(session, cfg, "party order")
+    await say(session, cfg, button="party:start")
+    await say(session, cfg, "Priya")
+    assert await say(session, cfg, "later") == "asked when"
+    assert rec.buttons() == ["Tomorrow", "In 3 days", "Next week"]
 
 
 async def test_later_asks_when_and_keeps_the_date(session, cfg, rec):
