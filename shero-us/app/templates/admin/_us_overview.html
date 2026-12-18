@@ -78,7 +78,7 @@
   {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
   {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
   {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
-  {{ kpi('leads', 'Reported leads', k.leads,
+  {{ kpi('leads', 'Total leads', k.leads,
          ['SMO %d · Website —' | format(k.leads), lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
          url_for('admin_customers') ~ '?' ~ us.leads_query,
          [('WhatsApp bot (SMO)', k.leads), ('Website: not reported to the dashboard', '—')] + src
@@ -86,11 +86,11 @@
             if stats.meta_split_unknown else [('From our Meta campaigns', stats.meta_leads)])
          + [('Uploaded people, not counted', stats.uploaded)], tone='accent') }}
   {% else %}
-  {{ kpi('leads', 'Reported leads', '—', bot_only, url_for('admin_customers') ~ '?' ~ us.leads_query,
+  {{ kpi('leads', 'Total leads', '—', bot_only, url_for('admin_customers') ~ '?' ~ us.leads_query,
          [('Leads are the WhatsApp bot\'s; the website reports none to the dashboard', '')]) }}
   {% endif %}
-  {{ kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ reported leads' if p.bot else bot_only, '#meta-campaigns',
-         [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ reported leads', k.leads if k.leads is not none else '—'),
+  {{ kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ total leads' if p.bot else bot_only, '#meta-campaigns',
+         [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ total leads', k.leads if k.leads is not none else '—'),
           ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')]) }}
   {{ kpi('booked', 'Booked', k.booked, 'every order placed', orders_url,
          [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),

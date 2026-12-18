@@ -1,7 +1,7 @@
 """The SMO US Dashboard's performance overview (owner, 18 Dec 2026): the
 modules at the top of the page, in the owner's layout.
 
-  KPI row          ad spend, reported leads, CPL, booked, delivered, revenue, blended ROAS
+  KPI row          ad spend, total leads, CPL, booked, delivered, revenue, blended ROAS
   Order status     delivered / open / cancelled as one bar, with what is behind each
   Customer mix     completed orders and revenue from new and existing customers
   Cuisine          revenue and orders per cuisine
@@ -46,7 +46,7 @@ def share(part, whole) -> Decimal | None:
 @dataclass
 class Kpis:
     ad_spend: Decimal | None       # None: Meta not set up, not readable, or not the bot's channel
-    leads: int | None              # the WhatsApp bot's reported leads; None off the bot's channels
+    leads: int | None              # the WhatsApp bot's leads (Total leads); None off the bot's channels
     website_leads: int | None      # the website reports none to us: always None for now
     cpl: Decimal | None
     booked: int

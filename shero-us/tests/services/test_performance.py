@@ -164,5 +164,5 @@ def test_the_largest_drop_names_its_two_steps():
 
 async def test_the_website_channel_has_no_bot_figures(session, everything):
     block = _page(session, f"{QUERY}&channel=website")
-    assert stat(block, "Delivered") == "8" and stat(block, "Reported leads") == "—"
+    assert stat(block, "Delivered") == "8" and stat(block, "Total leads") == "—"
     assert "data-conversion-funnel" not in block and "data-reorder-funnel" not in block
