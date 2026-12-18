@@ -80,70 +80,215 @@
 {# 1. The KPI row: seven cards, every one the same height; each opens its list. #}
 {# Two rows at every width (owner, 18 Dec 2026): spend, leads and orders
    first; new and repeat orders, revenue and ROAS under them. #}
-<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis>
-<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
-  {{ kpi('ad-spend', 'Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—',
+{% set cards = {} %}
+  {% set _ = cards.update({'ad-spend': kpi('ad-spend', 'Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—',
          ('Meta ads' if k.ad_spend is not none else (no_meta or bot_only)) if p.bot else bot_only, '#meta-campaigns',
          [('Meta ads, WhatsApp bot campaigns, in these dates', money(k.ad_spend) if k.ad_spend is not none else '—'),
-          ('The website and party orders have no ad spend here', '')]) }}
+          ('The website and party orders have no ad spend here', '')])}) %}
   {% if p.bot %}
   {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
   {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
   {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
-  {{ kpi('leads', 'Total leads', k.leads,
+  {% set _ = cards.update({'leads': kpi('leads', 'Total leads', k.leads,
          ['SMO %d · Website —' | format(k.leads), lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
          url_for('admin_customers') ~ '?' ~ us.leads_query,
          [('WhatsApp bot (SMO)', k.leads), ('Website: not reported to the dashboard', '—')] + src
          + ([("Campaign split unavailable: Meta's ad list could not be read; it is tried again every 10 minutes", '')]
             if stats.meta_split_unknown else [('From our Meta campaigns', stats.meta_leads)])
-         + [('Uploaded people, not counted', stats.uploaded)], tone='accent') }}
+         + [('Uploaded people, not counted', stats.uploaded)], tone='accent')}) %}
   {% else %}
-  {{ kpi('leads', 'Total leads', '—', bot_only, url_for('admin_customers') ~ '?' ~ us.leads_query,
-         [('Leads are the WhatsApp bot\'s; the website reports none to the dashboard', '')]) }}
+  {% set _ = cards.update({'leads': kpi('leads', 'Total leads', '—', bot_only, url_for('admin_customers') ~ '?' ~ us.leads_query,
+         [('Leads are the WhatsApp bot\'s; the website reports none to the dashboard', '')])}) %}
   {% endif %}
-  {{ kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ total leads' if p.bot else bot_only, '#meta-campaigns',
+  {% set _ = cards.update({'cpl': kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ total leads' if p.bot else bot_only, '#meta-campaigns',
          [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ total leads', k.leads if k.leads is not none else '—'),
-          ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')]) }}
-  {{ kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
+          ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')])}) %}
+  {% set _ = cards.update({'booked': kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
          [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),
-          ('Completed on the delivery day; open and cancelled on the day placed (US Eastern)', '')]) }}
-  {{ kpi('delivered', 'Delivered Orders', k.delivered,
+          ('Completed on the delivery day; open and cancelled on the day placed (US Eastern)', '')])}) %}
+  {% set _ = cards.update({'delivered': kpi('delivered', 'Delivered Orders', k.delivered,
          ('SMO %d · Web %d · Party %d' | format(us.combined.by_channel.smo.completed, us.combined.by_channel.website.completed, us.combined.by_channel.party.completed)) if us.channel == 'all' else 'paid and delivered',
          orders_url ~ '&bucket=completed',
          [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),
-          ('Party', us.combined.by_channel.party.completed), ('Counted on the delivery day, US Eastern', '')]) }}
+          ('Party', us.combined.by_channel.party.completed), ('Counted on the delivery day, US Eastern', '')])}) %}
   {% set t = us.combined.total %}
-</div>
-<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-kpi-row="2">
   {# New and repeat orders (owner, 18 Dec 2026): delivered orders of a
      customer's first order ever, or of one who had ordered before; any
      channel, matched on the phone. #}
-  {{ kpi('new-orders', 'New Orders', t.new_customers,
+  {% set _ = cards.update({'new-orders': kpi('new-orders', 'New Orders', t.new_customers,
          ('%s · %s of delivered' | format(money(t.new_revenue), pct(p.mix.new.share))) if t.completed else 'first order ever',
          orders_url ~ '&bucket=completed&customer=new',
          [("Delivered orders that were the customer's first order ever", t.new_customers),
           ('Their revenue', money(t.new_revenue)),
           ('Repeat orders (ordered before)', t.existing_customers),
-          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent') }}
-  {{ kpi('repeat-orders', 'Repeat Orders', t.existing_customers,
+          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent')}) %}
+  {% set _ = cards.update({'repeat-orders': kpi('repeat-orders', 'Repeat Orders', t.existing_customers,
          ('%s · %s of delivered' | format(money(t.existing_revenue), pct(p.mix.existing.share))) if t.completed else 'ordered before',
          orders_url ~ '&bucket=completed&customer=existing',
          [('Delivered orders of customers who ordered before', t.existing_customers),
           ('Their revenue', money(t.existing_revenue)),
           ('First-ever orders (new customers)', t.new_customers),
-          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent') }}
-  {{ kpi('revenue', 'Revenue', money(k.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
+          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent')}) %}
+  {% set _ = cards.update({'revenue': kpi('revenue', 'Revenue', money(k.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
          [('What customers paid (delivered orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
          + ([('WhatsApp (SMO)', money(us.combined.by_channel.smo.revenue)), ('Website', money(us.combined.by_channel.website.revenue)),
-             ('Party', money(us.combined.by_channel.party.revenue))] if us.channel == 'all' else []), tone='good') }}
-  {{ kpi('roas', 'ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—',
+             ('Party', money(us.combined.by_channel.party.revenue))] if us.channel == 'all' else []), tone='good')}) %}
+  {% set _ = cards.update({'roas': kpi('roas', 'ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—',
          'revenue ÷ ad spend' if p.bot else bot_only, '#meta-campaigns',
          [('Revenue (every channel shown)', money(k.revenue)), ('÷ Meta ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'),
-          ('Website and party revenue are counted against the bot\'s ads too', '')]) }}
-</div>
-</div>
+          ('Website and party revenue are counted against the bot\'s ads too', '')])}) %}
+{{ kpi_rows(cards, p.kpi_order, p.arrange_url) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
+{% endmacro %}
+
+{# The KPI cards in two rows (5, then the rest), in the business's saved order
+   (owner, 18 Dec 2026: "let team arrange the KPI cards order drag and move";
+   one order per business, the whole team's). `cards` is {key: card}; an
+   admin gets "Arrange cards": drag a card, or move it with its arrows, then
+   Save order (admin/routes/dashboard.py kpi_order_save). #}
+{% macro kpi_rows(cards, order, arrange_url, extra_attr='') %}
+<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board {{ extra_attr }}
+     {% if arrange_url %}data-save-url="{{ arrange_url }}"{% endif %}>
+  {% if arrange_url %}
+  <div class="flex flex-wrap items-center justify-end gap-2 text-xs" data-kpi-tools>
+    <span class="mr-auto hidden text-stone-600" data-kpi-hint>Drag a card to its place, or use its arrows. Saved for everyone on this dashboard.</span>
+    <span class="hidden font-semibold" role="status" aria-live="polite" data-kpi-status></span>
+    <button type="button" data-kpi-arrange class="rounded-lg px-3 py-1.5 font-semibold text-brand-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Arrange cards</button>
+    <button type="button" data-kpi-reset class="hidden rounded-lg px-3 py-1.5 font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Reset to default</button>
+    <button type="button" data-kpi-cancel class="hidden rounded-lg px-3 py-1.5 font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+    <button type="button" data-kpi-save class="hidden rounded-lg bg-brand-600 px-3 py-1.5 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Save order</button>
+  </div>
+  {% endif %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
+    {% for key in order[:5] if key in cards %}{{ cards[key] }}{% endfor %}
+  </div>
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-kpi-row="2">
+    {% for key in order[5:] if key in cards %}{{ cards[key] }}{% endfor %}
+  </div>
+</div>
+{% if arrange_url %}
+<script>
+  (function () {
+    const board = document.currentScript.previousElementSibling;
+    if (!board || !board.hasAttribute('data-kpi-board')) return;
+    const rows = [board.querySelector('[data-kpi-row="1"]'), board.querySelector('[data-kpi-row="2"]')];
+    const $ = function (sel) { return board.querySelector(sel); };
+    const cards = function () { return Array.from(board.querySelectorAll('[data-kpi-row] > [data-us-card]')); };
+    const keys = function () { return cards().map(function (c) { return c.dataset.usCard; }); };
+    let editing = false, start = keys(), dragged = null;
+
+    // Five in the first row, the rest in the second, whatever the order.
+    function flow(list) {
+      list.forEach(function (card, i) { rows[i < 5 ? 0 : 1].appendChild(card); });
+    }
+    function move(card, by) {
+      const list = cards(), i = list.indexOf(card), j = i + by;
+      if (j < 0 || j >= list.length) return;
+      list.splice(i, 1);
+      list.splice(j, 0, card);
+      flow(list);
+      card.querySelector('[data-kpi-move="' + (by < 0 ? 'left' : 'right') + '"]').focus();
+    }
+    function say(text, bad) {
+      const s = $('[data-kpi-status]');
+      s.textContent = text;
+      s.className = 'font-semibold ' + (bad ? 'text-red-700' : 'text-emerald-700');
+    }
+    function tools(on) {
+      editing = on;
+      ['[data-kpi-reset]', '[data-kpi-cancel]', '[data-kpi-save]', '[data-kpi-hint]'].forEach(function (sel) {
+        $(sel).classList.toggle('hidden', !on);
+      });
+      $('[data-kpi-arrange]').classList.toggle('hidden', on);
+      cards().forEach(function (card) {
+        card.draggable = on;
+        card.classList.toggle('cursor-move', on);
+        card.querySelector('a').classList.toggle('ring-2', on);
+        card.querySelector('a').classList.toggle('ring-brand-300', on);
+        let bar = card.querySelector('[data-kpi-mover]');
+        if (on && !bar) {
+          const name = card.querySelector('a > div').textContent.trim();
+          bar = document.createElement('div');
+          bar.setAttribute('data-kpi-mover', '');
+          bar.className = 'absolute right-2 top-2 z-10 flex gap-1';
+          bar.innerHTML = '<button type="button" data-kpi-move="left" class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-stone-700 shadow ring-1 ring-stone-200 hover:bg-stone-50">&larr;</button>' +
+                          '<button type="button" data-kpi-move="right" class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-stone-700 shadow ring-1 ring-stone-200 hover:bg-stone-50">&rarr;</button>';
+          bar.children[0].setAttribute('aria-label', 'Move ' + name + ' earlier');
+          bar.children[1].setAttribute('aria-label', 'Move ' + name + ' later');
+          bar.children[0].addEventListener('click', function (e) { e.preventDefault(); move(card, -1); });
+          bar.children[1].addEventListener('click', function (e) { e.preventDefault(); move(card, 1); });
+          card.appendChild(bar);
+        }
+        if (bar) bar.classList.toggle('hidden', !on);
+      });
+    }
+    // While arranging, a card is not a link (a click would leave the page).
+    board.addEventListener('click', function (e) {
+      if (editing && e.target.closest('[data-us-card] a')) e.preventDefault();
+    }, true);
+    board.addEventListener('dragstart', function (e) {
+      const card = e.target.closest && e.target.closest('[data-us-card]');
+      if (!editing || !card) return;
+      dragged = card;
+      card.classList.add('opacity-50');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.usCard);
+    });
+    board.addEventListener('dragover', function (e) {
+      if (!editing || !dragged) return;
+      const over = e.target.closest('[data-us-card]');
+      e.preventDefault();
+      if (!over || over === dragged) return;
+      const list = cards(), r = over.getBoundingClientRect();
+      list.splice(list.indexOf(dragged), 1);
+      const at = list.indexOf(over) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+      list.splice(at, 0, dragged);
+      flow(list);
+    });
+    board.addEventListener('drop', function (e) { if (editing) e.preventDefault(); });
+    board.addEventListener('dragend', function () {
+      if (dragged) dragged.classList.remove('opacity-50');
+      dragged = null;
+    });
+    function post(body) {
+      return fetch(board.dataset.saveUrl, {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      }).then(function (r) { return r.json().then(function (d) { return {ok: r.ok && d.ok, data: d}; }); });
+    }
+    $('[data-kpi-arrange]').addEventListener('click', function () { start = keys(); say('', false); tools(true); });
+    $('[data-kpi-cancel]').addEventListener('click', function () {
+      const byKey = {};
+      cards().forEach(function (c) { byKey[c.dataset.usCard] = c; });
+      flow(start.map(function (k) { return byKey[k]; }));
+      tools(false);
+    });
+    $('[data-kpi-save]').addEventListener('click', function () {
+      const button = this;
+      button.disabled = true;
+      post({order: keys()}).then(function (res) {
+        button.disabled = false;
+        if (!res.ok) { say(res.data.error || 'Not saved. Try again.', true); return; }
+        start = keys();
+        tools(false);
+        say('Order saved for everyone.', false);
+      }).catch(function () { button.disabled = false; say('Not saved: the server could not be reached.', true); });
+    });
+    $('[data-kpi-reset]').addEventListener('click', function () {
+      post({reset: true}).then(function (res) {
+        if (!res.ok) { say(res.data.error || 'Not reset. Try again.', true); return; }
+        const byKey = {};
+        cards().forEach(function (c) { byKey[c.dataset.usCard] = c; });
+        flow(res.data.order.map(function (k) { return byKey[k]; }).filter(Boolean));
+        start = keys();
+        tools(false);
+        say('Default order back for everyone.', false);
+      }).catch(function () { say('Not reset: the server could not be reached.', true); });
+    });
+  })();
+</script>
+{% endif %}
 {% endmacro %}
 
 {# Everything below the KPI row, shared by SMO US and SMO India: it reads only

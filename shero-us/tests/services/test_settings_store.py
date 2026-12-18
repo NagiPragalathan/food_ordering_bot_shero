@@ -222,7 +222,8 @@ def test_every_grouped_field_is_editable():
     assert others == {"BOT_REPLY_MODE", "BOT_ALLOWED_NUMBERS",
                       "BOT_REPLY_TRIGGER", "BOT_TRIGGER_KEYWORDS", "BOT_WELCOME_MENU",
                       "ORDER_ALERT_NUMBERS", "ASK_CUSTOMER_EMAIL", "TEST_PAYMENTS",
-                      "DASHBOARD_TARGETS",               # SMO US Settings' Monthly targets card
+                      "DASHBOARD_TARGETS",               # Settings' Monthly targets card
+                      "DASHBOARD_KPI_ORDER",             # the Dashboard's Arrange cards
                       "INTEGRATION_API_KEY",             # the Integration API card
                       "SFT_PLATFORM_WEBHOOK_SECRET",     # SFT Settings' course platform card
                       "META_ADS_SFT_CAMPAIGN_MATCH",     # SFT Settings' Meta ad spend card

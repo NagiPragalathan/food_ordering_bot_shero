@@ -29,6 +29,22 @@ ZERO = Decimal(0)
 CENT = Decimal("0.01")
 
 
+# The KPI cards, in the owner's order: the default before the team arranges them.
+KPI_KEYS = ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders",
+            "revenue", "roas"]
+
+
+def kpi_order(saved: str | None) -> list[str]:
+    """The team's saved order (DASHBOARD_KPI_ORDER): known keys once each, in
+    their saved places; a card added since (not in the saved order) goes last."""
+    picked = []
+    for key in (saved or "").split(","):
+        key = key.strip()
+        if key in KPI_KEYS and key not in picked:
+            picked.append(key)
+    return picked + [k for k in KPI_KEYS if k not in picked]
+
+
 def ratio(a, b, places: str = "0.01") -> Decimal | None:
     """a ÷ b, rounded half up; None when b is nothing (never a made-up 0)."""
     if not b:

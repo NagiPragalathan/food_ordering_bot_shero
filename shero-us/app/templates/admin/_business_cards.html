@@ -42,12 +42,11 @@
   </style>
   {% set has_ads = ads is not none and not ads.error %}
   {# Two rows, as SMO US's (owner, 18 Dec 2026). #}
-  <div class="space-y-3 sm:space-y-4" data-biz-kpis data-us-cards data-perf-kpis>
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
-    {{ usc.kpi('ad-spend', 'Ad spend', money(ads.total) if has_ads else '—',
+  {% set cards = {} %}
+    {% set _ = cards.update({'ad-spend': usc.kpi('ad-spend', 'Ad spend', money(ads.total) if has_ads else '—',
            'Meta ads' if has_ads else ('Meta not connected' if ads is none else 'Meta could not be read'), '#meta-campaigns',
            [("Meta ads, this business's campaigns", money(ads.total) if has_ads else '—'), ('Spent in these dates, as Meta reports it', '')]
-           + ([('Still settling: Meta revises the last 2 days', '')] if has_ads and ads.settling else [])) }}
+           + ([('Still settling: Meta revises the last 2 days', '')] if has_ads and ads.settling else []))}) %}
     {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
     {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
     {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
@@ -81,46 +80,43 @@
     {% set _ = tally.append(('= Leads', stats.leads)) %}
     {% endif %}
     {% if stats.uploaded %}{% set _ = tally.append(('Uploaded people, not counted', stats.uploaded)) %}{% endif %}
-    {{ usc.kpi('leads', 'Total leads', stats.leads, [lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
-           url_for('admin_customers') ~ '?' ~ biz.leads_query, tally, tone='accent') }}
+    {% set _ = cards.update({'leads': usc.kpi('leads', 'Total leads', stats.leads, [lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
+           url_for('admin_customers') ~ '?' ~ biz.leads_query, tally, tone='accent')}) %}
     {% set cpl = costs.per_any_lead if has_ads and costs else none %}
-    {{ usc.kpi('cpl', 'CPL', money(cpl) if cpl is not none else '—', 'ad spend ÷ total leads', '#meta-campaigns',
+    {% set _ = cards.update({'cpl': usc.kpi('cpl', 'CPL', money(cpl) if cpl is not none else '—', 'ad spend ÷ total leads', '#meta-campaigns',
            [('Ad spend', money(ads.total) if has_ads else '—'), ('÷ total leads', stats.leads), ('Cost per lead', money(cpl) if cpl is not none else '—'),
-            ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if has_ads and costs and costs.per_lead is not none else '—')]) }}
+            ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if has_ads and costs and costs.per_lead is not none else '—')])}) %}
     {% set where = [] %}{% for key, label, _ in biz.now_at %}{% set _ = where.append((label, f.now_at[key])) %}{% endfor %}
-    {{ usc.kpi('booked', 'Booked Orders', f.booked, 'paid in these dates', orders_url,
-           where + [('Counted on the day paid; test payments left out', '')]) }}
-    {{ usc.kpi('delivered', 'Delivered Orders', f.delivered,
+    {% set _ = cards.update({'booked': usc.kpi('booked', 'Booked Orders', f.booked, 'paid in these dates', orders_url,
+           where + [('Counted on the day paid; test payments left out', '')])}) %}
+    {% set _ = cards.update({'delivered': usc.kpi('delivered', 'Delivered Orders', f.delivered,
            ('of %d booked' | format(f.booked)) if f.booked else 'none booked', orders_url ~ '&stage=Delivered',
            [('Delivered', f.delivered), ('Still to deliver', f.not_delivered), ('Cancelled or refunded after paying', f.now_at.cancelled),
             ('Marked delivered by the team or the courier (Shiprocket, Shadowfax)', '')],
-           tone='good' if f.booked and f.delivered == f.booked else ('warn' if f.not_delivered else 'default')) }}
-  </div>
-  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-kpi-row="2">
-    {{ usc.kpi('new-orders', 'New Orders', f.new_customers,
+           tone='good' if f.booked and f.delivered == f.booked else ('warn' if f.not_delivered else 'default'))}) %}
+    {% set _ = cards.update({'new-orders': usc.kpi('new-orders', 'New Orders', f.new_customers,
            ('%s · %s of booked' | format(money(f.new_revenue), ov.pct(biz.perf.mix.new.share))) if f.booked else 'first paid order',
            orders_url,
            [("Booked orders that were the customer's first paid order", f.new_customers), ('Their revenue', money(f.new_revenue)),
-            ('Repeat orders', f.existing_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent') }}
-    {{ usc.kpi('repeat-orders', 'Repeat Orders', f.existing_customers,
+            ('Repeat orders', f.existing_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent')}) %}
+    {% set _ = cards.update({'repeat-orders': usc.kpi('repeat-orders', 'Repeat Orders', f.existing_customers,
            ('%s · %s of booked' | format(money(f.existing_revenue), ov.pct(biz.perf.mix.existing.share))) if f.booked else 'ordered before',
            orders_url ~ '&repeat=1',
            [('Booked orders of customers who had a paid order before', f.existing_customers), ('Their revenue', money(f.existing_revenue)),
-            ('First orders', f.new_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent') }}
-    {{ usc.kpi('revenue', 'Revenue', money(f.revenue), 'booked orders', orders_url,
+            ('First orders', f.new_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent')}) %}
+    {% set _ = cards.update({'revenue': usc.kpi('revenue', 'Revenue', money(f.revenue), 'booked orders', orders_url,
            [('What the booked orders kept', money(f.revenue)), ('Part refunds taken off', money(f.refunded)),
-            ('Delivery fees in it', money(f.delivery_fees)), ('Tax in it', money(f.tax))], tone='good') }}
+            ('Delivery fees in it', money(f.delivery_fees)), ('Tax in it', money(f.tax))], tone='good')}) %}
     {# ROAS: what the booked orders brought in for each rupee spent on Meta ads
        (owner, 17 Dec 2026: "revenue divided by ad spend"). #}
     {% set roas = (f.revenue / ads.total) if has_ads and ads.total else none %}
-    {{ usc.kpi('roas', 'ROAS', ('%.2f×' | format(roas)) if roas is not none else '—',
+    {% set _ = cards.update({'roas': usc.kpi('roas', 'ROAS', ('%.2f×' | format(roas)) if roas is not none else '—',
            (money(roas) ~ ' back per ₹1 of ads') if roas is not none else 'revenue ÷ ad spend', '#meta-campaigns',
            [('Revenue (booked orders)', money(f.revenue)), ('÷ Ad spend', money(ads.total) if has_ads else '—'),
             ('= ROAS', ('%.2f×' | format(roas)) if roas is not none else '—'),
             ('Above 1× the ads paid for themselves in revenue (before food and delivery costs)', '')],
-           tone='good' if roas is not none and roas >= 1 else ('warn' if roas is not none else 'default')) }}
-  </div>
-  </div>
+           tone='good' if roas is not none and roas >= 1 else ('warn' if roas is not none else 'default'))}) %}
+  {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis') }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}
 

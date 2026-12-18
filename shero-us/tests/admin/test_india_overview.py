@@ -73,3 +73,12 @@ def test_india_customer_mix_shares_are_of_booked_orders(admin, december):  # noq
     shares = [float(x) for x in re.search(
         r'aria-label="New customers ([\d.]+)%, existing customers ([\d.]+)%"', mix).groups()]
     assert shares and abs(sum(shares) - 100) < 0.2 and all(x <= 100 for x in shares), shares
+
+
+def test_india_cards_follow_its_own_saved_order(admin, december, monkeypatch):  # noqa: F811
+    from app.core import tenants
+    from app.core.config import settings_for
+    order = ["roas", "revenue", "booked", "delivered", "cpl", "leads", "ad-spend", "new-orders", "repeat-orders"]
+    monkeypatch.setattr(settings_for(tenants.DST), "dashboard_kpi_order", ",".join(order))
+    block = _block(admin.get(PAGE).text)
+    assert re.findall(r'data-us-card="([a-z-]+)"', block)[:9] == order

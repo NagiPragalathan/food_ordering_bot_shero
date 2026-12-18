@@ -123,6 +123,8 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("ORDER_ALERT_NUMBERS", "WhatsApp numbers told about every paid order", False),
     # The Settings page's Monthly targets card (services/targets.py).
     ("DASHBOARD_TARGETS", "Monthly targets: orders delivered and revenue", False),
+    # The Dashboard's "Arrange cards" (admin/routes/dashboard.py kpi_order_save).
+    ("DASHBOARD_KPI_ORDER", "Dashboard KPI cards order", False),
     # Made by the Settings page's Integration API card (a new random key).
     ("INTEGRATION_API_KEY", "Read-only integration API key", True),
     # Pasted on SFT's Settings page (Shero Training course platform card).

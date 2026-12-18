@@ -57,6 +57,8 @@ async def dashboard(
     # The whole US business (SMO US only, once the website's Orders API key
     # is set): the bot's orders with the website's own, one rule for all
     # (services/all_orders.py). ?channel= picks all, smo, website or party.
+    # Who is looking (overview(): an admin may arrange the KPI cards).
+    request.state.admin_user = current_user
     # How far customers who already paid get with their next order.
     reorder = await reorder_funnel.counts(session, rng)
     us = await us_business(request, session, rng, s, reorder, by_event=s.by_event)
@@ -245,8 +247,13 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
                                       stats.get("refunded") or 0)
     status.update(open_note=extra["open_note"], cancelled_note=extra["cancelled_note"],
                   more_notes=extra["more_notes"])
+    user = getattr(request.state, "admin_user", None)
     return {
         "links": extra["links"], "words": extra["words"], "channel_names": extra["channel_names"],
+        # The KPI cards in the team's order; admins may rearrange them.
+        "kpi_order": performance.kpi_order(settings.dashboard_kpi_order),
+        "arrange_url": str(request.url_for("admin_kpi_order_save"))
+        if user is not None and user.is_admin else None,
         "bot": bot,
         "kpis": performance.kpis(combined, bot, stats.get("leads"), spend),
         "status": status,
@@ -324,6 +331,42 @@ def india_words(request: Request, orders_query: str, placed_query: str, f) -> di
         "cancelled_note": f"{f.now_at['cancelled']} cancelled or refunded after paying",
         "more_notes": notes, "today_tz": settings.report_timezone, "channel_names": None,
     }
+
+
+@router.post("/kpi-order", name="admin_kpi_order_save")
+async def kpi_order_save(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: AdminUser = Depends(require_admin),
+):
+    """Save the KPI cards' order for this business's whole team (owner, 18 Dec
+    2026: "let team arrange the KPI cards order drag and move"). JSON
+    {"order": [card keys]} or {"reset": true}. Admins only."""
+    from fastapi.responses import JSONResponse
+
+    from app.services import performance
+    from app.services.settings_store import save_many
+
+    if not current_user.is_admin:
+        return JSONResponse({"ok": False, "error": "Only an admin can arrange the cards."}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "error": "Not saved: nothing to save."}, status_code=400)
+    if body.get("reset"):
+        value = ""
+    else:
+        order = body.get("order")
+        if not isinstance(order, list) or sorted(map(str, order)) != sorted(performance.KPI_KEYS):
+            return JSONResponse({"ok": False, "error": "Not saved: the cards sent are not this dashboard's."},
+                                status_code=400)
+        value = ",".join(map(str, order))
+    await save_many(session, {"DASHBOARD_KPI_ORDER": value}, updated_by=current_user.email,
+                    allow_blank={"DASHBOARD_KPI_ORDER"})
+    log.info("kpi_order_saved", order=value or "default", by=current_user.email)
+    return JSONResponse({"ok": True, "order": performance.kpi_order(value)})
 
 
 @router.get("/report.xlsx", name="admin_report")

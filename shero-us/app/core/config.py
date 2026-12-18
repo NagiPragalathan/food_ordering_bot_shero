@@ -199,6 +199,9 @@ class Settings(BaseSettings):
     # from the Settings page's Monthly targets card (services/targets.py):
     # JSON {"2026-12": {"orders": 100, "revenue": "5000"}}.
     dashboard_targets: str = ""
+    # The Dashboard's KPI cards in the team's order (card keys, comma-separated),
+    # arranged on the Dashboard by an admin (services/performance.kpi_order).
+    dashboard_kpi_order: str = ""
     # Shero Food Training's own campaigns in SMO US's ad account (set on SFT's
     # Settings page). Empty: SFT shows no spend, as every campaign in the
     # account would otherwise count as SFT's.

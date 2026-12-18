@@ -268,7 +268,7 @@ async def test_repeat_orders_card_is_the_existing_customers_orders(session, ever
 async def test_new_orders_card_and_two_rows(session, everything):
     """Owner, 18 Dec 2026: "New Orders also KPI, Keep 2 rows"."""
     block = _page(session)
-    rows = re.findall(r'data-kpi-row="(\d)"', block)
+    rows = re.findall(r'<div class="grid[^"]*" data-kpi-row="(\d)">', block)
     assert rows == ["1", "2"]
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
@@ -276,3 +276,51 @@ async def test_new_orders_card_and_two_rows(session, everything):
     assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
+
+
+def test_the_kpi_order_keeps_known_cards_once_and_adds_new_ones_last():
+    assert performance.kpi_order("") == performance.KPI_KEYS
+    assert performance.kpi_order("roas, revenue,roas,unknown")[:2] == ["roas", "revenue"]
+    assert sorted(performance.kpi_order("roas,revenue")) == sorted(performance.KPI_KEYS)
+
+
+async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
+    """Owner, 18 Dec 2026: "let team arrange the KPI cards order drag and move";
+    one order for the whole team of this business."""
+    saved = {}
+
+    async def fake_save(session, values, **kw):
+        saved.update(values)
+    monkeypatch.setattr("app.services.settings_store.save_many", fake_save)
+    client = _client(session)
+    order = ["revenue", "roas", "booked", "delivered", "new-orders", "repeat-orders", "ad-spend", "leads", "cpl"]
+    ok = client.post("/admin/kpi-order", json={"order": order})
+    assert ok.status_code == 200 and ok.json()["ok"] and saved["DASHBOARD_KPI_ORDER"] == ",".join(order)
+    # The page lays the cards out in that order: five, then four.
+    monkeypatch.setattr(settings, "dashboard_kpi_order", saved["DASHBOARD_KPI_ORDER"])
+    block = _page(session)
+    first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
+    second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
+    assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:5]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[5:]
+    assert "data-kpi-arrange" in block and "/admin/kpi-order" in block
+    # Only this dashboard's cards, each once; reset brings the default back.
+    bad = client.post("/admin/kpi-order", json={"order": order[:-1] + ["revenue"]})
+    assert bad.status_code == 400 and not bad.json()["ok"]
+    reset = client.post("/admin/kpi-order", json={"reset": True})
+    assert reset.json()["order"] == performance.KPI_KEYS and saved["DASHBOARD_KPI_ORDER"] == ""
+
+
+async def test_an_executive_cannot_arrange_the_cards(session, everything):
+    from app.db.models import AdminUser
+    from app.admin.deps import require_admin
+    client = _client(session)
+    client.app.dependency_overrides[require_admin] = lambda: AdminUser(
+        email="exec@shero.test", name="Exec", password_hash="x", is_active=True, role="executive")
+    res = client.post("/admin/kpi-order", json={"reset": True})
+    assert res.status_code == 403
+    assert "data-kpi-arrange" not in _client_page(client)
+
+
+def _client_page(client) -> str:
+    return client.get(f"/admin/?{QUERY}").text
