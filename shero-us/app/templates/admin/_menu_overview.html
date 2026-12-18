@@ -1,0 +1,64 @@
+{# The Dashboard's Menu section (services/menu_overview.py): live dishes per
+   cuisine as bars, and each cuisine's most ordered dishes in the dates.
+   Import it with context (it links with url_for):
+     {% import "admin/_menu_overview.html" as menuc with context %}
+     {{ menuc.block(menu, ui, rng) }} #}
+
+{% macro bar_row(label, value, bar, href=None, note=None) %}
+  {% if href %}<a href="{{ href }}" class="-mx-1 block rounded-lg px-1 py-0.5 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" data-menu-bar>{% else %}<div class="-mx-1 px-1 py-0.5" data-menu-bar>{% endif %}
+    <div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
+      <span class="truncate font-medium text-stone-700" title="{{ label }}">{{ label }}</span>
+      <span class="whitespace-nowrap tabular-nums text-stone-500">{{ value }}{% if note %} <span class="text-stone-400">· {{ note }}</span>{% endif %}</span>
+    </div>
+    <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+      <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600" style="width: {{ bar }}%"></div>
+    </div>
+  {% if href %}</a>{% else %}</div>{% endif %}
+{% endmacro %}
+
+{% macro block(menu, ui, rng) %}
+{% set menu_url = url_for('admin_menu') %}
+<div class="grid gap-5 lg:grid-cols-5" data-menu-overview>
+  <div class="lg:col-span-2" data-menu-live>
+    {% call ui.card('Live dishes by cuisine', 'Dishes switched on in the menu now; open a cuisine to see them') %}
+      <a href="{{ menu_url }}" class="mb-4 flex items-baseline gap-2 rounded-lg hover:text-brand-700" data-menu-total>
+        <span class="text-2xl font-semibold tabular-nums text-stone-900">{{ menu.live }}</span>
+        <span class="text-xs text-stone-500">live dish{{ 'es' if menu.live != 1 }} · {{ menu.cuisines }} cuisine{{ 's' if menu.cuisines != 1 }} · {{ menu.categories }} categor{{ 'ies' if menu.categories != 1 else 'y' }}</span>
+      </a>
+      {% if menu.rows %}
+      <div class="space-y-3">
+        {% for row in menu.rows %}
+        {{ bar_row(row.name, row.live, row.bar, menu_url ~ '?cuisine=' ~ (row.slug | urlencode)) }}
+        {% endfor %}
+      </div>
+      {% else %}{{ ui.empty('No active cuisine on the menu yet.') }}{% endif %}
+    {% endcall %}
+  </div>
+
+  <div class="lg:col-span-3" data-menu-top>
+    {% call ui.card('Most ordered dishes, by cuisine',
+                    ('Portions in paid orders: %s' | format(rng.label)) if rng.key != 'all' else 'Portions in paid orders') %}
+      {% if menu.ordered %}
+      <div class="grid gap-5 sm:grid-cols-2">
+        {% for row in menu.ordered %}
+        <div data-menu-cuisine="{{ row.slug or 'none' }}">
+          <div class="mb-2 flex items-baseline justify-between gap-3">
+            {% if row.slug %}<a href="{{ menu_url }}?cuisine={{ row.slug | urlencode }}" class="truncate text-sm font-semibold text-stone-900 hover:text-brand-700">{{ row.name }}</a>
+            {% else %}<span class="truncate text-sm font-semibold text-stone-500" title="Dishes sold that are not on the menu any more">{{ row.name }}</span>{% endif %}
+            <span class="whitespace-nowrap text-xs tabular-nums text-stone-500">{{ row.portions }} portion{{ 's' if row.portions != 1 }}</span>
+          </div>
+          <div class="space-y-2.5">
+            {% for dish in row.top %}
+            {{ bar_row(dish.name, dish.portions, dish.bar,
+                       (menu_url ~ '?cuisine=' ~ (row.slug | urlencode) ~ '&q=' ~ (dish.name | urlencode)) if row.slug else None,
+                       '%d order%s' | format(dish.orders, '' if dish.orders == 1 else 's')) }}
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}{{ ui.empty('No paid orders in these dates yet.') }}{% endif %}
+    {% endcall %}
+  </div>
+</div>
+{% endmacro %}
