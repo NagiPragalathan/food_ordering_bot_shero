@@ -194,7 +194,9 @@ async def _ad_cards(request, session, current_user: AdminUser, rng: periods.Rang
         # 17 Dec 2026); what one from a Meta ad cost is shown beside it.
         costs = {"per_lead": ads.total / report.leads if report.leads else None,
                  "per_ad_lead": ads.total / report.ad_leads if report.ad_leads else None,
-                 "per_enrolment": ads.total / report.paid if report.paid else None}
+                 "per_enrolment": ads.total / report.paid if report.paid else None,
+                 # What each dollar of ads brought back (owner, 18 Dec 2026: SFT laid out as SMO US).
+                 "roas": report.revenue_amount / ads.total if ads.total else None}
         rows = (await session.execute(
             select(SftLead.ad_id, SftLead.source, SftLead.paid_at, SftLead.test_payment,
                    SftLead.amount_paid)

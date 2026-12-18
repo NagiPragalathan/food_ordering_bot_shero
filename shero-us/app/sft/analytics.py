@@ -89,6 +89,7 @@ class Report:
     team_minutes: int | None = None
     recovered: Rate | None = None
     revenue: str = "-"
+    revenue_amount: Decimal = Decimal(0)     # the same, as a number (ROAS)
     with_team: int = 0
     needs_attention: int = 0
     # Added from an uploaded list in these dates (uploaded_list): not leads.
@@ -125,7 +126,8 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     enrolled = Counter(rng.day_of(r.paid_at) for r in real)
     out.daily = [(d, came.get(d, 0), enrolled.get(d, 0)) for d in days]
     out.paid = len(real)
-    out.revenue = money(sum((r.amount_paid or 0) for r in real)) if real else money(0)
+    out.revenue_amount = sum((Decimal(r.amount_paid or 0) for r in real), Decimal(0))
+    out.revenue = money(out.revenue_amount)
     out.offers_used = sum(1 for r in real if r.offer_id)
     if not rows and not by_event:
         out.now_at = [(c.STAGES[s], 0) for s in c.STAGES]

@@ -544,50 +544,48 @@
   {% if days.from or days.to %}<a href="{{ url(by=by if by != 'event' else '') }}" class="px-1 text-xs font-semibold text-stone-500 hover:text-stone-800">All dates</a>{% endif %}
 </form>
 
-<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-kpis>
-  {{ ui.stat('Open leads', kpis.open) }}
-  {{ ui.stat('Needs an executive', kpis.executive, tone='warn' if kpis.executive else 'default') }}
-  {{ ui.stat('Waiting for payment', kpis.pending) }}
-  {{ ui.stat('Confirmed orders', kpis.confirmed, tone='good') }}
-  {{ ui.stat('Revenue', kpis.revenue, 'paid, without test payments') }}
-</div>
-
-{# Discount for everyone; the Google Ads spend (typed in by hand, per month)
-   for admins only: `ads` is None for an executive. #}
-<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-marketing>
-  {{ ui.stat('Discount given', kpis.discount, 'coupons and quotes, paid orders') }}
-  {% if ads is not none %}
-  <div data-party-ad-spend>
-    {{ ui.stat('Ad spend (Google Ads, entered by hand)', show(ads.total) if ads.months else '—',
-               ('whole months: ' ~ ads.months | join(', ')) if ads.months else 'none entered for these dates') }}
-  </div>
-  {% endif %}
-  {% if meta_ads is not none %}
-  <div data-party-meta-spend title="{% for name, amount in meta_ads.campaigns %}{{ name }}: {{ show(amount) }}{% if not loop.last %}&#10;{% endif %}{% endfor %}">
-    {% if meta_ads.error %}
-    {{ ui.stat('Ad spend (Meta, Party campaigns)', '—', 'Meta could not be read just now') }}
-    {% else %}
-    {{ ui.stat('Ad spend (Meta, Party campaigns)', show(meta_ads.total),
-               (meta_ads.campaigns | length) ~ ' campaign(s)' ~ (', still settling' if meta_ads.settling else '')) }}
-    {% endif %}
-  </div>
-  {% endif %}
-  {% if ads is not none %}
-  <details class="col-span-2 rounded-2xl border border-stone-200/70 bg-white p-4 text-sm shadow-card lg:col-span-2" data-party-ad-spend-form>
-    <summary class="cursor-pointer font-semibold text-stone-900">Enter Google Ads spend for a month</summary>
-    <form method="post" action="{{ url_for('admin_party_ad_spend') }}" class="mt-3 flex flex-wrap items-center gap-2">
-      <input type="month" name="month" required aria-label="Month" class="w-40 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-      <input name="amount" inputmode="decimal" placeholder="Amount (0 removes it)" aria-label="Amount" class="w-44 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-      <button class="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700">Save</button>
-    </form>
-    {% if ads.entered %}
-    <ul class="mt-3 grid gap-1 text-xs text-stone-600">
-      {% for month, amount in ads.entered %}<li><span class="tabular-nums">{{ month }}</span>: {{ show(amount) }}</li>{% endfor %}
-    </ul>
-    {% endif %}
-  </details>
-  {% endif %}
-</div>
+{# Laid out as SMO US's Dashboard (owner, 18 Dec 2026: "the dashboard UI for all
+   the dashboard should be arranged like the SMO US"): two rows of five cards,
+   each opening its list, "Details" with the split; then the stages, who needs
+   the team and the events coming up; then More detail. Spend and what it cost
+   are admins only (perf.spend is None for an executive). #}
+{% import "admin/_us_channels.html" as usc with context %}
+{% import "admin/_us_overview.html" as ov with context %}
+{% set p = perf %}
+{% set lead_days = dict(days, by='lead') %}
+{% set money = show %}
+{% set cards = {} %}
+{% if p.spend is not none %}
+  {% set _ = cards.update({'ad-spend': usc.kpi('ad-spend', 'Ad spend', show(p.spend),
+         ['Google' if p.google is not none else '', 'Meta' if p.meta is not none else ''] | select | join(' + '), '#party-more',
+         [('Google Ads, entered by hand (whole months)', show(p.google) if p.google is not none else '—'),
+          ('Meta, Party campaigns', show(p.meta) if p.meta is not none else '—'), ('Total', show(p.spend))])}) %}
+  {% set _ = cards.update({'cpl': usc.kpi('cpl', 'CPL', show(p.cpl) if p.cpl is not none else '—', 'ad spend ÷ %d lead(s)' | format(p.leads), '#party-more',
+         [('Ad spend', show(p.spend)), ('÷ leads who came in', p.leads), ('Cost per lead', show(p.cpl) if p.cpl is not none else '—')])}) %}
+  {% set _ = cards.update({'cost-per-order': usc.kpi('cost-per-order', 'Cost per order', show(p.per_order) if p.per_order is not none else '—',
+         'ad spend ÷ %d confirmed' | format(p.paid), '#party-more',
+         [('Ad spend', show(p.spend)), ('÷ confirmed (paid) orders', p.paid), ('Cost per order', show(p.per_order) if p.per_order is not none else '—')])}) %}
+  {% set _ = cards.update({'roas': usc.kpi('roas', 'ROAS', ('%.2f×' | format(p.roas | float)) if p.roas is not none else '—', 'revenue ÷ ad spend', '#party-more',
+         [('Revenue (paid, no test payments)', kpis.revenue), ('÷ Ad spend', show(p.spend)), ('= ROAS', ('%.2f×' | format(p.roas | float)) if p.roas is not none else '—')],
+         tone='good' if p.roas is not none and p.roas >= 1 else ('warn' if p.roas is not none else 'default'))}) %}
+{% endif %}
+{% set _ = cards.update({'leads': usc.kpi('leads', 'Leads', p.leads, 'came in · %d open now' | format(kpis.open) if days.get('from') or days.get('to') else '%d still open' | format(kpis.open),
+       url(tab='orders', view='all', **lead_days),
+       [('Leads who came in (first message) in these dates', p.leads), ('Of them, paid', p.converted), ('Open, not paid (the dates as counted above)', kpis.open)], tone='accent')}) %}
+{% set _ = cards.update({'confirmed': usc.kpi('confirmed', 'Confirmed orders', kpis.confirmed, 'paid, without test payments', url(tab='orders', view='paid', **days),
+       [('Paid orders (test payments left out)', kpis.confirmed), ('Counted by', date_by[by])], tone='good')}) %}
+{% set _ = cards.update({'revenue': usc.kpi('revenue', 'Revenue', kpis.revenue, 'paid, without test payments', url(tab='orders', view='paid', **days),
+       [('What the paid orders paid', kpis.revenue), ('Discount given on them', kpis.discount)], tone='good')}) %}
+{% set _ = cards.update({'conversion': usc.kpi('conversion', 'Lead to order', ('%d%%' | format(p.conversion)) if p.conversion is not none else '—',
+       ('%d of %d leads paid' | format(p.converted, p.leads)) if p.leads else 'no leads in these dates', url(tab='orders', view='all', **lead_days),
+       [('Leads who came in during these dates', p.leads), ('Of them, paid (real payments)', p.converted)])}) %}
+{% set _ = cards.update({'pending': usc.kpi('pending', 'Waiting for payment', kpis.pending, 'payment link sent', url(tab='orders', view=c.PAYMENT_PENDING, **days),
+       [('Open orders with a payment link sent, not paid', kpis.pending)])}) %}
+{% set _ = cards.update({'executive': usc.kpi('executive', 'Needs an executive', kpis.executive, 'waiting for the team', url(tab='orders', view='executive', **days),
+       [('Open orders waiting for an executive', kpis.executive), ('All dates, now', waiting_total)],
+       tone='warn' if kpis.executive else 'default')}) %}
+{% set order = ['ad-spend', 'leads', 'cpl', 'confirmed', 'revenue', 'cost-per-order', 'roas', 'conversion', 'pending', 'executive'] %}
+<div class="mb-5">{{ ov.kpi_rows(cards, order, none, 'data-party-cards', 5 if p.spend is not none else 3) }}</div>
 
 <div class="mb-5 flex flex-wrap gap-1.5 text-xs" data-party-stages>
   <span class="py-1 pr-1 font-medium text-stone-500">Open by stage:</span>
@@ -644,6 +642,45 @@
     <p class="px-5 py-6 text-sm text-stone-500">No paid events in the next {{ upcoming_days }} days.</p>
     {% endif %}
   </section>
+</div>
+
+<h3 id="party-more" class="mb-2 mt-6 scroll-mt-20 text-xs font-semibold uppercase tracking-wider text-stone-500" data-party-details>More detail</h3>
+{# Discount for everyone; the Google Ads spend (typed in by hand, per month)
+   for admins only: `ads` is None for an executive. #}
+<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-marketing data-party-kpis>
+  {{ ui.stat('Open leads', kpis.open, 'not paid yet, these dates') }}
+  {{ ui.stat('Discount given', kpis.discount, 'coupons and quotes, paid orders') }}
+  {% if ads is not none %}
+  <div data-party-ad-spend>
+    {{ ui.stat('Ad spend (Google Ads, entered by hand)', show(ads.total) if ads.months else '—',
+               ('whole months: ' ~ ads.months | join(', ')) if ads.months else 'none entered for these dates') }}
+  </div>
+  {% endif %}
+  {% if meta_ads is not none %}
+  <div data-party-meta-spend title="{% for name, amount in meta_ads.campaigns %}{{ name }}: {{ show(amount) }}{% if not loop.last %}&#10;{% endif %}{% endfor %}">
+    {% if meta_ads.error %}
+    {{ ui.stat('Ad spend (Meta, Party campaigns)', '—', 'Meta could not be read just now') }}
+    {% else %}
+    {{ ui.stat('Ad spend (Meta, Party campaigns)', show(meta_ads.total),
+               (meta_ads.campaigns | length) ~ ' campaign(s)' ~ (', still settling' if meta_ads.settling else '')) }}
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if ads is not none %}
+  <details class="col-span-2 rounded-2xl border border-stone-200/70 bg-white p-4 text-sm shadow-card lg:col-span-2" data-party-ad-spend-form>
+    <summary class="cursor-pointer font-semibold text-stone-900">Enter Google Ads spend for a month</summary>
+    <form method="post" action="{{ url_for('admin_party_ad_spend') }}" class="mt-3 flex flex-wrap items-center gap-2">
+      <input type="month" name="month" required aria-label="Month" class="w-40 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+      <input name="amount" inputmode="decimal" placeholder="Amount (0 removes it)" aria-label="Amount" class="w-44 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+      <button class="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700">Save</button>
+    </form>
+    {% if ads.entered %}
+    <ul class="mt-3 grid gap-1 text-xs text-stone-600">
+      {% for month, amount in ads.entered %}<li><span class="tabular-nums">{{ month }}</span>: {{ show(amount) }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </details>
+  {% endif %}
 </div>
 
 {# ====================================================================================== #}

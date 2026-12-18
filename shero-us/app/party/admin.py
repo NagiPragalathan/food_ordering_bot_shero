@@ -284,6 +284,28 @@ async def meta_spend(first: date | None, last: date | None, *, fresh: bool = Fal
     return await meta_ads.spend(first, last, rules=PARTY_CAMPAIGNS, fresh=fresh)
 
 
+def performance(leads: int, converted: int, paid: int, revenue: Decimal, google, meta) -> dict:
+    """The Dashboard's figures as SMO US shows them. Spend is Google Ads (entered
+    by hand, whole months) plus Meta's Party campaigns; None when neither is
+    known (an executive, or nothing entered and Meta not set up or down)."""
+    parts = []
+    if google is not None and google["months"]:
+        parts.append(google["total"])
+    if meta is not None and meta.error is None:
+        parts.append(meta.total)
+    spend = sum(parts, Decimal(0)) if parts else None
+
+    def ratio(a, b):
+        return (Decimal(a) / Decimal(b)).quantize(Decimal("0.01")) if a is not None and b else None
+    return {"leads": leads, "converted": converted, "paid": paid, "revenue": revenue,
+            "spend": spend, "google": google["total"] if google is not None and google["months"] else None,
+            "meta": meta.total if meta is not None and meta.error is None else None,
+            "cpl": ratio(spend, leads), "per_order": ratio(spend, paid),
+            "roas": ratio(revenue, spend) if spend else None,
+            # Of the leads who came in during the dates, how many paid (never above 100%).
+            "conversion": round(100 * converted / leads) if leads else None}
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -442,6 +464,14 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             meta_ads=(await meta_spend(first, last,
                                        fresh=request.query_params.get("refresh") == "1")
                       if current_user.is_admin else None))
+        # The SMO US card rows (owner, 18 Dec 2026: every dashboard laid out as
+        # SMO US's): leads by the day they came in, what they cost, how many paid.
+        came = _between(first, last, "lead", cfg.tz)
+        leads = await _count(session, *came)
+        converted = await _count(session, *came, PartyOrder.paid_at.is_not(None),
+                                 PartyOrder.test_payment.is_(False))
+        context["perf"] = performance(leads, converted, context["kpis"]["confirmed"],
+                                      Decimal(revenue), context["ads"], context["meta_ads"])
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
                                              lead_flow=lead_flow, page=page,

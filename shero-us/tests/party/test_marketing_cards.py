@@ -144,3 +144,43 @@ async def test_meta_down_shows_a_dash_not_a_wrong_number(session, cfg, client, m
     page = client.get(f"{PAGE}?{DAYS}").text
     assert _card(page, "Ad spend (Meta, Party campaigns)") == "—"
     assert "Meta could not be read just now" in page
+
+
+async def test_the_dashboard_is_laid_out_as_smo_us(session, cfg, party_orders, client):
+    """Owner, 18 Dec 2026: every dashboard arranged like SMO US's. Two real paid
+    orders of 1000 (the test payment is in no figure) of 4 leads; 1500 spent."""
+    import re
+    await config.save(session, {**cfg.model_dump(), "ad_spend": {"2031-03": "1500"}}, "t@shero")
+
+    def rows(page):
+        return [re.findall(r'data-us-card="([a-z-]+)"', part.split('data-kpi-row="2"', 1)[0])
+                for part in page.split('data-kpi-row="')[1:]]
+
+    login(client, "admin")
+    page = client.get(PAGE).text
+    assert rows(page) == [["ad-spend", "leads", "cpl", "confirmed", "revenue"],
+                          ["cost-per-order", "roas", "conversion", "pending", "executive"]]
+    assert _card(page, "Cost per order") == rules.show(750)          # 1500 / 2 paid
+    assert _card(page, "ROAS") == "1.33×"                             # 2000 / 1500
+    assert _card(page, "Lead to order") == "50%"                      # 2 of 4 leads, real payments
+    assert page.index("data-kpi-row") < page.index("data-party-waiting") < page.index("data-party-details")
+    login(client, "executive")
+    page = client.get(PAGE).text
+    assert rows(page) == [["leads", "confirmed", "revenue"], ["conversion", "pending", "executive"]]
+    assert "Ad spend" not in page and ">ROAS<" not in page
+
+
+def test_party_figures_never_divide_by_nothing():
+    from types import SimpleNamespace
+    from app.party.admin import performance
+    none = performance(0, 0, 0, Decimal(0), None, None)
+    assert none["spend"] is none["cpl"] is none["roas"] is none["conversion"] is None
+    google = {"total": Decimal("100"), "months": ["Mar 2031"]}
+    meta = SimpleNamespace(total=Decimal("50"), error=None)
+    both = performance(10, 3, 3, Decimal("600"), google, meta)
+    assert (both["spend"], both["cpl"], both["per_order"], both["roas"], both["conversion"]) == \
+        (Decimal("150"), Decimal("15.00"), Decimal("50.00"), Decimal("4.00"), 30)
+    # Nothing entered and Meta down: unknown, never a made-up 0.
+    down = performance(10, 3, 3, Decimal("600"), {"total": Decimal(0), "months": []},
+                       SimpleNamespace(total=Decimal(0), error="Meta is down"))
+    assert down["spend"] is None and down["roas"] is None

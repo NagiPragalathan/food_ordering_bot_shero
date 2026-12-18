@@ -191,3 +191,24 @@ async def test_the_team_cards_follow_the_dates(session, enrolments, meta):
     # The 60-day-old one is open now but not of these dates.
     assert stat(page, "Needs the team") == str(open_now - 1)
     assert f"{open_now} open now, all dates" in page
+
+
+def test_the_overview_is_laid_out_as_smo_us(session, enrolments, meta):
+    """Owner, 18 Dec 2026: every dashboard arranged like SMO US's: two rows of
+    five cards for an admin (spend, leads, costs, enrolled, revenue, ROAS, the
+    team), three and three for an executive, who never sees spend."""
+    def rows(page):
+        return [re.findall(r'data-us-card="([a-z-]+)"', part.split('data-kpi-row="2"', 1)[0])
+                for part in page.split('data-kpi-row="')[1:]]
+
+    admin = client(session, "admin").get("/admin/sft?tab=overview").text
+    assert rows(admin) == [["ad-spend", "leads", "cpl", "enrolled", "revenue"],
+                           ["cost-per-enrolment", "roas", "conversion", "needs-team", "with-team"]]
+    assert stat(admin, "ROAS") == "3.30×"                     # $198 of 2 real enrolments ÷ $60
+    assert stat(admin, "Lead to enrolment") == "67%"           # 2 of the 3 leads paid for real
+    for module in ("data-sft-funnel", "data-sft-daily", "data-sft-details"):
+        assert module in admin
+    assert admin.index("data-sft-funnel") < admin.index("data-sft-daily") < admin.index("data-sft-details")
+    executive = client(session, "executive").get("/admin/sft?tab=overview").text
+    assert rows(executive) == [["leads", "enrolled", "revenue"], ["conversion", "needs-team", "with-team"]]
+    assert ">ROAS<" not in executive

@@ -155,7 +155,10 @@
    one order per business, the whole team's). `cards` is {key: card}; an
    admin gets "Arrange cards": drag a card, or move it with its arrows, then
    Save order (admin/routes/dashboard.py kpi_order_save). #}
-{% macro kpi_rows(cards, order, arrange_url, extra_attr='') %}
+{% macro kpi_rows(cards, order, arrange_url, extra_attr='', split=5) %}
+{# `split`: cards in the first row (5; SFT and Party without ad cards: 3 and 3). #}
+{% set cols = {3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5'} %}
+{% set order = order | select('in', cards) | list %}
 <div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board {{ extra_attr }}
      {% if arrange_url %}data-save-url="{{ arrange_url }}"{% endif %}>
   {% if arrange_url %}
@@ -168,12 +171,14 @@
     <button type="button" data-kpi-save class="hidden rounded-lg bg-brand-600 px-3 py-1.5 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Save order</button>
   </div>
   {% endif %}
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
-    {% for key in order[:5] if key in cards %}{{ cards[key] }}{% endfor %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[split] }}" data-kpi-row="1">
+    {% for key in order[:split] %}{{ cards[key] }}{% endfor %}
   </div>
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="2">
-    {% for key in order[5:] if key in cards %}{{ cards[key] }}{% endfor %}
+  {% if order[split:] %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[[order[split:] | length, 3] | max] if order[split:] | length <= 5 else cols[5] }}" data-kpi-row="2">
+    {% for key in order[split:] %}{{ cards[key] }}{% endfor %}
   </div>
+  {% endif %}
 </div>
 {% if arrange_url %}
 <script>
