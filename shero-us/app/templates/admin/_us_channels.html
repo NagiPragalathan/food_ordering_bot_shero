@@ -96,40 +96,7 @@
            [('Revenue', money(t.revenue)), ('− Paid to kitchens', money(t.ppp)), ('= Left after kitchens', money(t.after_kitchens))]) }}
   </div>
 
-  {% if bot and stats.lead_sources %}
-  {# Where the leads came from: the rows add up to the Leads card. #}
-  <section class="mt-3 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-lead-sources>
-    <header class="border-b border-stone-100 px-5 py-3">
-      <h2 class="text-sm font-semibold text-stone-900">Leads by source</h2>
-      <p class="mt-0.5 text-xs text-stone-500">Where each lead who messaged the bot in these dates came from; uploaded people are not leads</p>
-    </header>
-    <div class="overflow-x-auto no-scrollbar">
-    <table class="w-full text-sm">
-      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
-        <tr><th class="px-5 py-2 font-semibold">Source</th><th class="px-3 py-2 text-right font-semibold">Leads</th>
-            <th class="px-3 py-2 text-right font-semibold">Share</th><th class="px-5 py-2 text-right font-semibold">Paid so far</th></tr>
-      </thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for row in stats.lead_sources %}
-        <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.label }}
-            {% if row.source == 'Meta Ad' and ads is not none and not ads.error and row.leads != stats.meta_leads %}
-            <div class="text-xs font-normal text-stone-500" data-meta-split>{{ stats.meta_leads }} from this business's campaigns (the ad spend and CPL) · {{ row.leads - stats.meta_leads }} from other ads (another business's campaign, or an ad not found or not known)</div>
-            {% endif %}</td>
-            <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ row.leads }}</td>
-            <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ (100 * row.leads / stats.leads) | round(1) if stats.leads else 0 }}%</td>
-            <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.paid }}</td></tr>
-        {% endfor %}
-      </tbody>
-      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
-        <td class="px-5 py-2">Total leads</td>
-        <td class="px-3 py-2 text-right tabular-nums">{{ stats.lead_sources | sum(attribute='leads') }}</td>
-        <td class="px-3 py-2 text-right tabular-nums">100%</td>
-        <td class="px-5 py-2 text-right tabular-nums">{{ stats.lead_sources | sum(attribute='paid') }}</td></tr></tfoot>
-    </table>
-    </div>
-  </section>
-  {% endif %}
-  <div class="mt-3 grid gap-3 lg:grid-cols-2">
+  <div class="mt-3 grid gap-3">
     {# Revenue by cuisine: every channel's kitchens under their cuisine. #}
     <section class="min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
       <header class="border-b border-stone-100 px-5 py-3">
@@ -167,26 +134,6 @@
       </div>
     </section>
 
-    <section id="alerts_page" class="scroll-mt-20 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-attention>
-      <header class="border-b border-stone-100 px-5 py-3">
-        <h2 class="text-sm font-semibold text-stone-900">Needs attention</h2>
-        <p class="mt-0.5 text-xs text-stone-500">Found in these dates' orders{% if us.channel in ('all', 'smo') %}, and the website's copy of the bot's orders checked against ours{% endif %}</p>
-      </header>
-      <ul class="divide-y divide-stone-100 text-sm">
-        {% for a in us.alert_rows %}
-        <li class="flex items-start justify-between gap-3 px-5 py-2.5" data-attention="{{ a.kind }}">
-          <div class="min-w-0">
-            <div class="font-medium text-stone-800">{{ a.order }} <span class="text-xs font-normal text-stone-500">· {{ us.channels.get(a.channel, a.channel) }}</span></div>
-            <div class="text-xs text-stone-600">{{ a.text }}</div>
-          </div>
-          {{ ui.badge(us.labels.get(a.kind, a.kind), 'bad' if a.kind in ('cancelled_paid', 'sync') else 'warn') }}
-        </li>
-        {% else %}
-        <li class="px-5 py-3 text-xs text-stone-500">Nothing to look at.</li>
-        {% endfor %}
-      </ul>
-      {{ ui.pager(us.alerts_page, us.alerts_url) }}
-    </section>
   </div>
 
   {% endif %}

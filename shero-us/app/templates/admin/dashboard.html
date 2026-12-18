@@ -169,9 +169,13 @@
 {# SMO India: the same KPI row over its own orders (owner, 16 Dec 2026). #}
 {% if biz %}{{ bizc.block(biz, stats, ads, costs, ui, locale, rng, campaigns, request, current_user) }}{% endif %}
 {% if show_bot %}
-{% if us %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>WhatsApp bot: conversion, funnel and ads</h3>{% endif %}
+{# SMO US: no bot heading nor its Converted / Lead conversion / Refunded cards
+   (owner, 18 Dec 2026: removed with Leads by source, Cuisine chosen,
+   Needs attention and Recent orders; the Meta campaigns table, buyers by
+   when they came in and the menu tiles stay). #}
 {% if biz %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>Conversion, funnel and ads</h3>{% endif %}
-{% if us or biz %}
+{% if us %}
+{% elif biz %}
 {# With the whole-business block above, this section keeps only what is
    the bot's own (owner, 16 Dec 2026: "remove duplicate cards"): how its
    leads convert, what was refunded and what winning orders cost. Orders,
@@ -325,6 +329,7 @@
   <div class="col-span-2 lg:col-span-1">{{ ui.stat('Categories', stats.categories, icon='M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z') }}</div>
 </div>
 
+{% if not us %}
 <div class="mt-6 grid gap-5 lg:grid-cols-5">
 
   <div class="lg:col-span-2">
@@ -503,6 +508,7 @@
     {% endcall %}
   </div>
 </div>
+{% endif %}{# not us #}
 
 {% endif %}{# show_bot #}
 {% endblock %}

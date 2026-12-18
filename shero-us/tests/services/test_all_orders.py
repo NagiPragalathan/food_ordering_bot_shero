@@ -208,7 +208,6 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     assert "SMO 11 · Web 8 · Party 0" in block
     assert legend(block, "Open") == "5" and stat(block, "Booked Orders") == "26"
     import re
-    assert 'data-attention="cancelled_paid"' in block
     assert re.search(r'aria-current="true"[^>]*>All channels<', block)
     # The bot's own figures stay below, on the delivery basis.
     assert stat(page, "Delivered Orders") == "19"                   # the block's comes first
@@ -537,19 +536,25 @@ async def test_the_lists_are_paged(session, everything):
     assert second.count("data-order-row data-detail") == 1
     assert "data-pager" in first and "of all pages" in first      # totals stay over every page
     page = client.get(f"/admin/?{QUERY}").text
-    assert 'id="perf_page"' in page and 'id="alerts_page"' in page
-    assert page.count("data-pager") >= 2
+    assert 'id="perf_page"' in page and page.count("data-pager") >= 1
 
 
-async def test_the_bot_section_keeps_only_its_own_cards(session, everything):
-    """Owner, 16 Dec 2026: "remove duplicate cards". Below the whole-business
-    block the bot's section has no second Completed orders, Revenue or Leads."""
+async def test_smo_us_has_no_removed_sections(session, everything):
+    """Owner, 18 Dec 2026: off the SMO US Dashboard: Leads by source, the
+    "WhatsApp bot: conversion, funnel and ads" heading with its Converted /
+    Lead conversion / Refunded cards, Cuisine chosen, Needs attention and
+    Recent orders. The menu tiles stay; the old duplicate cards stay gone."""
     page = _client(session).get(f"/admin/?{QUERY}").text
-    bot = page.split("data-bot-heading", 1)[1]
-    for gone in (">Completed orders<", ">Revenue<", ">Leads<", ">Average order<",
-                 ">Paid, awaiting delivery<", ">Repeat customers<", ">Cost per lead<"):
-        assert gone not in bot.split("data-came-in", 1)[0], gone
-    assert ">Converted<" in bot and ">Lead conversion<" in bot and ">Refunded<" in bot
+    # (">Converted<" is also the header's Count by switch: the cards are data-bot-only-cards.)
+    for gone in ("data-bot-heading", "data-bot-only-cards", ">Lead conversion<",
+                 ">Leads by source<", "data-us-lead-sources", "data-cuisines-chosen", ">Cuisine chosen<",
+                 ">Needs attention<", "data-us-attention", ">Recent orders<", 'id="alerts_page"',
+                 ">Completed orders<", ">Paid, awaiting delivery<"):
+        assert gone not in page, gone
+    assert 'data-tile-group="menu"' in page and ">Revenue by cuisine<" in page
+    # SMO India keeps its own Stuck orders and Leads by source.
+    india = _client(session).get("/dst/admin/?range=30").text
+    assert "data-biz-attention" in india and "data-bot-only-cards" in india
 
 
 async def test_dishes_sold_shows_how_revenue_is_made_up(session, everything):
