@@ -337,3 +337,50 @@ async def test_the_targets_card_cannot_be_mistaken_for_order_alerts(session, eve
     assert card.count("data-targets-save") == 2 and "data-targets-unsaved" in card
     alerts = page.split('id="order-alerts"', 1)[1].split("</form>", 1)[0]
     assert ">Save order alerts</button>" in alerts and ">Save</button>" not in alerts
+
+
+async def test_day_wise_pages_on_its_own_with_rows_per_page(session, everything):
+    """Owner, 18 Dec 2026: "proper paginations" on the SMO US dashboard."""
+    client = _client(session)
+    page = client.get(f"/admin/?{QUERY}&perf_per=25").text
+    days = page.split("data-day-wise", 1)[1].split("data-conversion-funnel", 1)[0]
+    rows = re.findall(r'data-day-row="([\d-]+)"', days)
+    assert 0 < len(rows) <= 25 and "Rows per page" not in days or len(rows) <= 25
+    # Another list's page number leaves this one alone, and its links come back here.
+    moved = client.get(f"/admin/?{QUERY}&dish_page=2").text
+    assert re.findall(r'data-day-row="([\d-]+)"', moved.split("data-day-wise", 1)[1].split("data-conversion-funnel", 1)[0]) == rows
+
+
+def test_own_pager_keeps_each_list_apart():
+    from starlette.requests import Request
+    from app.admin.routes.dashboard import own_pager
+    scope = {"type": "http", "method": "GET", "path": "/admin/", "query_string": b"range=30&perf_page=2&dish_page=3",
+             "headers": [], "server": ("t", 80), "scheme": "http", "root_path": ""}
+    request = Request(scope)
+    page, url = own_pager(request, "dish", 10, 45, anchor="dishes")
+    assert (page.number, page.size, page.pages) == (3, 10, 5)
+    nxt = url(page=4)
+    assert "dish_page=4" in nxt and "perf_page=2" in nxt and nxt.endswith("#dishes")
+    bigger = url(per=25)
+    assert "dish_per=25" in bigger and "dish_page" not in bigger and "perf_page=2" in bigger
+
+
+async def test_most_ordered_dishes_page_through_every_dish_and_pick_a_cuisine(session, everything, monkeypatch):
+    from app.services import menu_overview
+    dishes = [menu_overview.Dish(f"Dish {i:02d}", 30 - i, 1, cuisine="Kerala", slug="kerala") for i in range(23)]
+    kerala = menu_overview.CuisineRow("Kerala", "kerala", 23, portions=sum(d.portions for d in dishes), ranked=dishes[:23])
+    other = menu_overview.CuisineRow("Andhra", "andhra", 1, portions=1,
+                                     ranked=[menu_overview.Dish("Pulihora", 1, 1, cuisine="Andhra", slug="andhra")])
+
+    async def fake(session, rng, *a, **k):
+        return menu_overview.Overview(live=24, cuisines=2, categories=2, rows=[], ordered=[kerala, other],
+                                      top_all=dishes[:10], ranked_all=dishes + other.ranked)
+    monkeypatch.setattr(menu_overview, "load", fake)
+    client = _client(session)
+    first = client.get(f"/admin/?{QUERY}").text.split('id="dishes"', 1)[1]
+    assert len(re.findall(r"data-dish-row=", first)) == 10 and "Page 1 of 3" in first
+    third = client.get(f"/admin/?{QUERY}&dish_page=3").text.split('id="dishes"', 1)[1]
+    assert re.findall(r'data-dish-row="([^"]+)"', third) == ["Dish 20", "Dish 21", "Dish 22", "Pulihora"]
+    assert ">21</span>" in third                                     # ranks carry on across pages
+    andhra = client.get(f"/admin/?{QUERY}&dish_cuisine=andhra").text.split('id="dishes"', 1)[1]
+    assert re.findall(r'data-dish-row="([^"]+)"', andhra) == ["Pulihora"] and 'aria-current="true"' in andhra

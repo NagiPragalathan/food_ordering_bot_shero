@@ -80,11 +80,15 @@ async def dashboard(
         .order_by(Order.created_at.desc()).limit(8)
     )
 
+    menu = await menu_overview.load(session, rng)
     return render(request, "admin/dashboard.html", {
         "current_user": current_user,
         "ads": s.ads,
         "costs": s.costs,
         "campaigns": s.campaigns,
+        # Each long list on the page has its own pager (own_pager).
+        "campaigns_pager": own_pager(request, "meta", 25, len(s.campaigns.rows), anchor="meta-campaigns") if s.campaigns else None,
+        "came_in_pager": own_pager(request, "came", 25, len(s.came_in or []), anchor="came-in"),
         "refresh_url": str(request.url.include_query_params(refresh="1")),
         "rng_query": urlencode({**rng.query(), "by": by}),
         # A funnel step opens the Customers who reached it: the same dates, by
@@ -100,7 +104,9 @@ async def dashboard(
         "new_buyers": s.new_buyers,
         "cuisines_chosen": s.cuisines_chosen,
         # The Menu section as charts (services/menu_overview.py).
-        "menu": await menu_overview.load(session, rng),
+        "menu": menu,
+        # Most ordered dishes: one cuisine (?dish_cuisine=) or all, paged.
+        "dish_view": dish_view(request, menu),
         "active_orders": list(active.scalars()),
         "recent_orders": list(recent.scalars()),
         "rng": rng,
@@ -116,6 +122,41 @@ async def dashboard(
         # channel's: hidden when the switch shows only the website or party.
         "show_bot": us is None or us["channel"] in ("all", "smo"),
     })
+
+
+def dish_view(request: Request, menu) -> dict:
+    """The Menu's Most ordered dishes: every cuisine or the one picked
+    (?dish_cuisine=<slug>, "none" for dishes no longer on the menu), every
+    dish sold, 10 to a page (owner, 18 Dec 2026: "proper paginations")."""
+    pick = (request.query_params.get("dish_cuisine") or "all").strip()
+    row = next((r for r in menu.ordered if (r.slug or "none") == pick), None)
+    if row is None:
+        pick = "all"
+    dishes = row.ranked if row is not None else menu.ranked_all
+    page, url = own_pager(request, "dish", 10, len(dishes), anchor="dishes")
+
+    def chip(slug: str) -> str:
+        return listing.url_with(request, dish_cuisine=None if slug == "all" else slug,
+                                dish_page=None) + "#dishes"
+    return {"pick": pick, "row": row, "rows": dishes[page.offset:page.offset + page.size],
+            "page": page, "url": url, "chip": chip}
+
+
+def own_pager(request: Request, key: str, size: int, total: int, anchor: str | None = None):
+    """A list's own pager on a page of several (owner, 18 Dec 2026: "proper
+    paginations"): its page and rows per page in the URL as ?<key>_page= and
+    ?<key>_per=, so paging one list leaves the others where they are; links
+    come back to the list (#<key>). Returns (page, url_with)."""
+    q = request.query_params
+    page = listing.Page.of(q.get(f"{key}_page"), size, total, per=q.get(f"{key}_per") or "")
+
+    def url(**changes):
+        mapped = {(f"{key}_page" if k == "page" else f"{key}_per" if k == "per" else k): v
+                  for k, v in changes.items()}
+        if "per" in changes:                      # a new page size starts on page 1
+            mapped[f"{key}_page"] = None
+        return listing.url_with(request, **mapped) + f"#{anchor or key}"
+    return page, url
 
 
 def paged_url(request: Request, key: str):
@@ -239,7 +280,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
             spend_by_day = await ad_spend.daily(first, last,
                                                 fresh=request.query_params.get("refresh") == "1")
     day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day, steps_by_day)
-    page = listing.Page.of(request.query_params.get("perf_page"), 31, len(day_rows))
+    page, days_url = own_pager(request, "perf", 25, len(day_rows), anchor="perf_page")
     today = datetime.now(ZoneInfo(extra["today_tz"])).date()
     goal = targets.for_range(first, last, combined.total.completed, combined.total.revenue, today)
     month_query = None
@@ -264,7 +305,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "cuisines": performance.cuisines(combined),
         "target": goal, "month_query": month_query,
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
-        "days_page": page, "days_url": paged_url(request, "perf_page"),
+        "days_page": page, "days_url": days_url,
         "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,
         "day_steps": [(str(st), metrics.STEP_LABELS.get(str(st), str(st))) for st in metrics.DAY_STEPS]
         if steps_by_day is not None else [],

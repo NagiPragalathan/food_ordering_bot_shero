@@ -53,6 +53,7 @@ class CuisineRow:
     portions: int = 0                  # every dish of it ordered in the dates
     top: list[Dish] = field(default_factory=list)
     revenue: Decimal = Decimal(0)
+    ranked: list[Dish] = field(default_factory=list)   # every dish of it, most sold first (paged on the page)
 
 
 @dataclass
@@ -63,6 +64,7 @@ class Overview:
     rows: list[CuisineRow]             # active cuisines, most live dishes first
     ordered: list[CuisineRow]          # cuisines with orders in the dates, most portions first
     top_all: list[Dish] = field(default_factory=list)   # the most ordered dishes, every cuisine
+    ranked_all: list[Dish] = field(default_factory=list)  # every dish sold, every cuisine, most first
     revenue: Decimal = Decimal(0)      # every dish line's amount in the dates
 
 
@@ -134,15 +136,18 @@ async def load(session: AsyncSession, rng: periods.Range, top: int = TOP, top_al
             top=[dish(n, p, o, r) for n, (p, o, r) in ranked[:top]])
         for d, bar in zip(row.top, _bars([d.portions for d in row.top])):
             d.bar = bar
+        row.ranked = [dish(n, p, o, r) for n, (p, o, r) in ranked]
+        for d, bar in zip(row.ranked, _bars([d.portions for d in row.ranked])):
+            d.bar = bar
         every.extend(dish(n, p, o, r) for n, (p, o, r) in ranked)
         ordered.append(row)
     every.sort(key=lambda d: (-d.portions, -d.orders, d.name.lower()))
-    best_all = every[:top_all]
-    for d, bar in zip(best_all, _bars([d.portions for d in best_all])):
+    for d, bar in zip(every, _bars([d.portions for d in every])):
         d.bar = bar
+    best_all = every[:top_all]
     ordered.sort(key=lambda r: (r.name == NOT_ON_MENU, -r.portions, r.name.lower()))
     for row, bar in zip(ordered, _bars([r.portions for r in ordered])):
         row.bar = bar
     return Overview(live=sum(r.live for r in rows), cuisines=len(rows),
-                    categories=categories, rows=rows, ordered=ordered, top_all=best_all,
+                    categories=categories, rows=rows, ordered=ordered, top_all=best_all, ranked_all=every,
                     revenue=total_revenue.quantize(Decimal("0.01")))
