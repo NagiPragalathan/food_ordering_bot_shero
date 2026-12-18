@@ -273,7 +273,8 @@ async def test_a_dish_is_added_changed_and_taken_off_on_the_menu_tab(session, cl
     assert menu.active
 
     page = client.get(f"{PAGE}?tab=menu&dish=P01").text
-    assert "Change Paneer Tikka" in page and 'value="110.00"' in page
+    # ?dish=P01 opens the dish's Edit full details on its row.
+    assert 'data-party-dish-full="P01" open' in page and 'value="110.00"' in page
     assert 'data-party-dish-edit="P01"' in client.get(f"{PAGE}?tab=menu").text
 
     # Renamed, the large tray hidden, the small one removed, a new size added.

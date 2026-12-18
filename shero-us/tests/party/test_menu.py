@@ -166,7 +166,9 @@ async def test_an_admin_uploads_the_menu_and_sees_the_ppp(session, client):
 
     page = client.get("/admin/party?tab=menu").text
     assert "Chicken 65 (boneless)" in page and "Medium Tray" in page
-    assert "$124" in page and "Margin" in page and "Upload and replace" in page
+    # The PPP in its box on the dish's row (the quick edit), with the margin.
+    assert 'value="124.00"' in page and "20.0% margin" in page and "Upload and replace" in page
+    assert 'data-party-quick-edit="P01"' in page
     download = client.get("/admin/party/menu.csv")
     assert download.status_code == 200 and "Small Tray,55.00,44.00" in download.text
 
@@ -181,7 +183,8 @@ async def test_an_executive_sees_the_prices_but_never_the_ppp(session, client):
     _as(client, "executive")
     page = client.get("/admin/party?tab=menu").text
     assert "Chicken 65 (boneless)" in page and "$155" in page
-    assert "$124" not in page and "Margin" not in page and "Upload and replace" not in page
+    assert "124.00" not in page and "% margin" not in page and "Upload and replace" not in page
+    assert "data-party-quick-edit" not in page and "Edit full details" not in page
     assert client.get("/admin/party/menu.csv").status_code == 403
     assert client.post("/admin/party/menu", files={
         "file": ("menu.csv", CSV.encode(), "text/csv")}).status_code == 403
