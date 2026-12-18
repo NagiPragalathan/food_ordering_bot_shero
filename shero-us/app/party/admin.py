@@ -32,7 +32,8 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
     Loyalty      Party Orders' own points (party/loyalty.py): the rules (off
                  until switched on), who has points, every change, a hand
                  adjustment
-    Kitchens     the kitchens and the party orders each has had (party/reports.py)
+    Kitchens     the kitchens (SMO's, laid out like its Kitchens page) and the party
+                 orders each has had (party/kitchen_views.py, party/reports.py)
     Payouts      what each kitchen is owed for its paid party orders (PPP), by
                  dates, and as a CSV - admins only, as the PPP is
     Customers    everyone who started a party order, by WhatsApp number; their
@@ -44,9 +45,10 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -62,8 +64,9 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyEvent, PartyOrder
 from app.db.session import get_session
-from app.party import (config, coupons, delivery, editing, flow, imports, loyalty,
-                       nudge_views, nudges, orders, payments, reports, rules, sending)
+from app.party import (config, coupons, delivery, editing, flow, imports, kitchen_views,
+                       loyalty, nudge_views, nudges, orders, payments, reports, rules,
+                       sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import sessions as meal_sessions
@@ -216,6 +219,38 @@ def _between(first: date | None, last: date | None, by: str = "event", tz=None) 
     return where
 
 
+def _kitchen_filter(kitchen: str | None) -> list:
+    """?kitchen= on the Orders tab (the Kitchens tab's "View party orders"):
+    one kitchen's party orders; `none`, those with no kitchen yet."""
+    kitchen = (kitchen or "").strip()
+    if kitchen == "none":
+        return [PartyOrder.outlet_id.is_(None)]
+    try:
+        return [PartyOrder.outlet_id == uuid.UUID(kitchen)] if kitchen else []
+    except ValueError:
+        return []
+
+
+async def _kitchen_name(session, kitchen: str) -> str:
+    """The kitchen the Orders tab is filtered to, for its chip."""
+    from app.db.models import Outlet
+
+    if kitchen == "none":
+        return reports.NO_KITCHEN
+    outlet = await session.get(Outlet, uuid.UUID(kitchen))
+    if outlet is not None:
+        return outlet.name
+    # A kitchen since removed: the name its orders kept.
+    return await session.scalar(select(PartyOrder.outlet_name).where(
+        PartyOrder.outlet_id == uuid.UUID(kitchen)).limit(1)) or "A removed kitchen"
+
+
+def _path(url: str) -> str:
+    """A page's path and query only: what a form sends as `back`."""
+    parts = urlsplit(url)
+    return parts.path + (f"?{parts.query}" if parts.query else "")
+
+
 def _search(q: str | None) -> list:
     """The search box: order number, name or WhatsApp number (list and CSV)."""
     q = (q or "").strip()
@@ -260,7 +295,7 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                      day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
                      by: str = "", edit: str = "", tests: str = "", dish: str = "",
                      part: str = "", status: str = "", lead_flow: str = Query("", alias="flow"),
-                     fresh: str = "", cuisine: str = "",
+                     fresh: str = "", cuisine: str = "", find: str = "", kitchen: str = "",
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
@@ -327,7 +362,10 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         first, last = event_days(day_from, day_to)
         between = _between(first, last, by, cfg.tz)
         open_ = PartyOrder.closed_at.is_(None)
-        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between)
+        # The Orders tab's stage chips count the kitchen it is filtered to.
+        one_kitchen = _kitchen_filter(kitchen) if tab == "orders" else []
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between,
+                                      *one_kitchen)
                   for stage in c.STAGES}
         context.update(
             stages=stages, by=by, date_by=DATE_BY,
@@ -339,7 +377,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             shortcuts=_shortcuts(datetime.now(cfg.tz).date()))
 
     if tab == "orders":
-        where = _filter(view) + between + _search(q)
+        by_kitchen = _kitchen_filter(kitchen)
+        kitchen = kitchen.strip() if by_kitchen else ""
+        where = _filter(view) + between + _search(q) + by_kitchen
         total = await _count(session, *where)
         paged = listing.Page.of(page, PAGE_SIZE, total, per=request)
         page = paged.number
@@ -348,12 +388,15 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             .order_by(PartyOrder.needs_executive.desc(), PartyOrder.last_activity_at.desc())
             .offset(paged.offset).limit(paged.size))).scalars().all()
         kept = {"from": first.isoformat() if first else "", "to": last.isoformat() if last else "",
-                **({"by": by} if by != "event" else {})}
+                **({"by": by} if by != "event" else {}), **({"kitchen": kitchen} if kitchen else {})}
+        # The view links and the CSV keep the kitchen too.
+        context["days"] = {**context["days"], **({"kitchen": kitchen} if kitchen else {})}
         context.update(
             rows=rows, total=total, page=page, pages=paged.pages, pager=paged,
             # The pager's links keep the tab, the view, the search and the dates.
             pager_url=lambda **kw: _url(request, tab="orders", view=view, q=q, **{**kept, **kw}),
-            view=view, views=VIEWS, query=q,
+            view=view, views=VIEWS, query=q, kitchen_filter=kitchen,
+            kitchen_filter_name=await _kitchen_name(session, kitchen) if kitchen else "",
             next_nudges={row.number: nudges.next_nudge(row, cfg) for row in rows},
             subtotals={row.number: rules.subtotal(row) for row in rows})
     elif tab == "dashboard":
@@ -470,8 +513,12 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                        points={n: v["balance"] for n, v in points.items()},
                        loyalty_on=(await loyalty.policy(session)).enabled)
     elif tab == "kitchens":
-        context.update(kitchen_lines=await reports.kitchens(session),
-                       kitchens_url=str(request.url_for("admin_kitchens")))
+        # Laid out like SMO's Kitchens page, with each kitchen's party orders
+        # (party/kitchen_views.py). Edit, Pause and Add come back here (`back`).
+        found = await kitchen_views.context(session, find=find, status=status, q=q)
+        context.update(found, kitchens_url=str(request.url_for("admin_kitchens")),
+                       kitchens_back=_path(_url(request, tab="kitchens", find=find,
+                                                status=found["status"])))
     elif tab == "payouts":
         first, last = event_days(day_from, day_to)
         if not (day_from or day_to):
@@ -1632,14 +1679,14 @@ CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "E
 @router.get("/export.csv", name="admin_party_export")
 async def export(view: str = "all",
                  day_from: str = Query("", alias="from"), day_to: str = Query("", alias="to"),
-                 by: str = "", q: str = "",
+                 by: str = "", q: str = "", kitchen: str = "",
                  session: AsyncSession = Depends(get_session),
                  current_user: AdminUser = Depends(require_admin)):
-    """The rows the list shows: its view, dates and search. With no `view` at
-    all (a bare link) it is everything."""
+    """The rows the list shows: its view, dates, search and kitchen. With no
+    `view` at all (a bare link) it is everything."""
     cfg = await config.load(session)
     rows = (await session.execute(
-        select(PartyOrder).where(*_filter(view), *_search(q),
+        select(PartyOrder).where(*_filter(view), *_search(q), *_kitchen_filter(kitchen),
                                  *_between(*event_days(day_from, day_to), date_by(by), cfg.tz))
         .order_by(PartyOrder.created_at.desc())
         .limit(5000))).scalars().all()
