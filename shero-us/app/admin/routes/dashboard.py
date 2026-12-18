@@ -196,15 +196,17 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     spend = ads.total if bot and ads is not None and not ads.error else None
     # Day-wise leads (the business's own days) and Meta's daily spend: the
     # bot's, so only on its channels.
-    leads_by_day = spend_by_day = None
+    leads_by_day = spend_by_day = steps_by_day = None
     if bot:
         days_rng = periods.resolve("custom", first.isoformat(), last.isoformat(),
                                    tz=settings.report_timezone)
         leads_by_day = {d["day"]: d["leads"] for d in await metrics.daily(session, days_rng)}
+        # The funnel steps per day, on the header's Count by (owner, 18 Dec 2026).
+        steps_by_day = await metrics.daily_steps(session, days_rng, by_event)
         if spend is not None:
             spend_by_day = await ad_spend.daily(first, last,
                                                 fresh=request.query_params.get("refresh") == "1")
-    day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day)
+    day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day, steps_by_day)
     page = listing.Page.of(request.query_params.get("perf_page"), 31, len(day_rows))
     today = datetime.now(ZoneInfo("America/New_York")).date()
     goal = targets.for_range(first, last, combined.total.completed, combined.total.revenue, today)
@@ -223,6 +225,8 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
         "days_page": page, "days_url": paged_url(request, "perf_page"),
         "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,
+        "day_steps": [(str(st), metrics.STEP_LABELS.get(str(st), str(st))) for st in metrics.DAY_STEPS]
+        if steps_by_day is not None else [],
         "funnel": performance.funnel(s.funnel if s is not None and bot else [], link),
         # A reorder step opens its people on Customers (?reorder=<step>).
         "reorder": performance.funnel(reorder if bot else [], reorder_link),

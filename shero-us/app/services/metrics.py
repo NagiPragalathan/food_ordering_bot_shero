@@ -364,6 +364,55 @@ async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
     return list(days.values())
 
 
+# The funnel steps the Dashboard's Day-wise performance shows per day.
+DAY_STEPS = [LeadStage.DETAILS_CAPTURED, LeadStage.CART_CREATED, LeadStage.PAYMENT_LINK_SENT,
+             LeadStage.CONVERTED]
+# Their short column names.
+STEP_LABELS = {str(LeadStage.DETAILS_CAPTURED): "Details", str(LeadStage.CART_CREATED): "Cart",
+               str(LeadStage.PAYMENT_LINK_SENT): "Pay link", str(LeadStage.CONVERTED): "Converted"}
+
+
+async def daily_steps(session: AsyncSession, rng: periods.Range, by_event: bool) -> dict:
+    """{day: {stage: n}} for DAY_STEPS, on the business's own days, as the
+    Dashboard's Count by reads them (owner, 18 Dec 2026), so each column
+    adds up to the funnel's step:
+    - by conversion date (by_event): a step on the day a lead reached it,
+      whenever they came in; Converted on the day a customer first paid in
+      the range (the funnel's Converted is the customers who paid in it);
+    - by lead date: each day's new leads, and how many of them reached the
+      step (so far)."""
+    out: dict = {}
+
+    def add(day, stage) -> None:
+        if day is not None:
+            row = out.setdefault(day, {str(s): 0 for s in DAY_STEPS})
+            row[str(stage)] += 1
+
+    if by_event:
+        histories = (await session.execute(select(Customer.stage_timestamps)
+                                           .where(food_customer(), messaged_lead()))).scalars().all()
+        for times in histories:
+            for stage in DAY_STEPS[:-1]:
+                at = periods.when(funnel_rule.reached_at(str(stage), times or {}))
+                if rng.has(at):
+                    add(rng.day_of(at), stage)
+        first_paid: dict = {}
+        for cid, when in await session.execute(
+                select(Order.customer_id, paid_on()).where(*paid_in(rng)).order_by(paid_on())):
+            first_paid.setdefault(cid, when)
+        for when in first_paid.values():
+            add(rng.day_of(when), LeadStage.CONVERTED)
+        return out
+    paid = funnel_rule.has_real_paid_order()
+    for created, times, now, has_paid in await session.execute(
+            select(Customer.created_at, Customer.stage_timestamps, Customer.lead_stage, paid)
+            .where(*joined_in(rng))):
+        for stage in DAY_STEPS:
+            if funnel_rule.reached(str(stage), times, now, bool(has_paid)):
+                add(rng.day_of(created), stage)
+    return out
+
+
 async def sft_leads_in(session: AsyncSession, rng: periods.Range) -> int | None:
     """Shero Food Training's leads in the range, as its own page counts them:
     most write to SFT's bot only and never reach the customers list."""

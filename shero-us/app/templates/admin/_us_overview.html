@@ -270,15 +270,26 @@
     <button type="button" data-day-view="chart" aria-pressed="false" class="rounded-md px-3 py-1 text-stone-600 aria-pressed:bg-white aria-pressed:text-stone-900 aria-pressed:shadow-sm">Chart</button>
     <button type="button" data-day-view="table" aria-pressed="true" class="rounded-md px-3 py-1 text-stone-600 aria-pressed:bg-white aria-pressed:text-stone-900 aria-pressed:shadow-sm">Table</button>
   </div>
+  {# Folds the card up to its title (owner, 18 Dec 2026), remembered for the next visit. #}
+  <button type="button" data-day-fold aria-expanded="true" aria-controls="day-wise-body"
+          class="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 ring-1 ring-stone-200 hover:bg-stone-50 hover:text-stone-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+    <span class="sr-only" data-day-fold-label>Hide day-wise performance</span>
+    <svg class="h-4 w-4 transition-transform" data-day-fold-icon fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>
+  </button>
   {% endset %}
-  {{ head('Day-wise performance', 'Orders and revenue on the delivery day (US Eastern); leads on the day they came in; spend on Meta\'s day. Days with nothing are left out.', toggle) }}
+  {% set timeline = ('Stages on the day a lead reached them (Count by: Converted)' if p.by_event
+                     else 'Stages: of each day\'s new leads, how many reached them (Count by: Lead came in)') %}
+  {{ head('Day-wise performance', 'Orders and revenue on the delivery day (US Eastern); leads on the day they came in; ' ~ timeline ~ '; spend on Meta\'s day. Days with nothing are left out.', toggle) }}
   {% set dt = p.day_totals %}
+  <div id="day-wise-body" data-day-body>
   <div data-day-panel="table">
     <div class="overflow-x-auto no-scrollbar">
     <table class="w-full text-sm">
       <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
         <tr><th class="px-5 py-2 font-semibold">Date</th><th class="px-3 py-2 text-right font-semibold">Ad spend</th>
-            <th class="px-3 py-2 text-right font-semibold">Leads</th><th class="px-3 py-2 text-right font-semibold">CPL</th>
+            <th class="px-3 py-2 text-right font-semibold">Leads</th>
+            {% for key, label in p.day_steps %}<th class="whitespace-nowrap px-3 py-2 text-right font-semibold" title="{{ key }}" data-step-col="{{ key }}">{{ label }}</th>{% endfor %}
+            <th class="px-3 py-2 text-right font-semibold">CPL</th>
             <th class="px-3 py-2 text-right font-semibold">Booked</th><th class="px-3 py-2 text-right font-semibold">Delivered</th>
             <th class="px-3 py-2 text-right font-semibold">Revenue</th><th class="px-5 py-2 text-right font-semibold">ROAS</th></tr>
       </thead>
@@ -288,6 +299,7 @@
           <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ d.day.strftime('%a %d %b') }}</td>
           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(d.spend) if d.spend is not none else '—' }}</td>
           <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ d.leads if d.leads is not none else '—' }}</td>
+          {% for key, label in p.day_steps %}<td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ (d.steps or {}).get(key) or '—' }}</td>{% endfor %}
           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(d.cpl) if d.cpl is not none else '—' }}</td>
           <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ d.booked or '—' }}</td>
           <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ d.delivered or '—' }}</td>
@@ -296,7 +308,7 @@
           <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-600">{{ ('%.2f×' | format(d.roas | float)) if d.roas is not none else '—' }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="8" class="px-5 py-3 text-xs text-stone-500">Nothing in these dates.</td></tr>
+        <tr><td colspan="{{ 8 + p.day_steps | length }}" class="px-5 py-3 text-xs text-stone-500">Nothing in these dates.</td></tr>
         {% endfor %}
       </tbody>
       {% if p.days %}
@@ -304,6 +316,7 @@
         <td class="px-5 py-2">Total{% if p.days_page.pages > 1 %} (all days){% endif %}</td>
         <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(dt.spend) if dt.spend is not none else '—' }}</td>
         <td class="px-3 py-2 text-right tabular-nums">{{ dt.leads if dt.leads is not none else '—' }}</td>
+        {% for key, label in p.day_steps %}<td class="px-3 py-2 text-right tabular-nums" data-step-total="{{ key }}">{{ (dt.steps or {}).get(key, 0) }}</td>{% endfor %}
         <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(dt.cpl) if dt.cpl is not none else '—' }}</td>
         <td class="px-3 py-2 text-right tabular-nums">{{ dt.booked }}</td>
         <td class="px-3 py-2 text-right tabular-nums">{{ dt.delivered }}</td>
@@ -338,6 +351,7 @@
     </div>
   </div>
   {{ ui.pager(p.days_page, p.days_url) }}
+  </div>
 </section>
 
 {# 5. The WhatsApp bot's two funnels. #}
@@ -387,6 +401,20 @@
     let saved = null;
     try { saved = localStorage.getItem('shero.dayView'); } catch (e) {}
     if (saved === 'chart') show('chart');
+    // Fold: the card's body hides, its title stays; remembered for the next visit.
+    const fold = box.querySelector('[data-day-fold]'), body = box.querySelector('[data-day-body]');
+    function open(on) {
+      fold.setAttribute('aria-expanded', String(on));
+      body.classList.toggle('hidden', !on);
+      box.querySelector('[data-day-fold-icon]').classList.toggle('rotate-180', !on);
+      box.querySelector('[data-day-fold-label]').textContent = (on ? 'Hide' : 'Show') + ' day-wise performance';
+      box.querySelectorAll('[data-day-view]').forEach(function (b) { b.disabled = !on; b.classList.toggle('opacity-50', !on); });
+      try { localStorage.setItem('shero.dayOpen', on ? '1' : '0'); } catch (e) {}
+    }
+    fold.addEventListener('click', function () { open(fold.getAttribute('aria-expanded') !== 'true'); });
+    let was = null;
+    try { was = localStorage.getItem('shero.dayOpen'); } catch (e) {}
+    if (was === '0') open(false);
   })();
 </script>
 {% endmacro %}

@@ -210,3 +210,47 @@ async def test_a_reorder_step_opens_its_customers(session, everything, monkeypat
     assert re.search(r'data-showing>\s*Showing <b[^>]*>2</b>', listing)
     assert "Built a new cart" in listing.split("data-showing", 1)[1].split("</p>", 1)[0]
     assert people[0].name in listing and people[2].name not in listing.split("data-showing", 1)[1]
+
+
+async def test_day_wise_steps_follow_count_by_and_add_up_to_the_funnel(session, everything):
+    """Owner, 18 Dec 2026: the two timelines (Lead came in / the stage's own
+    day) chosen in the header's Count by; Day-wise's step columns add up to
+    the funnel's steps either way."""
+    from datetime import datetime, timezone
+
+    from app.db.models import Customer, LeadStage as S
+
+    def at(day, hour=15):
+        return datetime(2026, 12, day, hour, tzinfo=timezone.utc).isoformat()
+    # Came in 3 Dec, cart on 5 Dec; came in 4 Dec, details on 4 Dec; came in
+    # November, payment link on 6 Dec (counted only by conversion date).
+    for n, (came, stamps) in enumerate([
+            (datetime(2026, 12, 3, 15, tzinfo=timezone.utc), {S.NEW_ENQUIRY: at(3), S.CART_CREATED: at(5)}),
+            (datetime(2026, 12, 4, 15, tzinfo=timezone.utc), {S.NEW_ENQUIRY: at(4), S.DETAILS_CAPTURED: at(4)}),
+            (datetime(2026, 11, 2, 15, tzinfo=timezone.utc), {S.NEW_ENQUIRY: "2026-11-02T15:00:00+00:00",
+                                                             S.PAYMENT_LINK_SENT: at(6)})]):
+        session.add(Customer(whatsapp_number=f"1302777000{n}", name=f"Step Lead {n}", lead_source="Meta Ad",
+                             created_at=came, stage_timestamps={str(k): v for k, v in stamps.items()}))
+    await session.flush()
+    for query in (QUERY, f"{QUERY}&by=lead"):
+        block = _page(session, query)
+        funnel = dict(re.findall(r'data-conversion-step="([^"]+)">.*?tabular-nums text-stone-900">(\d+)',
+                                 block.split("data-conversion-funnel", 1)[1], re.S))
+        totals = dict(re.findall(r'data-step-total="([^"]+)">(\d+)<', block))
+        assert set(totals) == {"Details Captured", "Cart Created", "Payment Link Sent", "Converted"}, query
+        for stage, n in totals.items():
+            assert funnel[stage] == n, (query, stage, funnel[stage], n)
+    converted = _page(session)
+    assert re.search(r'data-step-total="Payment Link Sent">([1-9]\d*)<', converted)   # the November lead, by its day
+    by_lead = _page(session, f"{QUERY}&by=lead")
+    # By lead date the Cart lands on the day the lead came in (3 Dec), not 5 Dec.
+    row = by_lead.split('data-day-row="2026-12-03"', 1)[1].split("</tr>", 1)[0]
+    assert "Count by: Lead came in" in by_lead and "Count by: Converted" in converted
+    assert re.findall(r">(\d+|—)</td>", row)[2] == "1", row          # Leads, Details, Cart
+
+
+def test_the_day_wise_card_folds():
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[2] / "app" / "templates" / "admin" / "_us_overview.html").read_text(encoding="utf-8")
+    assert 'data-day-fold aria-expanded="true" aria-controls="day-wise-body"' in page
+    assert 'id="day-wise-body" data-day-body' in page and "shero.dayOpen" in page
