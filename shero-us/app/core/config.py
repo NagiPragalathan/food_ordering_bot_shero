@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # writes (emails, comma-separated; several share them out, fewest open
     # chats first). Empty: off (owner, 18 Dec 2026: SMO US to SHF - US).
     gallabox_lead_agents: str = ""
+    # The kitchen partner's order alert lists each dish with its PPP (what
+    # Shero pays for it) and the PPP total. Off: the dishes only (SMO India,
+    # owner, 18 Dec 2026).
+    kitchen_alert_ppp: bool = True
     # The business's own WhatsApp number, digits with country code
     # (e.g. 14438011011). Powers the "Open WhatsApp" button after a web
     # order; left empty, the page simply does not show it.
@@ -598,6 +602,8 @@ class DstSettings(Settings):
     # SMO India keeps counting orders on the day paid.
     order_basis: Literal["paid", "delivered"] = "paid"
     order_timezone: str = "Asia/Kolkata"
+    # Kitchen partners see the dishes, not the PPP (owner, 18 Dec 2026).
+    kitchen_alert_ppp: bool = False
     payment_provider: Literal["stripe", "razorpay"] = "razorpay"
     delivery_provider: Literal["uber", "own"] = "own"
     template_prefix: str = "dst_"

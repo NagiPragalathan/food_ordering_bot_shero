@@ -287,3 +287,30 @@ async def test_an_order_is_priced_with_the_ppp_it_keeps(session, menu):
     (line,) = priced.items_as_dicts()
     assert line["unit_price"] == "12.50" and line["unit_ppp"] == "8.16"
     assert priced.dish_total == Decimal("25.00")
+
+
+async def test_smo_india_kitchens_see_the_dishes_without_the_ppp(session, customer, outlet, menu, monkeypatch):
+    """Owner, 18 Dec 2026: SMO India's order alert to the kitchen partner shows
+    the menu items (a combo with what is in it) and no PPP at all."""
+    from app.core.config import settings
+    dish = next(iter(menu.values()))
+    from app.db.models import MenuItem
+    session.add(MenuItem(category_id=dish.category_id, retailer_id="combos-lunch-lunch-combo-1",
+                         name="Lunch Combo 1", price=Decimal("150"), cost_price=Decimal("110"),
+                         description="Sambar rice 300ml, curd rice 200ml", is_available=True))
+    await session.flush()
+    order = await _paid_order(session, customer, outlet)
+    order.items = [
+        {"retailer_id": "combos-lunch-lunch-combo-1", "name": "Lunch Combo 1", "quantity": 2,
+         "unit_price": "150.00", "unit_ppp": "110.00"},
+        {"retailer_id": dish.retailer_id, "name": dish.name, "quantity": 1, "unit_price": "12.50", "unit_ppp": "8.16"}]
+    monkeypatch.setattr(settings, "kitchen_alert_ppp", False)
+    texts = await kitchen_alerts.partner_items(session, order)
+    assert texts == ["2 x Lunch Combo 1: Sambar rice 300ml, curd rice 200ml", f"1 x {dish.name}"]
+    assert not any("PPP" in t or "$" in t or "₹" in t for t in texts)
+
+
+def test_only_smo_india_turns_the_ppp_off():
+    from app.core.config import DstSettings, Settings
+    assert Settings.model_fields["kitchen_alert_ppp"].default is True
+    assert DstSettings.model_fields["kitchen_alert_ppp"].default is False

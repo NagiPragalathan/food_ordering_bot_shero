@@ -160,6 +160,10 @@ async def partner_items(session: AsyncSession, order: Order) -> list[str]:
         inside = contents.get(str(line.get("retailer_id")))
         if inside:
             name = f"{name}: {inside}"
+        if not settings.kitchen_alert_ppp:
+            # The dishes only, no PPP (SMO India, owner, 18 Dec 2026).
+            texts.append(f"{quantity} x {name}")
+            continue
         ppp = _decimal(line.get("unit_ppp"))
         if ppp is None:
             ppp = _decimal(menu.get(str(line.get("retailer_id"))))
@@ -173,7 +177,7 @@ async def partner_items(session: AsyncSession, order: Order) -> list[str]:
                      f"{quantity} x {name} (PPP {each} each, {locale.money(ppp * quantity)})")
     if not texts:
         return ["-"]
-    if unpriced == len(texts):
+    if not settings.kitchen_alert_ppp or unpriced == len(texts):
         return texts
     summary = f"Total PPP: {locale.money(total)}"
     if unpriced:
