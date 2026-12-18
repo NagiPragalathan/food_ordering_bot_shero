@@ -107,6 +107,9 @@ SETTING_GROUPS: dict[str, list[tuple[str, str, bool]]] = {
          "usual delivery slots)", False),
         ("PUBLIC_BASE_URL", "Public API URL", False),
         ("PAY_REDIRECT_BASE_URL", "Pay redirect URL", False),
+        ("GALLABOX_HANDOVER_TO",
+         "Talk to us: who gets the chat in Gallabox - an agent's email, or a team's name "
+         "(empty = it stays Unassigned)", False),
     ],
 }
 

@@ -135,6 +135,10 @@ class Settings(BaseSettings):
     gallabox_account_id: str = ""
     gallabox_base_url: str = "https://server.gallabox.com/devapi"
     gallabox_webhook_token: str = ""
+    # "Talk to us": who gets the chat in Gallabox - an agent's email or a
+    # team's name (integrations/gallabox/client.py handover_to_agent).
+    # Empty: nobody; the chat stays in Unassigned, the team bell still rings.
+    gallabox_handover_to: str = ""
     # The business's own WhatsApp number, digits with country code
     # (e.g. 14438011011). Powers the "Open WhatsApp" button after a web
     # order; left empty, the page simply does not show it.

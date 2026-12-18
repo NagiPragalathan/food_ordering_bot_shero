@@ -147,18 +147,72 @@ class GallaboxClient(ApiClient):
 
     # -- agent handover (spec step 5, "Talk to Us") ---------------------------
     async def handover_to_agent(self, to: str, *, note: str | None = None) -> dict:
-        """A person takes the chat over: nothing to call at Gallabox.
+        """A person takes the chat over: assign its Gallabox conversation to the
+        agent or team set in Settings (GALLABOX_HANDOVER_TO), so it lands in
+        their inbox instead of Unassigned (owner, 18 Dec 2026).
 
-        Gallabox's developer API (developers.gallabox.com, checked 2026-12-08)
-        has no route to assign a conversation or turn its bot off; the old
-        POST /conversations/assign answered 404 on every hand-over. The chat
-        is already in the team's Gallabox inbox, our bot stops replying by
-        itself (HANDED_OVER / with_team), and the team is told by its alert:
-        the ordering bot's `handed_over_to_agent` log line rings the
-        dashboard's bell and browser push (core/alerts.py), SFT and Party
-        Orders send their own team alerts. Kept so callers need not change."""
+        Gallabox's route (found 18 Dec 2026; the developer docs do not list it):
+        POST /accounts/{account}/conversations/{conversationId}/assign with
+        {"userId"} or {"teamId"}. The old POST /conversations/assign does not
+        exist (404 on every hand-over until 9 Dec). The conversation is found
+        among the channel's open ones by the customer's phone. Our bot stops
+        replying by itself (HANDED_OVER / with_team) and the team bell rings
+        either way (`handed_over_to_agent`, core/alerts.py); a failure here is
+        logged, never raised, so the chat never breaks."""
+        target = (settings.gallabox_handover_to or "").strip()
         log.info("handover_noted", to=mask_phone(to), note=(note or "")[:120])
-        return {}
+        if not target or not settings.gallabox_account_id:
+            return {}
+        try:
+            who = await self._assignee(target)
+            if who is None:
+                log.error("handover_assignee_not_found", assignee=target)
+                return {}
+            conversation = await self._open_conversation(to)
+            if conversation is None:
+                log.error("handover_conversation_not_found", to=mask_phone(to))
+                return {}
+            result = await self.post(
+                f"/accounts/{settings.gallabox_account_id}/conversations/{conversation}/assign", json=who) or {}
+            log.info("handover_assigned", to=mask_phone(to), assignee=target, kind=next(iter(who)))
+            return result
+        except Exception as exc:  # noqa: BLE001 - a hand-over must never break the chat
+            log.error("handover_assign_failed", to=mask_phone(to), assignee=target, error=str(exc)[:300])
+            return {}
+
+    async def _assignee(self, target: str) -> dict | None:
+        """{"userId"} for an agent's email, {"teamId"} for a team's name (any case)."""
+        acc = settings.gallabox_account_id
+        if "@" in target:
+            for user in await self.get(f"/accounts/{acc}/users") or []:
+                if str(user.get("email") or "").strip().lower() == target.lower():
+                    return {"userId": user["id"]}
+            return None
+        teams = (await self.get(f"/accounts/{acc}/teams") or {}).get("data") or []
+        for team in teams:
+            if str(team.get("name") or "").strip().lower() == target.lower():
+                return {"teamId": team["id"]}
+        return None
+
+    async def _open_conversation(self, to: str) -> str | None:
+        """The customer's open conversation on this business's channel: the
+        list has the channel's recent open chats (the one that just asked for
+        a person among them); matched on the phone's last 10 digits."""
+        want = normalise_phone(to)[-10:]
+        if not want:
+            return None
+        found = await self.get(f"/accounts/{settings.gallabox_account_id}/conversations",
+                               params={"channelId": channel_id(), "status": "OPEN", "limit": 100}) or []
+        for conv in found if isinstance(found, list) else []:
+            contact = conv.get("contact") or {}
+            phones = contact.get("formattedPhone") or contact.get("phone") or []
+            if isinstance(phones, str):
+                phones = [phones]
+            for phone in phones:
+                raw = phone.get("phoneNumber") if isinstance(phone, dict) else phone
+                if normalise_phone(str(raw or ""))[-10:] == want:
+                    return str(conv.get("id"))
+        return None
 
 
 def normalise_phone(raw: str) -> str:
