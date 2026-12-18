@@ -78,7 +78,7 @@
 {% set no_meta = 'Meta not connected' if ads is none else ('Meta could not be read' if ads.error else '') %}
 
 {# 1. The KPI row: seven cards, every one the same height; each opens its list. #}
-<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4 xl:grid-cols-7" data-us-cards data-perf-kpis>
+<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4 2xl:grid-cols-8" data-us-cards data-perf-kpis>
   {{ kpi('ad-spend', 'Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—',
          ('Meta ads' if k.ad_spend is not none else (no_meta or bot_only)) if p.bot else bot_only, '#meta-campaigns',
          [('Meta ads, WhatsApp bot campaigns, in these dates', money(k.ad_spend) if k.ad_spend is not none else '—'),
@@ -110,6 +110,15 @@
          [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),
           ('Party', us.combined.by_channel.party.completed), ('Counted on the delivery day, US Eastern', '')]) }}
   {% set t = us.combined.total %}
+  {# Repeat orders (owner, 18 Dec 2026): delivered orders of customers who had
+     ordered before, any channel, matched on the phone. #}
+  {{ kpi('repeat-orders', 'Repeat Orders', t.existing_customers,
+         ('%s · %s of delivered' | format(money(t.existing_revenue), pct(p.mix.existing.share))) if t.completed else 'ordered before',
+         orders_url ~ '&bucket=completed&customer=existing',
+         [('Delivered orders of customers who ordered before', t.existing_customers),
+          ('Their revenue', money(t.existing_revenue)),
+          ('First-ever orders (new customers)', t.new_customers),
+          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent') }}
   {{ kpi('revenue', 'Revenue', money(k.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
          [('What customers paid (delivered orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
          + ([('WhatsApp (SMO)', money(us.combined.by_channel.smo.revenue)), ('Website', money(us.combined.by_channel.website.revenue)),
@@ -406,12 +415,18 @@
     function open(on) {
       fold.setAttribute('aria-expanded', String(on));
       body.classList.toggle('hidden', !on);
-      box.querySelector('[data-day-fold-icon]').classList.toggle('rotate-180', !on);
+      box.querySelector('[data-day-fold-icon] path').setAttribute('d', on ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6');
       box.querySelector('[data-day-fold-label]').textContent = (on ? 'Hide' : 'Show') + ' day-wise performance';
       box.querySelectorAll('[data-day-view]').forEach(function (b) { b.disabled = !on; b.classList.toggle('opacity-50', !on); });
       try { localStorage.setItem('shero.dayOpen', on ? '1' : '0'); } catch (e) {}
     }
-    fold.addEventListener('click', function () { open(fold.getAttribute('aria-expanded') !== 'true'); });
+    function flip() { open(fold.getAttribute('aria-expanded') !== 'true'); }
+    fold.addEventListener('click', function (e) { e.stopPropagation(); flip(); });
+    // Anywhere on the card's title bar opens and closes it (owner, 18 Dec 2026),
+    // except the Chart / Table switch.
+    const bar = box.querySelector('header');
+    bar.classList.add('cursor-pointer', 'select-none');
+    bar.addEventListener('click', function (e) { if (!e.target.closest('[data-day-view]')) flip(); });
     let was = null;
     try { was = localStorage.getItem('shero.dayOpen'); } catch (e) {}
     if (was === '0') open(false);

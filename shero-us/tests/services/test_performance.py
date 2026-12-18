@@ -25,7 +25,7 @@ def _page(session, query=QUERY) -> str:
 async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
-        ["ad-spend", "leads", "cpl", "booked", "delivered", "revenue", "roas"]
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "repeat-orders", "revenue", "roas"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
@@ -254,3 +254,12 @@ def test_the_day_wise_card_folds():
     page = (Path(__file__).resolve().parents[2] / "app" / "templates" / "admin" / "_us_overview.html").read_text(encoding="utf-8")
     assert 'data-day-fold aria-expanded="true" aria-controls="day-wise-body"' in page
     assert 'id="day-wise-body" data-day-body' in page and "shero.dayOpen" in page
+
+
+async def test_repeat_orders_card_is_the_existing_customers_orders(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    t = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior).total
+    block = _page(session)
+    assert stat(block, "Repeat Orders") == str(t.existing_customers) == mix(block, "existing")
+    card = block.split('data-us-card="repeat-orders"', 1)[1].split("data-kpi-details", 1)[0]
+    assert "customer=existing" in card
