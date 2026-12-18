@@ -62,7 +62,8 @@ async def dashboard(
     us = await us_business(request, session, rng, s, reorder, by_event=s.by_event)
     # Everywhere else (SMO India): the same KPI row over the bot's own
     # orders, on this business's own rules (services/business_orders.py).
-    biz = None if us is not None else await business_block(request, session, rng)
+    biz = None if us is not None else await business_block(request, session, rng, s, reorder,
+                                                           by_event=s.by_event)
 
     # "Needs attention" is what is open right now, whatever the range.
     active = await session.execute(
@@ -154,7 +155,8 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(attention))
     perf = await overview(request, session, first, last, combined, all_orders.pick(rows, channel),
                           channel, s, reorder or [], by_event, link=funnel_link(rng, by_event),
-                          reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}))
+                          reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}),
+                          extra=us_words(request, query, combined, all_orders.pick(rows, channel)))
     return {**base, "needs_range": False, "first": first, "last": last, "combined": combined,
             "perf": perf,
             "day_rows": day_rows[days_page.offset:days_page.offset + days_page.size],
@@ -179,18 +181,43 @@ def funnel_link(rng: periods.Range, by_event: bool):
     return link
 
 
+def us_words(request: Request, query: str, combined, rows: list) -> dict:
+    """SMO US's links and wording for the shared modules (_us_overview.modules)."""
+    from app.services import performance
+
+    orders = str(request.url_for("admin_all_orders")) + "?" + query
+    t = combined.total
+    out_count, out_total = performance.out_for_delivery(rows)
+    return {
+        "links": {"open": orders + "&bucket=open", "cancelled": orders + "&bucket=cancelled",
+                  "new": orders + "&bucket=completed&customer=new",
+                  "existing": orders + "&bucket=completed&customer=existing"},
+        "words": {"mix": "Delivered orders: first-ever order, or ordered before (any channel, matched on the phone)",
+                  "order": "delivered order", "none": "No delivered orders in these dates.",
+                  "cuisine": "Delivered orders, every kitchen of a cuisine together",
+                  "days": "Orders and revenue on the delivery day (US Eastern)"},
+        "open_note": f"{t.open_paid} paid · {t.open_unpaid} unpaid"
+                     + (f"; out for delivery: {out_count} ({locale.money(out_total)})" if out_count else ""),
+        "cancelled_note": f"order value {locale.money(t.cancelled_total)}"
+                          + (f" · {t.cancelled_unpaid} never paid" if t.cancelled_unpaid else ""),
+        "more_notes": [], "today_tz": "America/New_York",
+        "channel_names": all_orders.CHANNELS if combined.channel == "all" else None,
+    }
+
+
 async def overview(request: Request, session: AsyncSession, first, last, combined,
                    rows: list, channel: str, s, reorder: list, by_event: bool, *, link=None,
-                   reorder_link=None) -> dict:
-    """The performance overview at the top of the SMO US Dashboard
-    (services/performance.py): the figures above, laid out as the owner's
-    modules, with day-wise leads and Meta spend and the monthly targets."""
+                   reorder_link=None, extra: dict) -> dict:
+    """The performance overview on the Dashboard (services/performance.py): the
+    figures above, laid out as the owner's modules, with day-wise leads and
+    Meta spend and the monthly targets. `extra` is the business's own links
+    and wording (us_words, india_words)."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     from app.services import ad_spend, performance, targets
 
-    bot = channel in ("all", "smo")
+    bot = channel in ("all", "smo", "india")    # India: the bot is its only channel
     stats = s.stats if s is not None else {}
     ads = s.ads if s is not None else None
     spend = ads.total if bot and ads is not None and not ads.error else None
@@ -208,17 +235,21 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
                                                 fresh=request.query_params.get("refresh") == "1")
     day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day, steps_by_day)
     page = listing.Page.of(request.query_params.get("perf_page"), 31, len(day_rows))
-    today = datetime.now(ZoneInfo("America/New_York")).date()
+    today = datetime.now(ZoneInfo(extra["today_tz"])).date()
     goal = targets.for_range(first, last, combined.total.completed, combined.total.revenue, today)
     month_query = None
     if goal is None or not goal.forecast_days:
         # "Select month for forecast": this month's dates, kept on this channel.
-        month_query = urlencode({"range": "month", "channel": channel})
+        month_query = urlencode({"range": "month", **({"channel": channel} if channel != "india" else {})})
+    status = performance.order_status(combined, rows, stats.get("refunded_orders") or 0,
+                                      stats.get("refunded") or 0)
+    status.update(open_note=extra["open_note"], cancelled_note=extra["cancelled_note"],
+                  more_notes=extra["more_notes"])
     return {
+        "links": extra["links"], "words": extra["words"], "channel_names": extra["channel_names"],
         "bot": bot,
         "kpis": performance.kpis(combined, bot, stats.get("leads"), spend),
-        "status": performance.order_status(combined, rows, stats.get("refunded_orders") or 0,
-                                           stats.get("refunded") or 0),
+        "status": status,
         "mix": performance.customer_mix(combined),
         "cuisines": performance.cuisines(combined),
         "target": goal, "month_query": month_query,
@@ -234,10 +265,13 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     }
 
 
-async def business_block(request: Request, session: AsyncSession, rng: periods.Range) -> dict | None:
+async def business_block(request: Request, session: AsyncSession, rng: periods.Range,
+                         s: metrics.Summary | None = None, reorder: list | None = None, *,
+                         by_event: bool = False) -> dict | None:
     """The KPI row for a business counted on the day paid (SMO India): its
     booked orders, where they are now, and what needs a person. Each card
-    opens the Orders page on the same paid days."""
+    opens the Orders page on the same paid days. Below it, the same modules
+    as SMO US's (owner, 18 Dec 2026), on this business's rules."""
     if tenants.current().key == tenants.US.key or settings.order_basis != "paid":
         return None
     booked = await business_orders.load(session, rng)
@@ -247,13 +281,49 @@ async def business_block(request: Request, session: AsyncSession, rng: periods.R
     if rng.last:
         days["to"] = rng.last.isoformat()
     alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(booked.attention))
+    seen = sorted(d for d in (row["day"] for row in booked.orders) if d)
+    first = rng.first or (seen[0] if seen else None)
+    last = rng.last or (seen[-1] if seen else None)
+    if first is None:
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo as _zi
+        first = last = _dt.now(_zi(settings.report_timezone)).date()
+    combined = business_orders.combined(booked, first, last)
+    perf = await overview(request, session, first, last, combined, [], "india", s, reorder or [], by_event,
+                          link=funnel_link(rng, by_event),
+                          reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}),
+                          extra=india_words(request, urlencode(days), urlencode({**days, "date": "ordered"}),
+                                            booked.figures))
     return {"figures": booked.figures, "orders": booked.orders, "now_at": business_orders.NOW_AT,
+            "perf": perf, "combined": combined,
             "orders_query": urlencode(days),
             "placed_query": urlencode({**days, "date": "ordered"}),
             "leads_query": urlencode({**rng.query(), "date": "came", "origin": "messaged"}),
             "alert_rows": booked.attention[alerts_page.offset:alerts_page.offset + alerts_page.size],
             "alerts_page": alerts_page, "alerts_url": paged_url(request, "alerts_page"),
             "tz": settings.report_timezone}
+
+
+def india_words(request: Request, orders_query: str, placed_query: str, f) -> dict:
+    """SMO India's links and wording for the shared modules: every order here
+    is a booked (paid) order, on the day paid, India time."""
+    orders = str(request.url_for("admin_orders")) + "?" + orders_query
+    notes = [(str(request.url_for("admin_orders")) + "?" + placed_query + "&stage=Pending%20Payment",
+              f"Not paid: {f.unpaid} placed, never paid ({locale.money(f.unpaid_total)})")] if f.unpaid else []
+    if f.refunded:
+        notes.append(("", f"Part refunds taken off: {locale.money(f.refunded)}"))
+    return {
+        "links": {"open": orders + "&stage=Sent%20to%20Kitchen", "cancelled": orders + "&stage=Cancelled",
+                  "new": orders, "existing": orders + "&repeat=1"},
+        "words": {"mix": "Booked orders: the customer's first paid order, or ordered before (matched on the phone)",
+                  "order": "booked order", "none": "No booked orders in these dates.",
+                  "cuisine": "Booked orders, by the menu tab most of each order's amount went to",
+                  "days": "Orders and revenue on the day paid (India time)"},
+        "open_note": f"{f.now_at['waiting']} waiting for the kitchen · {f.now_at['kitchen']} at the kitchen"
+                     f" · {f.now_at['on_the_way']} out for delivery",
+        "cancelled_note": f"{f.now_at['cancelled']} cancelled or refunded after paying",
+        "more_notes": notes, "today_tz": settings.report_timezone, "channel_names": None,
+    }
 
 
 @router.get("/report.xlsx", name="admin_report")

@@ -78,7 +78,10 @@
 {% set no_meta = 'Meta not connected' if ads is none else ('Meta could not be read' if ads.error else '') %}
 
 {# 1. The KPI row: seven cards, every one the same height; each opens its list. #}
-<div class="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4 2xl:grid-cols-8" data-us-cards data-perf-kpis>
+{# Two rows at every width (owner, 18 Dec 2026): spend, leads and orders
+   first; new and repeat orders, revenue and ROAS under them. #}
+<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis>
+<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
   {{ kpi('ad-spend', 'Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—',
          ('Meta ads' if k.ad_spend is not none else (no_meta or bot_only)) if p.bot else bot_only, '#meta-campaigns',
          [('Meta ads, WhatsApp bot campaigns, in these dates', money(k.ad_spend) if k.ad_spend is not none else '—'),
@@ -110,8 +113,18 @@
          [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),
           ('Party', us.combined.by_channel.party.completed), ('Counted on the delivery day, US Eastern', '')]) }}
   {% set t = us.combined.total %}
-  {# Repeat orders (owner, 18 Dec 2026): delivered orders of customers who had
-     ordered before, any channel, matched on the phone. #}
+</div>
+<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-kpi-row="2">
+  {# New and repeat orders (owner, 18 Dec 2026): delivered orders of a
+     customer's first order ever, or of one who had ordered before; any
+     channel, matched on the phone. #}
+  {{ kpi('new-orders', 'New Orders', t.new_customers,
+         ('%s · %s of delivered' | format(money(t.new_revenue), pct(p.mix.new.share))) if t.completed else 'first order ever',
+         orders_url ~ '&bucket=completed&customer=new',
+         [("Delivered orders that were the customer's first order ever", t.new_customers),
+          ('Their revenue', money(t.new_revenue)),
+          ('Repeat orders (ordered before)', t.existing_customers),
+          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent') }}
   {{ kpi('repeat-orders', 'Repeat Orders', t.existing_customers,
          ('%s · %s of delivered' | format(money(t.existing_revenue), pct(p.mix.existing.share))) if t.completed else 'ordered before',
          orders_url ~ '&bucket=completed&customer=existing',
@@ -128,7 +141,18 @@
          [('Revenue (every channel shown)', money(k.revenue)), ('÷ Meta ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'),
           ('Website and party revenue are counted against the bot\'s ads too', '')]) }}
 </div>
+</div>
 
+{{ modules(p, locale, ui, request, current_user) }}
+{% endmacro %}
+
+{# Everything below the KPI row, shared by SMO US and SMO India: it reads only
+   `p` (admin/routes/dashboard.py overview()), whose links and wording say
+   which business's rules its figures follow. #}
+{% macro modules(p, locale, ui, request, current_user) %}
+{% set money = locale.money %}
+{% set box = 'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card' %}
+{% set w = p.words %}
 {# 2. Order status and customer mix. #}
 <div class="mt-3 grid gap-3 lg:grid-cols-5">
   {% set st = p.status %}
@@ -152,10 +176,14 @@
         {% endfor %}
       </dl>
       <div class="mt-3 flex flex-wrap gap-2 text-xs">
-        <a href="{{ orders_url }}&amp;bucket=open" class="rounded-lg bg-amber-50 px-3 py-1.5 text-amber-900 hover:bg-amber-100" data-status-open>
-          <b>Open:</b> {{ st.open_paid }} paid · {{ st.open_unpaid }} unpaid{% if st.out_for_delivery %}; out for delivery: {{ st.out_for_delivery }} ({{ money(st.out_for_delivery_total) }}){% endif %}</a>
-        <a href="{{ orders_url }}&amp;bucket=cancelled" class="rounded-lg bg-red-50 px-3 py-1.5 text-red-800 hover:bg-red-100" data-status-cancelled>
-          <b>Cancelled:</b> order value {{ money(st.cancelled_total) }}{% if st.cancelled_unpaid %} · {{ st.cancelled_unpaid }} never paid{% endif %}</a>
+        <a href="{{ p.links.open }}" class="rounded-lg bg-amber-50 px-3 py-1.5 text-amber-900 hover:bg-amber-100" data-status-open>
+          <b>Open:</b> {{ st.open_note }}</a>
+        <a href="{{ p.links.cancelled }}" class="rounded-lg bg-red-50 px-3 py-1.5 text-red-800 hover:bg-red-100" data-status-cancelled>
+          <b>Cancelled:</b> {{ st.cancelled_note }}</a>
+        {% for href, note in st.more_notes %}
+        {% if href %}<a href="{{ href }}" class="rounded-lg bg-stone-100 px-3 py-1.5 text-stone-700 hover:bg-stone-200" data-status-note>{{ note }}</a>
+        {% else %}<span class="rounded-lg bg-stone-100 px-3 py-1.5 text-stone-700" data-status-note>{{ note }}</span>{% endif %}
+        {% endfor %}
         {% if p.bot and st.refunds %}
         <span class="rounded-lg bg-stone-100 px-3 py-1.5 text-stone-700" data-status-refunds>{{ st.refunds }} WhatsApp refund{{ 's' if st.refunds != 1 }} {{ money(st.refunded) }}</span>
         {% endif %}
@@ -168,7 +196,7 @@
 
   {% set mix = p.mix %}
   <section class="{{ box }} lg:col-span-2" data-customer-mix>
-    {{ head('Customer mix', 'Delivered orders: first-ever order, or ordered before (any channel, matched on the phone)') }}
+    {{ head('Customer mix', w.mix) }}
     <div class="p-5">
       {% if mix.total %}
       <div class="flex h-9 overflow-hidden rounded-lg text-xs font-semibold" role="img"
@@ -178,18 +206,18 @@
       </div>
       <ul class="mt-4 space-y-2 text-xs">
         <li class="flex items-center justify-between gap-3" data-mix="new">
-          <a href="{{ orders_url }}&amp;bucket=completed&amp;customer=new" class="flex items-center gap-2 text-stone-700 hover:text-brand-700">
-            <span class="h-3 w-3 shrink-0 rounded-sm bg-brand-600" aria-hidden="true"></span>New customers: <b class="tabular-nums">{{ mix.new.orders }}</b> delivered order{{ 's' if mix.new.orders != 1 }}</a>
+          <a href="{{ p.links.new }}" class="flex items-center gap-2 text-stone-700 hover:text-brand-700">
+            <span class="h-3 w-3 shrink-0 rounded-sm bg-brand-600" aria-hidden="true"></span>New customers: <b class="tabular-nums">{{ mix.new.orders }}</b> {{ w.order }}{{ 's' if mix.new.orders != 1 }}</a>
           <span class="whitespace-nowrap tabular-nums text-stone-900">{{ money(mix.new.revenue) }}</span>
         </li>
         <li class="flex items-center justify-between gap-3" data-mix="existing">
-          <a href="{{ orders_url }}&amp;bucket=completed&amp;customer=existing" class="flex items-center gap-2 text-stone-700 hover:text-brand-700">
-            <span class="h-3 w-3 shrink-0 rounded-sm bg-brand-100 ring-1 ring-inset ring-brand-200" aria-hidden="true"></span>Existing customers: <b class="tabular-nums">{{ mix.existing.orders }}</b> delivered order{{ 's' if mix.existing.orders != 1 }}</a>
+          <a href="{{ p.links.existing }}" class="flex items-center gap-2 text-stone-700 hover:text-brand-700">
+            <span class="h-3 w-3 shrink-0 rounded-sm bg-brand-100 ring-1 ring-inset ring-brand-200" aria-hidden="true"></span>Existing customers: <b class="tabular-nums">{{ mix.existing.orders }}</b> {{ w.order }}{{ 's' if mix.existing.orders != 1 }}</a>
           <span class="whitespace-nowrap tabular-nums text-stone-900">{{ money(mix.existing.revenue) }}</span>
         </li>
       </ul>
       {% else %}
-      <p class="text-xs text-stone-500">No delivered orders in these dates.</p>
+      <p class="text-xs text-stone-500">{{ w.none }}</p>
       {% endif %}
     </div>
   </section>
@@ -198,7 +226,7 @@
 {# 3. Cuisine contribution and target vs achievement. #}
 <div class="mt-3 grid gap-3 lg:grid-cols-2">
   <section class="{{ box }}" data-cuisine-contribution>
-    {{ head('Cuisine contribution', 'Delivered orders, every kitchen of a cuisine together') }}
+    {{ head('Cuisine contribution', w.cuisine) }}
     <div class="overflow-x-auto no-scrollbar">
     <table class="w-full text-sm">
       <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
@@ -214,7 +242,7 @@
           <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.orders }}</td>
         </tr>
         {% else %}
-        <tr><td colspan="4" class="px-5 py-3 text-xs text-stone-500">No delivered orders in these dates.</td></tr>
+        <tr><td colspan="4" class="px-5 py-3 text-xs text-stone-500">{{ w.none }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -288,7 +316,7 @@
   {% endset %}
   {% set timeline = ('Stages on the day a lead reached them (Count by: Converted)' if p.by_event
                      else 'Stages: of each day\'s new leads, how many reached them (Count by: Lead came in)') %}
-  {{ head('Day-wise performance', 'Orders and revenue on the delivery day (US Eastern); leads on the day they came in; ' ~ timeline ~ '; spend on Meta\'s day. Days with nothing are left out.', toggle) }}
+  {{ head('Day-wise performance', w.days ~ '; leads on the day they came in; ' ~ timeline ~ '; spend on Meta\'s day. Days with nothing are left out.', toggle) }}
   {% set dt = p.day_totals %}
   <div id="day-wise-body" data-day-body>
   <div data-day-panel="table">
@@ -313,7 +341,7 @@
           <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ d.booked or '—' }}</td>
           <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ d.delivered or '—' }}</td>
           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900"
-              {% if us.channel == 'all' and d.channels %}title="{% for key, c in d.channels.items() %}{{ us.channels.get(key, key) }}: {{ c.orders }} · {{ money(c.revenue) }}{{ '&#10;' | safe if not loop.last }}{% endfor %}"{% endif %}>{{ money(d.revenue) if d.revenue else '—' }}</td>
+              {% if p.channel_names and d.channels %}title="{% for key, c in d.channels.items() %}{{ p.channel_names.get(key, key) }}: {{ c.orders }} · {{ money(c.revenue) }}{{ '&#10;' | safe if not loop.last }}{% endfor %}"{% endif %}>{{ money(d.revenue) if d.revenue else '—' }}</td>
           <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-600">{{ ('%.2f×' | format(d.roas | float)) if d.roas is not none else '—' }}</td>
         </tr>
         {% else %}
@@ -378,7 +406,7 @@
     {{ head('WhatsApp conversion funnel', ('Each step on the day it happened' if p.by_event else 'Leads who came in in these dates, by how far they got') ~ ' · share of the first step') }}
     <div class="p-5">
       {% if p.funnel.steps | selectattr('count') | list %}
-      {{ steps(p.funnel, 'conversion', None if p.by_event else funnel_query) }}
+      {{ steps(p.funnel, 'conversion', None) }}
       {% else %}
       <p class="text-xs text-stone-500">No leads in these dates.</p>
       {% endif %}

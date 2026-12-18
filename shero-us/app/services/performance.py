@@ -88,12 +88,16 @@ def order_status(combined: Combined, rows: list[Row], refunds: int, refunded: De
 
 
 def customer_mix(combined: Combined) -> dict:
+    """New and existing customers' orders, each a share of the two together:
+    SMO US's delivered orders, SMO India's booked (paid) orders. (Against
+    delivered alone, India's 7 new of 11 booked read as 175%.)"""
     t = combined.total
-    return {"total": t.completed,
+    whole = t.new_customers + t.existing_customers
+    return {"total": whole,
             "new": {"orders": t.new_customers, "revenue": t.new_revenue,
-                    "share": share(t.new_customers, t.completed)},
+                    "share": share(t.new_customers, whole)},
             "existing": {"orders": t.existing_customers, "revenue": t.existing_revenue,
-                         "share": share(t.existing_customers, t.completed)}}
+                         "share": share(t.existing_customers, whole)}}
 
 
 def cuisines(combined: Combined) -> list[dict]:

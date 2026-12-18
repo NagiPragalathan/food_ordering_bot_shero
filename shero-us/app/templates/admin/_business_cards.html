@@ -4,8 +4,9 @@
    paid (India time), the same orders as the Dashboard's paid orders. `biz`
    comes from admin/routes/dashboard.py; the card is _us_channels.kpi. #}
 {% import "admin/_us_channels.html" as usc with context %}
+{% import "admin/_us_overview.html" as ov with context %}
 
-{% macro block(biz, stats, ads, costs, ui, locale, rng, campaigns=none) %}
+{% macro block(biz, stats, ads, costs, ui, locale, rng, campaigns=none, request=none, current_user=none) %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
 {% set f = biz.figures %}
 {% set money = locale.money %}
@@ -21,29 +22,32 @@
        class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:underline">Orders →</a>
   </div>
 
-  {# Compact cards on this dashboard only (owner, 17 Dec 2026): less padding,
-     a one-line label and a smaller value, more cards to a row. The card
-     itself is _us_channels.kpi, shared with SMO US, which keeps its size. #}
+  {# Compact cards in More detail (owner, 17 Dec 2026): less padding, a
+     one-line label and a smaller value, more cards to a row. The top row and
+     the modules are SMO US's own (owner, 18 Dec 2026: "SMO US UI, apply to
+     the SMO India"). #}
   <style>
-    [data-biz-cards] [data-us-card] > a { padding: .625rem .75rem 1.6rem; border-radius: .75rem; }
-    [data-biz-cards] [data-us-card] > a > div:first-child { min-height: 0; -webkit-line-clamp: 1; font-size: 12px; line-height: 1rem; }
-    [data-biz-cards] [data-us-card] > a > div:nth-child(2) { margin-top: .125rem; font-size: 1.25rem; line-height: 1.75rem; }
-    [data-biz-cards] [data-us-card] [data-kpi-short] { min-height: 0; -webkit-line-clamp: 2; font-size: 11px; line-height: .9rem; }
-    [data-biz-cards] [data-us-card] [data-kpi-details] { bottom: .3rem; left: .75rem; }
-    [data-biz-cards] [data-biz-kpis], [data-biz-cards] [data-biz-more] { gap: .5rem; }
+    [data-biz-more] [data-us-card] > a { padding: .625rem .75rem 1.6rem; border-radius: .75rem; }
+    [data-biz-more] [data-us-card] > a > div:first-child { min-height: 0; -webkit-line-clamp: 1; font-size: 12px; line-height: 1rem; }
+    [data-biz-more] [data-us-card] > a > div:nth-child(2) { margin-top: .125rem; font-size: 1.25rem; line-height: 1.75rem; }
+    [data-biz-more] [data-us-card] [data-kpi-short] { min-height: 0; -webkit-line-clamp: 2; font-size: 11px; line-height: .9rem; }
+    [data-biz-more] [data-us-card] [data-kpi-details] { bottom: .3rem; left: .75rem; }
+    [data-biz-cards] [data-biz-more] { gap: .5rem; }
     @media (min-width: 1024px) {
-      [data-biz-cards] [data-biz-kpis], [data-biz-cards] [data-biz-more] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      [data-biz-cards] [data-biz-more] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
     @media (min-width: 1280px) {
-      [data-biz-cards] [data-biz-kpis], [data-biz-cards] [data-biz-more] { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+      [data-biz-cards] [data-biz-more] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     }
   </style>
-  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-biz-kpis>
-    {% if ads is not none and not ads.error %}
-    {{ usc.kpi('ad-spend', 'Ad spend', money(ads.total), 'Meta ads', '#meta-campaigns',
-           [("Meta ads, this business's campaigns", money(ads.total)), ('Spent in these dates, as Meta reports it', '')]
-           + ([('Still settling: Meta revises the last 2 days', '')] if ads.settling else [])) }}
-    {% endif %}
+  {% set has_ads = ads is not none and not ads.error %}
+  {# Two rows, as SMO US's (owner, 18 Dec 2026). #}
+  <div class="space-y-3 sm:space-y-4" data-biz-kpis data-us-cards data-perf-kpis>
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
+    {{ usc.kpi('ad-spend', 'Ad spend', money(ads.total) if has_ads else '—',
+           'Meta ads' if has_ads else ('Meta not connected' if ads is none else 'Meta could not be read'), '#meta-campaigns',
+           [("Meta ads, this business's campaigns", money(ads.total) if has_ads else '—'), ('Spent in these dates, as Meta reports it', '')]
+           + ([('Still settling: Meta revises the last 2 days', '')] if has_ads and ads.settling else [])) }}
     {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
     {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
     {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
@@ -77,25 +81,51 @@
     {% set _ = tally.append(('= Leads', stats.leads)) %}
     {% endif %}
     {% if stats.uploaded %}{% set _ = tally.append(('Uploaded people, not counted', stats.uploaded)) %}{% endif %}
-    {{ usc.kpi('leads', 'Leads', stats.leads, [lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
+    {{ usc.kpi('leads', 'Total leads', stats.leads, [lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
            url_for('admin_customers') ~ '?' ~ biz.leads_query, tally, tone='accent') }}
-    {% if ads is not none and not ads.error and costs %}
-    {{ usc.kpi('cpl', 'CPL', money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'per lead', '#meta-campaigns',
-           [('Ad spend', money(ads.total)), ('÷ leads', stats.leads), ('Cost per lead', money(costs.per_any_lead) if costs.per_any_lead is not none else '—'),
-            ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if costs.per_lead is not none else '—')]) }}
+    {% set cpl = costs.per_any_lead if has_ads and costs else none %}
+    {{ usc.kpi('cpl', 'CPL', money(cpl) if cpl is not none else '—', 'ad spend ÷ total leads', '#meta-campaigns',
+           [('Ad spend', money(ads.total) if has_ads else '—'), ('÷ total leads', stats.leads), ('Cost per lead', money(cpl) if cpl is not none else '—'),
+            ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if has_ads and costs and costs.per_lead is not none else '—')]) }}
+    {% set where = [] %}{% for key, label, _ in biz.now_at %}{% set _ = where.append((label, f.now_at[key])) %}{% endfor %}
+    {{ usc.kpi('booked', 'Booked Orders', f.booked, 'paid in these dates', orders_url,
+           where + [('Counted on the day paid; test payments left out', '')]) }}
+    {{ usc.kpi('delivered', 'Delivered Orders', f.delivered,
+           ('of %d booked' | format(f.booked)) if f.booked else 'none booked', orders_url ~ '&stage=Delivered',
+           [('Delivered', f.delivered), ('Still to deliver', f.not_delivered), ('Cancelled or refunded after paying', f.now_at.cancelled),
+            ('Marked delivered by the team or the courier (Shiprocket, Shadowfax)', '')],
+           tone='good' if f.booked and f.delivered == f.booked else ('warn' if f.not_delivered else 'default')) }}
+  </div>
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-kpi-row="2">
+    {{ usc.kpi('new-orders', 'New Orders', f.new_customers,
+           ('%s · %s of booked' | format(money(f.new_revenue), ov.pct(biz.perf.mix.new.share))) if f.booked else 'first paid order',
+           orders_url,
+           [("Booked orders that were the customer's first paid order", f.new_customers), ('Their revenue', money(f.new_revenue)),
+            ('Repeat orders', f.existing_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent') }}
+    {{ usc.kpi('repeat-orders', 'Repeat Orders', f.existing_customers,
+           ('%s · %s of booked' | format(money(f.existing_revenue), ov.pct(biz.perf.mix.existing.share))) if f.booked else 'ordered before',
+           orders_url ~ '&repeat=1',
+           [('Booked orders of customers who had a paid order before', f.existing_customers), ('Their revenue', money(f.existing_revenue)),
+            ('First orders', f.new_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent') }}
+    {{ usc.kpi('revenue', 'Revenue', money(f.revenue), 'booked orders', orders_url,
+           [('What the booked orders kept', money(f.revenue)), ('Part refunds taken off', money(f.refunded)),
+            ('Delivery fees in it', money(f.delivery_fees)), ('Tax in it', money(f.tax))], tone='good') }}
     {# ROAS: what the booked orders brought in for each rupee spent on Meta ads
        (owner, 17 Dec 2026: "revenue divided by ad spend"). #}
-    {% set roas = (f.revenue / ads.total) if ads.total else none %}
+    {% set roas = (f.revenue / ads.total) if has_ads and ads.total else none %}
     {{ usc.kpi('roas', 'ROAS', ('%.2f×' | format(roas)) if roas is not none else '—',
-           (money(roas) ~ ' back per ₹1 of ads') if roas is not none else 'no ad spend', '#meta-campaigns',
-           [('Revenue (booked orders)', money(f.revenue)), ('÷ Ad spend', money(ads.total)),
+           (money(roas) ~ ' back per ₹1 of ads') if roas is not none else 'revenue ÷ ad spend', '#meta-campaigns',
+           [('Revenue (booked orders)', money(f.revenue)), ('÷ Ad spend', money(ads.total) if has_ads else '—'),
             ('= ROAS', ('%.2f×' | format(roas)) if roas is not none else '—'),
             ('Above 1× the ads paid for themselves in revenue (before food and delivery costs)', '')],
-           tone='good' if roas is not none and roas >= 1 else 'warn') }}
-    {% endif %}
-    {% set where = [] %}{% for key, label, _ in biz.now_at %}{% set _ = where.append((label, f.now_at[key])) %}{% endfor %}
-    {{ usc.kpi('booked', 'Orders booked', f.booked, 'paid in these dates', orders_url,
-           where + [('Counted on the day paid; test payments left out', '')]) }}
+           tone='good' if roas is not none and roas >= 1 else ('warn' if roas is not none else 'default')) }}
+  </div>
+  </div>
+
+  {{ ov.modules(biz.perf, locale, ui, request, current_user) }}
+
+  <h3 class="{{ group_label }} mt-6" data-biz-details>More detail</h3>
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-biz-more>
     {# Leads to orders booked (owner, 17 Dec 2026): orders booked ÷ leads, for
        the same dates. A buyer can be an earlier lead, so this is the dates'
        ratio; the Lead conversion card below follows these leads only. #}
@@ -106,27 +136,12 @@
             ('= Leads to orders', ('%.1f%%' | format(to_order)) if to_order is not none else '—'),
             ('Orders paid in these dates over leads who first messaged in them; a buyer can be an earlier lead (Lead conversion, below, follows these leads only)', '')],
            tone='accent') }}
-    {{ usc.kpi('delivered', 'Orders delivered', f.delivered,
-           ('of %d booked' | format(f.booked)) if f.booked else 'none booked', orders_url ~ '&stage=Delivered',
-           [('Delivered', f.delivered), ('Still to deliver', f.not_delivered), ('Cancelled or refunded after paying', f.now_at.cancelled),
-            ('Marked delivered by the team or the courier (Shiprocket, Shadowfax)', '')],
-           tone='good' if f.booked and f.delivered == f.booked else ('warn' if f.not_delivered else 'default')) }}
-    {{ usc.kpi('revenue', 'Revenue', money(f.revenue), 'booked orders', orders_url,
-           [('What the booked orders kept', money(f.revenue)), ('Part refunds taken off', money(f.refunded)),
-            ('Delivery fees in it', money(f.delivery_fees)), ('Tax in it', money(f.tax))], tone='good') }}
     {{ usc.kpi('average', 'Average order', money(f.average) if f.average is not none else '—', 'per booked order', orders_url,
            [('Revenue', money(f.revenue)), ('÷ orders booked', f.booked)]) }}
-    {{ usc.kpi('new', 'First orders', f.new_customers, 'first paid order', orders_url,
-           [("The customer's first real paid order", f.new_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent') }}
-    {{ usc.kpi('existing', 'Repeat orders', f.existing_customers, 'ordered before', orders_url ~ '&repeat=1',
-           [('The customer had a paid order before', f.existing_customers)]) }}
     {{ usc.kpi('unpaid', 'Not paid', f.unpaid, money(f.unpaid_total), url_for('admin_orders') ~ '?' ~ biz.placed_query ~ '&stage=Pending%20Payment',
            [('Placed in these dates, never paid', '%d · %s' | format(f.unpaid, money(f.unpaid_total))),
             ('Payment link expired, or cancelled before paying; never in orders or revenue', '')],
            tone='warn' if f.unpaid else 'default') }}
-  </div>
-
-  <div class="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6" data-biz-more>
     {{ usc.kpi('kitchen', 'Time to kitchen', ('%d min' | format(f.kitchen_median)) if f.kitchen_median is not none else '—',
            'payment → sent to kitchen', orders_url,
            [('Middle time from payment to the kitchen getting the order', ('%d min' | format(f.kitchen_median)) if f.kitchen_median is not none else '—'),

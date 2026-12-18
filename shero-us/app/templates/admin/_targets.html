@@ -6,7 +6,7 @@
   <header class="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-5 py-3">
     <div>
       <h2 class="text-sm font-semibold">Monthly targets</h2>
-      <p class="text-xs text-stone-500">What the Dashboard's Target vs achievement compares with: orders delivered and revenue for each month (US Eastern days, every channel).</p>
+      <p class="text-xs text-stone-500">What the Dashboard's Target vs achievement compares with: orders delivered and revenue for each month, counted as that Dashboard counts them.</p>
     </div>
     <span class="whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ 'bg-emerald-50 text-emerald-700' if targets_card.set else 'bg-stone-100 text-stone-600' }}">
       {{ '%d month(s) set' | format(targets_card.set) if targets_card.set else 'None set' }}</span>

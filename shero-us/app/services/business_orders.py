@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.db.models import Customer, Order, OrderStage, PaymentStatus
+from app.db.models import Category, Cuisine, Customer, MenuItem, Order, OrderStage, PaymentStatus
 from app.services import metrics
 from app.sft import periods
 
@@ -72,6 +72,8 @@ class Figures:
     refunded: Decimal = ZERO
     new_customers: int = 0
     existing_customers: int = 0
+    new_revenue: Decimal = ZERO        # booked orders' revenue, first paid orders
+    existing_revenue: Decimal = ZERO
     now_at: dict = field(default_factory=lambda: {key: 0 for key, _, _ in NOW_AT})
     unpaid: int = 0
     unpaid_total: Decimal = ZERO
@@ -148,17 +150,21 @@ async def load(session, rng: periods.Range, now: datetime | None = None) -> Book
         kind = "existing" if key and key in seen else "new"
         if key:
             seen.add(key)
+        kept = Decimal(o.total or 0) - refund
         if kind == "new":
             f.new_customers += 1
+            f.new_revenue += kept
         else:
             f.existing_customers += 1
+            f.existing_revenue += kept
         paid, sent = utc(o.paid_at), utc(o.sent_to_kitchen_at)
         minutes = None
         if paid and sent:
             minutes = max(0, round((sent - paid).total_seconds() / 60))
             f.kitchen_minutes.append(minutes)
         out.orders.append({"order": o, "customer": c, "now_at": at, "type": kind,
-                           "kitchen_minutes": minutes})
+                           "kitchen_minutes": minutes, "revenue": kept,
+                           "day": rng.day_of(metrics_paid_on(o))})
         # What a person should look at.
         slot = utc(o.slot_ends_at or o.slot_starts_at)
         if at == "waiting" and paid and now - paid > KITCHEN_LATE:
@@ -177,7 +183,82 @@ async def load(session, rng: periods.Range, now: datetime | None = None) -> Book
             *rng.where(Order.created_at)))).scalars().all()
     f.unpaid = len(unpaid)
     f.unpaid_total = sum((Decimal(t or 0) for t in unpaid), ZERO)
+    # Each booked order's cuisine: the menu tab of most of its dishes (by amount).
+    ids = {str(line.get("retailer_id")) for row in out.orders for line in (row["order"].items or [])
+           if line.get("retailer_id")}
+    tabs = dict((await session.execute(
+        select(MenuItem.retailer_id, Cuisine.name)
+        .join(Category, Category.id == MenuItem.category_id)
+        .join(Cuisine, Cuisine.id == Category.cuisine_id)
+        .where(MenuItem.retailer_id.in_(ids)))).all()) if ids else {}
+    for row in out.orders:
+        row["cuisine"] = cuisine_of(row["order"].items or [], tabs)
     return out
+
+
+def metrics_paid_on(o: Order) -> datetime | None:
+    """The moment a paid order counts on (metrics.paid_on, in Python)."""
+    return utc(o.paid_at or o.created_at)
+
+
+def cuisine_of(lines: list, tabs: dict) -> str:
+    """The cuisine (menu tab) most of an order's amount went to; "Other"
+    for dishes no longer on the menu."""
+    amounts: dict[str, Decimal] = {}
+    for line in lines:
+        tab = tabs.get(str(line.get("retailer_id") or "")) or "Other"
+        try:
+            amount = Decimal(str(line.get("unit_price") or 0)) * Decimal(str(line.get("quantity") or 1))
+        except Exception:
+            amount = ZERO
+        amounts[tab] = amounts.get(tab, ZERO) + amount
+    if not amounts:
+        return "Other"
+    return max(amounts.items(), key=lambda kv: (kv[1], kv[0] != "Other"))[0]
+
+
+def combined(booked: Booked, first, last):
+    """The booked orders in the shape the Dashboard's performance modules
+    read (all_orders.Combined), on this business's rules: every order here is
+    a paid order (booked); "completed" is delivered, "open" still on its way,
+    "cancelled" cancelled or refunded after paying; revenue is what every
+    booked order kept (the KPI row's Revenue), new and existing as booked.
+    Days are the day paid, this business's time."""
+    from datetime import timedelta as _td
+
+    from app.services import all_orders
+
+    f = booked.figures
+    total = all_orders.Figures(orders=f.booked, completed=f.delivered, revenue=f.revenue,
+                               discount=f.discount, delivery_fees=f.delivery_fees, tax=f.tax,
+                               mrp=f.mrp, items=f.items, new_customers=f.new_customers,
+                               existing_customers=f.existing_customers, new_revenue=f.new_revenue,
+                               existing_revenue=f.existing_revenue, cancelled=f.now_at["cancelled"],
+                               open_paid=f.not_delivered)
+    cuisines: dict[str, list] = {}
+    per_day: dict = {}
+    for row in booked.orders:
+        c = cuisines.setdefault(row["cuisine"], [0, ZERO])
+        c[0] += 1
+        c[1] += row["revenue"]
+        d = per_day.setdefault(row["day"], all_orders.Figures())
+        d.orders += 1
+        d.revenue += row["revenue"]
+        if row["now_at"] == "delivered":
+            d.completed += 1
+    by_cuisine = [{"cuisine": k, "orders": v[0], "revenue": v[1].quantize(Decimal("0.01"))}
+                  for k, v in cuisines.items()]
+    days = []
+    if first is not None and last is not None:
+        day = first
+        while day <= last:
+            if day in per_day:
+                days.append({"day": day, "figures": per_day[day], "channels": {}})
+            day += _td(days=1)
+    else:
+        days = [{"day": d, "figures": per_day[d], "channels": {}} for d in sorted(k for k in per_day if k)]
+    return all_orders.Combined(channel="smo", total=total, by_channel={}, by_cuisine=by_cuisine,
+                               by_day=days, repeat_customers=[], orders=f.booked)
 
 
 def local(moment: datetime | None, tz: str | None = None) -> datetime | None:

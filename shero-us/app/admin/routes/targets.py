@@ -19,12 +19,13 @@ from app.services.settings_store import save_many
 log = get_logger(__name__)
 router = APIRouter(prefix="/targets", tags=["admin"])
 
-# The Dashboard's order days are US Eastern, so its months are too.
-TZ = ZoneInfo("America/New_York")
-
-
 def today() -> date:
-    return datetime.now(TZ).date()
+    """Today in the Dashboard's order days: US Eastern for SMO US (its orders
+    count on the delivery day there), the business's own time elsewhere."""
+    from app.core import tenants
+    from app.core.config import settings
+    tz = "America/New_York" if tenants.current().key == tenants.US.key else settings.report_timezone
+    return datetime.now(ZoneInfo(tz)).date()
 
 
 def card() -> dict:

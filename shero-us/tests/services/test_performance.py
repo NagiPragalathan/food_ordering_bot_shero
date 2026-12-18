@@ -25,7 +25,7 @@ def _page(session, query=QUERY) -> str:
 async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
-        ["ad-spend", "leads", "cpl", "booked", "delivered", "repeat-orders", "revenue", "roas"]
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
@@ -263,3 +263,16 @@ async def test_repeat_orders_card_is_the_existing_customers_orders(session, ever
     assert stat(block, "Repeat Orders") == str(t.existing_customers) == mix(block, "existing")
     card = block.split('data-us-card="repeat-orders"', 1)[1].split("data-kpi-details", 1)[0]
     assert "customer=existing" in card
+
+
+async def test_new_orders_card_and_two_rows(session, everything):
+    """Owner, 18 Dec 2026: "New Orders also KPI, Keep 2 rows"."""
+    block = _page(session)
+    rows = re.findall(r'data-kpi-row="(\d)"', block)
+    assert rows == ["1", "2"]
+    first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
+    second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
+    assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas"]
+    assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
+    assert stat(block, "New Orders") == mix(block, "new")

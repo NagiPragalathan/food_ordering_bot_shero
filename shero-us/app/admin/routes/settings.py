@@ -82,9 +82,9 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         "zoho": zoho_card(),
         # The Order alerts card (saved by admin/routes/order_alerts.py).
         "alert_entries": order_alerts.entries(),
-        # The Monthly targets card (admin/routes/targets.py): SMO US, whose
-        # Dashboard has Target vs achievement.
-        "targets_card": target_routes.card() if tenants.current().key == tenants.US.key else None,
+        # The Monthly targets card (admin/routes/targets.py): each business its
+        # own (SMO US and SMO India both have Target vs achievement).
+        "targets_card": target_routes.card(),
         # DST India pays through Razorpay; Shero US's page has no such card.
         "razorpay": razorpay_card() if payment_gateway.uses_razorpay() else None,
         # DST India's own CRM (Lead Pipeline & Tracker); Shero US has Zoho only.

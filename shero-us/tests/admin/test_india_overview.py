@@ -1,0 +1,75 @@
+"""SMO India's Dashboard in SMO US's layout (owner, 18 Dec 2026: "SMO US UI,
+apply to the SMO India"): the same eight KPI cards, order status, customer
+mix, cuisine contribution, targets, day-wise and the funnels, on India's own
+rules: every order here is a booked (paid) order on the day paid, IST."""
+
+from __future__ import annotations
+
+import re
+
+from tests.admin.test_india_dashboard import RANGE, _order, admin, december, utc  # noqa: F401
+
+PAGE = f"/dst/admin/?{RANGE}"
+
+
+def _block(html: str) -> str:
+    return html.split("data-biz-cards", 1)[1].split("data-biz-details", 1)[0]
+
+
+def test_india_has_the_us_layout(admin, december):  # noqa: F811
+    html = admin.get(PAGE).text
+    block = _block(html)
+    assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas"]
+    for module in ("data-order-status", "data-customer-mix", "data-cuisine-contribution",
+                   "data-target-achievement", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
+        assert module in block, module
+    # The rest of India's cards are below, once each; the old funnels are not repeated.
+    more = html.split("data-biz-details", 1)[1]
+    for key in ("lead-to-order", "unpaid", "kitchen", "to-deliver", "cancelled", "discounts", "dishes", "repeat"):
+        assert html.count(f'data-us-card="{key}"') == 1 and f'data-us-card="{key}"' in more, key
+    assert ">Drop-off funnel<" not in html and html.count("data-reorder-funnel") == 1
+
+
+def test_india_modules_add_up_to_its_kpis(admin, december):  # noqa: F811
+    block = _block(admin.get(PAGE).text)
+
+    def legend(label):
+        return re.search(rf'<dt[^>]*>{label}</dt><dd[^>]*>(\d+)', block.split("data-order-status", 1)[1]).group(1)
+    # Two paid orders in 1-15 Dec: one delivered, one still at the kitchen; one never paid.
+    assert [legend(k) for k in ("Delivered", "Open", "Cancelled")] == ["1", "1", "0"]
+    status = block.split("data-order-status", 1)[1].split("data-customer-mix", 1)[0]
+    assert "0 waiting for the kitchen · 1 at the kitchen · 0 out for delivery" in status
+    assert "Not paid: 1 placed, never paid (₹183.00)" in status
+    mix = block.split("data-customer-mix", 1)[1].split("data-cuisine-contribution", 1)[0]
+    assert sum(int(n) for n in re.findall(r'<b class="tabular-nums">(\d+)</b>', mix)) == 2
+    assert "booked order" in mix
+    total = block.split("data-day-wise", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
+    assert ">2<" in total and ">1<" in total and "₹502.00" in total       # booked, delivered, 240 + 262
+    cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-target-achievement", 1)[0]
+    assert "₹502.00" in cuisines
+
+
+async def test_india_cuisine_is_the_menu_tab_of_most_of_the_order(session):
+    from app.services.business_orders import cuisine_of
+    tabs = {"idly": "Breakfast", "biryani": "Biryani"}
+    lines = [{"retailer_id": "idly", "unit_price": "40", "quantity": 2},
+             {"retailer_id": "biryani", "unit_price": "250", "quantity": 1},
+             {"retailer_id": "gone", "unit_price": "10", "quantity": 1}]
+    assert cuisine_of(lines, tabs) == "Biryani"
+    assert cuisine_of([], tabs) == "Other"
+
+
+def test_india_settings_has_its_own_targets(admin):  # noqa: F811
+    page = admin.get("/dst/admin/settings").text
+    assert 'id="targets"' in page and "/dst/admin/targets" in page
+
+
+def test_india_customer_mix_shares_are_of_booked_orders(admin, december):  # noqa: F811
+    """Seen locally 18 Dec 2026: 7 new of 11 booked read as 175% (divided by
+    the 4 delivered). The two shares are of the booked orders and add up to 100%."""
+    block = _block(admin.get(PAGE).text)
+    mix = block.split("data-customer-mix", 1)[1].split("data-cuisine-contribution", 1)[0]
+    shares = [float(x) for x in re.search(
+        r'aria-label="New customers ([\d.]+)%, existing customers ([\d.]+)%"', mix).groups()]
+    assert shares and abs(sum(shares) - 100) < 0.2 and all(x <= 100 for x in shares), shares
