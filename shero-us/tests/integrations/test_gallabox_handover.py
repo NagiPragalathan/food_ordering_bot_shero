@@ -135,3 +135,22 @@ async def test_the_webhook_hands_each_customer_to_the_assigner_once(monkeypatch)
     hook._assign_lead_later(tenants.US, "13015550142")      # within 30 minutes: not again
     hook._assign_lead_later(None, "13015550199")            # another team's number: never
     assert len(started) == 1
+
+
+async def test_the_chat_is_found_through_the_contact_when_the_list_has_no_phone(gallabox, monkeypatch):
+    """Live, 18 Dec 2026: Gallabox's conversation list leaves formattedPhone
+    empty; the contact is looked up by phone and its chat matched by contactId."""
+    monkeypatch.setattr(settings, "gallabox_lead_agents", "anand@shero.test")
+    chats = [{"id": "c-1", "contactId": "k-other", "assigneeType": None, "contact": {"formattedPhone": []}},
+             {"id": "c-2", "contactId": "k-customer", "assigneeType": None, "contact": {"formattedPhone": []}}]
+
+    async def get(url, **kw):
+        gallabox.calls.append(("GET", url, kw.get("params")))
+        if url.endswith("/users"):
+            return USERS
+        if url.endswith("/contacts"):
+            return [{"id": "k-customer"}] if kw["params"] == {"phone": "13015550142"} else []
+        return chats
+    monkeypatch.setattr(gallabox, "get", get)
+    assert await gallabox.assign_lead("+1 301 555 0142") == "anand@shero.test"
+    assert gallabox.calls[-1] == ("POST", f"/accounts/{ACC}/conversations/c-2/assign", {"userId": "u-anand"})

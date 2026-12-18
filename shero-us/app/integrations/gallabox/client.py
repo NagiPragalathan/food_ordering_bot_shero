@@ -193,7 +193,7 @@ class GallaboxClient(ApiClient):
         try:
             acc = settings.gallabox_account_id
             chats = await self._open_conversations()
-            mine = self._find(chats, to)
+            mine = await self._chat_for(chats, to)
             if mine is None or mine.get("assigneeType") or mine.get("assigneeId"):
                 return None
             users = {str(u.get("email") or "").strip().lower(): u for u in await self.get(f"/accounts/{acc}/users") or []}
@@ -235,8 +235,24 @@ class GallaboxClient(ApiClient):
         """The customer's open conversation on this business's channel: the
         list has the channel's recent open chats (the one that just asked for
         a person among them); matched on the phone's last 10 digits."""
-        found = self._find(await self._open_conversations(), to)
+        found = await self._chat_for(await self._open_conversations(), to)
         return str(found["id"]) if found else None
+
+    async def _chat_for(self, chats: list[dict], to: str) -> dict | None:
+        """The customer's chat among `chats`. Gallabox's list leaves the
+        contact's phone empty (seen live 18 Dec 2026), so the contact is found
+        by phone (GET /accounts/{acc}/contacts?phone=) and its chat by contactId."""
+        found = self._find(chats, to)
+        if found is not None:
+            return found
+        digits = normalise_phone(to)
+        if not digits:
+            return None
+        people = await self.get(f"/accounts/{settings.gallabox_account_id}/contacts", params={"phone": digits}) or []
+        if isinstance(people, dict):
+            people = people.get("data") or []
+        ids = {str(p.get("id")) for p in people if isinstance(p, dict) and p.get("id")}
+        return next((c for c in chats if str(c.get("contactId")) in ids), None) if ids else None
 
     async def _open_conversations(self) -> list[dict]:
         """The channel's recent open chats (Gallabox gives the latest 100)."""
