@@ -176,9 +176,10 @@ async def test_a_refused_rider_can_be_tried_again_on_the_same_shipment(session, 
 
     fake.assign = {"success": True, "message": "We are processing your request"}
     retry = await shiprocket_booking.mark_ready(session, order)
-    assert retry.ok and "assigning one now" in retry.message
+    assert retry.ok and "gave no AWB" in retry.message
     assert len(fake.created) == 1            # the same Shiprocket order, not a second one
-    assert order.courier["assigned"] and order.courier["status"] == "Assigning a rider"
+    assert order.courier["assigned"] and order.courier["status"] == shiprocket_booking.NO_AWB_STATUS
+    assert order.courier["awb_pending"] and "processing your request" in order.courier["assign_answer"]
 
 
 async def test_shiprocket_quick_has_no_courier_id_and_its_price_is_kept(session, customer, kitchen,

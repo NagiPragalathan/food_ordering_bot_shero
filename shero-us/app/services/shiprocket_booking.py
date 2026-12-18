@@ -57,6 +57,30 @@ STATES = {
 }
 
 
+# An AWB is what starts Shiprocket's rider search. A booking it answered
+# without one (status NEW, no courier) is cancelled by Shiprocket 30 minutes
+# later with "This AWB has been cancelled": 11, 15 and 18 Dec 2026, every one
+# exactly 30 minutes after it was made. So a missing AWB is asked for again
+# (at most once a minute, AWB_TRIES in all) and the team is alerted after
+# AWB_ALERT_MINUTES, while there is still time to act.
+NO_AWB_STATUS = "No AWB yet"
+AWB_TRIES = 5
+AWB_RETRY_SECONDS = 60
+AWB_ALERT_MINUTES = 10
+ANSWER_CHARS = 600
+
+
+def answer_text(answer) -> str:
+    """Shiprocket's reply to Generate AWB, as text short enough to keep."""
+    import json
+
+    try:
+        text = json.dumps(answer, default=str, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = str(answer)
+    return text[:ANSWER_CHARS]
+
+
 @dataclass(frozen=True)
 class Result:
     ok: bool
@@ -367,8 +391,10 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
             raise ShiprocketError("no rider is available for this drop right now")
         choice = (options or [None])[0]
 
-        assigned = shiprocket.assignment(
-            await shiprocket.assign_rider(shipment_id, (choice or {}).get("id")))
+        answer = await shiprocket.assign_rider(shipment_id, (choice or {}).get("id"))
+        # Shiprocket's own words, kept: the evidence when an AWB never comes.
+        _save(order, assign_answer=answer_text(answer), assign_asked_at=now.isoformat())
+        assigned = shiprocket.assignment(answer)
         if assigned["error"]:
             raise ShiprocketError(assigned["error"])
     except Exception as exc:  # noqa: BLE001 - any failure is the same failed booking
@@ -388,8 +414,12 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
     awb = assigned["awb"]
     _save(order, assigned=True, awb=awb, courier_name=assigned["courier"] or (choice or {}).get("name"),
           fee=(choice or {}).get("rate"), booked_at=now.isoformat(), error=None,
-          status="Rider assigned" if awb else "Assigning a rider",
+          status="Rider assigned" if awb else NO_AWB_STATUS,
+          awb_pending=not awb, awb_tries=1, awb_alerted=False,
           tracking_url=f"https://shiprocket.co/tracking/{awb}" if awb else None)
+    if not awb:
+        log.warning("shiprocket_awb_not_given", order_number=number,
+                    answer=details(order).get("assign_answer", "")[:200])
     if order.pos_store_code:
         # The Shero POS's kitchen app shows who is coming (app/pos/outbound.py).
         from app.pos import outbound as pos_outbound
@@ -400,8 +430,12 @@ async def mark_ready(session: AsyncSession, order: Order) -> Result:
     log.info("shiprocket_rider_booked", order_number=number, awb=awb,
              courier=details(order).get("courier_name"))
     who = details(order).get("courier_name")
-    return Result(True, f"{number} is ready: a rider is booked on Shiprocket"
-                        + (f" ({who}, AWB {awb})." if awb else ". Shiprocket is assigning one now."))
+    if not awb:
+        return Result(True, f"{number} is ready and booked on Shiprocket, but Shiprocket gave no AWB "
+                            "yet, so no rider is being searched. We ask Shiprocket again every few "
+                            f"minutes and alert the team if none comes within {AWB_ALERT_MINUTES} "
+                            "minutes (Shiprocket cancels a shipment without one after 30).")
+    return Result(True, f"{number} is ready: a rider is booked on Shiprocket ({who}, AWB {awb}).")
 
 
 async def cancel_booking(session: AsyncSession, order: Order) -> Result:
@@ -454,6 +488,9 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
     except ShiprocketError as exc:
         _save(order, check_error=exc.message[:300],
               checked_at=datetime.now(timezone.utc).isoformat())
+        if info.get("awb_pending"):
+            # Tracking may refuse a shipment with no AWB: still ask for one.
+            await _ask_awb_again(session, order)
         await session.flush()
         return Result(False, f"Could not reach Shiprocket for {order.order_number}: {exc.message}")
     now = datetime.now(timezone.utc).isoformat()
@@ -469,10 +506,18 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
     if changes.get("awb") and not changes.get("tracking_url") and not info.get("tracking_url"):
         changes["tracking_url"] = f"https://shiprocket.co/tracking/{changes['awb']}"
     _save(order, checked_at=now, check_error=None, **changes)
+    if changes.get("awb") and info.get("awb_pending"):
+        _save(order, awb_pending=False)
+        log.info("shiprocket_awb_came_late", order_number=order.order_number, awb=changes["awb"])
     if found["cancelled"] and order.stage != str(OrderStage.DELIVERED):
-        await _settle_cancelled(session, order, found["error"] or found["status"] or "Cancelled")
+        said = found["error"] or found["status"] or "Cancelled"
+        if not (info.get("awb") or changes.get("awb")):
+            said = f"cancelled without ever giving an AWB, so no rider was searched ({said})"
+        await _settle_cancelled(session, order, said)
         return Result(True, f"{order.order_number}: Shiprocket cancelled this booking"
-                            f" ({found['error'] or found['status']}). Mark ready books again.")
+                            f" ({said}). Mark ready books again.")
+    if details(order).get("awb_pending"):
+        await _ask_awb_again(session, order)
     await session.flush()
     if is_delivered(found):
         from app.services import order_updates
@@ -480,6 +525,51 @@ async def check_rider(session: AsyncSession, order: Order) -> Result:
     status = found["status"] or found["error"] or "no update yet"
     return Result(True, f"{order.order_number}: {status}"
                         + (f" · rider {found['rider']}" if found["rider"] else ""))
+
+
+def _since(moment: str | None, now: datetime) -> float | None:
+    """Seconds from an ISO time kept on the courier to now (None if not kept)."""
+    try:
+        then = datetime.fromisoformat(str(moment))
+    except (TypeError, ValueError):
+        return None
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (now - then).total_seconds()
+
+
+async def _ask_awb_again(session: AsyncSession, order: Order) -> None:
+    """Booked, but Shiprocket gave no AWB: ask again (Generate AWB on the same
+    shipment, at most once a minute, AWB_TRIES in all), keep its reply, and
+    after AWB_ALERT_MINUTES with still none, alert the team once."""
+    info = details(order)
+    now = datetime.now(timezone.utc)
+    tries = int(info.get("awb_tries") or 0)
+    waited = _since(info.get("assign_asked_at"), now)
+    if tries < AWB_TRIES and (waited is None or waited >= AWB_RETRY_SECONDS):
+        try:
+            answer = await shiprocket.assign_rider(info["shipment_id"])
+        except ShiprocketError as exc:
+            answer = {"error": exc.message}
+        assigned = shiprocket.assignment(answer) if isinstance(answer, dict) else {"awb": None}
+        _save(order, assign_answer=answer_text(answer), assign_asked_at=now.isoformat(),
+              awb_tries=tries + 1)
+        if assigned.get("awb"):
+            awb = assigned["awb"]
+            _save(order, awb=awb, awb_pending=False, status="Rider assigned",
+                  courier_name=assigned.get("courier") or info.get("courier_name"),
+                  tracking_url=f"https://shiprocket.co/tracking/{awb}")
+            log.info("shiprocket_awb_came_late", order_number=order.order_number, awb=awb)
+            return
+    info = details(order)
+    booked_for = _since(info.get("booked_at"), now)
+    if (not info.get("awb_alerted") and booked_for is not None
+            and booked_for >= AWB_ALERT_MINUTES * 60):
+        _save(order, awb_alerted=True)
+        log.error("shiprocket_awb_missing", order_number=order.order_number,
+                  minutes=int(booked_for // 60), tries=info.get("awb_tries"),
+                  shipment_id=info.get("shipment_id"),
+                  answer=str(info.get("assign_answer") or "")[:200])
 
 
 def is_delivered(found: dict) -> bool:

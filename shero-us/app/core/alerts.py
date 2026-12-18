@@ -66,6 +66,7 @@ CATALOGUE: dict[str, tuple[str, str]] = {
     "shadowfax_cancel_failed": (DELIVERY, "A Shadowfax rider could not be cancelled"),
     "shadowfax_shipment_failed": (DELIVERY, "A Shadowfax delivery failed"),
     "shiprocket_shipment_cancelled_by_shiprocket": (DELIVERY, "Shiprocket cancelled a shipment"),
+    "shiprocket_awb_missing": (DELIVERY, "Shiprocket gave no AWB: no rider is being searched"),
     "uber_delivery_failed": (DELIVERY, "Uber could not deliver an order"),
     "cancel_courier_not_released": (DELIVERY, "Order cancelled, but the rider was not released"),
     "courier_tracking_failed": (DELIVERY, "A delivery could not be tracked"),
