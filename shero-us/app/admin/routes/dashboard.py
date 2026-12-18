@@ -18,7 +18,7 @@ from app.admin.deps import render, require_admin
 from app.core import locale, tenants
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.db.models import AdminUser, Order, OrderStage
+from app.db.models import AdminUser, LeadStage, Order, OrderStage
 from app.db.session import get_session
 from app.services import all_orders, business_orders, metrics, reorder_funnel, website_orders
 from app.sft import periods
@@ -86,6 +86,8 @@ async def dashboard(
         # A funnel step opens the Customers who reached it: the same dates, by
         # when they first messaged (the funnel's own group of people).
         "funnel_query": urlencode({**rng.query(), "date": "came", "at": "reached"}),
+        # Every step opens the customers its number counted (owner, 18 Dec 2026).
+        "funnel_link": funnel_link(rng, s.by_event),
         "stats": s.stats,
         "funnel": s.funnel,
         # How far customers who already paid get with their next order.
@@ -151,7 +153,8 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     days_page = listing.Page.of(request.query_params.get("days_page"), 31, len(day_rows))
     alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(attention))
     perf = await overview(request, session, first, last, combined, all_orders.pick(rows, channel),
-                          channel, s, reorder or [], by_event)
+                          channel, s, reorder or [], by_event, link=funnel_link(rng, by_event),
+                          reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}))
     return {**base, "needs_range": False, "first": first, "last": last, "combined": combined,
             "perf": perf,
             "day_rows": day_rows[days_page.offset:days_page.offset + days_page.size],
@@ -161,8 +164,24 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
             "attention": attention, "error": loaded.website_error, "day_channels": day_channels}
 
 
+def funnel_link(rng: periods.Range, by_event: bool):
+    """A funnel step's Customers list, as the step counts: by lead date, the
+    leads who came in in the dates and reached it; by conversion date, the
+    leads who reached it in the dates whenever they came in, and Converted
+    the customers who paid in them (its count comes from the paid orders)."""
+    def link(row) -> str:
+        stage = row["stage"] if isinstance(row, dict) else row
+        if not by_event:
+            return urlencode({**rng.query(), "date": "came", "at": "reached", "stage": stage})
+        if stage == str(LeadStage.CONVERTED):
+            return urlencode({**rng.query(), "date": "paid", "stage": stage})
+        return urlencode({**rng.query(), "date": "step", "stage": stage})
+    return link
+
+
 async def overview(request: Request, session: AsyncSession, first, last, combined,
-                   rows: list, channel: str, s, reorder: list, by_event: bool) -> dict:
+                   rows: list, channel: str, s, reorder: list, by_event: bool, *, link=None,
+                   reorder_link=None) -> dict:
     """The performance overview at the top of the SMO US Dashboard
     (services/performance.py): the figures above, laid out as the owner's
     modules, with day-wise leads and Meta spend and the monthly targets."""
@@ -204,8 +223,9 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
         "days_page": page, "days_url": paged_url(request, "perf_page"),
         "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,
-        "funnel": performance.funnel(s.funnel if s is not None and bot else []),
-        "reorder": performance.funnel(reorder if bot else []),
+        "funnel": performance.funnel(s.funnel if s is not None and bot else [], link),
+        # A reorder step opens its people on Customers (?reorder=<step>).
+        "reorder": performance.funnel(reorder if bot else [], reorder_link),
         "by_event": by_event,
     }
 

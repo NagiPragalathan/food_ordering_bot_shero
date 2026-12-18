@@ -48,8 +48,37 @@ def date_range(request: Request) -> tuple[periods.Range, str]:
     return rng, listing.choice(q.get("date"), customer_admin.DATE_BASES, "came")
 
 
-def _dates(rng: periods.Range, date_by: str) -> dict:
-    return {"start": rng.start, "end": rng.end, "date": date_by}
+def _dates(rng: periods.Range, date_by: str, within: list | None = None) -> dict:
+    return {"start": rng.start, "end": rng.end, "date": date_by, "within": within}
+
+
+async def reorder_step(session: AsyncSession, request: Request, rng: periods.Range) -> dict | None:
+    """?reorder=<step>: the Dashboard's Reorder funnel step for these dates
+    (services/reorder_funnel.py), with its people. None when not asked."""
+    raw = (request.query_params.get("reorder") or "").strip()
+    if not raw.isdigit():
+        return None
+    from app.services import reorder_funnel
+    rows = await reorder_funnel.counts(session, rng)
+    step = int(raw)
+    if step >= len(rows):
+        return None
+    # The funnel keeps ids as text; the filter compares them with the column's own type.
+    import uuid
+    ids = [uuid.UUID(str(p["id"])) for p in rows[step]["people"]]
+    return {"step": step, "stage": rows[step]["stage"], "ids": ids}
+
+
+async def _within(session: AsyncSession, rng: periods.Range, date_by: str, stage: str | None,
+                  reorder: dict | None = None):
+    """The people the list is limited to, worked out beforehand: a Reorder
+    funnel step's, or for "Reached the stage in these dates" who reached the
+    Stage in the dates (the Dashboard funnel's own rule); else None."""
+    if reorder is not None:
+        return reorder["ids"]
+    if date_by != "step":
+        return None
+    return await customer_admin.reached_in(session, stage, rng.start, rng.end)
 
 
 @router.get("", name="admin_customers")
@@ -72,12 +101,14 @@ async def customers_index(
         "origin": listing.choice(request.query_params.get("origin"), customer_admin.ORIGINS, "") or None,
     }
     rng, date_by = date_range(request)
+    reorder = await reorder_step(session, request, rng)
+    within = await _within(session, rng, date_by, filters["stage"], reorder)
     order = listing.choice(sort, customer_admin.SORTS, "recent")
-    total = await customer_admin.count_customers(session, q, **filters, **_dates(rng, date_by))
+    total = await customer_admin.count_customers(session, q, **filters, **_dates(rng, date_by, within))
     pager = listing.Page.of(page, PER_PAGE, total, per=request)
     rows = await customer_admin.list_customers(
         session, q, pager.size, verify=True, offset=pager.offset, sort=order, **filters,
-        **_dates(rng, date_by))
+        **_dates(rng, date_by, within))
     return render(request, "admin/customers.html", {
         "current_user": current_user,
         "rows": rows,
@@ -85,7 +116,9 @@ async def customers_index(
         "filters": filters,
         "sort": order,
         "page": pager,
-        "filtering": bool(q or any(filters.values()) or rng.key != "all"),
+        "filtering": bool(q or any(filters.values()) or rng.key != "all" or reorder),
+        # A Reorder funnel step from the Dashboard (?reorder=).
+        "reorder": reorder,
         # "New this week": the same 7 local days as the Dashboard's "Last 7 days".
         # With dates, every card counts inside them, as the Dashboard does.
         "stats": await customer_admin.customer_stats(
@@ -100,7 +133,7 @@ async def customers_index(
         "stage_name": (filters["stage"] or "").removeprefix(customer_admin.NOW_PREFIX),
         "stage_at": "now" if (filters["stage"] or "").startswith(customer_admin.NOW_PREFIX) else "reached",
         # (reached, sitting at now) per stage, for the Stage filter's labels.
-        "stage_counts": await customer_admin.stage_counts(session, **_dates(rng, date_by)),
+        "stage_counts": await customer_admin.stage_counts(session, **_dates(rng, date_by, within)),
         "activity_options": customer_admin.ACTIVITY,
         "zoho_options": customer_admin.ZOHO_FILTERS,
         "sort_options": customer_admin.SORTS,
@@ -137,10 +170,12 @@ async def customers_export(
         "origin": listing.choice(request.query_params.get("origin"), customer_admin.ORIGINS, "") or None,
     }
     rng, date_by = date_range(request)
+    within = await _within(session, rng, date_by, filters["stage"],
+                           await reorder_step(session, request, rng))
     text, count = await customer_export.csv_text(
         session, timezone=settings.report_timezone, query=q,
         sort=listing.choice(sort, customer_admin.SORTS, "recent"), **filters,
-        **_dates(rng, date_by))
+        **_dates(rng, date_by, within))
     stamp = datetime.now(ZoneInfo(settings.report_timezone)).strftime("%Y-%m-%d")
     log.info("customers_exported", count=count)
     return Response(content=text, media_type="text/csv; charset=utf-8", headers={

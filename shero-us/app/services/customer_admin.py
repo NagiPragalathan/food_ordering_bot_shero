@@ -124,7 +124,10 @@ ZOHO_FILTERS = {"linked": "In Zoho", "unlinked": "Not in Zoho"}
 # What the page's dates mean (?date=): when they first messaged (the Dashboard's
 # "New customers"), when they paid (its "Converted"), or when they were last active.
 DATE_BASES = {"came": "Lead came in", "paid": "Paid in these dates",
-              "active": "Active in these dates"}
+              "active": "Active in these dates",
+              # The Dashboard funnel counted by conversion date: a step opens the
+              # leads who reached it in the dates, whenever they came in.
+              "step": "Reached the stage in these dates"}
 SORTS = {"recent": "Last active", "newest": "Newest first", "oldest": "Oldest first",
          "name": "Name A-Z", "orders": "Most orders"}
 
@@ -154,8 +157,12 @@ def paid_in(start=None, end=None):
         *([paid_on < end] if end is not None else [])).exists()
 
 
-def _dated(stmt, start=None, end=None, date: str | None = None):
+def _dated(stmt, start=None, end=None, date: str | None = None, within: list | None = None):
     """The customers the date range keeps, by what the dates mean."""
+    if within is not None:
+        # Worked out beforehand for these dates: who reached the Stage in them
+        # (reached_in), or a Reorder funnel step's people (reorder_funnel).
+        return stmt.where(Customer.id.in_(within))
     if start is None and end is None:
         return stmt
     if date == "paid":
@@ -176,12 +183,13 @@ def origin_clause(origin: str | None):
 
 def _filtered(stmt, query: str | None = None, *, stage: str | None = None,
               activity: str | None = None, zoho: str | None = None,
-              start=None, end=None, date: str | None = None, origin: str | None = None):
+              start=None, end=None, date: str | None = None, origin: str | None = None,
+              within: list | None = None):
     """The page's search and filters as WHERE clauses (shared by list and count)."""
     stmt = stmt.where(customer_service.food_customer())     # not SFT's leads (shared number)
     if origin_clause(origin) is not None:
         stmt = stmt.where(origin_clause(origin))
-    stmt = _dated(stmt, start, end, date)
+    stmt = _dated(stmt, start, end, date, within)
     if query and query.strip():
         term = f"%{query.strip().lstrip('+')}%"
         stmt = stmt.where(or_(Customer.whatsapp_number.ilike(term),
@@ -245,11 +253,11 @@ def stage_condition(stage: str):
 
 
 async def stage_counts(session: AsyncSession, *, start=None, end=None,
-                       date: str | None = None) -> dict[str, tuple[int, int]]:
+                       date: str | None = None, within: list | None = None) -> dict[str, tuple[int, int]]:
     """Per stage: (reached it, sitting at it now), for the page's dates."""
     rows = (await session.execute(_filtered(
         select(Customer.stage_timestamps, Customer.lead_stage, funnel.has_real_paid_order()),
-        start=start, end=end, date=date))).all()
+        start=start, end=end, date=date, within=within))).all()
     out = {}
     for stage in (str(s) for s in LeadStage):
         out[stage] = (sum(1 for times, now, paid in rows
@@ -268,6 +276,23 @@ def _ordering(sort: str):
         "name": (_shown_name().is_(None), func.lower(_shown_name()), last_active.desc()),
         "orders": (_paid_orders().desc(), last_active.desc()),
     }.get(sort, (last_active.desc(),))
+
+
+async def reached_in(session: AsyncSession, stage: str | None, start=None, end=None) -> list | None:
+    """The leads who reached `stage` inside start..end, whenever they came in:
+    the Dashboard funnel counted by conversion date (metrics.funnel_counts with
+    `happened`), so a step's list is the people its number counted. No stage
+    picked: None, and the dates then read as Lead came in."""
+    from app.sft import periods
+
+    stage = (stage or "").removeprefix(NOW_PREFIX)
+    if not stage:
+        return None
+    rng = periods.Range("step", "", start, end, None, None, settings.report_timezone)
+    rows = (await session.execute(select(Customer.id, Customer.stage_timestamps).where(
+        customer_service.food_customer(), customer_service.messaged_lead()))).all()
+    return [cid for cid, times in rows
+            if rng.has(periods.when(funnel.reached_at(stage, times or {})))]
 
 
 async def count_customers(session: AsyncSession, query: str | None = None, **filters) -> int:
@@ -326,7 +351,7 @@ async def list_customers(session: AsyncSession, query: str | None = None,
                          limit: int = PAGE_SIZE, *, verify: bool = False,
                          offset: int = 0, sort: str = "recent", stage: str | None = None,
                          activity: str | None = None, zoho: str | None = None,
-                         start=None, end=None, date: str | None = None,
+                         start=None, end=None, date: str | None = None, within: list | None = None,
                          origin: str | None = None) -> list[CustomerRow]:
     """One page of customers, with the counts the page shows.
 
@@ -335,7 +360,7 @@ async def list_customers(session: AsyncSession, query: str | None = None,
     counts, so an order whose Zoho record is gone counts as "to push".
     """
     stmt = _filtered(select(Customer), query, stage=stage, activity=activity, zoho=zoho,
-                     start=start, end=end, date=date, origin=origin)
+                     start=start, end=end, date=date, origin=origin, within=within)
     customers = list((await session.execute(
         stmt.order_by(*_ordering(sort)).offset(offset).limit(limit)
     )).scalars())

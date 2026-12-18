@@ -166,3 +166,47 @@ async def test_the_website_channel_has_no_bot_figures(session, everything):
     block = _page(session, f"{QUERY}&channel=website")
     assert stat(block, "Delivered") == "8" and stat(block, "Total leads") == "—"
     assert "data-conversion-funnel" not in block and "data-reorder-funnel" not in block
+
+
+async def test_every_conversion_step_opens_its_leads(session, everything):
+    """Owner, 18 Dec 2026: a funnel stage opens the leads behind it."""
+    import html as htmllib
+    block = _page(session).split("data-conversion-funnel", 1)[1].split("data-reorder-funnel", 1)[0]
+    links = [htmllib.unescape(h) for h in re.findall(r'<a href="([^"]+)"[^>]*data-funnel-link', block)]
+    stages = re.findall(r'data-conversion-step="([^"]+)"', block)
+    assert len(links) == len(stages) == 8
+    assert all("date=step" in h or ("date=paid" in h and "stage=Converted" in h) for h in links)
+    # By lead date: the leads who came in in the dates and reached the step.
+    from app.admin.routes.dashboard import funnel_link
+    from app.sft import periods
+    rng = periods.resolve("custom", "2026-12-01", "2026-12-15", tz=settings.report_timezone)
+    assert funnel_link(rng, False)("Cart Created") == \
+        "range=custom&from=2026-12-01&to=2026-12-15&date=came&at=reached&stage=Cart+Created"
+
+
+async def test_a_reorder_step_opens_its_customers(session, everything, monkeypatch):
+    """Owner, 18 Dec 2026: "make these also clickable" (the Reorder funnel)."""
+    from sqlalchemy import select
+
+    from app.db.models import Customer
+    from app.services import reorder_funnel
+
+    people = (await session.execute(select(Customer).order_by(Customer.name).limit(3))).scalars().all()
+    rows = [{"stage": name, "step": i, "count": n, "meaning": "", "last": i == 2, "stopped_here": 0,
+             "percent": None, "bar": 0,
+             "people": [{"id": str(c.id), "name": c.name, "phone": "0000", "stopped": 2} for c in people[:n]]}
+            for i, (name, n) in enumerate((("Came back to order again", 3), ("Built a new cart", 2),
+                                            ("Paid again (reordered)", 1)))]
+
+    async def fake(session, rng):
+        return rows
+    monkeypatch.setattr(reorder_funnel, "counts", fake)
+    client = _client(session)
+    page = client.get(f"/admin/?{QUERY}").text
+    block = page.split("data-reorder-funnel", 1)[1]
+    links = re.findall(r'<a href="[^"]*\?([^"]+)"[^>]*data-funnel-link="reorder"', block)
+    assert len(links) == 3 and all("reorder=" in h for h in links)
+    listing = client.get(f"/admin/customers?{QUERY}&reorder=1").text
+    assert re.search(r'data-showing>\s*Showing <b[^>]*>2</b>', listing)
+    assert "Built a new cart" in listing.split("data-showing", 1)[1].split("</p>", 1)[0]
+    assert people[0].name in listing and people[2].name not in listing.split("data-showing", 1)[1]

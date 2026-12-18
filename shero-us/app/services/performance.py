@@ -135,7 +135,7 @@ def days(combined: Combined, leads_by_day: dict[date, int] | None,
     return out, totals
 
 
-def funnel(rows: list[dict]) -> dict:
+def funnel(rows: list[dict], link=None) -> dict:
     """Steps with their share of the first step, and the largest drop between
     two steps (where most people are lost). A step that outnumbers the first
     (counted by when each step happened) gets no share."""
@@ -145,7 +145,8 @@ def funnel(rows: list[dict]) -> dict:
     steps = []
     for r in rows:
         pct = share(r["count"], top)
-        steps.append({**r, "share": pct if pct is not None and pct <= 100 else None,
+        steps.append({**r, "href": link(r) if link else None,
+                      "share": pct if pct is not None and pct <= 100 else None,
                       "bar": min(float(r["count"]) / top * 100, 100.0) if top else (100.0 if r["count"] else 0.0)})
     drop = None
     for before, after in zip(steps, steps[1:]):

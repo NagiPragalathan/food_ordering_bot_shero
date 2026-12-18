@@ -22,18 +22,26 @@
    then where most people were lost. #}
 <ol class="space-y-2.5">
   {% for s in f.steps %}
-  <li class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5.5rem] items-center gap-3 text-xs" data-{{ kind }}-step="{{ s.stage }}"
-      {% if kind == 'reorder' %}tabindex="0"{% endif %}>
-    {% if kind == 'conversion' and funnel_query %}
-    <a href="{{ url_for('admin_customers') }}?{{ funnel_query }}&amp;stage={{ s.stage | urlencode }}"
-       class="truncate font-medium text-stone-700 hover:text-brand-700 hover:underline" title="{{ s.stage }}: open these customers">{{ s.stage }}</a>
-    {% else %}
-    <span class="truncate font-medium text-stone-700" title="{{ s.meaning or s.stage }}">{{ s.stage }}</span>
-    {% endif %}
+  {% set cells %}
+    <span class="truncate font-medium text-stone-700 {{ 'group-hover:text-brand-700 group-hover:underline' if s.href }}" title="{{ s.meaning or s.stage }}">{{ s.stage }}</span>
     <div class="h-3 overflow-hidden rounded-full bg-stone-100" aria-hidden="true">
       <div class="h-full rounded-full bg-brand-500" style="width: {{ '%.1f' | format(s.bar) }}%"></div>
     </div>
     <span class="whitespace-nowrap text-right tabular-nums text-stone-900">{{ s.count }}{% if s.share is not none %} <span class="text-stone-500">({{ pct(s.share) }})</span>{% endif %}</span>
+  {% endset %}
+  {% set row = 'grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5.5rem] items-center gap-3 text-xs' %}
+  {% if s.href %}
+  {# The whole row opens the people this step counted (owner, 18 Dec 2026);
+     a reorder step still shows who is in it on hover. #}
+  {% set who = 'customer' if kind == 'reorder' else 'lead' %}
+  <li data-{{ kind }}-step="{{ s.stage }}">
+    <a href="{{ url_for('admin_customers') }}?{{ s.href }}" class="group {{ row }} -mx-2 rounded-lg px-2 py-0.5 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+       {% if kind != 'reorder' %}title="{{ s.stage }}: see these {{ s.count }} {{ who }}{{ 's' if s.count != 1 }}"{% endif %}
+       data-funnel-link="{{ kind }}">{{ cells }}</a>
+  {% else %}
+  <li class="{{ row }}" data-{{ kind }}-step="{{ s.stage }}" {% if kind == 'reorder' %}tabindex="0"{% endif %}>
+    {{ cells }}
+  {% endif %}
     {% if kind == 'reorder' and s.people %}
     <div class="rf-tip text-xs" role="tooltip" data-reorder-tip>
       <p class="text-stone-700">{{ s.meaning }}</p>
@@ -46,6 +54,7 @@
         </li>
         {% endfor %}
       </ul>
+      <p class="mt-2 text-[11px] text-stone-500">Click the step to see them all on Customers.</p>
     </div>
     {% endif %}
   </li>
@@ -353,7 +362,7 @@
     </div>
   </section>
   <section class="{{ box }}" data-reorder-funnel>
-    {{ head('Reorder funnel', 'Customers who paid before, ordering again · point at a step for who is in it') }}
+    {{ head('Reorder funnel', 'Customers who paid before, ordering again · click a step to see them, point at it for a quick look') }}
     <div class="p-5">
       {% if p.reorder.steps and p.reorder.steps[0].count %}
       {{ steps(p.reorder, 'reorder', None) }}

@@ -92,3 +92,33 @@ def test_each_step_opens_the_customers_it_counted(admin, people, stage):  # noqa
     assert re.search(rf'<option value="{re.escape(str(stage))}" selected>[^<]*· {count}</option>', listing)
     if stage == S.CONVERTED:
         assert "Real Payer" in listing and "Test Payer" not in listing
+
+
+@pytest.fixture
+async def old_lead(session, people):
+    """Came in 60 days ago, reached Details Captured today: by conversion date
+    today's funnel counts them, by lead date it does not."""
+    from datetime import timedelta
+    long_ago = datetime.now(timezone.utc) - timedelta(days=60)
+    session.add(Customer(whatsapp_number="17325551500", name="Old Lead", lead_stage=S.DETAILS_CAPTURED,
+                         created_at=long_ago,
+                         stage_timestamps={S.NEW_ENQUIRY: long_ago.isoformat(), S.DETAILS_CAPTURED: NOW}))
+    await session.flush()
+
+
+def test_by_conversion_date_each_step_opens_the_leads_it_counted(admin, old_lead):  # noqa: F811
+    """Owner, 18 Dec 2026: "if click on these stages those leads details screen
+    should show". Counted by conversion date (the default), a step opens the
+    leads who reached it in the dates, whenever they came in; Converted, the
+    customers who paid in them. The list's count is the step's number."""
+    steps = dashboard_funnel(admin.get("/admin/?range=today").text)
+    assert set(steps) == {str(s) for s in rule.FUNNEL}
+    for stage, (count, href) in steps.items():
+        assert ("date=paid" if stage == str(S.CONVERTED) else "date=step") in href, stage
+        listing = admin.get(href.split("testserver", 1)[-1]).text
+        shown = re.search(r'data-showing>\s*Showing <b[^>]*>(\d+)</b>', listing)
+        assert int(shown.group(1) if shown else 0) == count, (stage, count)
+        if stage == str(S.DETAILS_CAPTURED):
+            assert "Old Lead" in listing and count == 4      # 3 of today's + the old lead
+    by_lead = dashboard_funnel(admin.get("/admin/?range=today&by=lead").text)
+    assert by_lead[str(S.DETAILS_CAPTURED)][0] == 3 and "date=came" in by_lead[str(S.DETAILS_CAPTURED)][1]
