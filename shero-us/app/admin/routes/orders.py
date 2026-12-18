@@ -25,6 +25,7 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
+from app.services import delivery_timeline
 from app.services import (crm_sync, kitchen_alerts, order_updates, payouts, rider_tracking,
                           shadowfax_booking, shiprocket_booking)
 from app.services import orders as order_service
@@ -106,6 +107,7 @@ async def orders_index(
                .correlate(Order).scalar_subquery())
     delivery_day = {"delivery": func.coalesce(Order.slot_starts_at, Order.created_at),
                     "ordered": Order.created_at, "paid": Order.paid_at,
+                    "delivered": Order.delivered_at,
                     "lead": came_in}[date_by]
     # ?repeat=1: only repeat orders, on the list and in the stage counts.
     only_repeat = _repeat_order() if repeat == "1" else []
@@ -140,6 +142,8 @@ async def orders_index(
             "next_label": next_action[0] if next_action else None,
             "next_stage": str(next_action[1]) if next_action else None,
             "split": shares.get(order.id),
+            # The slot, where the order stands against it, every step (owner, 18 Dec 2026).
+            "timeline": delivery_timeline.build(order),
             # Paid orders only: 0 for the customer's first, 1 for their second...
             "repeat": paid_before.get(order.id),
             "nth": ordinal(paid_before[order.id] + 1) if order.id in paid_before else None,

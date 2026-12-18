@@ -88,7 +88,7 @@ def test_smo_us_order_times_say_they_are_eastern(admin, december):  # noqa: F811
     """Owner, 18 Dec 2026: "change the delivered time of SMO US orders to EST":
     every step on an order (Delivered included) carries its zone."""
     us = admin.get("/admin/orders?q=DST-DONE-1").text
-    line = us.split("data-order-timeline", 1)[1].split("</ul>", 1)[0]
-    assert re.search(r"Delivered</span><span[^>]*>\s*06 Dec 01:00 EST", line), line   # 06:00 UTC
+    line = us.split("data-order-timeline", 1)[1].split("</ol>", 1)[0]
+    assert re.search(r"Delivered</span>\s*<span[^>]*>\s*06 Dec 01:00 EST", line), line   # 06:00 UTC
     dst = admin.get("/dst/admin/orders?q=DST-DONE-1").text
-    assert "06 Dec 11:30 IST" in dst.split("data-order-timeline", 1)[1].split("</ul>", 1)[0]
+    assert "06 Dec 11:30 IST" in dst.split("data-order-timeline", 1)[1].split("</ol>", 1)[0]

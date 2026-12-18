@@ -81,7 +81,7 @@
           <th class="px-4 py-2.5 font-medium">Order <span class="font-normal normal-case text-stone-400" data-times-zone>· times {{ tenant_settings.default_timezone | zone_name }}</span></th>
           <th class="px-4 py-2.5 font-medium">Items</th>
           <th class="px-4 py-2.5 font-medium">Customer and address</th>
-          <th class="px-4 py-2.5 font-medium">Slot</th>
+          <th class="px-4 py-2.5 font-medium">Delivery</th>
           <th class="px-4 py-2.5 text-right font-medium">Total</th>
           <th class="px-4 py-2.5 font-medium">Status</th>
         </tr>
@@ -95,23 +95,6 @@
               {{ row.order.created_at | local(zone=False) }} ·
               {{ row.order.item_count }} item(s)
             </div>
-            {# When each step happened, in this business's own time zone, the zone
-               written on each (owner, 18 Dec 2026: SMO US delivered times in EST):
-               the kitchen's time is the one the team asks about most. #}
-            {% set o = row.order %}
-            {% set steps = [('Paid', o.paid_at), ('Sent to kitchen', o.sent_to_kitchen_at), ('Ready', o.ready_at),
-                            ('Out for delivery', o.out_for_delivery_at), ('Delivered', o.delivered_at), ('Cancelled', o.cancelled_at)]
-                           | selectattr(1) | list %}
-            {% if steps %}
-            <ul class="mt-1.5 space-y-0.5 text-[11px] leading-4 text-stone-500" data-order-timeline>
-              {% for label, when in steps %}
-              <li class="flex flex-wrap gap-x-2 {{ 'font-semibold text-stone-700' if label == 'Sent to kitchen' else '' }}"
-                  {% if label == 'Sent to kitchen' %}data-sent-to-kitchen{% endif %}>
-                <span class="whitespace-nowrap">{{ label }}</span><span class="whitespace-nowrap tabular-nums">{{ when | local('%d %b %H:%M') }}</span>
-              </li>
-              {% endfor %}
-            </ul>
-            {% endif %}
             {% if row.repeat is not none %}
             <div class="mt-1.5" data-repeat="{{ row.repeat }}">
               {% if row.repeat %}{{ ui.badge('Repeat · ' ~ row.nth ~ ' order', 'good') }}
@@ -149,9 +132,32 @@
                  class="mt-1 inline-block text-[11px] font-semibold text-brand-700 hover:underline">Open in Maps</a>
             {% endif %}
           </td>
-          <td class="min-w-[9rem] px-4 py-3 text-xs text-stone-600">
-            {{ row.order.slot_label or '—' }}
-            {% if row.outlet %}<div class="text-stone-500">{{ row.outlet.name }}</div>{% endif %}
+          <td class="min-w-[12rem] px-4 py-3 text-xs text-stone-600" data-delivery>
+            {# One delivery timeline (owner, 18 Dec 2026: "delivery slot only is
+               there its confusing we need to properly streamline"): the slot,
+               where the order stands against it, then each step with its time
+               in this business's zone (services/delivery_timeline.py). #}
+            {% set tl = row.timeline %}
+            {% set tone = {'good': 'bg-emerald-50 text-emerald-800 ring-emerald-200', 'warn': 'bg-amber-50 text-amber-900 ring-amber-200',
+                           'bad': 'bg-red-50 text-red-800 ring-red-200', 'muted': 'bg-stone-100 text-stone-600 ring-stone-200',
+                           'default': 'bg-sky-50 text-sky-800 ring-sky-200'}[tl.tone] %}
+            <div class="text-[11px] font-medium uppercase tracking-wide text-stone-400">Slot</div>
+            <div class="font-semibold text-stone-800" data-delivery-slot>{% if tl.slot_label %}{{ tl.slot_label }}{% elif tl.slot_starts_at %}{{ tl.slot_starts_at | local('%a %d %b, %H:%M', zone=False) }}{% if tl.slot_ends_at and tl.slot_ends_at != tl.slot_starts_at %}–{{ tl.slot_ends_at | local('%H:%M') }}{% endif %}{% else %}No slot booked{% endif %}</div>
+            <div class="mt-1.5 inline-flex flex-wrap items-baseline gap-x-1.5 rounded-md px-2 py-1 ring-1 ring-inset {{ tone }}" data-delivery-status="{{ tl.status }}">
+              <span class="font-semibold">{{ tl.headline }}{% if tl.delivered_at %} {{ tl.delivered_at | local('%d %b %H:%M') }}{% endif %}</span>
+              {% if tl.note %}<span class="whitespace-nowrap">· {{ tl.note }}</span>{% endif %}
+            </div>
+            <ol class="mt-2 space-y-0.5 text-[11px] leading-4" data-order-timeline>
+              {% for step in tl.steps %}
+              <li class="flex items-center gap-1.5 {{ 'text-stone-700' if step.done else ('font-semibold text-brand-700' if step.current else 'text-stone-400') }}"
+                  {% if step.label == 'Sent to kitchen' %}data-sent-to-kitchen{% endif %} data-step="{{ step.label }}" data-done="{{ 1 if step.done else 0 }}">
+                <span class="h-1.5 w-1.5 shrink-0 rounded-full {{ 'bg-emerald-500' if step.done else ('bg-brand-600' if step.current else 'bg-stone-300') }}" aria-hidden="true"></span>
+                <span class="whitespace-nowrap">{{ step.label }}</span>
+                <span class="ml-auto whitespace-nowrap pl-2 tabular-nums">{% if step.at %}{{ step.at | local('%d %b %H:%M') }}{% elif step.done %}<span title="Done, but no time was recorded (the stage was changed without this step's button)">—</span>{% elif step.current %}next{% endif %}</span>
+              </li>
+              {% endfor %}
+            </ol>
+            {% if row.outlet %}<div class="mt-2 text-stone-500">{{ row.outlet.name }}</div>{% endif %}
             {# Kitchen notification: provider acceptance is not a read receipt. #}
             {% if row.order.kitchen_notified_at %}
               <div class="mt-1 text-stone-500">WhatsApp alert accepted {{ row.order.kitchen_notified_at | local('%d %b %H:%M') }}</div>
