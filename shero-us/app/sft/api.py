@@ -49,7 +49,7 @@ def _money(value) -> str | None:
 
 async def _range(session: AsyncSession, key: str | None, start: str | None, end: str | None,
                  default: str = "30") -> periods.Range:
-    return periods.resolve(key, start, end, tz=settings.report_timezone, default=default)
+    return periods.resolve(key, start, end, tz=settings.sft_timezone, default=default)
 
 
 def _dates(rng: periods.Range) -> dict:

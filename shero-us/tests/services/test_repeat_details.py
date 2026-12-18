@@ -137,11 +137,11 @@ async def test_days_between_are_calendar_days_in_the_business_s_timezone(session
     c = await _customer(session, 7)
     await _paid(session, c, outlet, "SHO-V1", datetime(2026, 11, 20, 15, 29, tzinfo=timezone.utc))
     await _paid(session, c, outlet, "SHO-V2", datetime(2026, 11, 24, 15, 27, tzinfo=timezone.utc))
-    # Late evening Pacific and early morning Pacific: 1 calendar day apart, 2 hours.
+    # Late evening and early morning US Eastern: 1 calendar day apart, 2 hours.
     d = await _customer(session, 8)
-    await _paid(session, d, outlet, "SHO-W1", datetime(2026, 12, 2, 7, 30, tzinfo=timezone.utc))  # 1 Dec 23:30 PT
-    await _paid(session, d, outlet, "SHO-W2", datetime(2026, 12, 2, 9, 30, tzinfo=timezone.utc))  # 2 Dec 01:30 PT
-    with tenants.use(tenants.US):                   # SMO US counts its days in US Pacific
+    await _paid(session, d, outlet, "SHO-W1", datetime(2026, 12, 2, 4, 30, tzinfo=timezone.utc))  # 1 Dec 23:30 ET
+    await _paid(session, d, outlet, "SHO-W2", datetime(2026, 12, 2, 6, 30, tzinfo=timezone.utc))  # 2 Dec 01:30 ET
+    with tenants.use(tenants.US):                   # SMO US counts its days in US Eastern (18 Dec 2026)
         found = await repeat.histories(session, [c.id, d.id])
     assert found[c.id].days_between == [4]
     assert found[d.id].days_between == [1]

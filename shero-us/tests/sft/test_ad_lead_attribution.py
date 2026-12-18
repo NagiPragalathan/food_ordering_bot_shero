@@ -145,10 +145,12 @@ async def test_a_click_kept_over_a_day_ago_is_not_the_lead_s(session, cfg, rec, 
 
 
 def test_reports_count_meta_s_day():
-    """Meta Ads Manager reports in Pacific: a lead at 04:38 UTC on 10 Dec is
-    9 Dec there, so the Customers page shows it on Meta's day."""
+    """SMO US counts in US Eastern (owner, 18 Dec 2026: "change the dashboard
+    time zone to EST"): a lead at 04:38 UTC on 10 Dec is 23:38 on 9 Dec
+    there. SFT stays on Meta's day (Ads Manager's Pacific)."""
     from app.admin.routes.customers import _local
     from app.core.config import settings
 
-    assert settings.report_timezone == "America/Los_Angeles"
-    assert _local(datetime(2026, 12, 10, 4, 38)) == "09 Dec, 20:38"
+    assert settings.report_timezone == "America/New_York"
+    assert settings.sft_timezone == "America/Los_Angeles"
+    assert _local(datetime(2026, 12, 10, 4, 38)) == "09 Dec, 23:38"

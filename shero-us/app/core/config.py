@@ -80,9 +80,15 @@ class Settings(BaseSettings):
     postal_code_digits: int = Field(default=5, ge=3, le=10)
     # A new kitchen's timezone until its map pin says otherwise.
     default_timezone: str = "America/New_York"
-    # The day reports, dashboards and exports count by: Meta Ads Manager's
-    # (the ad account's), so a day here is the same day as in Meta.
-    report_timezone: str = "America/Los_Angeles"
+    # The day reports, dashboards and exports count by: US Eastern (owner,
+    # 18 Dec 2026: "SMO US: change the dashboard time zone to EST"), the same
+    # days as orders (order_timezone). Meta's ad spend stays on the ad
+    # account's own days (Pacific), so a day's spend and leads can differ by
+    # the 3 hours at its edges.
+    report_timezone: str = "America/New_York"
+    # Shero Food Training keeps counting on Meta's day (the ad account's,
+    # Pacific): its leads and spend line up with Ads Manager.
+    sft_timezone: str = "America/Los_Angeles"
     # How orders and revenue are counted (services/metrics.py): "delivered" =
     # a real paid order that was delivered, on its delivery day (its slot) in
     # order_timezone, as the shero.us website's Order Management counts it;

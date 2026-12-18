@@ -453,7 +453,8 @@ async def test_this_period_s_buyers_split_by_when_they_came_in(admin, session, o
     rows = re.findall(r"<td[^>]*>\s*([^<]+?)\s*(?:<span[^>]*>[^<]*</span>)?\s*</td>\s*"
                       r"<td[^>]*>\s*(\d+)\s*</td>\s*<td[^>]*>\s*([^<]+?)\s*</td>", card)
     month = OLD.astimezone(ZoneInfo(settings.report_timezone)).strftime("%b %Y")
-    assert rows == [("These dates", "1", "$10.00"), (month, "1", "$30.00")]
+    # The table ends with its total (18 Dec 2026), the rows above it as before.
+    assert rows == [("These dates", "1", "$10.00"), (month, "1", "$30.00"), ("Total", "2", "$40.00")]
     assert "by=lead" in card                                      # the cohort view, one click away
     assert "data-came-in" not in admin.get("/admin/").text         # all time: nothing to split
 
