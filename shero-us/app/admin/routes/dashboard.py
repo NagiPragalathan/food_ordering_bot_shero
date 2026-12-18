@@ -20,7 +20,8 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, LeadStage, Order, OrderStage
 from app.db.session import get_session
-from app.services import all_orders, business_orders, metrics, reorder_funnel, website_orders
+from app.services import (all_orders, business_orders, menu_overview, metrics, reorder_funnel,
+                          website_orders)
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -98,6 +99,8 @@ async def dashboard(
         "came_in": s.came_in,
         "new_buyers": s.new_buyers,
         "cuisines_chosen": s.cuisines_chosen,
+        # The Menu section as charts (services/menu_overview.py).
+        "menu": await menu_overview.load(session, rng),
         "active_orders": list(active.scalars()),
         "recent_orders": list(recent.scalars()),
         "rng": rng,

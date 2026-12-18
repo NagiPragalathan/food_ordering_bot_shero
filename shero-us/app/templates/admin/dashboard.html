@@ -3,6 +3,7 @@
 {% import "admin/_meta_campaigns.html" as meta %}
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_business_cards.html" as bizc with context %}
+{% import "admin/_menu_overview.html" as menuc with context %}
 {% block title %}Dashboard{% endblock %}
 {% block heading %}Dashboard{% endblock %}
 
@@ -323,11 +324,9 @@
 {% endif %}
 
 <h3 class="mt-6 {{ group_label }}" data-tile-group="menu">Menu</h3>
-<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
-  {{ ui.stat('Live menu items', stats.items_live, icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
-  {{ ui.stat('Cuisines', stats.cuisines, icon='M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18') }}
-  <div class="col-span-2 lg:col-span-1">{{ ui.stat('Categories', stats.categories, icon='M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z') }}</div>
-</div>
+{# As charts (owner, 18 Dec 2026): live dishes per cuisine, and each cuisine's
+   most ordered dishes in the dates (services/menu_overview.py). #}
+{{ menuc.block(menu, ui, rng) }}
 
 {% if not us %}
 <div class="mt-6 grid gap-5 lg:grid-cols-5">
