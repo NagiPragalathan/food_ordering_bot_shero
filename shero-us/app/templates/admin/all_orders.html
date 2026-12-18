@@ -96,7 +96,8 @@
         'mrp': locale.money(r.mrp), 'discount': locale.money(r.discount), 'fee': locale.money(r.delivery_fee),
         'tax': locale.money(r.tax), 'tip': locale.money(r.tip), 'total': locale.money(r.total),
         'ppp': locale.money(r.ppp),
-        'refunded': locale.money(r.refunded) if r.refunded else '',
+        'refunded': ('−' ~ locale.money(r.refunded)) if r.refunded else '',
+        'kept': locale.money(r.kept),
         'payment': r.payment_status ~ ((' · ' ~ r.payment_method) if r.payment_method else ''),
         'status': r.status, 'bucket': r.bucket,
         'customer_url': (url_for('admin_customers') ~ '?q=' ~ (r.phone | urlencode)) if r.channel == 'smo' else '',
@@ -156,8 +157,9 @@
     <dt class="text-stone-500">Tax</dt><dd class="col-span-2 tabular-nums" data-d="tax"></dd>
     <dt class="text-stone-500">Tip</dt><dd class="col-span-2 tabular-nums" data-d="tip"></dd>
     <dt class="text-stone-500">Kitchen payout</dt><dd class="col-span-2 tabular-nums" data-d="ppp"></dd>
-    <dt class="font-semibold text-stone-700">Total</dt><dd class="col-span-2 font-semibold tabular-nums" data-d="total"></dd>
-    <dt class="text-stone-500">Refunded</dt><dd class="col-span-2 tabular-nums" data-d="refunded"></dd>
+    <dt class="font-semibold text-stone-700">Total billed</dt><dd class="col-span-2 font-semibold tabular-nums" data-d="total"></dd>
+    <dt class="text-stone-500">Refunded</dt><dd class="col-span-2 tabular-nums text-red-700" data-d="refunded"></dd>
+    <dt class="font-semibold text-stone-700">Total after refund</dt><dd class="col-span-2 font-semibold tabular-nums text-stone-900" data-d="kept"></dd>
     <dt class="text-stone-500">Payment</dt><dd class="col-span-2 text-stone-700" data-d="payment"></dd>
     <dt class="text-stone-500">Status</dt><dd class="col-span-2 text-stone-700"><span data-d="status"></span> · <span data-d="bucket"></span></dd>
   </dl>

@@ -229,6 +229,11 @@
           </td>
           <td class="px-4 py-3 text-right font-semibold tabular-nums">
             <span class="whitespace-nowrap">{{ locale.money(row.order.total) }}</span>
+            {# A refund (part or whole): what went back and what the bill is now. #}
+            {% if row.order.refund_amount and row.order.refund_amount > 0 %}
+              <div class="mt-0.5 whitespace-nowrap text-[11px] font-medium text-red-700" data-order-refunded>Refunded −{{ locale.money(row.order.refund_amount) }}</div>
+              <div class="whitespace-nowrap text-[11px] font-semibold text-stone-900" data-order-after-refund>After refund {{ locale.money(row.order.total - row.order.refund_amount) }}</div>
+            {% endif %}
             {% if row.order.discount and row.order.discount > 0 %}
               <div class="mt-0.5 whitespace-nowrap text-[11px] font-medium text-emerald-700"
                    title="{{ row.order.promo_title or '' }}">

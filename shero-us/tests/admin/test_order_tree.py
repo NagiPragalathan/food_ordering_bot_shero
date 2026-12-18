@@ -51,7 +51,7 @@ async def test_a_returning_customer_s_orders_read_as_a_tree(admin, session, cust
     assert "came back after 19 days" in tree                  # paid 1 Nov -> paid 20 Nov
     # Each in full: dishes, the bill with the coupon, refund and kept, steps, feedback.
     for text in ("2 × Drumstick Sambar", "Coupon SHERO30", "Delivery fee", "Total charged",
-                 "Refunded", "Kept", "Delivered", "Great", "12 Maple Street",
+                 "Refunded", "Total after refund", "Delivered", "Great", "12 Maple Street",
                  "Mon 2 Nov, 6 PM", "/admin/orders/SHO-261120-TREE3/edit"):
         assert text in tree, text
     assert 'data-order-node="SHO-261101-TREE1" open' in tree

@@ -210,7 +210,7 @@
                   </div>
                   {% endfor %}
                   {% if n.kept is not none and o.refund_amount %}
-                  <div class="flex justify-between gap-3 font-semibold text-stone-900"><dt>Kept</dt><dd class="whitespace-nowrap">{{ money(n.kept) }}</dd></div>
+                  <div class="flex justify-between gap-3 font-semibold text-stone-900"><dt>Total after refund</dt><dd class="whitespace-nowrap">{{ money(n.kept) }}</dd></div>
                   {% endif %}
                 </dl>
                 <div class="mt-2 flex flex-wrap items-center gap-2">{{ ui.payment_badge(o.payment_status) }}
