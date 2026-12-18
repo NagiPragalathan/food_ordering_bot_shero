@@ -137,6 +137,14 @@
          'revenue ÷ ad spend' if p.bot else bot_only, '#meta-campaigns',
          [('Revenue (every channel shown)', money(k.revenue)), ('÷ Meta ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'),
           ('Website and party revenue are counted against the bot\'s ads too', '')])}) %}
+  {# Cost per order (owner, 18 Dec 2026: the card from before, back): the
+     bot's ad spend over the bot's own delivered orders. #}
+  {% set bot_done = us.combined.by_channel.smo.completed %}
+  {% set _ = cards.update({'cost-per-order': kpi('cost-per-order', 'Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—',
+         ('ad spend ÷ %d WhatsApp delivered' | format(bot_done)) if p.bot else bot_only, '#meta-campaigns',
+         [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ WhatsApp bot (SMO) delivered orders', bot_done),
+          ('Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—'),
+          ('Website and party orders are left out: the ads are the bot\'s', '')])}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
@@ -163,7 +171,7 @@
   <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="1">
     {% for key in order[:5] if key in cards %}{{ cards[key] }}{% endfor %}
   </div>
-  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-kpi-row="2">
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5" data-kpi-row="2">
     {% for key in order[5:] if key in cards %}{{ cards[key] }}{% endfor %}
   </div>
 </div>

@@ -116,6 +116,12 @@
             ('= ROAS', ('%.2f×' | format(roas)) if roas is not none else '—'),
             ('Above 1× the ads paid for themselves in revenue (before food and delivery costs)', '')],
            tone='good' if roas is not none and roas >= 1 else ('warn' if roas is not none else 'default'))}) %}
+    {# Cost per order (owner, 18 Dec 2026: the card from before, back). #}
+    {% set cpo = costs.per_order if has_ads and costs else none %}
+    {% set _ = cards.update({'cost-per-order': usc.kpi('cost-per-order', 'Cost per order', money(cpo) if cpo is not none else '—',
+           ('ad spend ÷ %d booked' | format(f.booked)) if has_ads else ('Meta not connected' if ads is none else 'Meta could not be read'), '#meta-campaigns',
+           [('Ad spend', money(ads.total) if has_ads else '—'), ('÷ booked (paid) orders', f.booked),
+            ('Cost per order', money(cpo) if cpo is not none else '—')])}) %}
   {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis') }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}

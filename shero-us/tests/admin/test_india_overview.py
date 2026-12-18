@@ -20,7 +20,7 @@ def test_india_has_the_us_layout(admin, december):  # noqa: F811
     html = admin.get(PAGE).text
     block = _block(html)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
-        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas"]
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order"]
     for module in ("data-order-status", "data-customer-mix", "data-cuisine-contribution",
                    "data-target-achievement", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
         assert module in block, module

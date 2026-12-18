@@ -25,7 +25,7 @@ def _page(session, query=QUERY) -> str:
 async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
-        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas"]
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
@@ -135,6 +135,19 @@ async def test_day_wise_totals_match_the_kpi_row(session, everything):
     # Days with nothing in them are left out; the chart starts hidden behind Table.
     assert 'data-day-row="2026-12-03"' not in days or ">—<" in days
     assert re.search(r'class="hidden p-5" data-day-panel="chart"', days)
+
+
+def test_cost_per_order_is_the_bot_s_spend_over_the_bot_s_delivered_orders():
+    total = all_orders.Figures(orders=9, completed=8, revenue=Decimal("400"))
+    c = all_orders.Combined(channel="all", total=total, by_cuisine=[], repeat_customers=[], orders=9, by_day=[],
+                            by_channel={"smo": all_orders.Figures(orders=5, completed=4),
+                                        "website": all_orders.Figures(orders=4, completed=4)})
+    k = performance.kpis(c, bot=True, leads=10, spend=Decimal("100"))
+    assert k.cost_per_order == Decimal("25.00")       # 100 ÷ 4 bot orders, never ÷ 8
+    assert performance.kpis(c, bot=True, leads=10, spend=None).cost_per_order is None
+    assert performance.kpis(c, bot=False, leads=10, spend=Decimal("100")).cost_per_order is None
+    c.by_channel["smo"] = all_orders.Figures()
+    assert performance.kpis(c, bot=True, leads=10, spend=Decimal("100")).cost_per_order is None
 
 
 def test_day_wise_cpl_and_roas_come_from_that_day_s_spend():
@@ -273,7 +286,7 @@ async def test_new_orders_card_and_two_rows(session, everything):
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered"]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas", "cost-per-order"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
 
@@ -293,10 +306,11 @@ async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
         saved.update(values)
     monkeypatch.setattr("app.services.settings_store.save_many", fake_save)
     client = _client(session)
-    order = ["revenue", "roas", "booked", "delivered", "new-orders", "repeat-orders", "ad-spend", "leads", "cpl"]
+    order = ["revenue", "roas", "booked", "delivered", "new-orders", "repeat-orders", "ad-spend", "leads", "cpl",
+             "cost-per-order"]
     ok = client.post("/admin/kpi-order", json={"order": order})
     assert ok.status_code == 200 and ok.json()["ok"] and saved["DASHBOARD_KPI_ORDER"] == ",".join(order)
-    # The page lays the cards out in that order: five, then four.
+    # The page lays the cards out in that order: five, then five.
     monkeypatch.setattr(settings, "dashboard_kpi_order", saved["DASHBOARD_KPI_ORDER"])
     block = _page(session)
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]

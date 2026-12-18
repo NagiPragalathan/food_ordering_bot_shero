@@ -31,7 +31,7 @@ CENT = Decimal("0.01")
 
 # The KPI cards, in the owner's order: the default before the team arranges them.
 KPI_KEYS = ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders",
-            "revenue", "roas"]
+            "revenue", "roas", "cost-per-order"]
 
 
 def kpi_order(saved: str | None) -> list[str]:
@@ -69,16 +69,22 @@ class Kpis:
     delivered: int
     revenue: Decimal
     roas: Decimal | None           # revenue ÷ ad spend
+    # Ad spend ÷ the WhatsApp bot's delivered orders: the bot's ads win the
+    # bot's orders (owner, 18 Dec 2026: the card from before, back).
+    cost_per_order: Decimal | None = None
 
 
 def kpis(combined: Combined, bot: bool, leads: int | None, spend: Decimal | None) -> Kpis:
     t = combined.total
     spend = spend if bot else None
+    smo = combined.by_channel.get("smo")
+    bot_orders = smo.completed if smo else 0
     leads = leads if bot else None
     return Kpis(ad_spend=spend, leads=leads, website_leads=None,
                 cpl=ratio(spend, leads) if spend is not None else None,
                 booked=t.orders, delivered=t.completed, revenue=t.revenue,
-                roas=ratio(t.revenue, spend) if spend else None)
+                roas=ratio(t.revenue, spend) if spend else None,
+                cost_per_order=ratio(spend, bot_orders) if spend is not None and bot_orders else None)
 
 
 def out_for_delivery(rows: list[Row]) -> tuple[int, Decimal]:
