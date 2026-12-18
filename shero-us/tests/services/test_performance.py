@@ -324,3 +324,16 @@ async def test_an_executive_cannot_arrange_the_cards(session, everything):
 
 def _client_page(client) -> str:
     return client.get(f"/admin/?{QUERY}").text
+
+
+async def test_the_targets_card_cannot_be_mistaken_for_order_alerts(session, everything):
+    """Live, 18 Dec 2026: November and December typed into Monthly targets were
+    never saved - the owner pressed the Order alerts card's "Save" just above.
+    Seven months, Save targets at the top and bottom, a distinct Order alerts
+    button, and an unsaved-changes warning."""
+    page = _client(session).get("/admin/settings").text
+    card = page.split('id="targets"', 1)[1].split("</form>", 1)[0]
+    assert len(re.findall(r"data-target-month=", card)) == 7
+    assert card.count("data-targets-save") == 2 and "data-targets-unsaved" in card
+    alerts = page.split('id="order-alerts"', 1)[1].split("</form>", 1)[0]
+    assert ">Save order alerts</button>" in alerts and ">Save</button>" not in alerts
