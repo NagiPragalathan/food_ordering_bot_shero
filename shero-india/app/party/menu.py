@@ -22,7 +22,9 @@ dishes and sides, Both sees everything. Cuisine (South Indian, North Indian,
 Indo-Chinese...) is what the customer picks before the menu; left empty it is
 worked out from the name too (guess_cuisine), and a dish with none shows
 whichever cuisines are picked. One dish can also be added, changed or taken off
-on the Menu tab itself (with_dish, without_dish): the same checks as a row. A size is sold under the dish's code and the
+on the Menu tab itself (with_dish, without_dish): the same checks as a row; its
+prices, PPP and On menu straight from its row there (with_prices), and a
+whole category renamed, hidden or shown (with_category). A size is sold under the dish's code and the
 size ("P01-small-tray"): that is what a cart keeps. With no party menu saved,
 or none of it on the menu, the party page shows the everyday menu as before
 (the Cuisines setting).
@@ -548,6 +550,88 @@ def with_dish(menu: PartyMenu, *, original: str, code: str, name: str, category:
     else:
         menu.dishes.append(dish)
     return menu
+
+
+def with_prices(menu: PartyMenu, code: str, rows: list[dict]) -> tuple[PartyMenu, Dish]:
+    """The menu with one dish's prices, PPP and On menu changed, from its row
+    on the Menu tab (the quick edit): {key, price, ppp, on_menu} for each of
+    its sizes. Nothing else about the dish changes, and the same checks as the
+    dish form apply. MenuError when its sizes changed meanwhile."""
+    current = next((d for d in menu.dishes if d.code == code), None)
+    if current is None:
+        raise MenuError(f"Not saved: no dish {code} on the party menu (someone may have "
+                        "changed it meanwhile). Open the Menu tab again.")
+    by_key = {size.key: size for size in current.sizes}
+    keys = [str(row.get("key") or "") for row in rows]
+    if sorted(keys) != sorted(by_key):
+        raise MenuError(f"Not saved: {current.name}'s sizes changed meanwhile. "
+                        "Open the Menu tab again.")
+    menu = with_dish(menu, original=code, code="", name=current.name,
+                     category=current.category, description=current.description,
+                     sizes=[{"label": by_key[str(row.get("key"))].label,
+                             "price": row.get("price") or "", "ppp": row.get("ppp") or "",
+                             "on_menu": bool(row.get("on_menu"))} for row in rows])
+    return menu, next(d for d in menu.dishes if d.code == code)
+
+
+def with_category(menu: PartyMenu, name: str, *, rename: str | None = None,
+                  on_menu: bool | None = None) -> tuple[PartyMenu, int]:
+    """The menu with every dish of one category renamed into `rename`, or with
+    all their sizes put on the menu (on_menu True) or taken off it (False),
+    and how many dishes that was. A rename into a category that is already
+    there puts the two together."""
+    menu = menu.model_copy(deep=True)
+    found = [d for d in menu.dishes if (d.category or DEFAULT_CATEGORY) == name]
+    if not found:
+        raise MenuError(f"No category {name!r} on the party menu (someone may have changed "
+                        "it meanwhile).")
+    if rename is not None:
+        rename = _text(rename)[:80]
+        if not rename:
+            raise MenuError("Not saved: give the category a name.")
+        for dish in found:
+            dish.category = rename
+    if on_menu is not None:
+        for dish in found:
+            for size in dish.sizes:
+                size.on_menu = on_menu
+    return menu, len(found)
+
+
+ANY_CUISINE = "any"
+
+
+def cuisine_tabs(menu: PartyMenu) -> list[dict]:
+    """The Menu tab's cuisine pills: each cuisine its dishes have (off the menu
+    too) in the menu's order, then the dishes with none ("Any cuisine": they
+    show whichever cuisine the customer picks). {slug, name, dishes, on_sale}."""
+    found: dict[str, dict] = {}
+    for dish in menu.dishes:
+        name = dish.cuisine_shown
+        key = slug(name) or ANY_CUISINE
+        pill = found.setdefault(key, {"slug": key, "name": name or "Any cuisine",
+                                      "dishes": 0, "on_sale": 0})
+        pill["dishes"] += 1
+        pill["on_sale"] += 1 if dish.on_sale() else 0
+    return sorted(found.values(), key=lambda p: p["slug"] == ANY_CUISINE)
+
+
+def browse(menu: PartyMenu, *, cuisine: str = "", query: str = "",
+           keep: str = "") -> list[tuple[str, list[Dish]]]:
+    """The Menu tab's list: the dishes (off the menu too) by category, only one
+    cuisine's (its pill's slug) and only those whose name, code, category,
+    description, cuisine or sizes have every word searched. `keep` is a dish
+    code always listed (the one being changed)."""
+    words = re.findall(r"\w+", (query or "").lower())
+    found: dict[str, list[Dish]] = {}
+    for dish in menu.dishes:
+        text = " ".join([dish.name, dish.code, dish.category, dish.description,
+                         dish.cuisine_shown, *(s.label for s in dish.sizes)]).lower()
+        wanted = ((not cuisine or (slug(dish.cuisine_shown) or ANY_CUISINE) == cuisine)
+                  and all(word in text for word in words))
+        if wanted or (keep and dish.code == keep):
+            found.setdefault(dish.category or DEFAULT_CATEGORY, []).append(dish)
+    return list(found.items())
 
 
 def without_dish(menu: PartyMenu, code: str) -> tuple[PartyMenu, Dish]:
