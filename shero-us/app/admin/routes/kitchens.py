@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 from functools import partial
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import listing
 from app.admin.deps import redirect, render, require_admin
+from app.admin.routes.auth import safe_next
 from app.core import locale, tenants
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Order, OrderStage, Outlet, PaymentStatus
@@ -170,25 +172,32 @@ async def geo_lookup(
     return {"found": True, **_address_fields(point, lat=lat, lng=lng)}
 
 
+def _back(request: Request, value: str | None) -> str:
+    """Where a save, pause or resume returns to: the page that opened it (the
+    Party Orders Kitchens tab sends `back`), else the Kitchens list."""
+    return safe_next(value) or str(request.url_for("admin_kitchens"))
+
+
 @router.get("/new", name="admin_kitchen_new")
-async def new_kitchen(request: Request, current_user: AdminUser = Depends(require_admin)):
-    return _form(request, current_user, None)
+async def new_kitchen(request: Request, back: str = "",
+                      current_user: AdminUser = Depends(require_admin)):
+    return _form(request, current_user, None, back=safe_next(back))
 
 
 @router.get("/{kitchen_id}", name="admin_kitchen_edit")
 async def edit_kitchen(
     request: Request,
     kitchen_id: uuid.UUID,
+    back: str = "",
     session: AsyncSession = Depends(get_session),
     current_user: AdminUser = Depends(require_admin),
 ):
     kitchen = await session.get(Outlet, kitchen_id)
     if kitchen is None:
-        return redirect(str(request.url_for("admin_kitchens")),
-                        flash=("error", "That kitchen no longer exists."))
+        return redirect(_back(request, back), flash=("error", "That kitchen no longer exists."))
     # SMO India: a kitchen that is a Shero POS store may be using the POS's hours.
     store = await pos_live.store_of(session, kitchen.id) if tenants.current() == tenants.DST else None
-    return _form(request, current_user, kitchen, pos_store=store,
+    return _form(request, current_user, kitchen, pos_store=store, back=safe_next(back),
                  pos_hours_in_use=bool(store and store.operating_hours is not None
                                        and pos_live.uses_pos_hours()))
 
@@ -223,7 +232,7 @@ async def make_primary(
     session: AsyncSession = Depends(get_session),
     current_user: AdminUser = Depends(require_admin),
 ):
-    url = str(request.url_for("admin_kitchens"))
+    url = _back(request, (await request.form()).get("back"))
     kitchen = await session.get(Outlet, kitchen_id)
     if kitchen is None:
         return redirect(url, flash=("error", "That kitchen no longer exists."))
@@ -240,11 +249,12 @@ async def set_active(
     current_user: AdminUser = Depends(require_admin),
 ):
     """Pause or resume a kitchen from the list (the form's Taking orders switch)."""
-    url = str(request.url_for("admin_kitchens"))
+    form = await request.form()
+    url = _back(request, form.get("back"))
     kitchen = await session.get(Outlet, kitchen_id)
     if kitchen is None:
         return redirect(url, flash=("error", "That kitchen no longer exists."))
-    active = (await request.form()).get("active") == "1"
+    active = form.get("active") == "1"
     await kitchen_admin.set_active(session, kitchen, active)
     log.info("admin_kitchen_active", outlet=kitchen.code, active=active, by=current_user.email)
     if active:
@@ -289,8 +299,13 @@ def _form(request: Request, current_user: AdminUser, kitchen: Outlet | None, **e
 async def _save(request: Request, session: AsyncSession, current_user: AdminUser,
                 kitchen: Outlet | None):
     form = await request.form()
+    # The page that opened the form (the Party Orders Kitchens tab) gets the
+    # saved kitchen; a mistake goes back to the form, still knowing that page.
+    returns = safe_next(form.get("back"))
     back = (str(request.url_for("admin_kitchen_edit", kitchen_id=kitchen.id)) if kitchen
             else str(request.url_for("admin_kitchen_new")))
+    if returns:
+        back += "?" + urlencode({"back": returns})
     try:
         data = kitchen_admin.parse_form(form)
         saved = await kitchen_admin.save(session, kitchen, data)
@@ -312,7 +327,7 @@ async def _save(request: Request, session: AsyncSession, current_user: AdminUser
     log.info("kitchen_saved", outlet=saved.code, created=kitchen is None,
              active=saved.is_active, radius_km=saved.delivery_radius_km,
              open_days=len(saved.operating_hours), by=current_user.email)
-    url = str(request.url_for("admin_kitchens"))
+    url = returns or str(request.url_for("admin_kitchens"))
     if not saved.operating_hours:
         return redirect(url, flash=("warning", (
             f"Saved {saved.name}, but no opening hours are set, so it has no "

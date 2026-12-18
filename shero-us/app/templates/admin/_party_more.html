@@ -182,34 +182,336 @@
 
 {# ====================================================================================== #}
 {% elif tab == 'kitchens' %}
-<section class="space-y-4" data-party-kitchens>
-  <p class="max-w-3xl text-sm text-stone-600">A party order goes to the kitchen that delivers to its address. These are the business's kitchens (the same ones SMO uses) with the party orders each has had. Test payments are left out of the paid figures.{% if see_ppp %} <b>PPP owed</b> is the dishes at the party menu's PPP: what the kitchen is paid (Payouts has it by dates).{% endif %}</p>
-  <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
-    <div class="overflow-x-auto">
-      <table class="w-full min-w-[40rem] text-sm" data-party-kitchen-list>
-        <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
-          <tr><th class="px-4 py-2.5 font-medium">Kitchen</th><th class="px-4 py-2.5 text-right font-medium">Party orders</th><th class="px-4 py-2.5 text-right font-medium">Open</th><th class="px-4 py-2.5 text-right font-medium">Paid</th><th class="px-4 py-2.5 text-right font-medium">Sales</th>{% if see_ppp %}<th class="px-4 py-2.5 text-right font-medium">PPP owed</th>{% endif %}<th class="px-4 py-2.5 font-medium"></th></tr>
-        </thead>
-        <tbody class="divide-y divide-stone-100">
-          {% for k in kitchen_lines %}
-          <tr data-party-kitchen="{{ k.code or k.name }}" class="{{ 'text-stone-400' if not k.active else '' }}">
-            <td class="px-4 py-3"><span class="font-medium {{ 'text-stone-900' if k.active else '' }}">{{ k.name }}</span>{% if k.code and not k.active %} {{ ui.badge('Off') }}{% endif %}<span class="block text-xs text-stone-500">{{ k.code }}{% if k.city %} · {{ k.city }}{% endif %}</span></td>
-            <td class="px-4 py-3 text-right tabular-nums">{{ k.orders }}</td>
-            <td class="px-4 py-3 text-right tabular-nums">{{ k.open }}</td>
-            <td class="px-4 py-3 text-right tabular-nums">{{ k.paid }}</td>
-            <td class="px-4 py-3 text-right tabular-nums">{{ show(k.sales) }}</td>
-            {% if see_ppp %}<td class="px-4 py-3 text-right tabular-nums">{{ show(k.ppp) }}{% if k.missing_ppp %}<span class="block text-xs text-amber-700">{{ k.missing_ppp }} without a PPP</span>{% endif %}</td>{% endif %}
-            <td class="px-4 py-3 text-right">{% if k.code and k.outlet_id %}<a href="{{ url_for('admin_kitchen_edit', kitchen_id=k.outlet_id) }}" class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:underline" data-party-kitchen-edit>Edit kitchen</a>{% endif %}</td>
-          </tr>
-          {% else %}
-          <tr><td colspan="7" class="px-4 py-8 text-center text-stone-500">No kitchens yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+{# Laid out like SMO's Kitchens page (admin/kitchens.html): the same kitchens, with
+   the party orders each has had (party/kitchen_views.py). #}
+{% macro party_figures(line) %}
+<dl class="grid gap-px border-t border-stone-100 bg-stone-100 text-center {{ 'grid-cols-3 sm:grid-cols-5' if see_ppp else 'grid-cols-2 sm:grid-cols-4' }}" data-party-kitchen-figures>
+  <div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">Party orders</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ line.orders }}</dd></div>
+  <div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">Open</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ line.open }}</dd></div>
+  <div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">Paid</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ line.paid }}</dd></div>
+  <div class="bg-stone-50 px-3 py-2 {{ 'col-span-2 sm:col-span-1' if see_ppp else '' }}"><dt class="text-[11px] font-medium text-stone-500">Sales</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ show(line.sales) }}</dd></div>
+  {% if see_ppp %}<div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">PPP owed</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ show(line.ppp) }}{% if line.missing_ppp %}<span class="block text-[11px] font-medium text-amber-700">{{ line.missing_ppp }} without a PPP</span>{% endif %}</dd></div>{% endif %}
+</dl>
+{% endmacro %}
+{% if not maps_browser_key %}<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">{% endif %}
+<section class="space-y-5" data-party-kitchens>
+{% if kitchens %}
+  {# --- Numbers ---------------------------------------------------------- #}
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-kitchen-stats>
+    {{ ui.stat('Taking orders', stats.active, 'of ' ~ stats.total ~ ' kitchen' ~ ('' if stats.total == 1 else 's'),
+               tone='good' if stats.active else 'warn', icon='M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z') }}
+    {{ ui.stat('Open right now', stats.open, 'inside opening hours', tone='accent',
+               icon='M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2') }}
+    {{ ui.stat('Paused', stats.paused, 'not given new orders', tone='warn' if stats.paused else 'default',
+               icon='M10 4H6v16h4zM18 4h-4v16h4z') }}
+    {{ ui.stat('Party orders', party_totals.orders, party_totals.open ~ ' open · ' ~ party_totals.paid ~ ' paid', tone='accent',
+               icon='M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2') }}
+    <div class="col-span-2 lg:col-span-1">
+    {{ ui.stat('Party sales', show(party_totals.sales),
+               ('PPP owed ' ~ show(party_totals.ppp)) if see_ppp else 'paid orders, tests left out', tone='good',
+               icon='M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6') }}
     </div>
   </div>
-  <p class="text-xs text-stone-500">Edit kitchen opens its address, delivery area and hours (<a href="{{ kitchens_url }}" class="font-medium text-brand-700 hover:underline">all kitchens</a>): they are shared with SMO, so one change serves both. An order's own kitchen is changed on the order (Edit details).</p>
+
+  {% if not stats.active %}
+  <div class="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+    No kitchen is taking orders, so a new party order cannot be given one: each would need review. Resume one below.
+  </div>
+  {% endif %}
+
+  <div class="grid gap-5 xl:grid-cols-5">
+    {# --- List ------------------------------------------------------------ #}
+    <div class="space-y-3 xl:col-span-3" data-party-kitchen-list>
+      <form method="get" action="{{ url() }}"
+            class="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-card sm:flex-row sm:items-center" data-party-kitchen-search>
+        <input type="hidden" name="tab" value="kitchens">
+        {{ ui.search('find', find, 'Search kitchen name, code, street, city or ' ~ locale.postal_short()) }}
+        <div class="flex items-center gap-2 sm:ml-auto">
+          {{ ui.select('status', status, [('', 'All kitchens')] + status_options.items() | list, 'Show') }}
+          <button class="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800">Search</button>
+          {% if find or status %}<a href="{{ url(tab='kitchens') }}" class="px-1 text-xs font-semibold text-stone-500 hover:text-stone-800">Clear</a>{% endif %}
+        </div>
+      </form>
+
+      {% for k in shown %}
+      {% set st = states[k.id] %}
+      {% set line = party.get(k.id) %}
+      {% set phone = k.phone or k.kitchen_whatsapp %}
+      {% set at_pos = pos.kitchens.get(k.id) if pos else none %}
+      {% set paused = not k.is_active or k.id in pos_closed %}
+      <article data-find="{{ [k.name, k.code, k.address_line1, k.city, k.state, k.postal_code] | select | join(' ') | lower }}"
+               data-party-kitchen="{{ k.code or k.name }}"
+               class="overflow-hidden rounded-2xl border bg-white shadow-card transition hover:shadow-lg
+                      {{ 'border-stone-200' if k.is_active else 'border-dashed border-stone-300 bg-stone-50/60' }}">
+        <div class="flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl
+                       {{ 'bg-brand-50 text-brand-700' if k.is_active else 'bg-stone-100 text-stone-400' }}">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          </span>
+
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-[15px] font-semibold text-stone-900">{{ k.name }}</h2>
+              {% if k.is_primary %}{{ ui.badge('Default', 'info') }}{% endif %}
+              {% if at_pos %}{{ ui.badge('POS ' ~ at_pos.store_code, 'info') }}{% endif %}
+              {% if not k.is_active %}{{ ui.badge('Paused', 'warn') }}
+              {% elif k.id in pos_closed %}{{ ui.badge('Closed on the POS', 'warn') }}
+              {% elif st.open_now %}{{ ui.badge('Open now', 'good') }}
+              {% elif st.today %}{{ ui.badge('Closed now') }}
+              {% else %}{{ ui.badge('Closed today') }}{% endif %}
+            </div>
+            <p class="mt-0.5 truncate text-xs text-stone-500">{{ k.full_address }}</p>
+            <p class="mt-0.5 font-mono text-[11px] text-stone-400" title="Kitchen code (orders and the Ops API use it)">{{ k.code }}</p>
+
+            <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-stone-600">
+              <span class="inline-flex items-center gap-1.5" title="Delivery area">
+                <svg class="h-3.5 w-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                {% if k.service_area_mode == 'zips' %}{{ k.service_zips | length }} {{ locale.postal_label() }}s
+                {% elif k.service_area_mode == 'both' %}{{ miles(reach(k)) | round(1) }} {{ locale.distance_unit() }} + {{ k.service_zips | length }} {{ locale.postal_short() }}s
+                {% else %}Within <b class="font-semibold text-stone-800">{{ miles(reach(k)) | round(1) }} {{ locale.distance_unit() }}</b>{% endif %}
+              </span>
+              <span class="inline-flex items-center gap-1.5" title="Today's hours">
+                <svg class="h-3.5 w-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                {% if st.today %}Today {{ st.today[0] }}-{{ st.today[1] }}{% elif k.operating_hours or (at_pos and at_pos.hours) %}Closed today{% else %}<b class="text-amber-700">No opening hours</b>{% endif %}
+              </span>
+              <span class="inline-flex items-center gap-1.5" title="Phone for the courier">
+                <svg class="h-3.5 w-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+                {% if phone %}<span class="font-mono">+{{ phone | replace('+', '') }}</span>{% else %}<b class="text-amber-700">No number for the rider</b>{% endif %}
+              </span>
+              {% if not (line and line.orders) %}
+              <span class="inline-flex items-center gap-1.5 text-stone-400">
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2"/></svg>
+                No party orders yet</span>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+            {% if line and line.orders %}
+            <a href="{{ url(tab='orders', view='all', kitchen=k.id) }}" class="text-xs font-semibold text-brand-700 underline" data-party-kitchen-orders>View party orders ({{ line.open }} open)</a>
+            {% endif %}
+            <a href="{{ url_for('admin_kitchen_edit', kitchen_id=k.id) }}?back={{ kitchens_back | urlencode }}" data-party-kitchen-edit
+               class="rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-800">Edit</a>
+            <form method="post" action="{{ url_for('admin_kitchen_active', kitchen_id=k.id) }}" data-party-kitchen-active
+                  {% if k.is_active %}onsubmit='return confirm({{ ("Pause " ~ k.name ~ "? It is shared with SMO: neither new party orders nor SMO orders are given to it until you resume it." ~ (" It follows the Shero POS, so it opens again when the POS next opens this store." if at_pos and pos.follow else "")) | tojson }});'{% endif %}>
+              <input type="hidden" name="active" value="{{ '0' if k.is_active else '1' }}">
+              <input type="hidden" name="back" value="{{ kitchens_back }}">
+              <button class="rounded-lg px-3 py-1.5 text-xs font-semibold ring-1 ring-inset
+                             {{ 'text-stone-600 ring-stone-300 hover:bg-stone-50' if k.is_active else 'text-emerald-700 ring-emerald-300 hover:bg-emerald-50' }}">
+                {{ 'Pause' if k.is_active else 'Resume' }}
+              </button>
+            </form>
+            {% if not k.is_primary and k.is_active %}
+            <form method="post" action="{{ url_for('admin_kitchen_primary', kitchen_id=k.id) }}">
+              <input type="hidden" name="back" value="{{ kitchens_back }}">
+              <button class="text-[11px] font-medium text-stone-500 hover:text-stone-800 hover:underline">Make default</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% if line and line.orders %}{{ party_figures(line) }}{% endif %}
+      </article>
+      {% else %}
+      <div class="rounded-2xl border border-stone-200 bg-white">
+        {{ ui.empty('No kitchens match.') }}
+        <p class="-mt-6 pb-8 text-center"><a href="{{ url(tab='kitchens') }}" class="text-xs font-semibold text-brand-700 underline">Show all kitchens</a></p>
+      </div>
+      {% endfor %}
+      <div data-find-none class="hidden rounded-2xl border border-stone-200 bg-white px-4 py-8 text-center text-sm text-stone-500">
+        No kitchen here matches that. Check the spelling, or press Search.
+      </div>
+
+      {# Orders with no kitchen yet, or a kitchen since removed. #}
+      {% for line in others %}
+      <article class="overflow-hidden rounded-2xl border border-dashed border-amber-300 bg-amber-50/50 shadow-card" data-party-kitchen="{{ line.code or line.name }}" data-party-kitchen-none>
+        <div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="min-w-0">
+            <h2 class="text-[15px] font-semibold text-stone-900">{{ line.name }}</h2>
+            <p class="mt-0.5 text-xs text-stone-600">{% if line.outlet_id %}This kitchen was removed; its orders keep its name. Give them another one on the order (Edit details).{% else %}Their address is outside every delivery area, or was not checked yet. Give each one a kitchen on the order (Edit details).{% endif %}</p>
+          </div>
+          <a href="{{ url(tab='orders', view='all', kitchen=line.outlet_id or 'none') }}" class="shrink-0 text-xs font-semibold text-brand-700 underline" data-party-kitchen-orders>View party orders ({{ line.open }} open)</a>
+        </div>
+        {{ party_figures(line) }}
+      </article>
+      {% endfor %}
+    </div>
+
+    {# --- How it works, map and address checker -------------------------- #}
+    <div class="space-y-5 xl:col-span-2">
+      <section class="rounded-2xl border border-stone-200 bg-white p-4 shadow-card" data-party-kitchen-how>
+        <h2 class="text-sm font-semibold text-stone-900">How a party order gets its kitchen</h2>
+        <p class="mt-1 text-xs leading-relaxed text-stone-600">When the customer gives the event address on the party page, the nearest kitchen taking orders whose delivery area covers it gets the order. These are the business's own kitchens, shared with SMO, so a change here (Edit, Pause) serves both. An order's own kitchen is changed on the order (Edit details). Test payments are left out of the paid figures.{% if see_ppp %} <b>PPP owed</b> is the dishes at the party menu's PPP: what the kitchen is paid (Payouts has it by dates).{% endif %}</p>
+        <a href="{{ kitchens_url }}" class="mt-2 inline-block text-xs font-semibold text-brand-700 hover:underline">Open the Kitchens page</a>
+      </section>
+
+      <section class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">
+        <header class="flex items-center justify-between border-b border-stone-100 px-4 py-3">
+          <h2 class="text-sm font-semibold text-stone-900">Delivery areas</h2>
+          <span class="text-[11px] text-stone-400">kitchens taking orders</span>
+        </header>
+        <div id="kitchen-map" class="h-80 w-full bg-stone-100"></div>
+      </section>
+
+      <section class="rounded-2xl border border-stone-200 bg-white p-4 shadow-card" data-party-kitchen-check>
+        <h2 class="text-sm font-semibold text-stone-900">Check an address</h2>
+        <p class="mt-0.5 text-xs text-stone-500">Which kitchen would a party order for this address go to?</p>
+        <form method="get" action="{{ url() }}" class="mt-3 flex gap-2">
+          <input type="hidden" name="tab" value="kitchens">
+          {% if find %}<input type="hidden" name="find" value="{{ find }}">{% endif %}
+          {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+          <input name="q" value="{{ q }}" placeholder="Street, city and {{ locale.postal_short() }}"
+                 class="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Check</button>
+        </form>
+
+        {% if kitchen_check %}
+          {% if kitchen_check.error %}
+          <p class="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{{ kitchen_check.error }}</p>
+          {% else %}
+          <div class="mt-3 rounded-xl px-3 py-2.5 text-sm {{ 'bg-emerald-50 text-emerald-900' if kitchen_check.result.is_serviceable else 'bg-red-50 text-red-900' }}" data-party-kitchen-answer>
+            {% if kitchen_check.result.is_serviceable %}
+              <b>Goes to</b> {{ kitchen_check.result.kitchen_name }}, {{ miles(kitchen_check.result.distance_km) }} {{ locale.distance_unit() }} away.
+            {% else %}
+              <b>No kitchen</b> covers this address: a party order here would need review.
+            {% endif %}
+            <div class="mt-0.5 text-[11px] opacity-70">{{ kitchen_check.point.formatted_address }}</div>
+          </div>
+          <ul class="mt-2 divide-y divide-stone-100 text-xs">
+            {% for row in kitchen_check.rows %}
+            <li class="flex items-center justify-between gap-3 py-2">
+              <span class="font-medium text-stone-800">{{ row.kitchen.name }}</span>
+              <span class="flex items-center gap-3">
+                <span class="tabular-nums text-stone-500">{{ row.miles if row.miles is not none else '—' }} {{ locale.distance_unit() }}</span>
+                {{ ui.badge('Covers it', 'good') if row.serves else ui.badge('Out of area') }}
+              </span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        {% endif %}
+      </section>
+    </div>
+  </div>
+{% else %}
+  <div class="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
+    <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+    </span>
+    <p class="mt-3 text-sm font-semibold text-stone-900">No kitchens yet</p>
+    <p class="mt-1 text-xs text-stone-500">A party order is given the nearest kitchen whose delivery area covers its address. Set one up first.</p>
+    <a href="{{ url_for('admin_kitchen_new') }}?back={{ kitchens_back | urlencode }}" class="mt-4 inline-block rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Add the first kitchen</a>
+  </div>
+{% endif %}
 </section>
+
+<script>
+  // The list narrows as you type (name, code, street, city, ZIP); Search
+  // still asks the server, so the link can be shared.
+  (() => {
+    const tab = document.querySelector('[data-party-kitchens]');
+    const box = tab && tab.querySelector('input[name="find"]');
+    const cards = tab ? [...tab.querySelectorAll('article[data-find]')] : [];
+    const none = tab && tab.querySelector('[data-find-none]');
+    if (!box || !cards.length) return;
+    const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
+    const apply = () => {
+      const wanted = words(box.value);
+      let seen = 0;
+      cards.forEach(card => {
+        const hit = wanted.every(w => card.dataset.find.includes(w));
+        card.hidden = !hit;
+        if (hit) seen += 1;
+      });
+      if (none) none.classList.toggle('hidden', seen > 0);
+    };
+    box.addEventListener('input', apply);
+    apply();
+  })();
+</script>
+{% if kitchens %}
+<script>
+// Each kitchen taking orders with its delivery circle; the checked address, if any.
+window.__kitchenMapData = {
+  kitchens: [
+    {% for k in taking if k.latitude is not none and k.longitude is not none %}
+    {name: {{ k.name | tojson }}, lat: {{ k.latitude }}, lng: {{ k.longitude }},
+     radiusM: {{ (reach(k) * 1000) if k.service_area_mode != 'zips' else 0 }}},
+    {% endfor %}
+  ],
+  customer: {% if kitchen_check and kitchen_check.point %}{lat: {{ kitchen_check.point.latitude }}, lng: {{ kitchen_check.point.longitude }}}{% else %}null{% endif %},
+};
+</script>
+{% if maps_browser_key %}
+<script>
+window.__sheroKitchensMap = () => {
+  const { kitchens, customer } = window.__kitchenMapData;
+  const map = new google.maps.Map(document.getElementById('kitchen-map'), {
+    center: { lat: 39.2, lng: -76.7 }, zoom: 9, mapTypeControl: false,
+    streetViewControl: false, fullscreenControl: true,
+  });
+  const bounds = new google.maps.LatLngBounds();
+  const info = new google.maps.InfoWindow();
+  kitchens.forEach((k) => {
+    const at = { lat: k.lat, lng: k.lng };
+    const marker = new google.maps.Marker({ map, position: at, title: k.name });
+    marker.addListener('click', () => { info.setContent(k.name); info.open({ map, anchor: marker }); });
+    bounds.extend(at);
+    if (k.radiusM) {
+      const circle = new google.maps.Circle({ map, center: at, radius: k.radiusM, clickable: false,
+        strokeColor: '#0f766e', strokeOpacity: 0.8, strokeWeight: 2, fillColor: '#14b8a6', fillOpacity: 0.1 });
+      bounds.union(circle.getBounds());
+    }
+  });
+  if (customer) {
+    new google.maps.Marker({ map, position: customer, title: 'Checked address',
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#dc2626', fillOpacity: 1,
+              strokeColor: '#fff', strokeWeight: 2 } });
+    bounds.extend(customer);
+  }
+  if (!bounds.isEmpty()) map.fitBounds(bounds, 24);
+};
+(() => {
+  const s = document.createElement('script');
+  s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent({{ maps_browser_key | tojson }}) +
+          '&callback=__sheroKitchensMap&loading=async';
+  s.async = true;
+  s.onerror = () => { document.getElementById('kitchen-map').textContent = 'The map could not load.'; };
+  document.head.appendChild(s);
+})();
+</script>
+{% else %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function () {
+  // No Google key: the same map drawn with OpenStreetMap.
+  const { kitchens, customer } = window.__kitchenMapData;
+  const el = document.getElementById('kitchen-map');
+  if (!el || typeof L === 'undefined') { if (el) el.textContent = 'The map could not load.'; return; }
+  const map = L.map(el);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+              { maxZoom: 18, attribution: '&copy; OpenStreetMap' }).addTo(map);
+  const bounds = [];
+  kitchens.forEach((k) => {
+    L.marker([k.lat, k.lng]).addTo(map).bindPopup(k.name);
+    bounds.push([k.lat, k.lng]);
+    if (k.radiusM) {
+      L.circle([k.lat, k.lng], { radius: k.radiusM, color: '#0f766e', weight: 2, fillOpacity: 0.1 }).addTo(map);
+      // The circle's own bounds need a map view first; this box is the same.
+      const box = L.latLng(k.lat, k.lng).toBounds(k.radiusM * 2);
+      bounds.push(box.getNorthEast(), box.getSouthWest());
+    }
+  });
+  if (customer) {
+    L.circleMarker([customer.lat, customer.lng], { radius: 7, color: '#b91c1c', fillOpacity: 0.9 })
+      .addTo(map).bindPopup('Checked address').openPopup();
+    bounds.push([customer.lat, customer.lng]);
+  }
+  if (bounds.length) map.fitBounds(bounds, { padding: [20, 20] }); else map.setView([39.5, -76.6], 9);
+})();
+</script>
+{% endif %}
+{% endif %}
 
 {# ====================================================================================== #}
 {% elif tab == 'payouts' %}
