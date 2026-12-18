@@ -4,7 +4,8 @@ bot's answer out.
     1  Entry      "Party Order" (a keyword, or the welcome menu's button):
                   the welcome, with Start Party Order
     2  Details    their name (asked when unknown); the number is the one they
-                  write from, shown back with: Yes, Proceed / Later / No
+                  write from, shown back with: Yes, Proceed (typed "later" or
+                  "no" still work)
                     Yes    -> their email, only while that question is
                               switched on (Skip is offered), then 3
                     Later  -> when to check back; the bot writes then
@@ -234,7 +235,7 @@ async def _after_name(session, order, cfg) -> str:
     await sending.buttons(
         session, order,
         c.say(cfg, "proceed", first=orders.first(order), number=orders.masked(order)),
-        [c.B_YES, c.B_LATER, c.B_NO], what="proceed")
+        [c.B_YES], what="proceed")
     order.step = c.PROCEED
     return "asked to proceed"
 
