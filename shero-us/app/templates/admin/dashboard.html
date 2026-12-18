@@ -328,6 +328,8 @@
 <div class="mt-6 grid gap-5 lg:grid-cols-5">
 
   <div class="lg:col-span-2">
+    {# With the whole-business block both funnels sit at the top (_us_overview.html). #}
+    {% if not us %}
     {% call ui.card('Drop-off funnel', ('Each step on the day it happened: %s' | format(rng.label)) if by_event
                     else ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
                     else 'How far customers get before leaving') %}
@@ -421,8 +423,9 @@
       {% endif %}
     {% endcall %}
     </div>
+    {% endif %}
 
-    <div class="mt-5" data-cuisines-chosen>
+    <div class="{{ 'mt-5' if not us }}" data-cuisines-chosen>
     {% call ui.card('Cuisine chosen', ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
                     else 'Last cuisine each customer picked') %}
       {% if cuisines_chosen %}

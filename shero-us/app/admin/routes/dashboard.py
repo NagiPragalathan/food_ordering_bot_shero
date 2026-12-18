@@ -57,7 +57,9 @@ async def dashboard(
     # The whole US business (SMO US only, once the website's Orders API key
     # is set): the bot's orders with the website's own, one rule for all
     # (services/all_orders.py). ?channel= picks all, smo, website or party.
-    us = await us_business(request, session, rng)
+    # How far customers who already paid get with their next order.
+    reorder = await reorder_funnel.counts(session, rng)
+    us = await us_business(request, session, rng, s, reorder, by_event=s.by_event)
     # Everywhere else (SMO India): the same KPI row over the bot's own
     # orders, on this business's own rules (services/business_orders.py).
     biz = None if us is not None else await business_block(request, session, rng)
@@ -87,7 +89,7 @@ async def dashboard(
         "stats": s.stats,
         "funnel": s.funnel,
         # How far customers who already paid get with their next order.
-        "reorder_funnel": await reorder_funnel.counts(session, rng),
+        "reorder_funnel": reorder,
         "came_in": s.came_in,
         "new_buyers": s.new_buyers,
         "cuisines_chosen": s.cuisines_chosen,
@@ -121,7 +123,9 @@ def channel_of(request: Request) -> str:
     return key if key in all_orders.CHANNELS else "all"
 
 
-async def us_business(request: Request, session: AsyncSession, rng: periods.Range) -> dict | None:
+async def us_business(request: Request, session: AsyncSession, rng: periods.Range,
+                      s: metrics.Summary | None = None, reorder: list | None = None, *,
+                      by_event: bool = False) -> dict | None:
     """The whole-business block for the Dashboard, or None where there is
     none (SMO India; the website's Orders API not connected)."""
     if tenants.current().key != tenants.US.key or not website_orders.configured():
@@ -146,12 +150,64 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     day_rows = [d for d in combined.by_day if d["orders"] or d["cancelled"]]
     days_page = listing.Page.of(request.query_params.get("days_page"), 31, len(day_rows))
     alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(attention))
+    perf = await overview(request, session, first, last, combined, all_orders.pick(rows, channel),
+                          channel, s, reorder or [], by_event)
     return {**base, "needs_range": False, "first": first, "last": last, "combined": combined,
+            "perf": perf,
             "day_rows": day_rows[days_page.offset:days_page.offset + days_page.size],
             "days_page": days_page, "days_url": paged_url(request, "days_page"),
             "alert_rows": attention[alerts_page.offset:alerts_page.offset + alerts_page.size],
             "alerts_page": alerts_page, "alerts_url": paged_url(request, "alerts_page"),
             "attention": attention, "error": loaded.website_error, "day_channels": day_channels}
+
+
+async def overview(request: Request, session: AsyncSession, first, last, combined,
+                   rows: list, channel: str, s, reorder: list, by_event: bool) -> dict:
+    """The performance overview at the top of the SMO US Dashboard
+    (services/performance.py): the figures above, laid out as the owner's
+    modules, with day-wise leads and Meta spend and the monthly targets."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.services import ad_spend, performance, targets
+
+    bot = channel in ("all", "smo")
+    stats = s.stats if s is not None else {}
+    ads = s.ads if s is not None else None
+    spend = ads.total if bot and ads is not None and not ads.error else None
+    # Day-wise leads (the business's own days) and Meta's daily spend: the
+    # bot's, so only on its channels.
+    leads_by_day = spend_by_day = None
+    if bot:
+        days_rng = periods.resolve("custom", first.isoformat(), last.isoformat(),
+                                   tz=settings.report_timezone)
+        leads_by_day = {d["day"]: d["leads"] for d in await metrics.daily(session, days_rng)}
+        if spend is not None:
+            spend_by_day = await ad_spend.daily(first, last,
+                                                fresh=request.query_params.get("refresh") == "1")
+    day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day)
+    page = listing.Page.of(request.query_params.get("perf_page"), 31, len(day_rows))
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    goal = targets.for_range(first, last, combined.total.completed, combined.total.revenue, today)
+    month_query = None
+    if goal is None or not goal.forecast_days:
+        # "Select month for forecast": this month's dates, kept on this channel.
+        month_query = urlencode({"range": "month", "channel": channel})
+    return {
+        "bot": bot,
+        "kpis": performance.kpis(combined, bot, stats.get("leads"), spend),
+        "status": performance.order_status(combined, rows, stats.get("refunded_orders") or 0,
+                                           stats.get("refunded") or 0),
+        "mix": performance.customer_mix(combined),
+        "cuisines": performance.cuisines(combined),
+        "target": goal, "month_query": month_query,
+        "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
+        "days_page": page, "days_url": paged_url(request, "perf_page"),
+        "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,
+        "funnel": performance.funnel(s.funnel if s is not None and bot else []),
+        "reorder": performance.funnel(reorder if bot else []),
+        "by_event": by_event,
+    }
 
 
 async def business_block(request: Request, session: AsyncSession, rng: periods.Range) -> dict | None:

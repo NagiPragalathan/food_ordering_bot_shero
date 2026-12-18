@@ -353,6 +353,8 @@ class Figures:
     ppp: Decimal = ZERO
     new_customers: int = 0
     existing_customers: int = 0
+    new_revenue: Decimal = ZERO        # completed orders' revenue, first-ever orders
+    existing_revenue: Decimal = ZERO
     orders: int = 0                   # every order listed: completed, cancelled and open
     cancelled: int = 0
     cancelled_total: Decimal = ZERO
@@ -409,8 +411,10 @@ class Figures:
             self.ppp += r.ppp
             if r.customer_type == "existing":
                 self.existing_customers += 1
+                self.existing_revenue += r.revenue
             else:
                 self.new_customers += 1
+                self.new_revenue += r.revenue
         elif r.bucket == "cancelled":
             self.cancelled += 1
             self.cancelled_total += r.total

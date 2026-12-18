@@ -195,6 +195,10 @@ class Settings(BaseSettings):
     meta_ads_account_id: str = ""
     meta_ads_token: str = ""
     meta_ads_campaign_match: str = ""
+    # Monthly targets for the Dashboard's Target vs achievement card, saved
+    # from the Settings page's Monthly targets card (services/targets.py):
+    # JSON {"2026-12": {"orders": 100, "revenue": "5000"}}.
+    dashboard_targets: str = ""
     # Shero Food Training's own campaigns in SMO US's ad account (set on SFT's
     # Settings page). Empty: SFT shows no spend, as every campaign in the
     # account would otherwise count as SFT's.

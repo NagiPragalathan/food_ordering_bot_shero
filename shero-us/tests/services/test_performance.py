@@ -1,0 +1,168 @@
+"""The SMO US Dashboard's performance overview (owner, 18 Dec 2026): KPI row,
+order status, customer mix, cuisine contribution, target vs achievement,
+day-wise performance and the two funnels, over the whole US business of
+1-15 Dec 2026 (tests/services/test_all_orders.py)."""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+from decimal import Decimal
+
+from app.core.config import settings
+from app.services import all_orders, performance, targets
+from tests.services.test_all_orders import FIRST, LAST, _client, everything, legend, mix  # noqa: F401
+from tests.services.test_delivery_basis import QUERY, december  # noqa: F401
+from tests.services.test_website_orders import api  # noqa: F401
+from tests.admin.test_dashboard_range import stat
+
+
+def _page(session, query=QUERY) -> str:
+    page = _client(session).get(f"/admin/?{query}").text
+    return page.split("data-us-channels", 1)[1].split("data-us-details", 1)[0]
+
+
+async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
+    block = _page(session)
+    assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "revenue", "roas"]
+    assert (stat(block, "Booked"), stat(block, "Delivered"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
+    # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
+    assert stat(block, "Ad spend") == "—" and stat(block, "Blended ROAS") == "—"
+    leads = block.split('data-us-card="leads"', 1)[1].split("data-kpi-details", 1)[0]
+    assert "SMO 0 · Website —" in leads
+
+
+async def test_order_status_adds_up_to_booked(session, everything):
+    block = _page(session)
+    assert [legend(block, k) for k in ("Delivered", "Open", "Cancelled")] == ["19", "5", "2"]
+    status = block.split("data-order-status", 1)[1].split("data-customer-mix", 1)[0]
+    assert "73.1%" in status and "19.2%" in status and "7.7%" in status
+    assert "3 paid · 2 unpaid" in status
+    assert "order value $156.33" in status and "1 never paid" in status
+    # Each note opens its orders.
+    assert "bucket=open" in status and "bucket=cancelled" in status
+
+
+async def test_customer_mix_splits_delivered_orders_and_revenue(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    t = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior).total
+    assert t.new_customers + t.existing_customers == t.completed
+    assert t.new_revenue + t.existing_revenue == t.revenue
+    block = _page(session)
+    assert int(mix(block, "new")) + int(mix(block, "existing")) == 19
+
+
+async def test_cuisine_contribution_is_largest_first_and_adds_up(session, everything):
+    loaded = await all_orders.load(session, FIRST, LAST)
+    c = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior)
+    rows = performance.cuisines(c)
+    assert [r["revenue"] for r in rows] == sorted((r["revenue"] for r in rows), reverse=True)
+    assert sum(r["revenue"] for r in rows) == c.total.revenue and rows[0]["bar"] == 100.0
+    block = _page(session)
+    shown = re.findall(r'data-cuisine-row="([^"]+)"', block)
+    assert shown == [r["cuisine"] for r in rows]
+
+
+async def test_targets_for_part_of_a_month_are_spread_over_its_days(session, everything, monkeypatch):
+    # December: 31 orders and $3,100.00, so 1-15 Dec is 15 orders and $1,500.00.
+    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
+    block = _page(session)
+    goal = block.split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
+    orders = goal.split('data-target-row="orders"', 1)[1].split("</tr>", 1)[0]
+    revenue = goal.split('data-target-row="revenue"', 1)[1].split("</tr>", 1)[0]
+    assert ">15<" in orders and ">19<" in orders and "127%" in orders and "4 above target" in orders
+    assert "$1500.00" in revenue and "$1295.82" in revenue and "86%" in revenue and "$204.18 remaining" in revenue
+    assert "15 of these 15 days" in goal and "range=month" in goal
+
+
+async def test_no_target_says_where_to_set_one(session, everything, monkeypatch):
+    monkeypatch.setattr(settings, "dashboard_targets", "")
+    block = _page(session)
+    assert "data-target-unset" in block and "#targets" in block
+
+
+def test_a_month_running_to_today_gets_a_forecast():
+    months = {"2026-12": {"orders": 100, "revenue": Decimal("5000")}}
+    r = targets.for_range(date(2026, 12, 1), date(2026, 12, 31), 40, Decimal("2000"),
+                          today=date(2026, 12, 10), months=months)
+    orders, revenue = r.lines
+    assert r.whole_months and r.forecast_days == (10, 31)
+    assert (orders.target, orders.actual, orders.achieved, orders.forecast) == (100, 40, 40, 124)
+    assert (revenue.target, revenue.gap, revenue.forecast) == (Decimal("5000.00"), Decimal("3000.00"), Decimal("6200.00"))
+    # Two months: each its own share; no forecast across months.
+    months["2027-01"] = {"orders": 62}
+    r = targets.for_range(date(2026, 12, 17), date(2027, 1, 2), 0, Decimal(0), today=date(2026, 12, 20), months=months)
+    assert r.lines[0].target == round(Decimal(100) * 15 / 31 + Decimal(62) * 2 / 31) and r.forecast_days is None
+    assert targets.for_range(date(2026, 11, 1), date(2026, 11, 30), 1, Decimal(1), date(2026, 12, 1), months) is None
+
+
+def test_the_targets_setting_reads_and_writes_safely():
+    months, bad = targets.read_form(["2026-12", "2027-01", "2027-02", "bad"],
+                                    ["100", "", "1.5", "4"], ["$5,000", "", "", "1"])
+    assert months == {"2026-12": {"orders": 100, "revenue": Decimal("5000.00")}} and bad == ["2027-02"]
+    assert targets.parse(targets.dump(months)) == months
+    assert targets.parse("not json") == {} and targets.parse('{"2026-13": {"orders": 1}}') == {}
+    assert targets.dump({}) == ""
+
+
+async def test_the_settings_card_saves_targets(session, everything, monkeypatch):
+    from app.services import settings_store
+
+    saved = {}
+
+    async def fake_save(session, values, **kw):
+        saved.update(values)
+    monkeypatch.setattr("app.admin.routes.targets.save_many", fake_save)
+    client = _client(session)
+    page = client.get("/admin/settings").text
+    assert 'id="targets"' in page and 'data-target-month="' in page
+    ok = client.post("/admin/targets", data={"month": ["2026-12", "2027-01"], "orders": ["90", ""],
+                                             "revenue": ["4500", ""]})
+    assert ok.status_code in (302, 303) and targets.parse(saved[targets.KEY]) == \
+        {"2026-12": {"orders": 90, "revenue": Decimal("4500.00")}}
+    saved.clear()
+    bad = client.post("/admin/targets", data={"month": ["2026-12"], "orders": ["ninety"], "revenue": [""]})
+    assert bad.status_code in (302, 303) and not saved
+    assert "DASHBOARD_TARGETS" in settings_store.EDITABLE_KEYS
+
+
+async def test_day_wise_totals_match_the_kpi_row(session, everything):
+    block = _page(session)
+    days = block.split("data-day-wise", 1)[1]
+    total = days.split("data-total-row", 1)[1].split("</tr>", 1)[0]
+    assert ">26<" in total and ">19<" in total and "$1295.82" in total
+    # Days with nothing in them are left out; the chart starts hidden behind Table.
+    assert 'data-day-row="2026-12-03"' not in days or ">—<" in days
+    assert re.search(r'class="hidden p-5" data-day-panel="chart"', days)
+
+
+def test_day_wise_cpl_and_roas_come_from_that_day_s_spend():
+    f = all_orders.Figures(orders=3, completed=2, revenue=Decimal("120"))
+    c = all_orders.Combined(channel="all", total=f, by_channel={}, by_cuisine=[], repeat_customers=[], orders=3,
+                            by_day=[{"day": date(2026, 12, 2), "figures": f, "channels": {}, "orders": 2,
+                                     "revenue": Decimal("120"), "cancelled": 0, "cancelled_total": Decimal(0)}])
+    rows, totals = performance.days(c, {date(2026, 12, 1): 4, date(2026, 12, 2): 6},
+                                    {date(2026, 12, 1): Decimal("20"), date(2026, 12, 2): Decimal("30")})
+    assert [r["day"].day for r in rows] == [1, 2]
+    assert (rows[1]["cpl"], rows[1]["roas"]) == (Decimal("5.00"), Decimal("4.00"))
+    assert rows[0]["roas"] == Decimal("0.00") and rows[0]["delivered"] == 0
+    assert (totals["spend"], totals["leads"], totals["cpl"], totals["roas"]) == \
+        (Decimal("50"), 10, Decimal("5.00"), Decimal("2.40"))
+    # Off the bot's channels: no spend or leads at all, not zeros.
+    rows, totals = performance.days(c, None, None)
+    assert rows[0]["spend"] is None and rows[0]["leads"] is None and totals["roas"] is None
+
+
+def test_the_largest_drop_names_its_two_steps():
+    f = performance.funnel([{"stage": "New", "count": 887}, {"stage": "Details", "count": 568},
+                            {"stage": "Cuisine", "count": 188}, {"stage": "Paid", "count": 34}])
+    assert f["drop"] == {"lost": 380, "from": "Details", "to": "Cuisine"}
+    assert [s["share"] for s in f["steps"]] == [Decimal("100.0"), Decimal("64.0"), Decimal("21.2"), Decimal("3.8")]
+    assert performance.funnel([])["drop"] is None
+
+
+async def test_the_website_channel_has_no_bot_figures(session, everything):
+    block = _page(session, f"{QUERY}&channel=website")
+    assert stat(block, "Delivered") == "8" and stat(block, "Reported leads") == "—"
+    assert "data-conversion-funnel" not in block and "data-reorder-funnel" not in block

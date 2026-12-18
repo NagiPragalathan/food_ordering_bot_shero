@@ -423,6 +423,8 @@
 
 {% include "admin/_order_alerts.html" %}
 
+{% if targets_card %}{% include "admin/_targets.html" %}{% endif %}
+
 <form method="post" action="{{ url_for('admin_settings_save') }}" class="space-y-5">
   {# Zoho is rendered above as its own OAuth card. #}
   {% for group in groups if group.title != 'Zoho CRM' %}

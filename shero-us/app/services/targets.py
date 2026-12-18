@@ -1,0 +1,178 @@
+"""Monthly targets for the Dashboard's Target vs achievement card.
+
+Saved from the Settings page's Monthly targets card as DASHBOARD_TARGETS:
+JSON {"2026-12": {"orders": 100, "revenue": "5000"}}, one entry per month,
+either figure optional. A range that is not whole months gets each month's
+target pro rata by day (15 of December's 31 days: 15/31 of its target);
+a range inside one month that runs to today also gets a forecast at the
+pace so far.
+"""
+
+from __future__ import annotations
+
+import calendar
+import json
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from app.core.config import settings
+
+KEY = "DASHBOARD_TARGETS"
+CENT = Decimal("0.01")
+
+
+def parse(raw: str | None = None) -> dict[str, dict]:
+    """{"YYYY-MM": {"orders": int | None, "revenue": Decimal | None}}. A broken
+    value reads as no targets rather than breaking the Dashboard."""
+    text = settings.dashboard_targets if raw is None else raw
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    out: dict[str, dict] = {}
+    for month, figures in (data.items() if isinstance(data, dict) else []):
+        if not _is_month(month) or not isinstance(figures, dict):
+            continue
+        orders, revenue = _whole(figures.get("orders")), _amount(figures.get("revenue"))
+        if orders is not None or revenue is not None:
+            out[month] = {"orders": orders, "revenue": revenue}
+    return out
+
+
+def dump(months: dict[str, dict]) -> str:
+    """The setting's value: months in order, empty figures left out."""
+    clean = {}
+    for month in sorted(months):
+        figures = months[month]
+        entry = {}
+        if figures.get("orders") is not None:
+            entry["orders"] = int(figures["orders"])
+        if figures.get("revenue") is not None:
+            entry["revenue"] = str(Decimal(figures["revenue"]).quantize(CENT))
+        if entry:
+            clean[month] = entry
+    return json.dumps(clean, separators=(",", ":")) if clean else ""
+
+
+def form_months(today: date, back: int = 3, ahead: int = 9) -> list[str]:
+    """The months the Settings card offers: a few past ones (to fill in
+    late) and the year ahead, as YYYY-MM."""
+    start = _add_months(today.replace(day=1), -back)
+    return [_add_months(start, i).strftime("%Y-%m") for i in range(back + 1 + ahead)]
+
+
+def read_form(months: list[str], orders: list[str], revenue: list[str]) -> tuple[dict, list[str]]:
+    """The card's rows as targets, and the rows it could not read."""
+    out: dict[str, dict] = {}
+    bad: list[str] = []
+    for month, o, r in zip(months, orders, revenue):
+        o, r = (o or "").strip(), (r or "").replace(",", "").replace("$", "").replace("₹", "").strip()
+        if not _is_month(month) or (not o and not r):
+            continue
+        n, amount = _whole(o) if o else None, _amount(r) if r else None
+        if (o and n is None) or (r and amount is None):
+            bad.append(month)
+            continue
+        out[month] = {"orders": n, "revenue": amount}
+    return out, bad
+
+
+@dataclass
+class Line:
+    metric: str            # "orders" | "revenue"
+    target: Decimal        # for these dates (pro rata)
+    actual: Decimal
+    forecast: Decimal | None = None
+
+    @property
+    def achieved(self) -> int | None:
+        return round(self.actual / self.target * 100) if self.target else None
+
+    @property
+    def gap(self) -> Decimal:
+        """Positive: still to go; negative: above target."""
+        return self.target - self.actual
+
+
+@dataclass
+class Result:
+    lines: list[Line]
+    days_with_target: int
+    days: int
+    whole_months: bool
+    forecast_days: tuple[int, int] | None    # (days gone, days in the range)
+
+
+def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: date,
+              months: dict[str, dict] | None = None) -> Result | None:
+    """Targets for first..last against what was done. None: no target set
+    for any of these days."""
+    months = parse() if months is None else months
+    if not months or last < first:
+        return None
+    days = (last - first).days + 1
+    sums = {"orders": Decimal(0), "revenue": Decimal(0)}
+    has = {"orders": False, "revenue": False}
+    with_target = 0
+    day = first
+    while day <= last:
+        figures = months.get(day.strftime("%Y-%m"))
+        if figures:
+            with_target += 1
+            size = calendar.monthrange(day.year, day.month)[1]
+            for metric in sums:
+                if figures.get(metric) is not None:
+                    has[metric] = True
+                    sums[metric] += Decimal(figures[metric]) / size
+        day += timedelta(days=1)
+    if not any(has.values()):
+        return None
+    # A forecast only for one month's dates that run to today (or past it).
+    forecast_days = None
+    if first.strftime("%Y-%m") == last.strftime("%Y-%m") and first <= today <= last:
+        forecast_days = ((today - first).days + 1, days)
+    actuals = {"orders": Decimal(delivered), "revenue": Decimal(revenue)}
+    lines = []
+    for metric in ("orders", "revenue"):
+        if not has[metric]:
+            continue
+        target = sums[metric].quantize(Decimal(1) if metric == "orders" else CENT, ROUND_HALF_UP)
+        forecast = None
+        if forecast_days:
+            gone, total = forecast_days
+            forecast = (actuals[metric] / gone * total).quantize(
+                Decimal(1) if metric == "orders" else CENT, ROUND_HALF_UP)
+        lines.append(Line(metric=metric, target=target, actual=actuals[metric], forecast=forecast))
+    whole = first.day == 1 and last.day == calendar.monthrange(last.year, last.month)[1]
+    return Result(lines=lines, days_with_target=with_target, days=days, whole_months=whole,
+                  forecast_days=forecast_days)
+
+
+def _is_month(text) -> bool:
+    try:
+        year, month = str(text).split("-")
+        return len(year) == 4 and 1 <= int(month) <= 12 and int(year) >= 2000
+    except ValueError:
+        return False
+
+
+def _whole(value) -> int | None:
+    try:
+        number = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return int(number) if number >= 0 and number == number.to_integral_value() else None
+
+
+def _amount(value) -> Decimal | None:
+    try:
+        number = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return number.quantize(CENT) if number >= 0 and number.is_finite() else None
+
+
+def _add_months(day: date, n: int) -> date:
+    index = day.year * 12 + day.month - 1 + n
+    return date(index // 12, index % 12 + 1, 1)

@@ -202,18 +202,18 @@ async def test_the_dashboard_block_the_report_and_the_csv_agree(session, everyth
     client = _client(session)
     page = client.get(f"/admin/?{QUERY}").text
     block = page.split("data-us-channels", 1)[1].split("data-bot-heading", 1)[0]
-    assert stat(block, "Completed orders") == "19"
+    assert stat(block, "Delivered") == "19"
     assert stat(block, "Revenue") == "$1295.82"
     assert "incl. tips $35.00" in block and "$1260.82" in block   # tips and without tips: in Details
     assert "SMO 11 · Web 8 · Party 0" in block
-    assert stat(block, "Open orders") == "5" and stat(block, "Total orders booked") == "26"
+    assert legend(block, "Open") == "5" and stat(block, "Booked") == "26"
     import re
     assert 'data-attention="cancelled_paid"' in block
     assert re.search(r'aria-current="true"[^>]*>All channels<', block)
     # The bot's own figures stay below, on the delivery basis.
-    assert stat(page, "Completed orders") == "19"            # the block's comes first
+    assert stat(page, "Delivered") == "19"                   # the block's comes first
     website_only = client.get(f"/admin/?{QUERY}&channel=website").text
-    assert stat(website_only, "Completed orders") == "8"
+    assert stat(website_only, "Delivered") == "8"
     assert "data-bot-heading" not in website_only and 'data-tile-group="sales"' not in website_only
 
     wb = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{QUERY}").content))
@@ -348,8 +348,8 @@ async def test_the_kpi_cards_come_in_the_owner_s_order_and_open_their_lists(sess
     page = _client(session).get(f"/admin/?{QUERY}").text
     block = page.split("data-us-cards", 1)[1].split("data-us-more", 1)[0]
     order = re.findall(r'data-us-card="([a-z-]+)"', block)
-    # Ad spend and CPL need Meta (not set up in tests); the rest in order.
-    assert order == ["leads", "booked", "revenue", "completed", "new", "existing", "cancelled", "open"]
+    # The owner's row (18 Dec 2026): every card always there, "—" where Meta is not set up.
+    assert order == ["ad-spend", "leads", "cpl", "booked", "delivered", "revenue", "roas"]
     assert "bucket=completed&amp;customer=new" in block or "bucket=completed&customer=new" in block
     listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=existing").text
     assert listing.count("data-order-row data-detail") == 2
@@ -436,10 +436,22 @@ async def test_all_time_shows_the_kpi_row_too(session, everything):
 
     page = _client(session).get("/admin/").text
     block = page.split("data-us-cards", 1)[1].split("data-us-more", 1)[0]
-    assert re.findall(r'data-us-card="([a-z-]+)"', block)[:3] == ["leads", "booked", "revenue"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', block)[:4] == ["ad-spend", "leads", "cpl", "booked"]
     # The 19 orders of 1-15 Dec and the bot's 29 Nov delivery.
-    assert stat_of(block, "Completed orders") == "20"
+    assert stat_of(block, "Delivered") == "20"
     assert "data-us-needs-range" not in page
+
+
+def legend(html: str, label: str) -> str:
+    """A count under Order status's bar (Delivered, Open, Cancelled)."""
+    import re
+    return re.search(rf'<dt[^>]*>{label}</dt><dd[^>]*>(\d+)', html.split("data-order-status", 1)[1]).group(1)
+
+
+def mix(html: str, kind: str) -> str:
+    """Customer mix's delivered orders from new or existing customers."""
+    import re
+    return re.search(r'<b class="tabular-nums">(\d+)</b>', html.split(f'data-mix="{kind}"', 1)[1]).group(1)
 
 
 def stat_of(html: str, label: str) -> str:
@@ -472,9 +484,9 @@ async def test_every_table_ends_with_its_total(session, everything):
 
     client = _client(session)
     page = client.get(f"/admin/?{QUERY}").text
-    assert page.count("data-total-row") >= 2            # cuisine, day by day (+ lead sources when there are leads)
-    day_total = page.split("data-us-days", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
-    assert "19 · $1295.82" in day_total and "2 · $156.33" in day_total
+    assert page.count("data-total-row") >= 2            # cuisine, day-wise (+ lead sources when there are leads)
+    day_total = page.split("data-day-wise", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
+    assert ">26<" in day_total and ">19<" in day_total and "$1295.82" in day_total
     listing = client.get(f"/admin/all-orders?{QUERY}").text
     foot = listing.split("data-total-row", 1)[1].split("</tr>", 1)[0]
     assert "26 order(s): 19 completed, 2 cancelled, 5 open" in foot
@@ -498,10 +510,13 @@ async def test_the_report_has_the_kpis_and_every_day_matching_the_dashboard(sess
         wb = load_workbook(io.BytesIO(client.get(f"/admin/report.xlsx?{query}").content))
         assert wb.sheetnames[:3] == ["Summary", "KPIs", "Day by day"], query
         kpis = {r[0]: r[1] for r in wb["KPIs"].iter_rows(values_only=True) if r and r[0] and r[1] is not None}
-        for label in ("Total orders booked", "Completed orders", "Orders (new customers)",
-                      "Orders (existing customers)", "Cancelled orders", "Open orders",
-                      "Repeat customers", "Dishes sold"):
-            assert str(kpis[label]) == stat(block, label), (query, label)
+        # The report's names; on the page, the KPI row, Order status and Customer mix.
+        shown = {"Total orders booked": stat(block, "Booked"), "Completed orders": stat(block, "Delivered"),
+                 "Orders (new customers)": mix(block, "new"), "Orders (existing customers)": mix(block, "existing"),
+                 "Cancelled orders": legend(block, "Cancelled"), "Open orders": legend(block, "Open"),
+                 "Repeat customers": stat(block, "Repeat customers"), "Dishes sold": stat(block, "Dishes sold")}
+        for label, value in shown.items():
+            assert str(kpis[label]) == value, (query, label)
         for label in ("Revenue", "Average order", "Discounts", "Kitchen payout"):
             assert f"${kpis[label]:.2f}" == stat(block, label), (query, label)
         rows = list(wb["Day by day"].iter_rows(values_only=True))
@@ -522,7 +537,7 @@ async def test_the_lists_are_paged(session, everything):
     assert second.count("data-order-row data-detail") == 1
     assert "data-pager" in first and "of all pages" in first      # totals stay over every page
     page = client.get(f"/admin/?{QUERY}").text
-    assert 'id="days_page"' in page and 'id="alerts_page"' in page
+    assert 'id="perf_page"' in page and 'id="alerts_page"' in page
     assert page.count("data-pager") >= 2
 
 

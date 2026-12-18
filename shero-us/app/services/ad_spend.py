@@ -208,6 +208,43 @@ async def spend(first: date | None, last: date | None, rules: str | None = None,
     return result
 
 
+async def daily(first: date, last: date, rules: str | None = None, *,
+                fresh: bool = False) -> dict[date, Decimal] | None:
+    """This business's spend for each day first..last (Meta's days, its ad
+    account's timezone), for the Dashboard's day-wise table. One ask, the
+    campaigns per day (time_increment=1), cached as spend() is. None: not set
+    up, or Meta could not be read (the table then shows no spend)."""
+    if not configured() or last < first:
+        return None
+    account = _account()
+    today = datetime.now(ZoneInfo(settings.report_timezone)).date()
+    rules = rules if rules is not None else settings.meta_ads_campaign_match
+    key = ("daily", tenants.current().key, account, rules, first, last)
+    hit = _cache.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    params = {"level": "campaign", "fields": "campaign_name,spend", "time_increment": "1",
+              "limit": "500",
+              "time_range": json.dumps({"since": first.isoformat(),
+                                        "until": min(last, today).isoformat()})}
+    try:
+        rows = await _fetch(account, params)
+    except Exception as exc:  # the table goes without spend; the page still loads
+        log.warning("ad_spend_daily_failed", account=account, error=str(exc)[:300])
+        return None
+    out: dict[date, Decimal] = {}
+    for row in rows:
+        if not matches(row.get("campaign_name") or "", rules):
+            continue
+        try:
+            day = date.fromisoformat(row.get("date_start") or "")
+        except ValueError:
+            continue
+        out[day] = out.get(day, Decimal("0")) + Decimal(str(row.get("spend") or "0"))
+    _cache[key] = (time.monotonic(), out)
+    return out
+
+
 async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
     """Every ad that ever ran in the account, as its campaign's name, so a
     lead's ad (the ad id its first message carried) finds its campaign. Read

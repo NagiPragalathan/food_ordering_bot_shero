@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import same_secret
 from app.admin.deps import redirect, render, require_admin
+from app.admin.routes import targets as target_routes
 from app.core import tenants
 from app.core.config import is_unset, settings
 from app.integrations import payment_gateway
@@ -81,6 +82,9 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         "zoho": zoho_card(),
         # The Order alerts card (saved by admin/routes/order_alerts.py).
         "alert_entries": order_alerts.entries(),
+        # The Monthly targets card (admin/routes/targets.py): SMO US, whose
+        # Dashboard has Target vs achievement.
+        "targets_card": target_routes.card() if tenants.current().key == tenants.US.key else None,
         # DST India pays through Razorpay; Shero US's page has no such card.
         "razorpay": razorpay_card() if payment_gateway.uses_razorpay() else None,
         # DST India's own CRM (Lead Pipeline & Tracker); Shero US has Zoho only.

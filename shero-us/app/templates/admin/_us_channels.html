@@ -32,6 +32,7 @@
 </div>
 {% endmacro %}
 
+{% import "admin/_us_overview.html" as ov with context %}
 {% macro block(us, ui, locale, request) %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
 <section class="mb-6" data-us-channels>
@@ -66,63 +67,16 @@
   {% set t = us.combined.total %}
   {% set split = us.combined.by_channel %}
   {% set dates = '%s – %s, US Eastern' | format(us.first.strftime('%d %b'), us.last.strftime('%d %b %Y')) %}
-  {# The KPI row, in the owner's order (16 Dec 2026). Each card opens the
-     list behind it, with its filters and export: orders on All orders,
-     leads on Customers, ad spend on the Meta campaigns table below. Ad
-     spend, leads and cost per lead are the WhatsApp bot's (Meta ads): the
-     website and party channels have none. #}
   {% set orders_url = url_for('admin_all_orders') ~ '?' ~ us.query %}
   {% set bot = us.channel in ('all', 'smo') %}
   {% set money = locale.money %}
-  {# Every card the same height: the value and one short line. "Details"
-     opens the full explanation and its split-up in a panel; the card itself
-     opens the list behind it. #}
-  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-us-cards>
-    {% if bot and ads is not none and not ads.error %}
-    {{ kpi('ad-spend', 'Ad spend', money(ads.total), 'Meta ads', '#meta-campaigns',
-           [('Meta ads, WhatsApp bot campaigns', money(ads.total)), ('Spent in these dates, as Meta reports it', '')]) }}
-    {% endif %}
-    {% if bot %}
-    {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
-    {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
-    {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
-    {{ kpi('leads', 'Leads', stats.leads, [lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
-           url_for('admin_customers') ~ '?' ~ us.leads_query,
-           src + ([("Campaign split unavailable: Meta's ad list could not be read; it is tried again every 10 minutes", '')]
-                  if stats.meta_split_unknown else [('From our Meta campaigns (the CPL)', stats.meta_leads)])
-           + [('Uploaded people, not counted', stats.uploaded)], tone='accent') }}
-    {% endif %}
-    {% if bot and costs %}
-    {{ kpi('cpl', 'CPL', money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'per lead', '#meta-campaigns',
-           [('Ad spend', money(ads.total)), ('÷ leads', stats.leads), ('Cost per lead', money(costs.per_any_lead) if costs.per_any_lead is not none else '—'),
-            ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if costs.per_lead is not none else '—')]) }}
-    {% endif %}
-    {{ kpi('booked', 'Total orders booked', t.orders, 'every order', orders_url,
-           [('Completed', t.completed), ('Cancelled', t.cancelled), ('Open', t.open)]) }}
-    {{ kpi('revenue', 'Revenue', money(t.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
-           [('What customers paid (completed orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
-           + ([('WhatsApp (SMO)', money(split.smo.revenue)), ('Website', money(split.website.revenue)), ('Party', money(split.party.revenue))] if us.channel == 'all' else []),
-           tone='good') }}
-    {{ kpi('completed', 'Completed orders', t.completed,
-           ('SMO %d · Web %d · Party %d' | format(split.smo.completed, split.website.completed, split.party.completed)) if us.channel == 'all' else 'paid and delivered',
-           orders_url ~ '&bucket=completed',
-           [('WhatsApp (SMO)', split.smo.completed), ('Website', split.website.completed), ('Party', split.party.completed),
-            ('Counted on the delivery day, US Eastern', '')]) }}
-    {{ kpi('new', 'Orders (new customers)', t.new_customers, 'first order ever', orders_url ~ '&bucket=completed&customer=new',
-           [("First completed order of the customer, any channel", t.new_customers), ("Matched on the last 10 digits of the phone", '')], tone='accent') }}
-    {{ kpi('existing', 'Orders (existing customers)', t.existing_customers, 'ordered before', orders_url ~ '&bucket=completed&customer=existing',
-           [('The customer had a completed order before, any channel', t.existing_customers)]) }}
-    {{ kpi('cancelled', 'Cancelled orders', t.cancelled, money(t.cancelled_total), orders_url ~ '&bucket=cancelled',
-           [('Cancelled', '%d · %s' | format(t.cancelled, money(t.cancelled_total))),
-            ('Of them never paid (no money taken)', '%d · %s' | format(t.cancelled_unpaid, money(t.cancelled_unpaid_total)))],
-           tone='warn' if t.cancelled else 'default') }}
-    {{ kpi('open', 'Open orders', t.open, '%d paid · %d unpaid' | format(t.open_paid, t.open_unpaid), orders_url ~ '&bucket=open',
-           [('Paid, awaiting delivery', '%d · %s' | format(t.open_paid, money(t.open_paid_total))),
-            ('Unpaid (link sent or expired)', '%d · %s' | format(t.open_unpaid, money(t.open_unpaid_total)))],
-           tone='warn' if t.open else 'default') }}
-  </div>
+  {# The owner's performance layout (18 Dec 2026): KPI row, order status,
+     customer mix, cuisine, targets, day-wise, funnels (_us_overview.html). #}
+  {{ ov.overview(us, kpi, locale, ui, request, stats, ads, funnel_query, current_user) }}
+
+  <h3 class="{{ group_label }} mt-6" data-us-details>More detail</h3>
   {# More figures for the same orders. #}
-  <div class="mt-3 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6" data-us-more>
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6" data-us-more>
     {% if bot %}
     {{ kpi('uploaded', 'Uploaded (not leads)', stats.uploaded, 'not counted', url_for('admin_customers') ~ '?' ~ us.uploaded_query,
            [('Added from an uploaded list in these dates', stats.uploaded), ('Not counted in Leads, conversion or CPL', '')]) }}
@@ -235,47 +189,6 @@
     </section>
   </div>
 
-  {# Day by day: each channel's completed orders and revenue on the delivery day. #}
-  <section id="days_page" class="mt-3 scroll-mt-20 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-days>
-    <header class="border-b border-stone-100 px-5 py-3">
-      <h2 class="text-sm font-semibold text-stone-900">Day by day</h2>
-      <p class="mt-0.5 text-xs text-stone-500">Completed orders and revenue on their delivery day; cancelled on the day placed; US Eastern</p>
-    </header>
-    <div class="overflow-x-auto no-scrollbar">
-    <table class="w-full text-sm">
-      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
-        <tr><th class="px-5 py-2 font-semibold">Day</th>
-          {% for key in us.day_channels %}<th class="px-3 py-2 text-right font-semibold">{{ us.channels[key] }}</th>{% endfor %}
-          <th class="px-3 py-2 text-right font-semibold">Total</th>
-          <th class="px-5 py-2 text-right font-semibold">Cancelled</th></tr>
-      </thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for d in us.day_rows %}
-        <tr>
-          <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ d.day.strftime('%a %d %b') }}</td>
-          {% for key in us.day_channels %}{% set c = d.channels.get(key) %}
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{% if c %}{{ c.orders }} · {{ locale.money(c.revenue) }}{% else %}—{% endif %}</td>
-          {% endfor %}
-          <td class="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums text-stone-900">{{ d.orders }} · {{ locale.money(d.revenue) }}</td>
-          <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-600">{% if d.cancelled %}{{ d.cancelled }} · {{ locale.money(d.cancelled_total) }}{% else %}—{% endif %}</td>
-        </tr>
-        {% else %}
-        <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
-        {% endfor %}
-      </tbody>
-      {% if t.completed or t.cancelled %}
-      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
-        <td class="px-5 py-2">Total{% if us.days_page.pages > 1 %} (all days){% endif %}</td>
-        {% for key in us.day_channels %}{% set f = us.combined.by_channel[key] %}
-        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ f.completed }} · {{ locale.money(f.revenue) }}</td>
-        {% endfor %}
-        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ t.completed }} · {{ locale.money(t.revenue) }}</td>
-        <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ t.cancelled }} · {{ locale.money(t.cancelled_total) }}</td></tr></tfoot>
-      {% endif %}
-    </table>
-    </div>
-  {{ ui.pager(us.days_page, us.days_url) }}
-  </section>
   {% endif %}
 </section>
 <script>

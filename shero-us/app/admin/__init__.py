@@ -10,7 +10,7 @@ from app.admin.routes import (all_orders, auth, bot_replies, customers, dashboar
                                feedback,
                                imports, kitchens, loyalty, menu, notifications, nudges,
                                order_alerts, order_edit, orders,
-                               payouts, promotions, settings)
+                               payouts, promotions, settings, targets)
 
 router = APIRouter(prefix="/admin")
 router.include_router(auth.router)
@@ -29,6 +29,7 @@ router.include_router(customers.router)
 router.include_router(bot_replies.router)
 router.include_router(settings.router)
 router.include_router(order_alerts.router)
+router.include_router(targets.router)
 router.include_router(nudges.router)
 router.include_router(feedback.router)
 # The team's notifications: the bell on every page (services/notify.py).
