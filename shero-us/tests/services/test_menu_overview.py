@@ -105,10 +105,17 @@ async def test_the_block_links_each_cuisine_and_dish_to_the_menu(session, menu, 
     assert 'href="/admin/menu?cuisine=chettinad"' in live and 'style="width: 100%"' in live
     top = html.split("data-menu-top", 1)[1]
     assert 'href="/admin/menu?cuisine=chettinad&amp;q=Drumstick%20Sambar"' in top
-    assert "2 orders" in top and "1 order<" not in top.replace("1 order</span>", "")
+    # One ranked list (owner, 18 Dec 2026): portions, orders and revenue in their
+    # own columns; Drumstick Sambar: 5 portions in 2 orders, 5 x 10.00.
+    row = top.split('data-dish-row="Drumstick Sambar"', 1)[1].split("data-dish-tip", 1)[0]
+    assert re.findall(r">(\d+)</span>", row)[:3] == ["1", "5", "2"], row      # rank, portions, orders
+    assert "50.00" in row
+    tip = top.split('data-dish-row="Drumstick Sambar"', 1)[1].split("</li>", 1)[0].split("data-dish-tip", 1)[1]
+    for part in ("Qty sold", "Orders", "Revenue", "Price each", "10.00", "Share of dish revenue"):
+        assert part in tip, part
     # A dish no longer on the menu has nowhere to link to.
-    gone = top.split('data-menu-cuisine="none"', 1)[1]
-    assert "Old Special" in gone and "?cuisine=&" not in gone and "data-menu-bar>" in gone
+    gone = top.split('data-dish-panel="none"', 1)[1]
+    assert "Old Special" in gone and "?cuisine=&" not in gone.split("data-dish-tip", 1)[0]
     # Tags balance: every <a> and <div> opened is closed.
     for tag in ("a", "div", "section"):
         assert html.count(f"<{tag} ") + html.count(f"<{tag}>") == html.count(f"</{tag}>"), tag

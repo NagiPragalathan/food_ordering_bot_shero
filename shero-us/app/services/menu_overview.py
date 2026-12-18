@@ -14,6 +14,7 @@ carries `bar`, its width in % of the biggest in its chart.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +33,15 @@ class Dish:
     portions: int
     orders: int
     bar: int = 0
+    revenue: Decimal = Decimal(0)      # the dish lines' amount (unit price x portions), before discounts
+    cuisine: str = ""
+    slug: str = ""
+    cuisine_share: float = 0.0         # % of its cuisine's portions
+    revenue_share: float = 0.0         # % of every dish's revenue in the dates
+
+    @property
+    def per_portion(self) -> Decimal | None:
+        return (self.revenue / self.portions).quantize(Decimal("0.01")) if self.portions else None
 
 
 @dataclass
@@ -42,6 +52,7 @@ class CuisineRow:
     bar: int = 0
     portions: int = 0                  # every dish of it ordered in the dates
     top: list[Dish] = field(default_factory=list)
+    revenue: Decimal = Decimal(0)
 
 
 @dataclass
@@ -51,6 +62,8 @@ class Overview:
     categories: int
     rows: list[CuisineRow]             # active cuisines, most live dishes first
     ordered: list[CuisineRow]          # cuisines with orders in the dates, most portions first
+    top_all: list[Dish] = field(default_factory=list)   # the most ordered dishes, every cuisine
+    revenue: Decimal = Decimal(0)      # every dish line's amount in the dates
 
 
 def _bars(values: list[int]) -> list[int]:
@@ -58,7 +71,7 @@ def _bars(values: list[int]) -> list[int]:
     return [round(100 * v / top) if top else 0 for v in values]
 
 
-async def load(session: AsyncSession, rng: periods.Range, top: int = TOP) -> Overview:
+async def load(session: AsyncSession, rng: periods.Range, top: int = TOP, top_all: int = 10) -> Overview:
     cuisines = list((await session.execute(
         select(Cuisine).where(Cuisine.is_active.is_(True))
         .order_by(Cuisine.position, Cuisine.name))).scalars())
@@ -81,7 +94,7 @@ async def load(session: AsyncSession, rng: periods.Range, top: int = TOP) -> Ove
         select(MenuItem.retailer_id, Cuisine.name, Cuisine.slug)
         .join(Category, Category.id == MenuItem.category_id)
         .join(Cuisine, Cuisine.id == Category.cuisine_id))).all()}
-    sold: dict[tuple[str, str], dict[str, list[int]]] = {}
+    sold: dict[tuple[str, str], dict[str, list]] = {}
     for (items,) in (await session.execute(
             select(Order.items).where(*metrics.paid_in(rng)))).all():
         seen: set[tuple] = set()
@@ -94,23 +107,42 @@ async def load(session: AsyncSession, rng: periods.Range, top: int = TOP) -> Ove
                 qty = max(int(line.get("quantity") or 1), 0)
             except (TypeError, ValueError):
                 qty = 1
-            tally = sold.setdefault(cuisine, {}).setdefault(name, [0, 0])
+            try:
+                price = Decimal(str(line.get("unit_price") or 0))
+            except Exception:
+                price = Decimal(0)
+            tally = sold.setdefault(cuisine, {}).setdefault(name, [0, 0, Decimal(0)])
             tally[0] += qty
+            tally[2] += price * qty
             if (cuisine, name) not in seen:     # orders: once per order
                 tally[1] += 1
                 seen.add((cuisine, name))
+    total_revenue = sum((r for dishes in sold.values() for _, _, r in dishes.values()), Decimal(0))
     ordered = []
+    every: list[Dish] = []
     for (cname, slug), dishes in sold.items():
-        best = sorted(dishes.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0].lower()))[:top]
+        portions = sum(p for p, _, _ in dishes.values())
+
+        def dish(n, p, o, r):
+            return Dish(n, p, o, revenue=r.quantize(Decimal("0.01")), cuisine=cname, slug=slug,
+                        cuisine_share=round(100 * p / portions, 1) if portions else 0.0,
+                        revenue_share=round(float(100 * r / total_revenue), 1) if total_revenue else 0.0)
+        ranked = sorted(dishes.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0].lower()))
         row = CuisineRow(cname, slug, int(live.get(next(
             (c.id for c in cuisines if c.slug == slug), None), 0)),
-            portions=sum(p for p, _ in dishes.values()),
-            top=[Dish(n, p, o) for n, (p, o) in best])
-        for dish, bar in zip(row.top, _bars([d.portions for d in row.top])):
-            dish.bar = bar
+            portions=portions, revenue=sum((r for _, _, r in dishes.values()), Decimal(0)).quantize(Decimal("0.01")),
+            top=[dish(n, p, o, r) for n, (p, o, r) in ranked[:top]])
+        for d, bar in zip(row.top, _bars([d.portions for d in row.top])):
+            d.bar = bar
+        every.extend(dish(n, p, o, r) for n, (p, o, r) in ranked)
         ordered.append(row)
+    every.sort(key=lambda d: (-d.portions, -d.orders, d.name.lower()))
+    best_all = every[:top_all]
+    for d, bar in zip(best_all, _bars([d.portions for d in best_all])):
+        d.bar = bar
     ordered.sort(key=lambda r: (r.name == NOT_ON_MENU, -r.portions, r.name.lower()))
     for row, bar in zip(ordered, _bars([r.portions for r in ordered])):
         row.bar = bar
     return Overview(live=sum(r.live for r in rows), cuisines=len(rows),
-                    categories=categories, rows=rows, ordered=ordered)
+                    categories=categories, rows=rows, ordered=ordered, top_all=best_all,
+                    revenue=total_revenue.quantize(Decimal("0.01")))

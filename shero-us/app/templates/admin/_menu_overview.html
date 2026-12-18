@@ -36,29 +36,108 @@
   </div>
 
   <div class="lg:col-span-3" data-menu-top>
-    {% call ui.card('Most ordered dishes, by cuisine',
-                    ('Portions in paid orders: %s' | format(rng.label)) if rng.key != 'all' else 'Portions in paid orders') %}
+    {# Most ordered dishes (owner, 18 Dec 2026: "restructure it properly and
+       hover to show more details including revenue"): one ranked list, every
+       cuisine or one (the chips), qty sold as bars, orders and revenue in
+       their own columns; pointing at a dish shows its details. #}
+    {% set money = locale.money %}
+    <section class="rounded-2xl border border-stone-200 bg-white shadow-card" data-menu-ranked>
+      <header class="border-b border-stone-100 px-5 py-3.5">
+        <h2 class="text-[15px] font-semibold text-stone-900">Most ordered dishes</h2>
+        <p class="mt-0.5 text-xs text-stone-500">Paid orders, {{ rng.label if rng.key != 'all' else 'all time' }}{% if menu.ordered %} · {{ menu.ordered | sum(attribute='portions') }} sold · {{ money(menu.revenue) }} in dishes{% endif %}</p>
+        <p class="mt-0.5 text-[11px] text-stone-400">Qty sold: how many of the dish were ordered (2 × Kothu Parotta in one order is 2) · Orders: how many orders had it</p>
+      </header>
       {% if menu.ordered %}
-      <div class="grid gap-5 sm:grid-cols-2">
+      <style>
+        [data-dish-row] { position: relative; outline: none; }
+        [data-dish-row] .dish-tip { display: none; position: absolute; left: 1.75rem; width: min(22rem, calc(100% - 2.5rem)); top: 100%; z-index: 30;
+          margin-top: 2px; background: #fff; border-radius: 12px; padding: 10px 12px;
+          box-shadow: 0 10px 25px -5px rgb(0 0 0 / .15); border: 1px solid #e7e5e4; }
+        [data-dish-row]:hover .dish-tip, [data-dish-row]:focus-within .dish-tip { display: block; }
+        [data-dish-row]:hover, [data-dish-row]:focus-within { z-index: 31; }
+        [data-dish-row][data-up] .dish-tip { top: auto; bottom: 100%; margin: 0 0 2px; }
+      </style>
+      {# The cuisine chips: one row that scrolls sideways on a phone, its bar hidden. #}
+      <div class="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-stone-100 px-5 py-2.5" role="tablist" aria-label="Cuisine" data-dish-tabs>
+        <button type="button" role="tab" aria-selected="true" data-dish-tab="all"
+                class="shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ring-1 transition aria-selected:bg-brand-600 aria-selected:text-white aria-selected:ring-brand-600 bg-white text-stone-700 ring-stone-200 hover:bg-stone-50">All cuisines</button>
         {% for row in menu.ordered %}
-        <div data-menu-cuisine="{{ row.slug or 'none' }}">
-          <div class="mb-2 flex items-baseline justify-between gap-3">
-            {% if row.slug %}<a href="{{ menu_url }}?cuisine={{ row.slug | urlencode }}" class="truncate text-sm font-semibold text-stone-900 hover:text-brand-700">{{ row.name }}</a>
-            {% else %}<span class="truncate text-sm font-semibold text-stone-500" title="Dishes sold that are not on the menu any more">{{ row.name }}</span>{% endif %}
-            <span class="whitespace-nowrap text-xs tabular-nums text-stone-500">{{ row.portions }} portion{{ 's' if row.portions != 1 }}</span>
-          </div>
-          <div class="space-y-2.5">
-            {% for dish in row.top %}
-            {{ bar_row(dish.name, dish.portions, dish.bar,
-                       (menu_url ~ '?cuisine=' ~ (row.slug | urlencode) ~ '&q=' ~ (dish.name | urlencode)) if row.slug else None,
-                       '%d order%s' | format(dish.orders, '' if dish.orders == 1 else 's')) }}
-            {% endfor %}
-          </div>
-        </div>
+        <button type="button" role="tab" aria-selected="false" data-dish-tab="{{ row.slug or 'none' }}"
+                class="shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ring-1 transition aria-selected:bg-brand-600 aria-selected:text-white aria-selected:ring-brand-600 bg-white text-stone-700 ring-stone-200 hover:bg-stone-50">{{ row.name }} <span class="font-normal opacity-80">{{ row.portions }}</span></button>
         {% endfor %}
       </div>
-      {% else %}{{ ui.empty('No paid orders in these dates yet.') }}{% endif %}
-    {% endcall %}
+      {% macro dish_rows(dishes, show_cuisine) %}
+      <div class="flex items-center gap-3 px-5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-stone-500" aria-hidden="true">
+        <span class="w-5 shrink-0">#</span><span class="min-w-0 flex-1">Dish</span>
+        <span class="hidden w-28 shrink-0 sm:block"></span>
+        <span class="w-16 shrink-0 whitespace-nowrap text-right">Qty sold</span>
+        <span class="w-14 shrink-0 text-right">Orders</span>
+        <span class="w-20 shrink-0 text-right">Revenue</span>
+      </div>
+      <ol class="pb-3">
+        {% for d in dishes %}
+        <li class="group flex items-center gap-3 px-5 py-2 hover:bg-stone-50 focus-within:bg-stone-50" tabindex="0" data-dish-row="{{ d.name }}">
+          <span class="w-5 shrink-0 text-xs tabular-nums text-stone-400">{{ loop.index }}</span>
+          <span class="min-w-0 flex-1">
+            {% if d.slug %}<a href="{{ menu_url }}?cuisine={{ d.slug | urlencode }}&amp;q={{ d.name | urlencode }}" class="block truncate text-sm font-medium text-stone-800 hover:text-brand-700 hover:underline">{{ d.name }}</a>
+            {% else %}<span class="block truncate text-sm font-medium text-stone-600">{{ d.name }}</span>{% endif %}
+            {% if show_cuisine %}<span class="block truncate text-[11px] text-stone-500">{{ d.cuisine }}</span>{% endif %}
+          </span>
+          <span class="hidden h-2.5 w-28 shrink-0 overflow-hidden rounded-full bg-stone-100 sm:block" aria-hidden="true"><span class="block h-full rounded-full bg-brand-500" style="width: {{ d.bar }}%"></span></span>
+          <span class="w-16 shrink-0 text-right text-sm font-semibold tabular-nums text-stone-900">{{ d.portions }}</span>
+          <span class="w-14 shrink-0 text-right text-sm tabular-nums text-stone-600">{{ d.orders }}</span>
+          <span class="w-20 shrink-0 whitespace-nowrap text-right text-sm tabular-nums text-stone-900">{{ money(d.revenue) }}</span>
+          <div class="dish-tip text-xs" role="tooltip" data-dish-tip>
+            <p class="font-semibold text-stone-900">{{ d.name }} <span class="font-normal text-stone-500">· {{ d.cuisine }}</span></p>
+            <dl class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+              <dt class="text-stone-500">Qty sold</dt><dd class="text-right tabular-nums text-stone-900">{{ d.portions }} <span class="text-stone-400">({{ d.cuisine_share }}% of {{ d.cuisine }})</span></dd>
+              <dt class="text-stone-500">Orders</dt><dd class="text-right tabular-nums text-stone-900">{{ d.orders }}</dd>
+              <dt class="text-stone-500">Revenue</dt><dd class="text-right tabular-nums text-stone-900">{{ money(d.revenue) }}</dd>
+              <dt class="text-stone-500">Price each</dt><dd class="text-right tabular-nums text-stone-900">{{ money(d.per_portion) if d.per_portion is not none else '—' }}</dd>
+              <dt class="text-stone-500">Share of dish revenue</dt><dd class="text-right tabular-nums text-stone-900">{{ d.revenue_share }}%</dd>
+            </dl>
+            <p class="mt-2 text-[11px] text-stone-400">Revenue is the dish's price × qty sold, before discounts and fees.{% if d.slug %} Click the dish to open it on the Menu.{% endif %}</p>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% endmacro %}
+      <div data-dish-panel="all">{{ dish_rows(menu.top_all, true) }}</div>
+      {% for row in menu.ordered %}
+      <div class="hidden" data-dish-panel="{{ row.slug or 'none' }}">
+        <div class="flex items-baseline justify-between gap-3 px-5 pt-3 text-xs text-stone-500">
+          <span>{{ row.portions }} sold · {{ money(row.revenue) }}</span>
+          {% if row.slug %}<a href="{{ menu_url }}?cuisine={{ row.slug | urlencode }}" class="font-semibold text-brand-700 hover:text-brand-800">Open {{ row.name }} on the Menu →</a>{% endif %}
+        </div>
+        {{ dish_rows(row.top, false) }}
+      </div>
+      {% endfor %}
+      <script>
+        (function () {
+          const box = document.currentScript.closest('[data-menu-ranked]');
+          // Details open below a row, or above it where there is no room below.
+          box.querySelectorAll('[data-dish-row]').forEach(function (row) {
+            function place() {
+              const tip = row.querySelector('[data-dish-tip]');
+              row.removeAttribute('data-up');
+              const below = window.innerHeight - row.getBoundingClientRect().bottom;
+              if (tip && below < (tip.offsetHeight || 200) + 16) row.setAttribute('data-up', '');
+            }
+            row.addEventListener('mouseenter', place);
+            row.addEventListener('focusin', place);
+          });
+          box.querySelector('[data-dish-tabs]').addEventListener('click', function (e) {
+            const tab = e.target.closest('[data-dish-tab]');
+            if (!tab) return;
+            box.querySelectorAll('[data-dish-tab]').forEach(function (t) { t.setAttribute('aria-selected', String(t === tab)); });
+            box.querySelectorAll('[data-dish-panel]').forEach(function (p) { p.classList.toggle('hidden', p.dataset.dishPanel !== tab.dataset.dishTab); });
+          });
+        })();
+      </script>
+      {% else %}
+      <div class="p-5">{{ ui.empty('No paid orders in these dates yet.') }}</div>
+      {% endif %}
+    </section>
   </div>
 </div>
 {% endmacro %}
