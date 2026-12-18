@@ -157,7 +157,7 @@ async def partner_items(session: AsyncSession, order: Order) -> list[str]:
         except (TypeError, ValueError):
             quantity = 1
         name = " ".join(str(line.get("name") or line.get("retailer_id") or "?").split())
-        inside = contents.get(str(line.get("retailer_id")))
+        inside = line.get("contents") or contents.get(str(line.get("retailer_id")))
         if inside:
             name = f"{name}: {inside}"
         if not settings.kitchen_alert_ppp:
@@ -193,16 +193,21 @@ async def combo_contents(session: AsyncSession, lines: list[dict]) -> dict[str, 
     """What is in each combo on the order, from its menu description ("White
     rice 450ml, sundaikai vathakulambu 150ml, ..."), so the kitchen knows what
     to cook: the alert showed only "1 x Lunch Combo 2" (owner, 17 Dec 2026).
-    A combo is a dish with "combo" in its name; one with no description is
-    left as it is."""
-    ids = [str(line.get("retailer_id")) for line in lines
-           if line.get("retailer_id") and "combo" in str(line.get("name") or "").lower()]
+    A combo is a dish with "combo" in its name or in its menu tab or section
+    ("Combos": breakfast and lunch combos, owner 18 Dec 2026); one with no
+    description is left as it is."""
+    ids = [str(line.get("retailer_id")) for line in lines if line.get("retailer_id")]
     if not ids:
         return {}
+    from app.db.models import Category, Cuisine
     found = {}
-    for rid, description in (await session.execute(
-            select(MenuItem.retailer_id, MenuItem.description)
+    for rid, name, description, section, tab in (await session.execute(
+            select(MenuItem.retailer_id, MenuItem.name, MenuItem.description, Category.name, Cuisine.name)
+            .join(Category, Category.id == MenuItem.category_id)
+            .join(Cuisine, Cuisine.id == Category.cuisine_id)
             .where(MenuItem.retailer_id.in_(ids)))).all():
+        if not any("combo" in str(v or "").lower() for v in (name, section, tab)):
+            continue
         text = " ".join(str(description or "").split())
         if text:
             found[rid] = text if len(text) <= COMBO_CONTENTS_MAX \

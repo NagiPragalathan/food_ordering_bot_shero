@@ -314,3 +314,32 @@ def test_only_smo_india_turns_the_ppp_off():
     from app.core.config import DstSettings, Settings
     assert Settings.model_fields["kitchen_alert_ppp"].default is True
     assert DstSettings.model_fields["kitchen_alert_ppp"].default is False
+
+
+async def test_a_combo_tab_dish_carries_its_contents_to_every_message(session, menu):
+    """Owner, 18 Dec 2026: the breakfast and lunch combos' items, in the alerts
+    to customers and kitchen partners. A dish under a Combos tab counts even
+    without "combo" in its name; its contents go on the order line."""
+    from app.db.models import Category, Cuisine, MenuItem
+    from app.services import order_alerts, payments, pricing
+    tab = Cuisine(name="Combos", slug="combos", position=9, is_active=True)
+    session.add(tab)
+    await session.flush()
+    section = Category(cuisine_id=tab.id, name="Breakfast", slug="breakfast", position=0, is_active=True)
+    session.add(section)
+    await session.flush()
+    session.add(MenuItem(category_id=section.id, retailer_id="combos-breakfast-idly-set", name="Idly Set",
+                         price=Decimal("90"), cost_price=Decimal("60"),
+                         description="Idly 3 pcs, sambar 150ml, coconut chutney", is_available=True))
+    await session.flush()
+    found = await kitchen_alerts.combo_contents(session, [{"retailer_id": "combos-breakfast-idly-set", "name": "Idly Set"}])
+    assert found == {"combos-breakfast-idly-set": "Idly 3 pcs, sambar 150ml, coconut chutney"}
+    line = pricing.PricedLine(retailer_id="combos-breakfast-idly-set", name="Idly Set", quantity=2,
+                              unit_price=Decimal("90"), line_total=Decimal("180"),
+                              contents=found["combos-breakfast-idly-set"]).as_dict()
+    assert line["contents"] == "Idly 3 pcs, sambar 150ml, coconut chutney"
+    assert payments.summary_items([line]) == "2 x Idly Set (Idly 3 pcs, sambar 150ml, coconut chutney)"
+
+    class O:
+        items = [line]
+    assert order_alerts._items(O()) == "2 x Idly Set (Idly 3 pcs, sambar 150ml, coconut chutney)"

@@ -79,6 +79,15 @@ class PricedLine:
     tax: Decimal | None = None
     discount: Decimal | None = None
     tax_name: str | None = None
+    # A combo's contents ("White rice 450ml, sambar 150ml"), from its menu
+    # description, kept on the line so every message can say what is in it
+    # (owner, 18 Dec 2026: breakfast and lunch combos, to customers and kitchens).
+    contents: str | None = None
+
+    @property
+    def label(self) -> str:
+        """The dish's name, with a combo's contents after it."""
+        return f"{self.name} ({self.contents})" if self.contents else self.name
 
     def as_dict(self) -> dict:
         line = {
@@ -90,6 +99,8 @@ class PricedLine:
         }
         if self.unit_ppp is not None:
             line["unit_ppp"] = str(self.unit_ppp)
+        if self.contents:
+            line["contents"] = self.contents
         if self.tax is not None:
             line["tax"] = str(self.tax)
             line["discount"] = str(self.discount or Decimal("0.00"))
@@ -384,6 +395,11 @@ async def _price_lines(session, cart_items: list[dict], *, outlet=None) -> list[
         select(MenuItem.retailer_id, MenuItem.cost_price)
         .where(MenuItem.retailer_id.in_(retailer_ids)))).all()) if retailer_ids else {}
 
+    # What is in each combo (its menu description), for every message.
+    from app.services.kitchen_alerts import combo_contents
+    inside = await combo_contents(session, [
+        {"retailer_id": rid, "name": getattr(catalogue.get(rid), "name", "")} for rid in retailer_ids])
+
     lines: list[PricedLine] = []
     missing: list[str] = []
 
@@ -407,6 +423,7 @@ async def _price_lines(session, cart_items: list[dict], *, outlet=None) -> list[
             unit_price=unit_price,
             line_total=money(unit_price * quantity),
             unit_ppp=money(ppp[retailer_id]) if ppp.get(retailer_id) is not None else None,
+            contents=inside.get(retailer_id),
         ))
 
     if missing:
@@ -502,7 +519,7 @@ def format_summary(priced: PricedOrder, *, outlet_name: str,
     )
     lines = ["*Your order*", ""]
     for line in priced.lines:
-        lines.append(f"{line.quantity} x {line.name} - {symbol}{line.line_total}")
+        lines.append(f"{line.quantity} x {line.label} - {symbol}{line.line_total}")
 
     lines.append("")
     lines.append(f"Subtotal: {symbol}{priced.dish_total}")

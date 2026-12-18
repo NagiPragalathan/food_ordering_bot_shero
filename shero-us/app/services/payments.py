@@ -217,6 +217,7 @@ SUMMARY_ITEMS_LIMIT = 400
 def summary_items(items: list[dict]) -> str:
     """ "2 x Drumstick Sambar, 1 x Beans Sambar" - one line, capped."""
     parts = [f"{int(line.get('quantity') or 1)} x {line.get('name') or 'Item'}"
+             + (f" ({line['contents']})" if line.get("contents") else "")
              for line in items]
     text = ""
     for index, part in enumerate(parts):

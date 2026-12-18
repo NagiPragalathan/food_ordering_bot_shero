@@ -40,6 +40,7 @@ def _line(value: object) -> str:
 
 def _items(order: Order) -> str:
     lines = [f"{line.get('quantity', 1)} x {line.get('name', '?')}"
+             + (f" ({line['contents']})" if line.get("contents") else "")
              for line in order.items or [] if isinstance(line, dict)]
     return ", ".join(lines)
 
