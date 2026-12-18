@@ -101,10 +101,10 @@
   {{ kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ total leads' if p.bot else bot_only, '#meta-campaigns',
          [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ total leads', k.leads if k.leads is not none else '—'),
           ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')]) }}
-  {{ kpi('booked', 'Booked', k.booked, 'every order placed', orders_url,
+  {{ kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
          [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),
           ('Completed on the delivery day; open and cancelled on the day placed (US Eastern)', '')]) }}
-  {{ kpi('delivered', 'Delivered', k.delivered,
+  {{ kpi('delivered', 'Delivered Orders', k.delivered,
          ('SMO %d · Web %d · Party %d' | format(us.combined.by_channel.smo.completed, us.combined.by_channel.website.completed, us.combined.by_channel.party.completed)) if us.channel == 'all' else 'paid and delivered',
          orders_url ~ '&bucket=completed',
          [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),

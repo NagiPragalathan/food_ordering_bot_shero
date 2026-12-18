@@ -26,7 +26,7 @@ async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "revenue", "roas"]
-    assert (stat(block, "Booked"), stat(block, "Delivered"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
+    assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "Blended ROAS") == "—"
     leads = block.split('data-us-card="leads"', 1)[1].split("data-kpi-details", 1)[0]
@@ -164,7 +164,7 @@ def test_the_largest_drop_names_its_two_steps():
 
 async def test_the_website_channel_has_no_bot_figures(session, everything):
     block = _page(session, f"{QUERY}&channel=website")
-    assert stat(block, "Delivered") == "8" and stat(block, "Total leads") == "—"
+    assert stat(block, "Delivered Orders") == "8" and stat(block, "Total leads") == "—"
     assert "data-conversion-funnel" not in block and "data-reorder-funnel" not in block
 
 
