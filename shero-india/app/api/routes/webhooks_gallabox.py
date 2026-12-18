@@ -24,6 +24,7 @@ from app.services import allowlist, reply_triggers, welcome_menu
 from app.services.conversation.engine import handle_event, remember_ad_click
 from app.services.nudges import delivery
 from app.party import router as party_router
+from app.snacks import router as snacks_router
 from app.sft import router as sft
 
 log = get_logger(__name__)
@@ -106,7 +107,15 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
 
     # Party Orders (app/party/) first: a chat that asks for it, or is part-way
     # through it. Off, or not Party Orders': it changes nothing here.
+    # Sweet & Snacks (app/snacks/) by name first: its button or keyword.
+    taken = await snacks_router.route(session, event, asked=True)
+    if taken is not None:
+        return taken
     taken = await party_router.route(session, event)
+    if taken is not None:
+        return taken
+    # ...then a chat the snack journey is part-way through (a name, a PIN).
+    taken = await snacks_router.route(session, event)
     if taken is not None:
         return taken
 

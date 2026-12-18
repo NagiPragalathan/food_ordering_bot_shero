@@ -1,0 +1,821 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}{% if one is defined and one %}{{ one.number }}{% else %}{{ tabs[tab] }}{% endif %}{% endblock %}
+{% block heading %}{{ snacks_name }}{% endblock %}
+{% block subheading %}
+{% if channel is defined and channel.number %}
+<p class="mt-1 text-sm" data-snacks-channel>
+  <a href="{{ channel.chat_url }}" target="_blank" rel="noopener" title="Open this number in WhatsApp"
+     class="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-3 py-1 font-semibold text-stone-800 hover:bg-stone-50">
+    <span class="font-normal text-stone-500">WhatsApp</span> {{ channel.number }}
+  </a>
+</p>
+{% endif %}
+<p class="mt-1 text-sm text-stone-500">Family snack subscriptions and one-time orders: WhatsApp for the name, PIN and plan, the snack page for the box and the dates, Pay Now on WhatsApp, a review before every cycle.</p>
+{% endblock %}
+{% block actions %}
+  {% if tab == 'subscriptions' and not (one is defined and one) %}
+  <a href="{{ url_for('admin_snacks_export') }}" class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50" data-snacks-export>
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+    CRM fields CSV</a>
+  {% endif %}
+  {% if cfg.mode == 'live' %}{{ ui.badge('Live', 'good') }}{% elif cfg.mode == 'test' %}{{ ui.badge('Test mode', 'warn') }}{% else %}{{ ui.badge('Off') }}{% endif %}
+{% endblock %}
+
+{% macro field(label, name, value, hint=None, type='text', width='w-full', step=None, min=None, max=None) %}
+<label class="block">
+  <span class="text-xs font-medium text-stone-600">{{ label }}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}"{% if step %} step="{{ step }}"{% endif %}{% if min is not none %} min="{{ min }}"{% endif %}{% if max is not none %} max="{{ max }}"{% endif %}
+         class="mt-1 {{ width }} rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+  {% if hint %}<span class="mt-1 block text-xs text-stone-500">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro area(label, name, value, hint=None, rows=3) %}
+<label class="block">
+  <span class="text-xs font-medium text-stone-600">{{ label }}</span>
+  <textarea name="{{ name }}" rows="{{ rows }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">{{ value }}</textarea>
+  {% if hint %}<span class="mt-1 block text-xs text-stone-500">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro toggle(label, name, on, hint=None, disabled=False) %}
+<label class="flex items-start gap-3 {{ 'opacity-60' if disabled else '' }}">
+  <input type="checkbox" name="{{ name }}" value="1" {% if on %}checked{% endif %} {% if disabled %}disabled{% endif %} class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600">
+  <span class="text-sm"><span class="font-medium text-stone-800">{{ label }}</span>{% if hint %}<span class="block text-xs text-stone-500">{{ hint }}</span>{% endif %}</span>
+</label>
+{% endmacro %}
+
+{% macro veg_mark(veg) -%}
+<span class="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border-2 align-[-2px] {{ 'border-green-700' if veg else 'border-red-700' }}" title="{{ 'Veg' if veg else 'Non-veg' }}" role="img" aria-label="{{ 'Veg' if veg else 'Non-veg' }}"><span class="h-1.5 w-1.5 rounded-full {{ 'bg-green-700' if veg else 'bg-red-700' }}"></span></span>
+{%- endmacro %}
+
+{% macro status_badge(s) -%}
+  {% if s.needs_team %}{{ ui.badge('Needs the team', 'bad') }}{% endif %}
+  {% if s.status == 'active' %}{{ ui.badge('Active', 'good') }}
+  {% elif s.status == 'paused' %}{{ ui.badge('Paused', 'warn') }}
+  {% elif s.status == 'cancelled' %}{{ ui.badge('Cancelled', 'bad') }}
+  {% elif s.status in ('closed', 'completed') %}{{ ui.badge(c.STATUSES.get(s.status, s.status)) }}
+  {% else %}{{ ui.badge(c.stage_name(s.stage), 'info') }}{% endif %}
+{%- endmacro %}
+
+{% macro delivery_badge(status) -%}
+  {% if status == 'delivered' %}{{ ui.badge('Delivered', 'good') }}
+  {% elif status == 'out' %}{{ ui.badge('Out for delivery', 'info') }}
+  {% elif status == 'preparing' %}{{ ui.badge('Being prepared', 'warn') }}
+  {% elif status == 'cancelled' %}{{ ui.badge('Cancelled', 'bad') }}
+  {% else %}{{ ui.badge('Confirmed') }}{% endif %}
+{%- endmacro %}
+
+{% macro cycle_badge(cy) -%}
+  {% if cy.paid_at %}{{ ui.badge('Paid' ~ (' (test)' if cy.test_payment else ''), 'good') }}
+  {% elif cy.status == 'confirmed' %}{{ ui.badge('Waiting for payment', 'warn') }}
+  {% elif cy.status == 'review' %}{{ ui.badge('Waiting for review', 'info') }}
+  {% elif cy.status in ('skipped', 'cancelled') %}{{ ui.badge(c.CYCLE_STATUSES.get(cy.status, cy.status), 'bad') }}
+  {% else %}{{ ui.badge(c.CYCLE_STATUSES.get(cy.status, cy.status)) }}{% endif %}
+{%- endmacro %}
+
+{# A delivery's next steps, as buttons (each tells the customer on WhatsApp). #}
+{% macro delivery_buttons(d, back) -%}
+{% set nexts = {'confirmed': [('preparing', 'Being prepared'), ('out', 'Out for delivery')],
+                'preparing': [('out', 'Out for delivery'), ('delivered', 'Delivered')],
+                'out': [('delivered', 'Delivered')]} %}
+<div class="flex flex-wrap justify-end gap-1.5">
+  {% for status, label in nexts.get(d.status, []) %}
+  <form method="post" action="{{ url_for('admin_snacks_delivery', number=d.number) }}">
+    <input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="back" value="{{ back }}">
+    <button class="whitespace-nowrap rounded-lg {{ 'bg-brand-600 text-white hover:bg-brand-700' if loop.first else 'bg-white text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50' }} px-2.5 py-1 text-xs font-semibold">{{ label }}</button>
+  </form>
+  {% endfor %}
+  {% if d.status in ('confirmed', 'preparing') %}
+  <form method="post" action="{{ url_for('admin_snacks_delivery', number=d.number) }}" onsubmit="return confirm('Cancel delivery {{ d.number }}? The customer is not refunded automatically.')">
+    <input type="hidden" name="status" value="cancelled"><input type="hidden" name="back" value="{{ back }}">
+    <button class="whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">Cancel</button>
+  </form>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{# A team button on one subscription. #}
+{% macro act(number, action, label, tone='plain', ask=None, note=False) %}
+<form method="post" action="{{ url_for('admin_snacks_action', number=number) }}" {% if ask %}onsubmit="return confirm({{ ask | tojson }})"{% endif %} class="{{ 'grid gap-1.5' if note else '' }}">
+  <input type="hidden" name="action" value="{{ action }}">
+  {% if note %}<input name="note" maxlength="300" placeholder="Note (optional)" class="rounded-lg border border-stone-300 px-3 py-1.5 text-xs">{% endif %}
+  <button class="w-full rounded-lg px-3 py-2 text-sm font-semibold {{ 'bg-brand-600 text-white hover:bg-brand-700' if tone == 'main' else 'text-red-700 ring-1 ring-red-200 hover:bg-red-50' if tone == 'bad' else 'bg-white text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50' }}">{{ label }}</button>
+</form>
+{% endmacro %}
+
+{# A template drop-down on the Nudges tab. #}
+{% macro pick(label, name, value, options) %}
+<label class="block"><span class="text-xs font-medium text-stone-600">{{ label }}</span>
+  <select name="{{ name }}" class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+    <option value="">None (not sent after 24 h)</option>
+    {% for t in options %}<option value="{{ t }}" {% if t == value %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    {% if value and value not in options %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+  </select></label>
+{% endmacro %}
+
+{% block content %}
+{% if menu is defined and menu and menu.sample %}
+<div class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-snacks-sample>
+  <b>Sample menu.</b> These snacks and ₹ prices are placeholders so the flow can be tested. Edit or replace them and save: the first save makes the menu your own.
+</div>
+{% endif %}
+{% if cfg.mode == 'off' and tab != 'settings' %}
+<div class="mb-4 rounded-xl border border-stone-200 bg-white px-4 py-3 text-sm text-stone-600 shadow-card">
+  Sweet &amp; Snacks is <b>off</b>: the bot answers nobody about it. Turn on Test mode in <a href="{{ url(tab='settings') }}" class="font-semibold text-brand-700 underline">Settings</a> to try it from a test number.
+</div>
+{% endif %}
+
+{# ======================================================================================= #}
+{% if one is defined and one %}
+{% set s = one %}
+<div class="mb-4 flex flex-wrap items-center gap-2 text-sm">
+  <a href="{{ url(tab='subscriptions') }}" class="font-semibold text-brand-700 hover:underline">← Subscriptions</a>
+</div>
+<div class="grid gap-5 xl:grid-cols-3" data-snacks-one="{{ s.number }}">
+  <div class="space-y-5 xl:col-span-2">
+    <section class="rounded-2xl border border-stone-200 bg-white p-5 shadow-card">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-center gap-3">
+          {{ ui.avatar(s.customer_name or s.profile_name, s.whatsapp_number) }}
+          <div>
+            <h2 class="text-lg font-semibold text-stone-900">{{ s.customer_name or s.profile_name or 'No name yet' }}</h2>
+            <p class="text-sm text-stone-500">+{{ s.whatsapp_number }} · {{ s.number }}{% if s.email %} · {{ s.email }}{% endif %}</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">{{ status_badge(s) }}{% if s.consent %}{{ ui.badge('Offers: yes', 'good') }}{% endif %}{% if s.opted_out %}{{ ui.badge('Opted out', 'bad') }}{% endif %}</div>
+      </div>
+      {% if s.needs_team %}
+      <p class="mt-4 rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-800"><b>Needs the team:</b> {{ s.team_reason or '—' }}{% if s.team_since %} <span class="text-red-700/70">(since {{ local(s.team_since) }})</span>{% endif %}</p>
+      {% endif %}
+      <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
+        {% for label, value in [
+            ('Order type', c.KINDS.get(s.kind or '', '—')), ('Plan', rules.schedule_text(s.weeks, s.weekday, s.time_slot) if s.kind == 'subscription' and s.weeks else (c.PLANS.get(s.plan or '', '') or '—')),
+            ('Stage', c.stage_name(s.stage)), ('Snack box', c.BOX_MODES.get(s.box_mode or '', '—')),
+            ('Billing', c.BILLING.get(s.billing, s.billing)), ('Entry source', s.entry_source or s.source or '—'),
+            ('PIN code', (s.postal_code or '—') ~ (' · ' ~ s.city if s.city else '')), ('Kitchen', s.outlet_name or '—'),
+            ('Next delivery', rules.long_day(s.next_delivery_on) or '—'), ('Next review', rules.long_day(s.next_review_on) or '—'),
+            ('Box total', rules.show(s.box_total) if s.box_total else '—'), ('Cycle total', rules.show(s.cycle_total) if s.cycle_total else '—'),
+            ('Coupon', s.promo_code or '—'), ('Points', points), ('Last message', local(s.last_inbound_at) or '—')] %}
+        <div class="rounded-xl bg-stone-50 px-3 py-2"><dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">{{ label }}</dt><dd class="mt-0.5 font-medium text-stone-800">{{ value }}</dd></div>
+        {% endfor %}
+      </dl>
+      {% if s.address %}<p class="mt-3 text-sm text-stone-600"><b class="text-stone-800">Address:</b> {{ s.address }}</p>{% endif %}
+      {% if s.interests %}<p class="mt-2 text-xs text-stone-500">Looked at: {{ ((s.interests.categories or []) + (s.interests.viewed or [])) | join(', ') or '—' }}</p>{% endif %}
+    </section>
+
+    {% call ui.card('Snack box', 'What comes with every delivery') %}
+      {% if s.items %}
+      <div class="divide-y divide-stone-100 text-sm">
+        {% for i in s.items %}
+        <div class="flex items-center justify-between gap-3 py-2"><span>{{ i.quantity }} × {{ i.name }} <span class="text-stone-500">({{ i.pack_label }})</span></span>
+          <span class="shrink-0 whitespace-nowrap text-right tabular-nums text-stone-600">{{ rules.show(rules.money(i.unit_price) * i.quantity) }}{% if is_admin and i.ppp %} <span class="block text-xs text-stone-400 sm:inline">PPP {{ rules.show(rules.money(i.ppp) * i.quantity) }}</span>{% endif %}</span></div>
+        {% endfor %}
+      </div>
+      {% else %}{{ ui.empty('No snacks chosen yet.') }}{% endif %}
+    {% endcall %}
+
+    {% call ui.card('Cycles', 'Each cycle is reviewed by the customer, then paid, before its deliveries') %}
+      {% if one_cycles %}
+      <div class="-mx-5 -my-5 overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr>
+            <th class="px-5 py-2.5">#</th><th class="px-3 py-2.5">Deliveries</th><th class="px-3 py-2.5">Review / cutoff</th><th class="px-3 py-2.5 text-right">Total</th><th class="px-5 py-2.5">Status</th></tr></thead>
+          <tbody class="divide-y divide-stone-100">
+          {% for cy in one_cycles %}
+          <tr>
+            <td class="px-5 py-2.5 font-semibold">{{ cy.seq }}</td>
+            <td class="px-3 py-2.5">{% for d in cy.dates or [] %}{{ rules.day(d) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if cy.time_slot %}<span class="block text-xs text-stone-500">{{ cy.time_slot }}</span>{% endif %}</td>
+            <td class="px-3 py-2.5 text-xs text-stone-600">{{ rules.day(cy.review_on) }} / {{ rules.day(cy.cutoff_on) }}</td>
+            <td class="px-3 py-2.5 text-right tabular-nums">{{ rules.show(cy.total) }}{% if cy.promo_code %}<span class="block text-xs text-emerald-700">{{ cy.promo_code }}</span>{% endif %}</td>
+            <td class="px-5 py-2.5">{{ cycle_badge(cy) }}{% if cy.paid_at %}<span class="block text-xs text-stone-500">{{ local(cy.paid_at) }}</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}{{ ui.empty('No cycle yet: one is made when they confirm their plan.') }}{% endif %}
+    {% endcall %}
+
+    {% call ui.card('Deliveries') %}
+      {% if one_deliveries %}
+      <div class="-mx-5 -my-5 divide-y divide-stone-100">
+        {% for d in one_deliveries %}
+        <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+          <div><p class="font-semibold">{{ d.number }} · {{ rules.long_day(d.deliver_on) }}</p><p class="text-xs text-stone-500">{{ d.time_slot or '' }}{% if d.outlet_name %} · {{ d.outlet_name }}{% endif %} · {{ rules.show(d.amount) }}{% if d.test %} · test{% endif %}</p></div>
+          <div class="flex items-center gap-2">{{ delivery_badge(d.status) }}{{ delivery_buttons(d, url(sub=s.number)) }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}{{ ui.empty('Deliveries appear once a cycle is paid.') }}{% endif %}
+    {% endcall %}
+  </div>
+
+  <div class="space-y-5">
+    {% call ui.card('Team actions') %}
+      <div class="grid gap-2 text-sm">
+        {% if s.with_team %}{{ act(s.number, 'handback', 'Hand back to the bot', 'main') }}{% else %}{{ act(s.number, 'take', 'Take over the chat') }}{% endif %}
+        {% if s.needs_team %}{{ act(s.number, 'resolve', 'Mark the task done', note=True) }}{% endif %}
+        {% if open_cycle and open_cycle.status == 'review' %}{{ act(s.number, 'remind', 'Send the review reminder') }}{% endif %}
+        {% if open_cycle and open_cycle.status == 'confirmed' and not open_cycle.paid_at %}
+          {{ act(s.number, 'pay_again', 'Send Pay Now again', 'main') }}
+          {% if is_admin %}{{ act(s.number, 'mark_paid', 'Mark paid (taken another way)', ask='Mark ' ~ s.number ~ ' cycle ' ~ open_cycle.seq ~ ' as paid? Its deliveries are made and the customer is told.') }}{% endif %}
+        {% endif %}
+        {% if s.status == 'lead' and not s.closed_at %}{{ act(s.number, 'link', 'Send the snack shop link') }}{% endif %}
+        {% if s.status == 'active' %}{{ act(s.number, 'pause', 'Pause the plan', ask='Pause ' ~ s.number ~ '? Unpaid cycles are dropped; paid deliveries still go.') }}{% endif %}
+        {% if s.status == 'paused' %}{{ act(s.number, 'resume', 'Resume the plan', 'main') }}{% endif %}
+        {% if s.status in ('active', 'paused') %}{{ act(s.number, 'cancel', 'Cancel the plan', 'bad', ask='Cancel ' ~ s.number ~ '? Paid deliveries still go; nothing more is billed.', note=True) }}{% endif %}
+        {% if s.status == 'lead' and not s.closed_at %}{{ act(s.number, 'close', 'Close this lead', 'bad', ask='Close ' ~ s.number ~ '?', note=True) }}{% endif %}
+        {% if s.closed_at and s.status in ('closed', 'lead') %}{{ act(s.number, 'reopen', 'Open again') }}{% endif %}
+        <a href="{{ shop_url }}" target="_blank" rel="noopener" class="rounded-lg px-3 py-2 text-center text-sm font-semibold text-brand-700 ring-1 ring-brand-200 hover:bg-brand-50">Open their snack page ↗</a>
+      </div>
+    {% endcall %}
+
+    {% call ui.card('Timeline') %}
+      <ol class="-my-1 space-y-3 text-sm" data-snacks-timeline>
+        {% for e in one_timeline | reverse %}
+        <li class="flex gap-3">
+          <span class="mt-1.5 h-2 w-2 shrink-0 rounded-full {{ 'bg-emerald-500' if e.kind in ('payment', 'stage') else 'bg-red-500' if e.kind in ('send_failed', 'not_sent', 'team') else 'bg-brand-500' if e.kind == 'sent' else 'bg-stone-300' }}"></span>
+          <div class="min-w-0"><p class="break-words text-stone-800">{{ e.detail }}</p><p class="text-xs text-stone-500">{{ local(e.at) }} · {{ e.kind }}</p></div>
+        </li>
+        {% else %}
+        <li class="text-stone-400">Nothing yet.</li>
+        {% endfor %}
+      </ol>
+    {% endcall %}
+  </div>
+</div>
+
+{# ======================================================================================= #}
+{% elif tab == 'dashboard' %}
+<form method="get" class="mb-4 flex flex-wrap items-end gap-2" data-snacks-days>
+  {{ field('From', 'from', days[0].isoformat(), type='date', width='w-40') }}
+  {{ field('To', 'to', days[1].isoformat(), type='date', width='w-40') }}
+  <button class="rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white">Show</button>
+</form>
+<div class="grid grid-cols-2 gap-3 lg:grid-cols-4" data-snacks-cards>
+  {{ ui.stat('New leads', cards.leads, 'In these days', icon='M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7z') }}
+  {{ ui.stat('Active plans', cards.active, cards.paused ~ ' paused · ' ~ cards.cancelled ~ ' cancelled', 'good', 'M5 12.5l4.5 4.5L19 7.5') }}
+  {{ ui.stat('Paid cycles', cards.paid_cycles, rules.show(cards.revenue) ~ ' paid (tests left out)', 'good', 'M3 6h18v12H3zM12 15a3 3 0 100-6 3 3 0 000 6z') }}
+  {{ ui.stat('Waiting for payment', cards.waiting, rules.show(cards.waiting_amount), 'warn' if cards.waiting else 'default', 'M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}
+  {{ ui.stat('Signing up now', cards.signing_up, 'Leads not paid yet', icon='M4 6h16M4 12h10M4 18h7') }}
+  {{ ui.stat('Deliveries, next 7 days', cards.upcoming, icon='M3 7h11v9H3zM14 10h4l3 3v3h-7') }}
+  {{ ui.stat('Needs the team', cards.team, 'Open tasks', 'warn' if cards.team else 'default', 'M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z') }}
+  {{ ui.stat('Cancelled', cards.cancelled, 'All time', icon='M6 6l12 12M18 6L6 18') }}
+</div>
+
+<div class="mt-5 grid gap-5 xl:grid-cols-5">
+  <div class="xl:col-span-3">
+  {% call ui.card('Drop-off funnel', 'Leads in these days: how far each got, and where they stopped') %}
+    <div class="space-y-2.5" data-snacks-funnel>
+      {% for f in funnel %}
+      <a href="{{ url(tab='subscriptions', view=f.key if f.key != c.ACTIVE else 'active') }}" class="block rounded-xl px-2 py-1.5 hover:bg-stone-50">
+        <div class="flex items-center justify-between gap-3 text-sm">
+          <span class="min-w-0"><b class="tabular-nums text-stone-400">{{ f.step }}.</b> <span class="font-semibold text-stone-800">{{ f.name }}</span> <span class="hidden text-xs text-stone-500 sm:inline">{{ f.what }}</span></span>
+          <span class="shrink-0 tabular-nums text-stone-700"><b>{{ f.reached }}</b> <span class="text-xs text-stone-500">({{ f.share }}%)</span>{% if f.dropped %} · <span class="text-xs font-semibold text-amber-700">{{ f.dropped }} stopped here</span>{% endif %}</span>
+        </div>
+        <div class="mt-1.5 h-2 overflow-hidden rounded-full bg-stone-100"><div class="h-full rounded-full bg-brand-500" style="width: {{ f.share }}%"></div></div>
+      </a>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  </div>
+  <div class="xl:col-span-2">
+  {% call ui.card('Needs the team', 'Oldest first') %}
+    {% if team %}
+    <ul class="-my-2 divide-y divide-stone-100 text-sm">
+      {% for s in team %}
+      <li class="py-2.5"><a href="{{ url(sub=s.number) }}" class="font-semibold text-brand-700 hover:underline">{{ s.number }}</a> · {{ s.customer_name or s.profile_name or '+' ~ s.whatsapp_number }}
+        <p class="text-xs text-stone-500">{{ s.team_reason or '' }} · {{ local(s.team_since) }}</p></li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ ui.empty('Nothing waiting for the team.') }}{% endif %}
+  {% endcall %}
+  </div>
+</div>
+
+<div class="mt-5">
+{% call ui.card('Deliveries this week') %}
+  {% if upcoming %}
+  <div class="-mx-5 -my-5 overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr><th class="px-5 py-2.5">Day</th><th class="px-3 py-2.5">Order</th><th class="px-3 py-2.5">Customer</th><th class="px-3 py-2.5">Kitchen</th><th class="px-5 py-2.5">Status</th></tr></thead>
+      <tbody class="divide-y divide-stone-100">
+      {% for d, s in upcoming %}
+      <tr><td class="whitespace-nowrap px-5 py-2.5">{{ rules.day(d.deliver_on) }}<span class="block text-xs text-stone-500">{{ d.time_slot or '' }}</span></td>
+        <td class="px-3 py-2.5"><a href="{{ url(sub=s.number) }}" class="font-semibold text-brand-700 hover:underline">{{ d.number }}</a></td>
+        <td class="px-3 py-2.5">{{ s.customer_name or s.profile_name or '+' ~ s.whatsapp_number }}</td>
+        <td class="px-3 py-2.5 text-stone-600">{{ d.outlet_name or '—' }}</td>
+        <td class="px-5 py-2.5">{{ delivery_badge(d.status) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}{{ ui.empty('No deliveries in the next 7 days.') }}{% endif %}
+{% endcall %}
+</div>
+
+{# ======================================================================================= #}
+{% elif tab == 'subscriptions' %}
+{% set items = [] %}
+{% for key, label in views.items() %}{% set _ = items.append((label, counts[key], url(tab='subscriptions', view=key, q=q), view == key, 'bad' if key == 'team' else 'warn' if key == 'payment' else 'good' if key == 'active' else '')) %}{% endfor %}
+{{ ui.tabs(items) }}
+<div class="mt-3 flex flex-wrap items-center gap-1.5 text-xs" data-snacks-stages>
+  <span class="font-medium text-stone-500">Signing up, by stage:</span>
+  {% for key, n in stage_counts.items() %}
+  <a href="{{ url(tab='subscriptions', view=key) }}" class="rounded-full px-2.5 py-1 font-semibold {{ 'bg-stone-900 text-white' if view == key else 'bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50' }}">{{ c.stage_name(key) }} <span class="tabular-nums opacity-70">{{ n }}</span></a>
+  {% endfor %}
+</div>
+<form method="get" class="mt-4 flex flex-wrap items-center gap-2">
+  <input type="hidden" name="tab" value="subscriptions"><input type="hidden" name="view" value="{{ view }}">
+  {{ ui.search('q', q, 'Search ID, name, number or PIN') }}
+  <button class="rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white">Search</button>
+</form>
+<section class="mt-4 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-snacks-list>
+  {% if rows %}
+  <div class="overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr>
+        <th class="px-5 py-2.5">ID</th><th class="px-3 py-2.5">Customer</th><th class="px-3 py-2.5">Plan</th><th class="px-3 py-2.5">Stage / status</th><th class="px-3 py-2.5 text-right">Box</th><th class="px-3 py-2.5">Next delivery</th><th class="px-5 py-2.5">Last activity</th></tr></thead>
+      <tbody class="divide-y divide-stone-100">
+      {% for s in rows %}
+      <tr class="hover:bg-stone-50/60">
+        <td class="whitespace-nowrap px-5 py-2.5"><a href="{{ url(sub=s.number) }}" class="font-semibold text-brand-700 hover:underline">{{ s.number }}</a></td>
+        <td class="px-3 py-2.5"><span class="font-medium text-stone-800">{{ s.customer_name or s.profile_name or '—' }}</span><span class="block text-xs text-stone-500">+{{ s.whatsapp_number }}{% if s.postal_code %} · {{ s.postal_code }}{% endif %}</span></td>
+        <td class="px-3 py-2.5 text-stone-700">{{ c.KINDS.get(s.kind or '', '—') if s.kind != 'subscription' else c.PLANS.get(s.plan or '', 'Subscription') }}{% if s.deliveries_per_cycle and s.kind == 'subscription' %}<span class="block text-xs text-stone-500">{{ s.deliveries_per_cycle }} deliveries</span>{% endif %}</td>
+        <td class="px-3 py-2.5"><div class="flex flex-wrap gap-1">{{ status_badge(s) }}</div></td>
+        <td class="px-3 py-2.5 text-right tabular-nums">{{ rules.show(s.box_total) if s.box_total else '—' }}</td>
+        <td class="whitespace-nowrap px-3 py-2.5 text-stone-600">{{ rules.day(s.next_delivery_on) or '—' }}</td>
+        <td class="whitespace-nowrap px-5 py-2.5 text-xs text-stone-500">{{ local(s.last_activity_at) }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if pages > 1 %}
+  <div class="flex items-center justify-between border-t border-stone-100 px-4 py-3 text-xs text-stone-500">
+    <span>Page {{ page }} of {{ pages }} · {{ total }} in all</span>
+    <span class="flex gap-1">
+      {% if page > 1 %}<a href="{{ url(tab='subscriptions', view=view, q=q, page=page - 1) }}" class="rounded-lg px-3 py-1.5 font-semibold text-stone-700 ring-1 ring-stone-200">Previous</a>{% endif %}
+      {% if page < pages %}<a href="{{ url(tab='subscriptions', view=view, q=q, page=page + 1) }}" class="rounded-lg px-3 py-1.5 font-semibold text-stone-700 ring-1 ring-stone-200">Next</a>{% endif %}
+    </span>
+  </div>
+  {% endif %}
+  {% else %}{{ ui.empty('Nothing here.' if not q else 'Nothing matches “' ~ q ~ '”.') }}{% endif %}
+</section>
+
+{# ======================================================================================= #}
+{% elif tab == 'deliveries' %}
+{% set items = [] %}
+{% for key, label in views.items() %}{% set _ = items.append((label, dcounts[key], url(tab='deliveries', view=key), view == key, 'warn' if key == 'today' else '')) %}{% endfor %}
+{{ ui.tabs(items) }}
+<form method="get" class="mt-4 flex flex-wrap items-end gap-2">
+  <input type="hidden" name="tab" value="deliveries"><input type="hidden" name="view" value="{{ view }}">
+  {{ ui.search('q', q, 'Search order, name or number') }}
+  {{ field('From', 'from', first, type='date', width='w-40') }}
+  {{ field('To', 'to', last, type='date', width='w-40') }}
+  <button class="rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white">Show</button>
+</form>
+<p class="mt-3 text-xs text-stone-500">Each button tells the customer on WhatsApp (flow step 18: Confirmed → Being prepared → Out for delivery → Delivered).</p>
+<section class="mt-3 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-snacks-deliveries>
+  {% if deliveries %}
+  <div class="overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr>
+        <th class="px-5 py-2.5">Day</th><th class="px-3 py-2.5">Order</th><th class="px-3 py-2.5">Customer</th><th class="px-3 py-2.5">Box</th><th class="px-3 py-2.5">Kitchen</th><th class="px-3 py-2.5">Status</th><th class="px-5 py-2.5"></th></tr></thead>
+      <tbody class="divide-y divide-stone-100">
+      {% for d, s in deliveries %}
+      <tr class="align-top">
+        <td class="whitespace-nowrap px-5 py-3">{{ rules.day(d.deliver_on) }}<span class="block text-xs text-stone-500">{{ d.time_slot or '' }}</span></td>
+        <td class="whitespace-nowrap px-3 py-3"><span class="font-semibold">{{ d.number }}</span><a href="{{ url(sub=s.number) }}" class="block text-xs text-brand-700 hover:underline">{{ s.number }}</a></td>
+        <td class="px-3 py-3">{{ s.customer_name or s.profile_name or '—' }}<span class="block text-xs text-stone-500">+{{ s.whatsapp_number }}</span>{% if d.address %}<span class="block max-w-xs text-xs text-stone-500">{{ d.address }}</span>{% endif %}</td>
+        <td class="px-3 py-3 text-xs text-stone-600">{% for i in d.items or [] %}{{ i.quantity }} × {{ i.name }} ({{ i.pack_label }}){% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+        <td class="px-3 py-3 text-stone-600">{{ d.outlet_name or '—' }}</td>
+        <td class="px-3 py-3">{{ delivery_badge(d.status) }}{% if d.test %} {{ ui.badge('test') }}{% endif %}</td>
+        <td class="px-5 py-3">{{ delivery_buttons(d, url(tab='deliveries', view=view, q=q)) }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}{{ ui.empty('No deliveries here.') }}{% endif %}
+</section>
+
+{# ======================================================================================= #}
+{% elif tab == 'menu' %}
+{% if editing or adding %}
+{% set p = editing %}
+<a href="{{ url(tab='menu', cat=p.category if p else '') }}" class="text-sm font-semibold text-brand-700 hover:underline">← Menu</a>
+<form method="post" action="{{ url_for('admin_snacks_product') }}" enctype="multipart/form-data" class="mt-3 max-w-3xl space-y-5" data-snacks-product-form>
+  <input type="hidden" name="id" value="{{ p.id if p else '' }}">
+  {% call ui.card(p.name if p else 'New snack') %}
+    <div class="grid gap-4 sm:grid-cols-2">
+      {{ field('Name', 'name', p.name if p else '') }}
+      <label class="block"><span class="text-xs font-medium text-stone-600">Category</span>
+        <select name="category" class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+          {% for cat_ in menu.categories %}<option value="{{ cat_.slug }}" {% if (p and p.category == cat_.slug) or (not p and cat == cat_.slug) %}selected{% endif %}>{{ cat_.name }}</option>{% endfor %}
+        </select></label>
+      <div class="sm:col-span-2">{{ area('Description', 'description', p.description if p else '', rows=2) }}</div>
+      {{ toggle('Vegetarian', 'veg', p.veg if p else True) }}
+      {{ toggle('On the menu', 'on_menu', p.on_menu if p else True, 'Off: customers do not see it') }}
+      <div class="sm:col-span-2">
+        <span class="text-xs font-medium text-stone-600">Picture</span>
+        <div class="mt-1 flex items-center gap-3">
+          {% if p and p.picture %}<img src="{{ p.picture }}" alt="" class="h-16 w-16 rounded-lg object-cover ring-1 ring-stone-200">{% endif %}
+          <input type="file" name="picture_file" accept="image/*" class="block text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold">
+          {% if p and p.picture %}{{ toggle('Remove', 'remove_picture', False) }}{% endif %}
+        </div>
+      </div>
+    </div>
+  {% endcall %}
+  {% call ui.card('Pack sizes', 'Price includes tax. PPP = what the kitchen is paid for one pack' if is_admin else 'Price includes tax') %}
+    <div class="space-y-2" data-snacks-packs>
+      <div class="grid grid-cols-{{ '3' if is_admin else '2' }} gap-2 text-xs font-medium text-stone-500"><span>Pack (e.g. 200g)</span><span>Price ₹</span>{% if is_admin %}<span>PPP ₹</span>{% endif %}</div>
+      {% set packs = (p.packs if p else []) | list %}
+      {% for i in range([packs | length + 2, 3] | max) %}
+      {% set k = packs[i] if i < packs | length else none %}
+      <div class="grid grid-cols-{{ '3' if is_admin else '2' }} gap-2">
+        <input name="pack_label" value="{{ k.label if k else '' }}" placeholder="{{ ['200g', '400g', '1 kg'][i] if i < 3 else '' }}" class="rounded-lg border border-stone-300 px-3 py-2 text-sm">
+        <input name="pack_price" value="{{ k.price if k else '' }}" inputmode="decimal" class="rounded-lg border border-stone-300 px-3 py-2 text-sm">
+        {% if is_admin %}<input name="pack_ppp" value="{{ k.ppp if k else '' }}" inputmode="decimal" class="rounded-lg border border-stone-300 px-3 py-2 text-sm">{% else %}<input type="hidden" name="pack_ppp" value="">{% endif %}
+      </div>
+      {% endfor %}
+      <p class="text-xs text-stone-500">Leave a row empty to drop it.</p>
+    </div>
+  {% endcall %}
+  <button class="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save snack</button>
+</form>
+{% else %}
+<div class="grid gap-5 xl:grid-cols-4">
+  <div class="xl:col-span-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <nav class="no-scrollbar flex gap-1 overflow-x-auto pb-1">
+        <a href="{{ url(tab='menu') }}" class="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium {{ 'bg-stone-900 text-white' if not cat else 'bg-white text-stone-600 ring-1 ring-stone-200' }}">All <span class="opacity-70">{{ menu.products | length }}</span></a>
+        {% for cat_ in menu.categories %}
+        <a href="{{ url(tab='menu', cat=cat_.slug) }}" class="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium {{ 'bg-stone-900 text-white' if cat == cat_.slug else 'bg-white text-stone-600 ring-1 ring-stone-200' }}">{{ cat_.name }} <span class="opacity-70">{{ menu.products | selectattr('category', 'equalto', cat_.slug) | list | length }}</span></a>
+        {% endfor %}
+      </nav>
+      <a href="{{ url(tab='menu', edit='new', cat=cat) }}" class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700">+ Add snack</a>
+    </div>
+    <div class="mt-4 grid gap-3 sm:grid-cols-2 2xl:grid-cols-3" data-snacks-menu>
+      {% for p in menu.products if not cat or p.category == cat %}
+      <article class="flex flex-col overflow-hidden rounded-2xl border {{ 'border-stone-200' if p.on_menu else 'border-dashed border-stone-300 opacity-70' }} bg-white shadow-card">
+        <div class="flex gap-3 p-4">
+          {% if p.picture %}<img src="{{ p.picture }}" alt="" class="h-16 w-16 shrink-0 rounded-xl object-cover">{% else %}<span class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-2xl">{{ icons.get(p.category, '🍬') }}</span>{% endif %}
+          <div class="min-w-0">
+            <p class="flex items-center gap-1.5 font-semibold text-stone-900">{{ veg_mark(p.veg) }}<span class="truncate">{{ p.name }}</span></p>
+            <p class="text-xs text-stone-500">{{ menu.category_name(p.category) }}{% if not p.on_menu %} · {{ ui.badge('Hidden') }}{% endif %}</p>
+            <p class="mt-1 line-clamp-2 text-xs text-stone-500">{{ p.description }}</p>
+          </div>
+        </div>
+        <div class="mt-auto border-t border-stone-100 px-4 py-2.5 text-xs">
+          {% for k in p.packs %}<span class="mr-2 inline-block whitespace-nowrap"><b>{{ k.label }}</b> {{ rules.show(k.price) }}{% if is_admin %} <span class="text-stone-400">PPP {{ rules.show(k.ppp) }}</span>{% endif %}</span>{% endfor %}
+        </div>
+        <div class="flex items-center gap-1.5 border-t border-stone-100 px-3 py-2">
+          <a href="{{ url(tab='menu', edit=p.id) }}" class="rounded-lg px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50">Edit</a>
+          <form method="post" action="{{ url_for('admin_snacks_product_do', product_id=p.id) }}"><input type="hidden" name="cat" value="{{ cat }}">
+            <button name="action" value="{{ 'hide' if p.on_menu else 'show' }}" class="rounded-lg px-2.5 py-1 text-xs font-semibold text-stone-600 hover:bg-stone-50">{{ 'Hide' if p.on_menu else 'Show' }}</button></form>
+          <form method="post" action="{{ url_for('admin_snacks_product_do', product_id=p.id) }}" onsubmit="return confirm({{ ('Delete ' ~ p.name ~ ' from the menu for good?') | tojson }})" class="ml-auto"><input type="hidden" name="cat" value="{{ cat }}">
+            <button name="action" value="delete" class="rounded-lg px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></form>
+        </div>
+      </article>
+      {% else %}
+      <div class="col-span-full">{{ ui.empty('No snacks here yet.') }}</div>
+      {% endfor %}
+    </div>
+  </div>
+  <div>
+  {% call ui.card('Categories', 'What customers browse by (flow step 6)') %}
+    <form method="post" action="{{ url_for('admin_snacks_categories') }}" class="space-y-2">
+      {% for cat_ in menu.categories %}
+      <label class="flex items-center gap-2"><span class="w-6 text-center">{{ icons.get(cat_.slug, '🍬') }}</span>
+        <input name="cat_{{ cat_.slug }}" value="{{ cat_.name }}" class="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-sm"></label>
+      {% endfor %}
+      <input name="new" placeholder="New category" class="w-full rounded-lg border border-dashed border-stone-300 px-3 py-1.5 text-sm">
+      <p class="text-xs text-stone-500">Empty a name to remove a category with no snacks.</p>
+      <button class="w-full rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white">Save categories</button>
+    </form>
+  {% endcall %}
+  </div>
+</div>
+{% endif %}
+
+{# ======================================================================================= #}
+{% elif tab == 'offers' %}
+{% if editing or adding %}
+{% set o = editing %}
+<a href="{{ url(tab='offers') }}" class="text-sm font-semibold text-brand-700 hover:underline">← Offers</a>
+<form method="post" action="{{ url_for('admin_snacks_offer') }}" class="mt-3 max-w-3xl" data-snacks-offer-form>
+  <input type="hidden" name="id" value="{{ o.id if o else '' }}">
+  {% call ui.card(o.code if o else 'New coupon', 'Sweet & Snacks codes only; Party Orders and the food bot have their own') %}
+    <div class="grid gap-4 sm:grid-cols-2">
+      {{ field('Code', 'code', o.code if o else '', 'Customers type this') }}
+      {{ field('Title', 'title', o.title if o else '') }}
+      {{ field('Tag', 'tag', o.tag if o else '', 'Optional, e.g. Diwali') }}
+      <label class="block"><span class="text-xs font-medium text-stone-600">Type</span>
+        <select name="discount_type" class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+          {% for t, label in types.items() %}<option value="{{ t.value }}" {% if o and o.discount_type == t %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></label>
+      {{ field('Value', 'discount_value', o.discount_value if o else '', 'Percent, or ₹ off') }}
+      {{ field('Most off (₹)', 'max_discount', o.max_discount if o and o.max_discount is not none else '', 'Percent codes: optional cap') }}
+      {{ field('Smallest cycle (₹)', 'min_order', o.min_order if o else '0') }}
+      {{ field('Uses in all', 'usage_limit', o.usage_limit if o and o.usage_limit else '', 'Empty: no limit') }}
+      {{ field('Uses per customer', 'per_customer_limit', o.per_customer_limit if o and o.per_customer_limit else '') }}
+      {{ field('Starts', 'starts_on', o.starts_on.isoformat() if o and o.starts_on else '', type='date') }}
+      {{ field('Ends', 'ends_on', o.ends_on.isoformat() if o and o.ends_on else '', type='date') }}
+      <div class="sm:col-span-2">{{ area('Description', 'description', o.description if o else '', rows=2) }}</div>
+      {{ toggle('First paid cycle only', 'first_order_only', o.first_order_only if o else False) }}
+      {{ toggle('Show on the review step', 'listed', o.listed if o else True) }}
+      {{ toggle('Active', 'is_active', o.is_active if o else True) }}
+    </div>
+    <button name="action" value="save" class="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save coupon</button>
+  {% endcall %}
+</form>
+{% else %}
+<div class="flex justify-end"><a href="{{ url(tab='offers', edit='new') }}" class="rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700">+ New coupon</a></div>
+<section class="mt-3 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-snacks-offers>
+  {% if offers %}
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr><th class="px-5 py-2.5">Code</th><th class="px-3 py-2.5">Offer</th><th class="px-3 py-2.5">Dates</th><th class="px-3 py-2.5 text-right">Used</th><th class="px-3 py-2.5">Status</th><th class="px-5 py-2.5"></th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+    {% for o in offers %}
+    {% set st = offer_status[o.id] %}
+    <tr>
+      <td class="px-5 py-2.5 font-mono font-semibold">{{ o.code }}</td>
+      <td class="px-3 py-2.5">{{ o.title }}<span class="block text-xs text-stone-500">{{ headlines[o.id] }}</span></td>
+      <td class="whitespace-nowrap px-3 py-2.5 text-xs text-stone-600">{{ o.starts_on or '—' }} → {{ o.ends_on or '—' }}</td>
+      <td class="px-3 py-2.5 text-right tabular-nums">{{ (usage.get(o.code) or {}).get('uses', 0) }}{% if o.usage_limit %}/{{ o.usage_limit }}{% endif %}<span class="block text-xs text-stone-500">{{ rules.show((usage.get(o.code) or {}).get('discount', 0)) }} off</span></td>
+      <td class="px-3 py-2.5">{{ ui.badge(st, 'good' if st == 'Live' else 'warn' if st in ('Scheduled', 'Paused') else 'bad') }}</td>
+      <td class="px-5 py-2.5"><div class="flex justify-end gap-1">
+        <a href="{{ url(tab='offers', edit=o.id) }}" class="rounded-lg px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50">Edit</a>
+        <form method="post" action="{{ url_for('admin_snacks_offer') }}"><input type="hidden" name="id" value="{{ o.id }}"><button name="action" value="{{ 'pause' if o.is_active else 'resume' }}" class="rounded-lg px-2.5 py-1 text-xs font-semibold text-stone-600 hover:bg-stone-50">{{ 'Pause' if o.is_active else 'Resume' }}</button></form>
+        <form method="post" action="{{ url_for('admin_snacks_offer') }}" onsubmit="return confirm({{ ('Delete ' ~ o.code ~ '?') | tojson }})"><input type="hidden" name="id" value="{{ o.id }}"><button name="action" value="delete" class="rounded-lg px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button></form>
+      </div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ ui.empty('No coupons yet.') }}{% endif %}
+</section>
+{% endif %}
+
+{# ======================================================================================= #}
+{% elif tab == 'loyalty' %}
+<div class="grid gap-5 xl:grid-cols-2">
+  <form method="post" action="{{ url_for('admin_snacks_loyalty') }}" data-snacks-loyalty-form>
+  {% call ui.card(policy.name, 'Points earned on paid cycles and used on the review step') %}
+    <div class="grid gap-4 sm:grid-cols-2">
+      <div class="sm:col-span-2">{{ toggle('Points are on', 'enabled', policy.enabled) }}</div>
+      {{ field('Name', 'name', policy.name) }}
+      {{ field('Points per ₹1 paid', 'points_per_currency', policy.points_per_currency) }}
+      {{ field('Earn from (₹ snacks)', 'minimum_earn_subtotal', policy.minimum_earn_subtotal) }}
+      {{ field('Bonus on the first paid cycle', 'first_order_bonus', policy.first_order_bonus) }}
+      {{ field('One point is worth (₹)', 'point_value', policy.point_value) }}
+      {{ field('Fewest points to use', 'minimum_redeem_points', policy.minimum_redeem_points) }}
+      {{ field('Most off a cycle (%)', 'maximum_redeem_percent', policy.maximum_redeem_percent) }}
+      {{ field('Most off a cycle (₹, 0 = none)', 'maximum_redeem_amount', policy.maximum_redeem_amount) }}
+    </div>
+    <button class="mt-5 rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save loyalty</button>
+  {% endcall %}
+  </form>
+  <div class="space-y-5">
+    {% call ui.card('Adjust a balance') %}
+      <form method="post" action="{{ url_for('admin_snacks_loyalty') }}" class="grid gap-3 sm:grid-cols-3">
+        <input type="hidden" name="action" value="adjust">
+        {{ field('WhatsApp number', 'number', '') }}
+        {{ field('Points (+/−)', 'points', '') }}
+        {{ field('Why', 'note', '') }}
+        <button class="rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white sm:col-span-3">Adjust</button>
+      </form>
+    {% endcall %}
+    {% call ui.card('Who has points') %}
+      {% if balances %}
+      <ul class="-my-2 divide-y divide-stone-100 text-sm">
+        {% for number, row in balances[:50] %}<li class="flex justify-between py-2"><span>{{ row.name or '—' }} <span class="text-xs text-stone-500">+{{ number }}</span></span><b class="tabular-nums">{{ '{:,}'.format(row.points) }}</b></li>{% endfor %}
+      </ul>
+      {% else %}{{ ui.empty('Nobody has points yet.') }}{% endif %}
+    {% endcall %}
+  </div>
+</div>
+<div class="mt-5">
+{% call ui.card('Ledger', 'The last 100 entries') %}
+  {% if ledger %}
+  <ul class="-my-2 divide-y divide-stone-100 text-sm">
+    {% for e, s in ledger %}<li class="flex flex-wrap justify-between gap-2 py-2"><span>{{ e.detail }} <a href="{{ url(sub=s.number) }}" class="text-xs text-brand-700 hover:underline">{{ s.number }}</a></span><span class="text-xs text-stone-500">{{ local(e.at) }}</span></li>{% endfor %}
+  </ul>
+  {% else %}{{ ui.empty('No entries yet.') }}{% endif %}
+{% endcall %}
+</div>
+
+{# ======================================================================================= #}
+{% elif tab == 'nudges' %}
+<div class="grid gap-5 xl:grid-cols-5">
+  <form method="post" action="{{ url_for('admin_snacks_nudges') }}" class="space-y-5 xl:col-span-3" data-snacks-nudges-form>
+    {% call ui.card('The cycle\'s messages', 'Only what the flow needs: no abandoned-cart nudges (flow rule H)') %}
+      <ol class="mb-5 space-y-2 text-sm text-stone-700">
+        <li><b>Review reminder</b> ({{ cfg.review_days_before }} days before a cycle's first delivery): Keep Snack Box / Edit Snacks / Change Delivery Dates.</li>
+        <li><b>Cutoff</b> ({{ cfg.cutoff_days_before }} days before): changes close; a reviewed cycle waits for payment.</li>
+        <li><b>One payment reminder</b> the day before the first delivery, if the cycle is unpaid. Unpaid on the day: the cycle is skipped and the customer told.</li>
+        <li><b>Delivery updates</b>: Confirmed → Being prepared → Out for delivery → Delivered (Deliveries tab).</li>
+      </ol>
+      <div class="grid gap-4 sm:grid-cols-2">
+        {{ field('Review reminder: days before', 'review_days_before', cfg.review_days_before, type='number', min=1, max=20) }}
+        {{ field('Cutoff: days before', 'cutoff_days_before', cfg.cutoff_days_before, type='number', min=0, max=15) }}
+        {{ field('Send from (hour)', 'send_from_hour', cfg.send_from_hour, type='number', min=0, max=23) }}
+        {{ field('Send until (hour)', 'send_until_hour', cfg.send_until_hour, type='number', min=1, max=24) }}
+        {{ field('Payment link open (hours)', 'payment_link_hours', cfg.payment_link_hours, type='number', min=1, max=168) }}
+        <div class="self-end">{{ toggle('Send the one payment reminder', 'payment_reminder', cfg.payment_reminder) }}</div>
+      </div>
+    {% endcall %}
+    {% call ui.card('Templates after WhatsApp\'s 24 hours', 'The bot\'s own words go only within 24 hours of the customer\'s last message; after that an approved template carries the message') %}
+      <div class="grid gap-4 sm:grid-cols-2">
+        {{ pick('Review reminder (with the snack page link)', 'review_template', cfg.review_template, review_choices) }}
+        {{ pick('Pay Now', 'payment_template', cfg.payment_template, payment_choices) }}
+        {% for key, slot in update_slots.items() %}
+        {{ pick('Update: ' ~ c.DELIVERY_STATUSES.get(key, key) if key != 'paid' else 'Order confirmed (paid)', 'update_' ~ key, (cfg.update_templates or {}).get(key, ''), update_choices[key]) }}
+        {% endfor %}
+      </div>
+    {% endcall %}
+    <button class="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save cycle messages</button>
+  </form>
+  <div class="space-y-5 xl:col-span-2">
+    {% call ui.card('Campaigns', 'Festival offers and new snacks') %}
+      <p class="text-sm text-stone-700"><b class="text-2xl tabular-nums">{{ consented }}</b> customers said yes to offers on WhatsApp (and haven't opted out).</p>
+      <p class="mt-2 text-xs text-stone-500">Campaigns go only to them (flow rule H). Their numbers are in the CRM fields CSV (Subscriptions tab, Consent = yes).</p>
+    {% endcall %}
+    {% call ui.card('Last messages sent') %}
+      {% if sent %}
+      <ul class="-my-2 divide-y divide-stone-100 text-sm">
+        {% for e, s in sent %}<li class="py-2"><span class="{{ 'text-red-700' if e.kind != 'sent' else 'text-stone-800' }}">{{ e.detail }}</span>
+          <span class="block text-xs text-stone-500"><a href="{{ url(sub=s.number) }}" class="text-brand-700 hover:underline">{{ s.number }}</a> · {{ local(e.at) }}</span></li>{% endfor %}
+      </ul>
+      {% else %}{{ ui.empty('Nothing sent yet.') }}{% endif %}
+    {% endcall %}
+  </div>
+</div>
+
+{# ======================================================================================= #}
+{% elif tab == 'kitchens' %}
+<p class="mb-3 text-sm text-stone-500">Snack boxes go from the kitchen that serves the customer's PIN code (the same kitchens as the rest of the business). Edit a kitchen's areas on its page.</p>
+<section class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-snacks-kitchens>
+  {% if kitchens %}
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr><th class="px-5 py-2.5">Kitchen</th><th class="px-3 py-2.5">Area</th><th class="px-3 py-2.5 text-right">Plans</th><th class="px-3 py-2.5 text-right">Deliveries due</th><th class="px-3 py-2.5 text-right">Delivered</th><th class="px-5 py-2.5"></th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+    {% for row in kitchens %}{% set k = row.kitchen %}
+    <tr>
+      <td class="px-5 py-2.5"><span class="font-semibold">{{ k.name }}</span> <span class="text-xs text-stone-500">{{ k.code }}</span> {% if not k.is_active %}{{ ui.badge('Off') }}{% endif %}</td>
+      <td class="px-3 py-2.5 text-stone-600">{{ k.city }} · {{ k.postal_code }}</td>
+      <td class="px-3 py-2.5 text-right tabular-nums">{{ row.plans }}</td>
+      <td class="px-3 py-2.5 text-right tabular-nums">{{ row.due }}</td>
+      <td class="px-3 py-2.5 text-right tabular-nums">{{ row.delivered }}</td>
+      <td class="px-5 py-2.5 text-right"><a href="{{ url_for('admin_kitchen_edit', kitchen_id=k.id) }}" class="text-xs font-semibold text-brand-700 hover:underline">Open</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ ui.empty('No kitchens yet.') }}{% endif %}
+</section>
+
+{# ======================================================================================= #}
+{% elif tab == 'payouts' %}
+<form method="get" class="mb-4 flex flex-wrap items-end gap-2">
+  <input type="hidden" name="tab" value="payouts">
+  {{ field('From', 'from', days[0].isoformat(), type='date', width='w-40') }}
+  {{ field('To', 'to', days[1].isoformat(), type='date', width='w-40') }}
+  <button class="rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white">Show</button>
+  <a href="{{ url_for('admin_snacks_payouts_csv') }}?from={{ days[0] }}&to={{ days[1] }}" class="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200">CSV</a>
+</form>
+<p class="mb-3 text-sm text-stone-500">Delivered snack boxes by kitchen: what customers paid, and what each kitchen is owed (PPP × packs). Test payments are left out.</p>
+<section class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-snacks-payouts>
+  {% if payouts %}
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr><th class="px-5 py-2.5">Kitchen</th><th class="px-3 py-2.5 text-right">Deliveries</th><th class="px-3 py-2.5 text-right">Paid by customers</th><th class="px-5 py-2.5 text-right">Owed to kitchen</th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+    {% for row in payouts %}<tr><td class="px-5 py-2.5 font-semibold">{{ row.name or 'No kitchen' }}</td><td class="px-3 py-2.5 text-right tabular-nums">{{ row.count }}</td><td class="px-3 py-2.5 text-right tabular-nums">{{ rules.show(row.sales) }}</td><td class="px-5 py-2.5 text-right font-semibold tabular-nums">{{ rules.show(row.owed) }}</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  {% else %}{{ ui.empty('Nothing delivered in these days.') }}{% endif %}
+</section>
+
+{# ======================================================================================= #}
+{% elif tab == 'customers' %}
+<form method="get" class="flex flex-wrap items-center gap-2">
+  <input type="hidden" name="tab" value="customers">
+  {{ ui.search('q', q, 'Search name, number or ID') }}
+  <button class="rounded-lg bg-stone-900 px-3 py-2 text-sm font-semibold text-white">Search</button>
+</form>
+<p class="mt-3 text-xs text-stone-500"><b>Delete</b> is for testing: the bot forgets the number (its Sweet &amp; Snacks leads and plans, and its party orders and chat where nothing was really paid), so its next message starts as a brand-new lead.</p>
+<section class="mt-3 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-snacks-customers>
+  {% if people %}
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs uppercase tracking-wider text-stone-500"><tr><th class="px-5 py-2.5">Customer</th><th class="px-3 py-2.5">Latest</th><th class="px-3 py-2.5 text-right">Paid</th><th class="px-3 py-2.5 text-right">Points</th><th class="px-3 py-2.5">Offers</th><th class="px-5 py-2.5"></th></tr></thead>
+    <tbody class="divide-y divide-stone-100">
+    {% for p in people %}
+    <tr class="align-top">
+      <td class="px-5 py-3"><div class="flex items-center gap-3">{{ ui.avatar(p.name, p.number) }}<div><p class="font-medium text-stone-800">{{ p.name or '—' }}</p><p class="text-xs text-stone-500">+{{ p.number }}{% if p.email %} · {{ p.email }}{% endif %}</p></div></div></td>
+      <td class="px-3 py-3"><a href="{{ url(sub=p.latest.number) }}" class="font-semibold text-brand-700 hover:underline">{{ p.latest.number }}</a>{% if p.plans > 1 %} <span class="text-xs text-stone-500">+{{ p.plans - 1 }} more</span>{% endif %}<div class="mt-0.5">{{ status_badge(p.latest) }}</div></td>
+      <td class="px-3 py-3 text-right tabular-nums">{{ rules.show(p.paid) }}</td>
+      <td class="px-3 py-3 text-right tabular-nums">{{ (balances.get(p.number) or {}).get('points', 0) }}</td>
+      <td class="px-3 py-3">{{ ui.badge('Yes', 'good') if p.consent else ui.badge('No') }}</td>
+      <td class="px-5 py-3">
+        <div class="flex justify-end gap-1">
+          <details class="relative">
+            <summary class="cursor-pointer list-none rounded-lg px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50">Edit</summary>
+            <form method="post" action="{{ url_for('admin_snacks_customer') }}" class="absolute right-0 z-20 mt-1 grid w-64 gap-2 rounded-xl bg-white p-3 text-left shadow-lg ring-1 ring-stone-200">
+              <input type="hidden" name="number" value="{{ p.number }}"><input type="hidden" name="q" value="{{ q }}">
+              {{ field('Name', 'name', p.name) }}{{ field('Email', 'email', p.email, type='email') }}
+              <button class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">Save</button>
+            </form>
+          </details>
+          <form method="post" action="{{ url_for('admin_snacks_customer_delete') }}" onsubmit="return confirm({{ ('Delete +' ~ p.number ~ '? The bot forgets them (Sweet & Snacks, and party orders and chat where nothing was really paid). This cannot be undone.') | tojson }})" data-snacks-delete>
+            <input type="hidden" name="number" value="{{ p.number }}">
+            <button class="rounded-lg px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">Delete</button>
+          </form>
+        </div>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}{{ ui.empty('Nobody yet.' if not q else 'Nobody matches “' ~ q ~ '”.') }}{% endif %}
+</section>
+
+{# ======================================================================================= #}
+{% elif tab == 'messages' %}
+<form method="post" action="{{ url_for('admin_snacks_messages') }}" class="space-y-3" data-snacks-messages>
+  <p class="text-sm text-stone-500">Everything the bot says for Sweet &amp; Snacks. Words in {braces} are filled in (e.g. {first} is their first name); keep them. Leave a box as it is to keep the default.</p>
+  {% for key, label, default, custom in texts %}
+  <details class="rounded-2xl border border-stone-200 bg-white shadow-card" {% if custom %}open{% endif %}>
+    <summary class="flex cursor-pointer items-center justify-between gap-3 px-5 py-3 text-sm"><span class="font-semibold text-stone-800">{{ label }}</span>{% if custom %}{{ ui.badge('Edited', 'info') }}{% endif %}</summary>
+    <div class="border-t border-stone-100 px-5 py-3">
+      <textarea name="text_{{ key }}" rows="{{ [3, (custom or default).count('\n') + 2] | max }}" class="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-[13px] outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">{{ custom or default }}</textarea>
+    </div>
+  </details>
+  {% endfor %}
+  <button class="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save bot replies</button>
+</form>
+
+{# ======================================================================================= #}
+{% elif tab == 'settings' %}
+<form method="post" action="{{ url_for('admin_snacks_settings') }}" class="max-w-4xl space-y-5" data-snacks-settings>
+  <input type="hidden" name="section" value="main">
+  {% call ui.card('Who it answers') %}
+    <div class="grid gap-2">
+      {% for key, label in modes.items() %}
+      <label class="flex items-start gap-3 rounded-xl border px-3.5 py-2.5 {{ 'border-brand-500 bg-brand-50' if cfg.mode == key else 'border-stone-200' }}">
+        <input type="radio" name="mode" value="{{ key }}" {% if cfg.mode == key %}checked{% endif %} class="mt-0.5 h-4 w-4 text-brand-600">
+        <span class="text-sm text-stone-800">{{ label }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="mt-4 grid gap-4 sm:grid-cols-2">
+      {{ area('Test numbers', 'test_numbers', cfg.test_numbers | join('\n'), 'One per line, with the country code (91…)') }}
+      <div class="space-y-3">{{ toggle('Test payments in Test mode', 'test_payments', cfg.test_payments, 'The test numbers pay with a test payment: nobody is charged') }}</div>
+      {{ area('Keywords that start it', 'keywords', cfg.keywords | join('\n'), 'One per line. Also the WhatsApp menu buttons.') }}
+      {{ area('Team numbers (alerts)', 'team_numbers', cfg.team_numbers | join('\n'), 'Told on WhatsApp when a plan is paid or needs the team') }}
+    </div>
+  {% endcall %}
+  {% call ui.card('Plans and delivery days', 'Flow steps 4 and 9') %}
+    <div class="grid gap-4 sm:grid-cols-3">
+      {{ field('Every 15 days: deliveries a month', 'fortnightly_deliveries', cfg.fortnightly_deliveries, type='number', min=1, max=4) }}
+      {{ field('Monthly: deliveries to choose from', 'monthly_deliveries', cfg.monthly_deliveries | join(', '), 'e.g. 3, 4') }}
+      <label class="block"><span class="text-xs font-medium text-stone-600">Delivery day</span>
+        <select name="delivery_weekday" class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm">
+          {% for d in c.WEEKDAYS %}<option value="{{ loop.index0 }}" {% if loop.index0 == cfg.delivery_weekday %}selected{% endif %}>{{ d }}</option>{% endfor %}
+        </select></label>
+      <div class="sm:col-span-3">{{ area('Time slots', 'time_slots', cfg.time_slots | join('\n'), 'One per line. The first one is picked for the customer to start with.', rows=3) }}</div>
+      {{ field('First delivery: at least (days)', 'min_lead_days', cfg.min_lead_days, type='number', min=0, max=30) }}
+      {{ field('One-time: choose within (days)', 'one_time_days', cfg.one_time_days, type='number', min=1, max=60) }}
+      {{ field('Timezone', 'timezone', cfg.timezone) }}
+      {{ field('Review reminder: days before', 'review_days_before', cfg.review_days_before, type='number', min=1, max=20) }}
+      {{ field('Cutoff: days before', 'cutoff_days_before', cfg.cutoff_days_before, type='number', min=0, max=15) }}
+      {{ field('Payment link open (hours)', 'payment_link_hours', cfg.payment_link_hours, type='number', min=1, max=168) }}
+    </div>
+  {% endcall %}
+  {% call ui.card('Money', 'Menu prices include tax') %}
+    <div class="grid gap-4 sm:grid-cols-2">
+      {{ field('Smallest box per delivery (₹)', 'min_box_value', cfg.min_box_value) }}
+      {{ field('Delivery fee per delivery (₹)', 'delivery_fee', cfg.delivery_fee) }}
+      {{ field('Free delivery from a box of (₹, 0 = never)', 'free_delivery_above', cfg.free_delivery_above) }}
+      {{ field('Subscription saving (%)', 'subscription_discount_percent', cfg.subscription_discount_percent, 'Off each subscription cycle; never a one-time order') }}
+      <div class="sm:col-span-2 space-y-3">
+        {{ toggle('Send the one payment reminder', 'payment_reminder', cfg.payment_reminder) }}
+        {{ toggle('Automatic billing (UPI AutoPay)', 'auto_debit', cfg.auto_debit, 'Not set up yet: it needs Razorpay Subscriptions / UPI AutoPay on the account. Until then every cycle is paid by a link, and a customer who asks for automatic is told so.', disabled=not cfg.auto_debit) }}
+        {% if not cfg.auto_debit %}<input type="hidden" name="auto_debit" value="">{% endif %}
+      </div>
+    </div>
+  {% endcall %}
+  {% call ui.card('Consent') %}
+    {{ field('Asked on the review step (unticked)', 'consent_text', cfg.consent_text) }}
+  {% endcall %}
+  <button class="rounded-lg bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save settings</button>
+</form>
+{% endif %}
+{% endblock %}

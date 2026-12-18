@@ -145,7 +145,9 @@ async def test_each_business_has_its_own_scheduled_jobs():
           "kitchen_alerts", "nudges", "menu_photos", "slot_generation", "settings_refresh",
           # Party Orders' follow-ups and Shiprocket riders (app/party/): each
           # business's own; idle while it is off or no rider is booked.
-          "party_nudges", "party_delivery"}
+          "party_nudges", "party_delivery",
+          # Sweet & Snacks' cycle (app/snacks/): each business's own; idle while it is off.
+          "snacks_cycles"}
     others = {f"{t.key}_{name}" for t in tenants.enabled() if not t.is_default for name in us}
     # DST India's own CRM has two jobs more (everyday ordering's outbox and
     # Party Orders' leads, app/party/crm.py); Shero US's list is unchanged.

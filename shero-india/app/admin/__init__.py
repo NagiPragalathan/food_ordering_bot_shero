@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 
 from app.admin.deps import keep_to_one_business
 from app.party import admin as party_admin
+from app.snacks import admin as snacks_admin
 from app.sft import admin as sft_admin
 
 from app.admin.routes import (auth, bot_replies, customers, dashboard, deliveries, feedback,
@@ -33,6 +34,8 @@ router.include_router(feedback.router)
 router.include_router(notifications.router)
 # Party Orders: /admin/party, in each business (app/party/admin.py).
 router.include_router(party_admin.router)
+# Sweet & Snacks: /admin/snacks, a dashboard of its own (app/snacks/admin.py).
+router.include_router(snacks_admin.router)
 # Shero Food Training: /admin/sft, its own tab beside the businesses (app/sft/admin.py).
 router.include_router(sft_admin.router)
 

@@ -30,6 +30,7 @@ from app.db.session import get_session
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
 from app.party import payments as party_payments
+from app.snacks import payments as snacks_payments
 from app.services import orders as order_service
 from app.services import payments
 
@@ -71,6 +72,10 @@ async def razorpay_webhook(
     party = await party_payments.handle_webhook(session, kind, link, payment)
     if party is not None:
         return party
+    # ...nor is a Sweet & Snacks cycle's (app/snacks/payments.py).
+    snacks = await snacks_payments.handle_webhook(session, kind, link, payment)
+    if snacks is not None:
+        return snacks
 
     order = await find_order(session, link)
     if order is None:
