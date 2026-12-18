@@ -3,8 +3,7 @@
 
 For each open, unpaid order that is not with an executive:
 
-    Later       "check back on <day>": the bot asks again then (Yes, Proceed /
-                Later / No)
+    Later       "check back on <day>": the bot asks again then (Yes, Proceed)
     Nudges      quiet at a stage: its reminders, timed from the customer's
                 last move (PartyConfig.nudge_hours, the retargeting table):
                   event details  1 h, 24 h      location  2 h, 24 h
@@ -137,7 +136,7 @@ async def _later(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> 
         return True
     ok = await sending.buttons(session, order,
                                c.say(cfg, "later_due", first=orders.first(order)),
-                               [c.B_YES, c.B_LATER, c.B_NO], what="later_due")
+                               [c.B_YES], what="later_due")
     order.step = c.PROCEED
     await event(session, order, "nudge", "Later check-in sent" if ok else "Later check-in (failed)",
                 data={"what": "later_due", "how": "buttons" if ok else ""})

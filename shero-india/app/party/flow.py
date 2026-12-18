@@ -4,7 +4,8 @@ bot's answer out.
     1  Entry      "Party Order" (a keyword, or the welcome menu's button):
                   the welcome, with Start Party Order
     2  Details    their name (asked when unknown); the number is the one they
-                  write from, shown back with: Yes, Proceed / Later / No
+                  write from, shown back with: Yes, Proceed (typed "later" or
+                  "no" still work)
                     Yes    -> their email, only while that question is
                               switched on (Skip is offered), then 3
                     Later  -> when to check back; the bot writes then
@@ -234,7 +235,7 @@ async def _after_name(session, order, cfg) -> str:
     await sending.buttons(
         session, order,
         c.say(cfg, "proceed", first=orders.first(order), number=orders.masked(order)),
-        [c.B_YES, c.B_LATER, c.B_NO], what="proceed")
+        [c.B_YES], what="proceed")
     order.step = c.PROCEED
     return "asked to proceed"
 
@@ -424,6 +425,34 @@ async def quote_changes(session, order, cfg) -> str:
 
 
 # --- the team ---------------------------------------------------------------------------
+async def after_closing(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
+                        order: PartyOrder) -> str:
+    """A customer writes after the team closed their party order (router:
+    within orders.CLOSED_REPLY_DAYS). Told once that it is closed, with Start
+    Party Order and Talk to our team; asking for the team, or writing again
+    within orders.CLOSED_REPLY_HOURS, reopens it for the team (owner, 17 Dec
+    2026: before, nobody answered at all)."""
+    said = normalise(ev.text or ev.reply_title or "")
+    order.last_inbound_at = now()
+    await event(session, order, "said", _said(ev), data={"reply_id": ev.reply_id or None})
+    if said in c.STOP_WORDS:
+        order.opted_out = True
+        order.retarget_tag = c.RT_SUPPRESSED
+        order.followup_at = None
+        await sending.text(session, order, c.say(cfg, "stopped"), what="stopped")
+        return "stopped"
+    wants_team = ev.reply_id == c.B_TEAM.id or said in c.TEAM_WORDS
+    if wants_team or await orders.told_closed_lately(session, order):
+        await orders.reopen(session, order, "The customer wrote after the order was closed")
+        await to_team(session, order, cfg, "Wrote again after the order was closed")
+        return "after closing: to the team"
+    await sending.buttons(session, order, c.say(cfg, "closed_again", number=order.number,
+                                                first=orders.first(order)),
+                          (c.B_START, c.B_TEAM), what="closed again")
+    await event(session, order, "closed_reply", "Told the order is closed")
+    return "after closing: told it is closed"
+
+
 async def to_team(session, order, cfg, reason: str, *, tell: bool = True) -> None:
     """Hand the chat to an executive: the bot goes quiet until handed back."""
     if tell:

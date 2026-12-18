@@ -89,7 +89,7 @@ class PartyConfig(BaseModel):
 
     # The questions on WhatsApp before the link. The name is always asked.
     ask_email: bool = False
-    # "Shall we plan your event?": Yes, Proceed / Later / No.
+    # "Shall we plan your event?": Yes, Proceed (typed "later" / "no" work too).
     ask_proceed: bool = True
 
     # The party page.

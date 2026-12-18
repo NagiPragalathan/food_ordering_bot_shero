@@ -135,3 +135,55 @@ async def test_live_mode_answers_everyone(session, cfg, rec):
     await config.save(session, {**cfg.model_dump(), "mode": "live"}, "t")
     taken = await router.route(session, event("party", number="919999900000"))
     assert taken["reason"] == "party: welcome"
+
+
+async def _closed(session, cfg, rec, *, days_ago: float = 0):
+    order = await to_link(session, cfg)
+    order.closed_at = orders.now() - timedelta(days=days_ago)
+    order.closed_reason = "closed by the team"
+    await session.flush()
+    rec.sent.clear()
+    return order
+
+
+async def test_after_the_team_closes_it_the_customer_is_answered(session, cfg, rec):
+    """17 Dec 2026: after the team closed PO-261217-LVX9K, the customer's "hi"
+    went to the ordering bot (keywords only) and nobody answered. Now: told it
+    is closed, with Start Party Order and Talk to our team."""
+    order = await _closed(session, cfg, rec)
+    taken = await router.route(session, event("hi"))
+    assert taken["reason"] == "party: after closing: told it is closed"
+    assert order.number in rec.last()[1] or order.number in str(rec.last())
+    assert ("party:start", "Start Party Order") in rec.last()[2]
+    assert ("party:team", "Talk to our team") in rec.last()[2]
+    assert order.closed_at is not None                       # still closed after one message
+    # Writing again the same day: the order comes back for the team.
+    again = await router.route(session, event("hello?"))
+    assert again["reason"] == "party: after closing: to the team"
+    assert order.closed_at is None and order.needs_executive and order.with_team
+
+
+async def test_talk_to_our_team_after_closing_reopens_it_for_the_team(session, cfg, rec):
+    order = await _closed(session, cfg, rec)
+    taken = await router.route(session, event(button="party:team", title="Talk to our team"))
+    assert taken["reason"] == "party: after closing: to the team"
+    assert order.closed_at is None and order.needs_executive
+    assert await orders.current(session, NUMBER) is order        # back on the open list
+
+
+async def test_after_closing_food_keywords_and_old_orders_stay_the_ordering_bots(session, cfg, rec):
+    await _closed(session, cfg, rec)
+    assert await router.route(session, event("Hungry Now? Order Food")) is None
+    assert await router.route(session, event(button="cart:checkout", title="Checkout")) is None
+
+
+async def test_an_order_closed_long_ago_is_left_to_the_ordering_bot(session, cfg, rec):
+    await _closed(session, cfg, rec, days_ago=orders.CLOSED_REPLY_DAYS + 1)
+    assert await router.route(session, event("hi")) is None
+
+
+async def test_start_party_order_after_closing_starts_a_new_one(session, cfg, rec):
+    old = await _closed(session, cfg, rec)
+    await router.route(session, event(button="party:start", title="Start Party Order"))
+    new = await orders.current(session, NUMBER)
+    assert new is not None and new.id != old.id and old.closed_at is not None

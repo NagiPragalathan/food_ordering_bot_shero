@@ -706,7 +706,7 @@
   {% call ui.card('Questions on WhatsApp', 'The name is always asked. Everything about the event is on the party page.') %}
   <div class="grid gap-4">
     {{ toggle('Ask for their email', 'ask_email', cfg.ask_email, 'On: the bot asks for an email after the name (the customer can tap Skip). Off: it is never asked.') }}
-    {{ toggle('Ask "Shall we plan your event?"', 'ask_proceed', cfg.ask_proceed, 'Shows their number with Yes, Proceed / Later / No. Off: the link goes right after the name.') }}
+    {{ toggle('Ask "Shall we plan your event?"', 'ask_proceed', cfg.ask_proceed, 'Shows their number with Yes, Proceed. Off: the link goes right after the name.') }}
   </div>
   {% endcall %}
 
@@ -907,7 +907,7 @@
 <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
   <header class="border-b border-stone-100 px-5 py-4">
     <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Later check-in</h2>
-    <p class="mt-0.5 text-xs text-stone-500">A customer who taps Later picks a day; on that day, inside the send hours, the bot asks "Shall we plan your event?" again (Yes, Proceed / Later / No). After WhatsApp's 24 hours, the template below goes instead; their reply brings the question back. With "Nothing", an executive is asked to call.</p>
+    <p class="mt-0.5 text-xs text-stone-500">A customer who types later picks a day; on that day, inside the send hours, the bot asks "Shall we plan your event?" again (Yes, Proceed). After WhatsApp's 24 hours, the template below goes instead; their reply brings the question back. With "Nothing", an executive is asked to call.</p>
   </header>
   <div class="overflow-x-auto">
   <table class="min-w-full text-sm">

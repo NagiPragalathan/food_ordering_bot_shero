@@ -47,6 +47,10 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
     if not cfg.answers(event.whatsapp_number):
         return None
     order = await orders.current(session, event.whatsapp_number)
+    if order is None and (not asked_for(event, cfg) or event.reply_id == c.B_TEAM.id):
+        closed = await orders.recently_closed(session, event.whatsapp_number)
+        if closed is not None and _after_closing(event):
+            return await _closed(session, event, cfg, closed)
     if not wants(event, order, cfg):
         return None
     if not asked_for(event, cfg) and await _typing_a_food_order(session, event, order):
@@ -58,6 +62,25 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
     except Exception:
         log.exception("party_flow_failed", number_tail=event.whatsapp_number[-4:])
         raise
+    log.info("party_message_handled", outcome=outcome, number_tail=event.whatsapp_number[-4:])
+    return {"status": "ok", "reason": f"party: {outcome}"}
+
+
+def _after_closing(event: InboundEvent) -> bool:
+    """A message for a recently closed party order: anything but another
+    flow's button or one of the ordering bot's own keywords ("Order Food")."""
+    if event.reply_id and event.reply_id != c.B_TEAM.id:
+        return False
+    return not _for_the_ordering_bot(event)
+
+
+async def _closed(session: AsyncSession, event: InboundEvent, cfg: PartyConfig,
+                  order: PartyOrder) -> dict | None:
+    if await _typing_a_food_order(session, event, order):
+        return None
+    if not await _claim(session, event):
+        return {"status": "ignored", "reason": "party: duplicate"}
+    outcome = await flow.after_closing(session, event, cfg, order)
     log.info("party_message_handled", outcome=outcome, number_tail=event.whatsapp_number[-4:])
     return {"status": "ok", "reason": f"party: {outcome}"}
 

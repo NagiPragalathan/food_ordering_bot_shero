@@ -75,7 +75,7 @@ IDLE, WELCOME, ASK_NAME, PROCEED, ASK_EMAIL = "idle", "welcome", "ask_name", "pr
 LATER_WHEN, ON_PAGE, REVIEW, PAY, PAID, FEEDBACK, DONE = (
     "later_when", "on_page", "review", "pay", "paid", "feedback", "done")
 STEP_LABELS = {IDLE: "nothing", WELCOME: "Start Party Order", ASK_NAME: "their name",
-               PROCEED: "Yes, Proceed / Later / No", ASK_EMAIL: "their email",
+               PROCEED: "Yes, Proceed", ASK_EMAIL: "their email",
                LATER_WHEN: "when to check back", ON_PAGE: "the party page",
                REVIEW: "the executive's quote", PAY: "the payment", PAID: "the event",
                FEEDBACK: "their feedback", DONE: "nothing"}
@@ -101,6 +101,9 @@ class Button:
 B_START = Button("party:start", "Start Party Order")
 B_TRACK = Button("party:track", "Track Existing Order")
 B_YES = Button("party:yes", "Yes, Proceed")
+# Later and No are no longer buttons (Anand, 18 Dec 2026): "Shall we plan your
+# event?" has Yes, Proceed only. Typed "later" or "no" still work (LATER_WORDS,
+# NO_WORDS), and taps on the old buttons in earlier chats too.
 B_LATER = Button("party:later", "Later")
 B_NO = Button("party:no", "No")
 B_SKIP_EMAIL = Button("party:skip_email", "Skip")
@@ -146,7 +149,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "track_none": ("Track Existing Order: no order yet",
                    "We couldn't find a party order from this number yet. Tap *Start Party "
                    "Order* to plan one. 🎉"),
-    "ask_name": ("Asking the name", "Lovely! May I know your name?"),
+    "ask_name": ("Asking the name", "May I know your name?"),
     "name_reask": ("Name not understood", "Sorry, I didn't catch that. Please type your name."),
     "proceed": ("Confirming the number",
                 "Thanks {first}! 🙌\nWe'll use this WhatsApp number ({number}) for your party "
@@ -222,6 +225,9 @@ TEXTS: dict[str, tuple[str, str]] = {
     "closed": ("An executive closed it",
                "Your party order request *{number}* has been closed. Send *Party Order* any time "
                "to plan a new event."),
+    "closed_again": ("They wrote after it was closed",
+                     "Your party order *{number}* was closed by our team, {first}. Tap *Start "
+                     "Party Order* to plan a new one, or *Talk to our team*."),
     # The nudges, by rule and by how many went before.
     "nudge_details_1": ("Reminder: event details",
                         "Hi {first}, your party page is ready. Add your event date, guests and "
