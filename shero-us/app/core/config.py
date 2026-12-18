@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # team's name (integrations/gallabox/client.py handover_to_agent).
     # Empty: nobody; the chat stays in Unassigned, the team bell still rings.
     gallabox_handover_to: str = ""
+    # New leads: the agents an unassigned Gallabox chat goes to when a customer
+    # writes (emails, comma-separated; several share them out, fewest open
+    # chats first). Empty: off (owner, 18 Dec 2026: SMO US to SHF - US).
+    gallabox_lead_agents: str = ""
     # The business's own WhatsApp number, digits with country code
     # (e.g. 14438011011). Powers the "Open WhatsApp" button after a web
     # order; left empty, the page simply does not show it.

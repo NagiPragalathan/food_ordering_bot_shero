@@ -78,3 +78,60 @@ async def test_a_gallabox_failure_never_breaks_the_chat(gallabox, monkeypatch):
         raise RuntimeError("Gallabox is down")
     monkeypatch.setattr(gallabox, "post", broken)
     assert await gallabox.handover_to_agent("13015550142") == {}
+
+
+def _chats(*rows):
+    return [{"id": cid, "assigneeType": kind, "assigneeId": who, "contact": {"formattedPhone": [phone]}}
+            for cid, phone, kind, who in rows]
+
+
+async def test_a_new_lead_goes_to_the_lead_agent(gallabox, monkeypatch):
+    """Owner, 18 Dec 2026: SMO US leads sat in Unassigned from 17 Dec; each
+    goes to SHF - US now."""
+    monkeypatch.setattr(settings, "gallabox_lead_agents", "anand@shero.test")
+    chats = _chats(("c-new", "+1 301 555 0142", None, None), ("c-taken", "+1 410 555 0100", "user", "u-other"))
+
+    async def get(url, **kw):
+        gallabox.calls.append(("GET", url, kw.get("params")))
+        return USERS if url.endswith("/users") else chats
+    monkeypatch.setattr(gallabox, "get", get)
+    assert await gallabox.assign_lead("13015550142") == "anand@shero.test"
+    assert gallabox.calls[-1] == ("POST", f"/accounts/{ACC}/conversations/c-new/assign", {"userId": "u-anand"})
+    # Someone already on it, or a Gallabox bot: left alone.
+    gallabox.calls.clear()
+    assert await gallabox.assign_lead("14105550100") is None
+    assert not [c for c in gallabox.calls if c[0] == "POST"]
+
+
+async def test_several_lead_agents_share_them_out(gallabox, monkeypatch):
+    monkeypatch.setattr(settings, "gallabox_lead_agents", "anand@shero.test, other@shero.test")
+    users = [{**u, "accounts": [{"availability": "Available"}]} for u in USERS]
+    chats = _chats(("c-new", "+1 301 555 0142", None, None), ("c1", "1", "user", "u-anand"), ("c2", "2", "user", "u-anand"))
+
+    async def get(url, **kw):
+        return users if url.endswith("/users") else chats
+    monkeypatch.setattr(gallabox, "get", get)
+    assert await gallabox.assign_lead("13015550142") == "other@shero.test"      # fewer open chats
+
+
+async def test_no_lead_agents_means_nothing_is_called(gallabox, monkeypatch):
+    monkeypatch.setattr(settings, "gallabox_lead_agents", "")
+    assert await gallabox.assign_lead("13015550142") is None and gallabox.calls == []
+
+
+async def test_the_webhook_hands_each_customer_to_the_assigner_once(monkeypatch):
+    from app.api.routes import webhooks_gallabox as hook
+    from app.core import tenants
+    started = []
+
+    class Loop:
+        def create_task(self, coro):
+            started.append(coro)
+            coro.close()
+    monkeypatch.setattr("asyncio.get_running_loop", lambda: Loop())
+    monkeypatch.setattr(settings, "gallabox_lead_agents", "anand@shero.test")
+    hook._lead_checked.clear()
+    hook._assign_lead_later(tenants.US, "13015550142")
+    hook._assign_lead_later(tenants.US, "13015550142")      # within 30 minutes: not again
+    hook._assign_lead_later(None, "13015550199")            # another team's number: never
+    assert len(started) == 1

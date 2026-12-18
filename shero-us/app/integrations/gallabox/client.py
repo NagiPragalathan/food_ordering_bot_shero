@@ -180,6 +180,43 @@ class GallaboxClient(ApiClient):
             log.error("handover_assign_failed", to=mask_phone(to), assignee=target, error=str(exc)[:300])
             return {}
 
+    async def assign_lead(self, to: str) -> str | None:
+        """A customer wrote: if their open Gallabox chat has nobody on it, give
+        it to a lead agent (GALLABOX_LEAD_AGENTS; several share them out,
+        fewest open chats first, Available ones before Away). Owner, 18 Dec
+        2026: new SMO US leads sat in Unassigned from 17 Dec. A chat already
+        with a person or a Gallabox bot is left alone. Returns the agent's
+        email, or None. Never raises: a lead is never lost over this."""
+        agents = [a.strip().lower() for a in (settings.gallabox_lead_agents or "").split(",") if a.strip()]
+        if not agents or not settings.gallabox_account_id:
+            return None
+        try:
+            acc = settings.gallabox_account_id
+            chats = await self._open_conversations()
+            mine = self._find(chats, to)
+            if mine is None or mine.get("assigneeType") or mine.get("assigneeId"):
+                return None
+            users = {str(u.get("email") or "").strip().lower(): u for u in await self.get(f"/accounts/{acc}/users") or []}
+            known = [a for a in agents if a in users]
+            if not known:
+                log.error("lead_agents_not_found", agents=agents)
+                return None
+            load = {}
+            for chat in chats:
+                if chat.get("assigneeType") == "user":
+                    load[chat.get("assigneeId")] = load.get(chat.get("assigneeId"), 0) + 1
+
+            def available(email: str) -> bool:
+                return any(str(a.get("availability") or "").lower() == "available"
+                           for a in users[email].get("accounts") or [])
+            pick = min(known, key=lambda e: (not available(e), load.get(users[e]["id"], 0), known.index(e)))
+            await self.post(f"/accounts/{acc}/conversations/{mine['id']}/assign", json={"userId": users[pick]["id"]})
+            log.info("lead_assigned", to=mask_phone(to), agent=pick)
+            return pick
+        except Exception as exc:  # noqa: BLE001 - never lose a lead over an assignment
+            log.error("lead_assign_failed", to=mask_phone(to), error=str(exc)[:300])
+            return None
+
     async def _assignee(self, target: str) -> dict | None:
         """{"userId"} for an agent's email, {"teamId"} for a team's name (any case)."""
         acc = settings.gallabox_account_id
@@ -198,12 +235,22 @@ class GallaboxClient(ApiClient):
         """The customer's open conversation on this business's channel: the
         list has the channel's recent open chats (the one that just asked for
         a person among them); matched on the phone's last 10 digits."""
+        found = self._find(await self._open_conversations(), to)
+        return str(found["id"]) if found else None
+
+    async def _open_conversations(self) -> list[dict]:
+        """The channel's recent open chats (Gallabox gives the latest 100)."""
+        found = await self.get(f"/accounts/{settings.gallabox_account_id}/conversations",
+                               params={"channelId": channel_id(), "status": "OPEN", "limit": 100}) or []
+        return found if isinstance(found, list) else []
+
+    @staticmethod
+    def _find(chats: list[dict], to: str) -> dict | None:
+        """The chat whose contact's phone ends in the same 10 digits."""
         want = normalise_phone(to)[-10:]
         if not want:
             return None
-        found = await self.get(f"/accounts/{settings.gallabox_account_id}/conversations",
-                               params={"channelId": channel_id(), "status": "OPEN", "limit": 100}) or []
-        for conv in found if isinstance(found, list) else []:
+        for conv in chats:
             contact = conv.get("contact") or {}
             phones = contact.get("formattedPhone") or contact.get("phone") or []
             if isinstance(phones, str):
@@ -211,7 +258,7 @@ class GallaboxClient(ApiClient):
             for phone in phones:
                 raw = phone.get("phoneNumber") if isinstance(phone, dict) else phone
                 if normalise_phone(str(raw or ""))[-10:] == want:
-                    return str(conv.get("id"))
+                    return conv
         return None
 
 

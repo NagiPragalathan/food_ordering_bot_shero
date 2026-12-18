@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import tenants
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.security import verify_gallabox_token
 from app.db.session import get_session, session_scope
@@ -69,6 +70,10 @@ async def gallabox_webhook(
 
     event = parse_inbound(body)
     event_name = request.headers.get("x-event-name") or str(body.get("event") or "")
+    # A customer wrote: their Gallabox chat goes to a lead agent if nobody is
+    # on it (owner, 18 Dec 2026), in the background so the reply is not held.
+    if event.whatsapp_number and not delivery.is_status_event(event_name, body):
+        _assign_lead_later(channel.tenant_for(event), event.whatsapp_number)
 
     # Shero Food Training (app/sft/) first: its own number, or a chat that
     # asks for it on Shero US's. Off, or not SFT's: it changes nothing here.
@@ -96,6 +101,40 @@ async def gallabox_webhook(
             async with session_scope() as own_session:
                 return await _handle(body, event, event_name, own_session)
     return await _handle(body, event, event_name, session)
+
+
+# A customer is looked at once per LEAD_CHECK_SECONDS: one Gallabox list call
+# then, not one per message.
+LEAD_CHECK_SECONDS = 30 * 60
+_lead_checked: dict[tuple[str, str], float] = {}
+
+
+def _assign_lead_later(tenant, number: str) -> None:
+    """Assign the customer's Gallabox chat to a lead agent, in the background
+    (integrations/gallabox/client.py assign_lead); off where no agents are set."""
+    import asyncio
+    import time
+
+    from app.integrations.gallabox.client import gallabox
+
+    if tenant is None:
+        return
+    with tenants.use(tenant):
+        if not (settings.gallabox_lead_agents or "").strip():
+            return
+    key, now = (tenant.key, number[-10:]), time.monotonic()
+    if now - _lead_checked.get(key, -LEAD_CHECK_SECONDS) < LEAD_CHECK_SECONDS:
+        return
+    _lead_checked[key] = now
+    if len(_lead_checked) > 5000:
+        _lead_checked.clear()
+
+    async def run() -> None:
+        # Gallabox opens the conversation as the message arrives: give it a moment.
+        await asyncio.sleep(3)
+        with tenants.use(tenant):
+            await gallabox.assign_lead(number)
+    asyncio.get_running_loop().create_task(run())
 
 
 def _shape(body: dict) -> dict:
