@@ -114,10 +114,10 @@
          [('What customers paid (delivered orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
          + ([('WhatsApp (SMO)', money(us.combined.by_channel.smo.revenue)), ('Website', money(us.combined.by_channel.website.revenue)),
              ('Party', money(us.combined.by_channel.party.revenue))] if us.channel == 'all' else []), tone='good') }}
-  {{ kpi('roas', 'Blended ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—',
+  {{ kpi('roas', 'ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—',
          'revenue ÷ ad spend' if p.bot else bot_only, '#meta-campaigns',
          [('Revenue (every channel shown)', money(k.revenue)), ('÷ Meta ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'),
-          ('Blended: website and party revenue counted against the bot\'s ads', '')]) }}
+          ('Website and party revenue are counted against the bot\'s ads too', '')]) }}
 </div>
 
 {# 2. Order status and customer mix. #}

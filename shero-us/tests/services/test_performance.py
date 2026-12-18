@@ -28,7 +28,7 @@ async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
         ["ad-spend", "leads", "cpl", "booked", "delivered", "revenue", "roas"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
-    assert stat(block, "Ad spend") == "—" and stat(block, "Blended ROAS") == "—"
+    assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
     leads = block.split('data-us-card="leads"', 1)[1].split("data-kpi-details", 1)[0]
     assert "SMO 0 · Website —" in leads
 

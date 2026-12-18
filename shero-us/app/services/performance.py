@@ -1,7 +1,7 @@
 """The SMO US Dashboard's performance overview (owner, 18 Dec 2026): the
 modules at the top of the page, in the owner's layout.
 
-  KPI row          ad spend, total leads, CPL, booked, delivered, revenue, blended ROAS
+  KPI row          ad spend, total leads, CPL, booked, delivered, revenue, ROAS
   Order status     delivered / open / cancelled as one bar, with what is behind each
   Customer mix     completed orders and revenue from new and existing customers
   Cuisine          revenue and orders per cuisine
