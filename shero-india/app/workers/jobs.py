@@ -262,6 +262,20 @@ async def send_party_nudges() -> int:
             return 0
 
 
+async def run_snack_cycles() -> int:
+    """Sweet & Snacks' recurring cycle (app/snacks/cycles.py): review
+    reminders, the cutoff with Pay Now, one payment reminder, unpaid cycles
+    skipped. Nothing while Sweet & Snacks is off."""
+    from app.snacks import cycles as snack_cycles
+
+    async with session_scope() as session:
+        try:
+            return await snack_cycles.run(session)
+        except Exception as exc:  # noqa: BLE001 - never kill the scheduler
+            log.error("snacks_cycle_job_failed", error=str(exc))
+            return 0
+
+
 async def track_party_deliveries() -> int:
     """Party Orders' booked Shiprocket riders: where each one is, and the
     customer told when it is picked up and delivered (app/party/delivery.py).

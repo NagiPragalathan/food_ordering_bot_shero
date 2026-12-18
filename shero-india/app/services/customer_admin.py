@@ -340,6 +340,18 @@ async def paid_party_orders(session: AsyncSession, number: str) -> int:
         PartyOrder.test_payment.is_(False))) or 0)
 
 
+async def paid_snack_cycles(session: AsyncSession, number: str) -> int:
+    """Sweet & Snacks cycles this number really paid for (not a test payment).
+    They stay, as paid party orders do."""
+    from app.db.models import SnackCycle, SnackSubscription
+
+    return int(await session.scalar(
+        select(func.count(SnackCycle.id))
+        .join(SnackSubscription, SnackSubscription.id == SnackCycle.subscription_id)
+        .where(SnackSubscription.whatsapp_number == _digits(number),
+               SnackCycle.paid_at.is_not(None), SnackCycle.test_payment.is_(False))) or 0)
+
+
 async def can_delete(session: AsyncSession, number: str) -> None:
     """Raises ValueError (the reason, for the admin) when the number must stay.
     Called before anything is changed, Zoho included."""
@@ -348,12 +360,41 @@ async def can_delete(session: AsyncSession, number: str) -> None:
         raise ValueError(f"+{_digits(number)} has {paid} paid party order"
                          f"{'' if paid == 1 else 's'}. Paid orders stay for the kitchens' "
                          "payouts and the sales figures, so this number can't be deleted.")
+    paid = await paid_snack_cycles(session, number)
+    if paid:
+        raise ValueError(f"+{_digits(number)} has {paid} paid Sweet & Snacks order"
+                         f"{'' if paid == 1 else 's'}. Paid orders stay for the kitchens' "
+                         "payouts and the sales figures, so this number can't be deleted.")
+
+
+async def delete_snacks(session: AsyncSession, number: str) -> int:
+    """Everything Sweet & Snacks remembers about a number (its leads, plans,
+    cycles, deliveries and timeline); how many leads or plans went. Raises
+    ValueError, changing nothing, when one was really paid for."""
+    from app.db.models import SnackCycle, SnackDelivery, SnackEvent, SnackSubscription
+
+    digits = _digits(number)
+    paid = await paid_snack_cycles(session, digits)
+    if paid:
+        raise ValueError(f"+{digits} has {paid} paid Sweet & Snacks order"
+                         f"{'' if paid == 1 else 's'}, which stay for the kitchens' payouts "
+                         "and the sales figures.")
+    ids = list((await session.execute(
+        select(SnackSubscription.id).where(SnackSubscription.whatsapp_number == digits))).scalars())
+    if ids:
+        await session.execute(delete(SnackEvent).where(SnackEvent.subscription_id.in_(ids)))
+        await session.execute(delete(SnackDelivery).where(SnackDelivery.subscription_id.in_(ids)))
+        await session.execute(delete(SnackCycle).where(SnackCycle.subscription_id.in_(ids)))
+        await session.execute(delete(SnackSubscription).where(SnackSubscription.id.in_(ids)))
+        await session.flush()
+    return len(ids)
 
 
 async def delete_number(session: AsyncSession, number: str) -> dict:
     """Everything the bots remember about a WhatsApp number, so its next
     message is a brand-new lead: the customer with their chat, orders,
-    addresses, points and nudges; their party orders; and the welcome menu's
+    addresses, points and nudges; their party orders; their Sweet & Snacks
+    leads and plans; and the welcome menu's
     note that it was sent (without which "hi" gets no menu for 24 hours).
 
     Kept: the log of messages that arrived (it stops Gallabox's retries being
@@ -363,6 +404,7 @@ async def delete_number(session: AsyncSession, number: str) -> dict:
     digits = _digits(number)
     await can_delete(session, digits)
     removed = {"orders": 0, "addresses": 0, "party_orders": 0, "customer": False}
+    removed["snacks"] = await delete_snacks(session, digits)
     party_ids = list((await session.execute(
         select(PartyOrder.id).where(PartyOrder.whatsapp_number == digits))).scalars())
     if party_ids:

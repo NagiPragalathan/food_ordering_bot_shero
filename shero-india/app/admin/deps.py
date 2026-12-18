@@ -154,6 +154,8 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     page = request.url.path
     # The page's path without the current business's prefix: /dst/admin/x -> /admin/x.
     inner = page[len(root):] if root and page.startswith(root) else page
+    if settings.dashboard_party_only and settings.dashboard_snacks_tab:
+        return _party_only_tabs(request, inner)
     parts = [p for p in inner.split("/") if p]
     inner = "/admin/" + (parts[1] if len(parts) > 1 and parts[0] == "admin" else "")
     outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
@@ -174,6 +176,24 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
         tabs.append({"key": "sft", "name": "Shero Food Training", "active": on_sft,
                      "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
     return tabs
+
+
+# A Party Orders dashboard (DASHBOARD_PARTY_ONLY, india.shero.in) holds two
+# businesses of their own, each with its own sidebar: Party Orders and Sweet &
+# Snacks (app/snacks/). Their tabs sit at the top, as SMO US / SMO India /
+# Shero Food Training do on the main dashboard.
+PARTY_ONLY_TABS = (("party", "Party Orders", "/admin/party"),
+                   ("snacks", "Sweet & Snacks", "/admin/snacks"))
+
+
+def _party_only_tabs(request: Request, inner: str) -> list[dict[str, Any]]:
+    from app.snacks import content as snacks_content
+
+    base = str(request.scope.get("root_path", ""))
+    on = "snacks" if inner.rstrip("/").startswith("/admin/snacks") else "party"
+    names = {"snacks": snacks_content.title()}
+    return [{"key": key, "name": names.get(key, name), "active": key == on,
+             "url": f"{base}{path}"} for key, name, path in PARTY_ONLY_TABS]
 
 
 def whatsapp_channel() -> dict:

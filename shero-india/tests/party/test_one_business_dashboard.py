@@ -152,3 +152,17 @@ def test_a_us_only_dashboard_keeps_food_training_and_drops_india(client, monkeyp
     moved = client.get("/dst/admin/orders")
     assert moved.status_code == 303 and moved.headers["location"] == "/admin/orders"
     assert client.get("/admin/sft").status_code == 200
+
+
+def test_sweet_and_snacks_has_no_tab_unless_it_is_switched_on(client, party_only, monkeypatch):
+    """The owner, 18 Dec 2026: no Sweet & Snacks tab on india.shero.in for now
+    (DASHBOARD_SNACKS_TAB off), so the dashboard looks as it did before. Its
+    pages still open at their own address."""
+    page = client.get(PARTY).text
+    assert "data-business-tabs" not in page
+    assert "/dst/admin/snacks" not in page
+    assert client.get("/dst/admin/snacks").status_code == 200
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "dashboard_snacks_tab", True)
+    page = client.get(PARTY).text
+    assert "data-business-tabs" in page and "/dst/admin/snacks" in page

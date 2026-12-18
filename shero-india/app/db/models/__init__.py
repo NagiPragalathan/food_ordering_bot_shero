@@ -31,6 +31,7 @@ from app.db.models.promotion import DiscountType, Placement, Promotion
 from app.db.models.push import PushSubscription
 from app.db.models.setting import AdminUser, AppSetting
 from app.db.models.sft import SftEvent, SftLead, SftOffer
+from app.db.models.snacks import SnackCycle, SnackDelivery, SnackEvent, SnackSubscription
 from app.db.models.slot import DeliverySlot, SlotHold
 from app.db.models.welcome_menu import WelcomeMenuChat
 
@@ -68,6 +69,10 @@ __all__ = [
     "Placement",
     "Promotion",
     "SftEvent",
+    "SnackCycle",
+    "SnackDelivery",
+    "SnackEvent",
+    "SnackSubscription",
     "SftLead",
     "SftOffer",
     "SlotHold",
