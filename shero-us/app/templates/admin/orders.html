@@ -95,7 +95,8 @@
               {{ row.order.created_at | local(zone=False) }} ·
               {{ row.order.item_count }} item(s)
             </div>
-            {# When each step happened, in this business's own time zone:
+            {# When each step happened, in this business's own time zone, the zone
+               written on each (owner, 18 Dec 2026: SMO US delivered times in EST):
                the kitchen's time is the one the team asks about most. #}
             {% set o = row.order %}
             {% set steps = [('Paid', o.paid_at), ('Sent to kitchen', o.sent_to_kitchen_at), ('Ready', o.ready_at),
@@ -106,7 +107,7 @@
               {% for label, when in steps %}
               <li class="flex flex-wrap gap-x-2 {{ 'font-semibold text-stone-700' if label == 'Sent to kitchen' else '' }}"
                   {% if label == 'Sent to kitchen' %}data-sent-to-kitchen{% endif %}>
-                <span class="whitespace-nowrap">{{ label }}</span><span class="whitespace-nowrap tabular-nums">{{ when | local('%d %b %H:%M', zone=False) }}</span>
+                <span class="whitespace-nowrap">{{ label }}</span><span class="whitespace-nowrap tabular-nums">{{ when | local('%d %b %H:%M') }}</span>
               </li>
               {% endfor %}
             </ul>
