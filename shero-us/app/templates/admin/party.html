@@ -1,5 +1,6 @@
 {% extends "admin/base.html" %}
 {% import "admin/_macros.html" as ui %}
+{% from "admin/_party_dish_form.html" import dish_fields with context %}
 {% block title %}{% if order is defined and order %}{{ order.number }}{% elif tabs is defined and tab in tabs %}{{ tabs[tab] }}{% else %}{{ party_name | default('Party orders') }}{% endif %}{% endblock %}
 {% block heading %}{{ party_name | default('Party orders') }}{% endblock %}
 {% block subheading %}
@@ -37,6 +38,44 @@
     </form>
   </details>
   {% endif %}
+  {% if tab == 'menu' and see_ppp %}
+  {# The party menu as a file (app/party/menu.py), as the SMO Menu page's Import from sheet. #}
+  {% if party_menu.dishes %}
+  <a href="{{ url_for('admin_party_menu_csv') }}" data-party-menu-download
+     class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+    Download CSV</a>
+  {% endif %}
+  <details class="relative" data-party-menu-upload>
+    <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+      <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9m0 0l-4 4m4-4l4 4M4 7V5a2 2 0 012-2h12a2 2 0 012 2v2"/></svg>
+      Upload CSV</summary>
+    <form method="post" action="{{ url_for('admin_party_menu') }}" enctype="multipart/form-data"
+          class="absolute right-0 z-20 mt-2 grid w-80 max-w-[calc(100vw-2rem)] gap-3 rounded-xl bg-white p-4 text-left text-xs shadow-lg ring-1 ring-stone-200"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+      <p class="text-stone-600">One row per dish and size: <b>Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu, Veg / Non-veg, Cuisine</b>. Rows with the same code are one dish; <i>no</i> under On menu hides a size.</p>
+      <p class="rounded-lg bg-amber-50 px-2.5 py-2 text-amber-900">It replaces the whole menu. A file with a mistake changes nothing and says which lines to fix.{% if party_menu.dishes %} Download the CSV first to keep a copy.{% endif %}</p>
+      <input type="file" name="file" accept=".csv,text/csv" required
+             class="block w-full text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+      <button class="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Upload and replace</button>
+    </form>
+  </details>
+  {% if party_menu.dishes %}
+  <details class="relative" data-party-menu-pictures>
+    <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+      <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l4.6-4.6a2 2 0 012.8 0L16 16m-2-2l1.6-1.6a2 2 0 012.8 0L20 14M14 8h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+      Upload pictures</summary>
+    <form method="post" action="{{ url_for('admin_party_menu_pictures') }}" enctype="multipart/form-data"
+          class="absolute right-0 z-20 mt-2 grid w-80 max-w-[calc(100vw-2rem)] gap-3 rounded-xl bg-white p-4 text-left text-xs shadow-lg ring-1 ring-stone-200"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+      <p class="text-stone-600">{{ with_pictures }} of {{ menu_counts.dishes }} dishes have a picture. Name each photo by its dish code (P01.jpg, P02.jpg …); several at once is fine. One dish's picture can also be changed under its Edit full details.</p>
+      <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required
+             class="block w-full text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+      <button class="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Upload pictures</button>
+    </form>
+  </details>
+  {% endif %}
+  {% endif %}
   {% if cfg.mode == 'live' %}{{ ui.badge('Live', 'good') }}{% elif cfg.mode == 'test' %}{{ ui.badge('Test mode', 'warn') }}{% else %}{{ ui.badge('Off') }}{% endif %}
 {% endblock %}
 
@@ -59,6 +98,8 @@
 {% macro food_mark(veg) -%}
 <span class="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border-2 align-[-2px] {{ 'border-green-700' if veg else 'border-red-700' }}" title="{{ 'Veg' if veg else 'Non-veg' }}" role="img" aria-label="{{ 'Veg' if veg else 'Non-veg' }}" data-food-mark="{{ 'veg' if veg else 'nonveg' }}"><span class="h-1.5 w-1.5 rounded-full {{ 'bg-green-700' if veg else 'bg-red-700' }}"></span></span>
 {%- endmacro %}
+
+
 
 {% macro stage_tone(o) -%}
   {%- if o.stage in (c.CONFIRMED, c.DELIVERED) %}good{% elif o.stage in (c.BULK_REVIEW, c.EXECUTIVE, c.QUOTE_SENT, c.PAYMENT_PENDING) %}warn{% else %}info{% endif -%}
@@ -1143,154 +1184,261 @@
 
 {# ====================================================================================== #}
 {% elif tab == 'menu' %}
+{# Laid out as the SMO US / SMO India Menu page (admin/menu.html): a pill per
+   cuisine and a search, "Add a dish" folded away, a folding section per
+   category, each dish's prices changed straight on its row and the rest under
+   "Edit full details". The party menu's own parts stay: sizes (trays, pieces)
+   each with its price, PPP and On menu, dish codes, Veg / Non-veg, the CSV. #}
 <section class="space-y-5" data-party-menu-tab>
-  <div class="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card">
-    <div class="max-w-2xl text-sm text-stone-600">
-      <h2 class="text-base font-semibold text-stone-900">Party menu</h2>
-      {% if party_menu.active %}
-      <p class="mt-1">The party page sells these dishes by size (a tray, or so many pieces) at the <b>Price</b> shown. {{ menu_counts.on_sale }} of {{ menu_counts.dishes }} dishes are on the menu, {{ menu_counts.sizes }} sizes in all.{% if menu_by %} Saved by {{ menu_by }}{% if menu_at %} on {{ menu_at }}{% endif %}.{% endif %}</p>
-      {% else %}
-      <p class="mt-1">No party menu yet: the party page shows the everyday menu (Settings: Cuisines on the party menu). Upload one to sell dishes by the tray.</p>
-      {% endif %}
-      {% if see_ppp %}<p class="mt-1 text-xs text-stone-500"><b>PPP</b> is what a size costs Shero. Only admins see it, here and on each order; customers never do.</p>{% endif %}
+  <p class="text-xs text-stone-500" data-party-menu-counts>
+    {% if party_menu.dishes %}{{ menu_counts.dishes }} dish{{ 'es' if menu_counts.dishes != 1 else '' }} · {{ menu_counts.on_sale }} on the menu · {{ menu_counts.sizes }} size{{ 's' if menu_counts.sizes != 1 else '' }}{% if see_ppp %} · {{ with_pictures }} with a picture{% endif %}{% if menu_by %} · saved by {{ menu_by }}{% if menu_at %} on {{ menu_at }}{% endif %}{% endif %}{% else %}No party menu yet{% endif %}
+    {% if see_ppp %}<span class="block sm:inline">{% if party_menu.dishes %} · {% endif %}<b>PPP</b> is what a size costs Shero: admins only, customers never see it.</span>{% endif %}
+  </p>
+
+  {% if party_menu.dishes %}
+  <div class="flex flex-wrap items-center gap-2" data-party-menu-pills>
+    <a href="{{ url(tab='menu', q=menu_query) }}"
+       class="rounded-lg border px-3 py-1.5 text-sm transition {% if not menu_cuisine %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">
+      All <span class="ml-0.5 text-[11px] font-normal text-stone-400">{{ menu_counts.dishes }}</span></a>
+    {% for pill in menu_pills %}
+    <a href="{{ url(tab='menu', cuisine=pill.slug, q=menu_query) }}" data-party-menu-pill="{{ pill.slug }}"
+       class="rounded-lg border px-3 py-1.5 text-sm transition {% if menu_cuisine == pill.slug %}border-brand-600 bg-brand-50 font-semibold text-brand-700{% else %}border-stone-200 bg-white text-stone-600 hover:border-stone-300{% endif %}">
+      {{ pill.name }} <span class="ml-0.5 text-[11px] font-normal text-stone-400">{{ pill.dishes }}</span>
+      {% if not pill.on_sale %}<span class="ml-1 text-[10px] text-stone-400">hidden</span>{% endif %}
+    </a>
+    {% endfor %}
+    <form method="get" action="{{ url_for('admin_party') }}" class="flex w-full gap-2 sm:ml-auto sm:w-auto" data-party-menu-search>
+      <input type="hidden" name="tab" value="menu">
+      {% if menu_cuisine %}<input type="hidden" name="cuisine" value="{{ menu_cuisine }}">{% endif %}
+      <input name="q" value="{{ menu_query }}" placeholder="Search dishes..." aria-label="Search dishes"
+             class="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 sm:w-48 sm:flex-none">
+      <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Search</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if see_ppp %}
+  <datalist id="party-menu-categories">{% for name in menu_categories %}<option value="{{ name }}">{% endfor %}</datalist>
+  <datalist id="party-menu-cuisines">{% for name in menu_cuisines %}<option value="{{ name }}">{% endfor %}</datalist>
+  {# Add a dish: the whole dish form, folded away until it is needed. #}
+  <details id="dish-form" class="group scroll-mt-20 overflow-hidden rounded-xl border border-stone-200 bg-white" data-party-dish-add {% if dish_form and not editing_dish %}open{% endif %}>
+    <summary class="flex cursor-pointer list-none items-center gap-2 px-5 py-3 hover:bg-stone-50 [&::-webkit-details-marker]:hidden">
+      <svg class="h-4 w-4 shrink-0 text-brand-600 transition-transform group-open:rotate-45" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>
+      <span class="text-sm font-semibold">Add a dish</span>
+      <span class="text-xs text-stone-500">{% if menu_pill and menu_pill.slug != 'any' %}to {{ menu_pill.name }}{% else %}to the party menu{% endif %}</span>
+    </summary>
+    <div class="border-t border-stone-200 px-5 py-4">{{ dish_fields(none) }}</div>
+  </details>
+  {% endif %}
+
+  {% if party_menu.dishes %}
+  <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3" data-party-menu-state>
+    <div class="text-sm">
+      <span class="font-semibold">{{ menu_pill.name if menu_pill else 'Party menu' }}</span>
+      <span class="text-stone-500">—
+        {% if not party_menu.active %}nothing on sale: the party page shows the everyday menu
+        {% elif menu_pill %}{{ menu_pill.on_sale }} of {{ menu_pill.dishes }} dish{{ 'es' if menu_pill.dishes != 1 else '' }} on the party page
+        {% else %}on the party page{% endif %}{% if menu_query %} · {{ menu_shown }} found for “{{ menu_query }}”{% endif %}</span>
     </div>
-    {% if see_ppp %}
     <div class="flex flex-wrap items-center gap-2">
-      <a href="{{ url(tab='menu', dish='new') }}#dish-form" class="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-700" data-party-dish-add>
-        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a dish</a>
-      {% if party_menu.dishes %}<a href="{{ url_for('admin_party_menu_csv') }}" class="rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50" data-party-menu-download>Download CSV</a>{% endif %}
-      <form method="post" action="{{ url_for('admin_party_menu') }}" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2" data-party-menu-upload
-            onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
-        <input type="file" name="file" accept=".csv,text/csv" required
-               class="block w-56 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
-        <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Upload and replace</button>
-      </form>
-      {% if party_menu.dishes %}
-      <form method="post" action="{{ url_for('admin_party_menu_clear') }}" onsubmit="return confirm('Remove the party menu? The party page will show the everyday menu again.');">
-        <button class="rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Remove</button>
+      {% if menu_query or menu_cuisine %}<a href="{{ url(tab='menu') }}" class="rounded-lg border border-stone-300 px-3 py-1.5 text-xs font-medium hover:bg-stone-50">Show every dish</a>{% endif %}
+      {% if see_ppp %}
+      <form method="post" action="{{ url_for('admin_party_menu_clear') }}" onsubmit="return confirm('Remove the whole party menu? The party page will show the everyday menu again. Download the CSV first to keep a copy.');">
+        <button class="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50">Remove the party menu</button>
       </form>
       {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if menu_groups %}
+  {% for category, dishes in menu_groups %}
+  {% set whole = menu_whole[category] %}
+  <details open class="group overflow-hidden rounded-xl border border-stone-200 bg-white" data-party-menu-category="{{ category }}">
+    <summary class="flex cursor-pointer list-none items-baseline justify-between gap-3 border-b border-stone-200 bg-stone-50 px-5 py-2.5 hover:bg-stone-100 [&::-webkit-details-marker]:hidden">
+      <h2 class="flex items-center gap-2 text-sm font-semibold">
+        <svg class="h-3.5 w-3.5 shrink-0 text-stone-400 transition-transform group-open:rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 4l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        {{ category }}{% if not whole.on %} {{ ui.badge('hidden', 'warn') }}{% endif %}
+      </h2>
+      <span class="shrink-0 text-xs text-stone-500">{{ dishes | length }} dish{{ 'es' if dishes | length != 1 else '' }}</span>
+    </summary>
+
+    <div class="divide-y divide-stone-100">
+      {% for dish in dishes %}
+      {# A row holds sibling forms (a form cannot sit inside another), as on the SMO Menu page. #}
+      <div id="dish-{{ dish.code }}" class="scroll-mt-20 px-5 py-3 hover:bg-stone-50/60" data-party-menu-dish="{{ dish.code }}">
+        <div class="flex flex-wrap items-start gap-3">
+          {% if dish.picture %}
+          <img src="{{ thumb(dish.picture) }}" alt="" loading="lazy" width="40" height="40" class="h-10 w-10 shrink-0 rounded-lg bg-stone-100 object-cover">
+          {% else %}
+          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-center text-[10px] leading-tight text-stone-400">no photo</div>
+          {% endif %}
+          <div class="min-w-0 flex-1 basis-44">
+            <div class="flex items-start gap-2">
+              <span class="mt-[3px]">{{ food_mark(dish.is_veg) }}</span>
+              <span class="text-sm font-medium text-stone-900">{{ dish.name }}{% if not dish.on_sale() %} {{ ui.badge('hidden', 'warn') }}{% endif %}</span>
+            </div>
+            <div class="mt-0.5 text-xs text-stone-500">
+              <span class="font-mono">{{ dish.code }}</span> · {{ food_labels[dish.kind] }}{% if dish.cuisine_shown %} · {{ dish.cuisine_shown }}{% endif %}
+            </div>
+            {% if dish.description %}<div class="mt-0.5 line-clamp-1 max-w-md text-xs text-stone-400" title="{{ dish.description }}">{{ dish.description }}</div>{% endif %}
+          </div>
+
+          {% if see_ppp %}
+          {# Quick edit: each size's On menu, Price and PPP only. It sends no
+             other field, so saving here cannot blank a description. On a phone
+             a size is two lines: its name and margin, then the three boxes. #}
+          <form method="post" action="{{ url_for('admin_party_menu_dish_prices') }}" id="quick-{{ dish.code }}" class="grid w-full gap-2 sm:w-auto sm:gap-1.5" data-party-quick-edit="{{ dish.code }}">
+            <input type="hidden" name="code" value="{{ dish.code }}">
+            <input type="hidden" name="back_cuisine" value="{{ menu_back.cuisine }}"><input type="hidden" name="back_q" value="{{ menu_back.q }}">
+            {% for size in dish.sizes %}
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap sm:gap-x-3 {{ 'opacity-60' if not size.on_menu else '' }}" data-party-menu-row="{{ dish.size_id(size) }}">
+              <input type="hidden" name="size_key" value="{{ size.key }}">
+              <span class="order-1 min-w-0 flex-1 truncate text-xs font-medium text-stone-700 sm:w-[5.5rem] sm:flex-none" title="{{ size.label }}">{{ size.label }}</span>
+              <span class="order-2 whitespace-nowrap text-xs tabular-nums sm:order-5 sm:w-[5.5rem]" data-party-menu-margin>
+                {%- if size.ppp is not none and size.price %}<span class="{{ 'text-emerald-700' if size.price > size.ppp else 'text-red-700' }}">{{ '%.1f' | format((size.price - size.ppp) / size.price * 100) }}% margin</span>
+                {%- else %}<span class="text-amber-700">no PPP</span>{% endif -%}
+              </span>
+              <span class="order-3 basis-full sm:hidden" aria-hidden="true"></span>
+              <label class="order-4 flex items-center gap-1.5 text-xs text-stone-500 sm:order-2">
+                <input type="checkbox" name="size_on" value="{{ loop.index0 }}" {% if size.on_menu %}checked{% endif %} class="h-3.5 w-3.5 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+                On menu</label>
+              <label class="order-5 flex items-center gap-1 text-xs text-stone-500 sm:order-3" title="What the customer pays for one {{ size.label }}">
+                Price {{ locale.symbol() }}
+                <input name="size_price" value="{{ '%.2f' | format(size.price) }}" inputmode="decimal" aria-label="Price of {{ size.label }}"
+                       class="w-[4.5rem] rounded-lg border border-stone-300 bg-white px-1.5 py-1 text-right text-sm tabular-nums outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 sm:w-20 sm:px-2"></label>
+              <label class="order-6 flex items-center gap-1 text-xs text-stone-500 sm:order-4" title="What one {{ size.label }} costs Shero (the partner's price)">
+                PPP {{ locale.symbol() }}
+                <input name="size_ppp" value="{{ '%.2f' | format(size.ppp) if size.ppp is not none else '' }}" inputmode="decimal" aria-label="PPP of {{ size.label }}"
+                       class="w-[4.5rem] rounded-lg border border-stone-300 bg-white px-1.5 py-1 text-right text-sm tabular-nums outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 sm:w-20 sm:px-2"></label>
+            </div>
+            {% endfor %}
+          </form>
+          <div class="flex items-center gap-2 self-end">
+            <button form="quick-{{ dish.code }}" class="rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-medium hover:bg-stone-100">Save</button>
+            <form method="post" action="{{ url_for('admin_party_menu_dish_delete') }}" data-party-dish-delete="{{ dish.code }}"
+                  onsubmit='return confirm({{ ("Take " ~ dish.name ~ " (" ~ dish.code ~ ") off the party menu? Orders that have it keep it. This cannot be undone.") | tojson }});'>
+              <input type="hidden" name="code" value="{{ dish.code }}">
+              <input type="hidden" name="back_cuisine" value="{{ menu_back.cuisine }}"><input type="hidden" name="back_q" value="{{ menu_back.q }}">
+              <button title="Take this dish off the party menu" class="rounded-lg border border-stone-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:border-red-200 hover:bg-red-50">Delete</button>
+            </form>
+          </div>
+          {% else %}
+          {# Executives: the sizes and prices only, never the PPP. #}
+          <ul class="grid w-full gap-1 text-xs sm:w-auto sm:min-w-[14rem]">
+            {% for size in dish.sizes %}
+            <li class="flex items-center justify-between gap-4 {{ 'text-stone-400' if not size.on_menu else 'text-stone-700' }}" data-party-menu-row="{{ dish.size_id(size) }}">
+              <span>{{ size.label }}{% if not size.on_menu %} {{ ui.badge('Hidden') }}{% endif %}</span>
+              <span class="tabular-nums font-medium">{{ show(size.price) }}</span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        </div>
+
+        {% if see_ppp %}
+        {# Everything else about the dish, folded away until it is needed. #}
+        {# The whole form comes with the page only for ?dish=P01; any other
+           dish's is fetched when its Edit full details is opened. #}
+        {% set here = editing_dish and editing_dish.code == dish.code %}
+        <details class="mt-2" data-party-dish-full="{{ dish.code }}" {% if here %}open{% else %}data-form-url="{{ url_for('admin_party_menu_dish_form') }}?{{ {'code': dish.code, 'cuisine': menu_back.cuisine, 'q': menu_back.q} | urlencode }}"{% endif %}>
+          <summary class="cursor-pointer list-none text-xs text-brand-700 hover:underline [&::-webkit-details-marker]:hidden" data-party-dish-edit="{{ dish.code }}">Edit full details</summary>
+          {% if here %}{{ dish_fields(dish) }}{% else %}<div data-party-dish-full-body><a href="{{ url(tab='menu', dish=dish.code, cuisine=menu_back.cuisine, q=menu_back.q) }}#dish-{{ dish.code }}" class="mt-2 inline-block text-xs text-stone-500 underline">Open the full form</a></div>{% endif %}
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    {% if see_ppp %}
+    {# The category as a whole: renamed, or every size of its dishes on or off the menu. #}
+    <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-t border-stone-100 bg-stone-50/60 px-5 py-2" data-party-menu-category-tools>
+      <details class="min-w-0">
+        <summary class="cursor-pointer list-none text-xs font-medium text-brand-700 hover:underline [&::-webkit-details-marker]:hidden">Rename {{ category }}</summary>
+        <form method="post" action="{{ url_for('admin_party_menu_category') }}" class="mt-2 flex flex-wrap gap-2">
+          <input type="hidden" name="category" value="{{ category }}"><input type="hidden" name="action" value="rename">
+          <input type="hidden" name="back_cuisine" value="{{ menu_back.cuisine }}"><input type="hidden" name="back_q" value="{{ menu_back.q }}">
+          <input name="new_name" value="{{ category }}" required maxlength="80" aria-label="New name for {{ category }}"
+                 class="w-56 max-w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-stone-50">Rename</button>
+        </form>
+      </details>
+      <div class="flex flex-wrap items-center gap-3">
+        {% if whole.off %}
+        <form method="post" action="{{ url_for('admin_party_menu_category') }}">
+          <input type="hidden" name="category" value="{{ category }}"><input type="hidden" name="action" value="show">
+          <input type="hidden" name="back_cuisine" value="{{ menu_back.cuisine }}"><input type="hidden" name="back_q" value="{{ menu_back.q }}">
+          <button class="text-xs font-medium text-brand-700 hover:underline">Show every size in {{ category }}</button>
+        </form>
+        {% endif %}
+        {% if whole.on %}
+        <form method="post" action="{{ url_for('admin_party_menu_category') }}"
+              onsubmit='return confirm({{ ("Hide every dish in " ~ category ~ " (" ~ whole.dishes ~ ") from the party page? Show all puts them back.") | tojson }});'>
+          <input type="hidden" name="category" value="{{ category }}"><input type="hidden" name="action" value="hide">
+          <input type="hidden" name="back_cuisine" value="{{ menu_back.cuisine }}"><input type="hidden" name="back_q" value="{{ menu_back.q }}">
+          <button class="text-xs font-medium text-red-700 hover:underline">Hide the {{ category }} category</button>
+        </form>
+        {% endif %}
+      </div>
     </div>
     {% endif %}
-  </div>
-  {% if see_ppp %}
-  <p class="text-xs text-stone-500">Change one dish with its <b>Edit</b> link, or add one. For many at once, the CSV has one row per dish and size: <b>Code, Category, Dish, Description, Size, Price, PPP, Picture, On menu</b>. Rows with the same code are one dish. Put <i>no</i> under On menu to hide a size. An upload replaces the whole menu; a file with a mistake changes nothing and says which lines to fix.</p>
-  {% if party_menu.dishes %}
-  <form method="post" action="{{ url_for('admin_party_menu_pictures') }}" enctype="multipart/form-data" class="flex flex-wrap items-center gap-3 rounded-2xl border border-stone-200/70 bg-white px-5 py-4 text-sm shadow-card" data-party-menu-pictures
-        onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
-    <span class="text-stone-600"><b class="text-stone-900">Pictures</b> · {{ with_pictures }} of {{ menu_counts.dishes }} dishes have one. Name each photo by its dish code (P01.jpg, P02.jpg …); several at once is fine.</span>
-    <input type="file" name="files" accept="image/jpeg,image/png,image/webp" multiple required
-           class="block w-56 text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
-    <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Upload pictures</button>
-  </form>
-  {% endif %}
-  {% endif %}
-
-  {% if dish_form %}
-  {% set d = editing_dish %}
-  {% set rows = (d.sizes | length if d else 0) %}
-  {% set blanks = [[max_sizes - rows, 2 if d else 3] | min, 0] | max %}
-  <form method="post" action="{{ url_for('admin_party_menu_dish') }}" enctype="multipart/form-data" id="dish-form"
-        class="scroll-mt-20 space-y-5 rounded-2xl border border-brand-200 bg-white p-5 shadow-card ring-4 ring-brand-500/5" data-party-dish-form
-        onsubmit="this.querySelector('[data-save]').disabled = true;">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h2 class="text-base font-semibold text-stone-900">{% if d %}Change {{ d.name }} <span class="font-mono text-sm font-normal text-stone-500">{{ d.code }}</span>{% else %}Add a dish{% endif %}</h2>
-        <p class="mt-0.5 text-xs text-stone-500">{% if d %}Saved at once on the party page. Orders already made keep their dishes and prices.{% else %}It goes on the party page as soon as it is saved with a size on the menu.{% endif %}</p>
-      </div>
-      <a href="{{ url(tab='menu') }}" class="text-sm font-medium text-stone-500 hover:text-stone-800">Cancel</a>
-    </div>
-    <input type="hidden" name="original" value="{{ d.code if d else '' }}">
-    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {% if not d %}
-      <label class="block"><span class="text-xs font-medium text-stone-600">Code</span>
-        <input name="code" maxlength="12" placeholder="{{ next_code }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
-        <span class="mt-1 block text-xs text-stone-500">Letters and digits; blank gives {{ next_code }}. Its picture's file is named by it.</span></label>
-      {% endif %}
-      <label class="block {{ 'lg:col-span-2' if d else '' }}"><span class="text-xs font-medium text-stone-600">Dish</span>
-        <input name="name" value="{{ d.name if d else '' }}" required maxlength="200" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
-      <label class="block"><span class="text-xs font-medium text-stone-600">Category</span>
-        <input name="category" value="{{ d.category if d else '' }}" list="party-menu-categories" maxlength="80" placeholder="Party menu" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
-        <datalist id="party-menu-categories">{% for name in menu_categories %}<option value="{{ name }}">{% endfor %}</datalist></label>
-      <label class="block {{ '' if d else 'sm:col-span-2 lg:col-span-1' }}"><span class="text-xs font-medium text-stone-600">Picture</span>
-        <span class="mt-1 flex items-center gap-2">
-          {% if d and d.picture %}<img src="{{ thumb(d.picture) }}" alt="" width="40" height="40" class="h-10 w-10 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}
-          <input type="file" name="picture" accept="image/jpeg,image/png,image/webp" class="block w-full min-w-0 text-xs text-stone-600 file:mr-2 file:rounded-lg file:border-0 file:bg-stone-100 file:px-2.5 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700"></span>
-        {% if d and d.picture %}<span class="mt-1 flex items-center gap-1.5 text-xs text-stone-600"><input type="checkbox" name="picture_remove" value="1" class="h-3.5 w-3.5 rounded border-stone-300"> Remove the picture</span>{% endif %}</label>
-      <label class="block"><span class="text-xs font-medium text-stone-600">Veg / Non-veg</span>
-        <select name="food" class="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20" data-party-dish-food>
-          <option value="" {{ 'selected' if not (d and d.food) }}>Work it out from the name{% if d %} ({{ food_labels[d.kind] }}){% endif %}</option>
-          {% for value, label in food_labels.items() %}<option value="{{ value }}" {{ 'selected' if d and d.food == value }}>{{ label }}</option>{% endfor %}
-        </select>
-        <span class="mt-1 block text-xs text-stone-500">Veg side: rice, breads, sambar, chutneys, desserts. Veg orders see Veg and Veg side, Non-veg orders see Non-veg and Veg side.</span></label>
-      <label class="block"><span class="text-xs font-medium text-stone-600">Cuisine</span>
-        <input name="cuisine" value="{{ d.cuisine if d else '' }}" list="party-menu-cuisines" maxlength="40" placeholder="{{ (d.cuisine_shown if d else '') or 'Work it out from the name' }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20" data-party-dish-cuisine>
-        <datalist id="party-menu-cuisines">{% for name in menu_cuisines %}<option value="{{ name }}">{% endfor %}</datalist>
-        <span class="mt-1 block text-xs text-stone-500">What the customer picks before the menu. Empty: worked out from the name.</span></label>
-      <label class="block sm:col-span-2"><span class="text-xs font-medium text-stone-600">Description</span>
-        <textarea name="description" rows="2" maxlength="600" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">{{ d.description if d else '' }}</textarea></label>
-    </div>
-
-    <div>
-      <h3 class="text-sm font-semibold text-stone-900">Sizes</h3>
-      <p class="mt-0.5 text-xs text-stone-500">Up to {{ max_sizes }}: a tray, so many pieces, so many ml. Untick <b>On menu</b> to hide one{% if d %}; a renamed size is a new one to carts not yet sent{% endif %}.</p>
-      {# A row per size on a computer; a small card per size on a phone. #}
-      {% set cols = 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_4.5rem_4.5rem]' if d else 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_4.5rem]' %}
-      <div class="mt-3 hidden gap-2 text-xs font-medium uppercase tracking-wide text-stone-500 sm:grid {{ cols }}">
-        <span>Size</span><span>Price ({{ locale.symbol() }})</span><span>PPP ({{ locale.symbol() }})</span><span class="text-center">On menu</span>{% if d %}<span class="text-center">Remove</span>{% endif %}
-      </div>
-      <div class="mt-2 grid gap-3 sm:gap-2" data-party-dish-sizes>
-        {% for i in range(rows + blanks) %}
-        {% set size = d.sizes[i] if d and i < rows else none %}
-        <div class="grid grid-cols-2 gap-2 rounded-xl border border-stone-200 p-3 sm:items-center sm:rounded-none sm:border-0 sm:p-0 {{ cols }}">
-          <label class="col-span-2 block sm:col-span-1"><span class="text-xs font-medium text-stone-600 sm:sr-only">Size {{ i + 1 }}</span>
-            <input name="size_label" value="{{ size.label if size else '' }}" maxlength="40" placeholder="{{ 'Small tray' if i == 0 and not size else '' }}" class="mt-1 w-full sm:mt-0 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
-          <label class="block"><span class="text-xs font-medium text-stone-600 sm:sr-only">Price ({{ locale.symbol() }})</span>
-            <input name="size_price" value="{{ '%.2f' | format(size.price) if size else '' }}" inputmode="decimal" class="mt-1 w-full text-right tabular-nums sm:mt-0 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
-          <label class="block"><span class="text-xs font-medium text-stone-600 sm:sr-only">PPP ({{ locale.symbol() }})</span>
-            <input name="size_ppp" value="{{ '%.2f' | format(size.ppp) if size and size.ppp is not none else '' }}" inputmode="decimal" class="mt-1 w-full text-right tabular-nums sm:mt-0 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
-          <label class="flex items-center gap-2 text-sm text-stone-700 sm:justify-center"><input type="checkbox" name="size_on" value="{{ i }}" {% if not size or size.on_menu %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-brand-600"><span class="sm:sr-only">On menu</span></label>
-          {% if d %}<label class="flex items-center gap-2 text-sm text-red-700 sm:justify-center">{% if size %}<input type="checkbox" name="size_remove" value="{{ i }}" class="h-4 w-4 rounded border-stone-300 text-red-600"><span class="sm:sr-only">Remove</span>{% endif %}</label>{% endif %}
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-    <div class="flex flex-wrap items-center gap-3">
-      <button data-save class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">{% if d %}Save {{ d.code }}{% else %}Add the dish{% endif %}</button>
-      <a href="{{ url(tab='menu') }}" class="text-sm font-medium text-stone-500 hover:text-stone-800">Cancel</a>
-    </div>
-  </form>
-  {% if d %}
-  <form method="post" action="{{ url_for('admin_party_menu_dish_delete') }}" class="-mt-2 flex justify-end" data-party-dish-delete
-        onsubmit='return confirm({{ ("Take " ~ d.name ~ " (" ~ d.code ~ ") off the party menu? Orders that have it keep it.") | tojson }});'>
-    <input type="hidden" name="code" value="{{ d.code }}">
-    <button class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50">Take {{ d.code }} off the menu</button>
-  </form>
-  {% endif %}
-  {% endif %}
-
-  {% for category, dishes in party_menu.categories(hidden=True) %}
-  <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
-    <h3 class="border-b border-stone-100 bg-stone-50 px-5 py-2.5 text-sm font-semibold text-stone-900">{{ category }} <span class="font-normal text-stone-500">· {{ dishes | length }} dishes</span></h3>
-    <table class="w-full text-sm">
-      <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="px-5 py-2 font-medium">Dish</th><th class="py-2 font-medium">Size</th><th class="py-2 text-right font-medium">Price</th>{% if see_ppp %}<th class="py-2 text-right font-medium">PPP</th><th class="px-5 py-2 text-right font-medium">Margin</th>{% endif %}</tr></thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for dish in dishes %}
-        {% for size in dish.sizes %}
-        <tr class="{{ 'text-stone-400' if not size.on_menu else '' }}" data-party-menu-row="{{ dish.size_id(size) }}">
-          {% if loop.first %}<td id="dish-{{ dish.code }}" class="scroll-mt-20 px-5 py-2 align-top" rowspan="{{ dish.sizes | length }}"><div class="flex gap-3">{% if dish.picture %}<img src="{{ thumb(dish.picture) }}" alt="" loading="lazy" width="48" height="48" class="h-12 w-12 shrink-0 rounded-lg bg-stone-100 object-cover">{% endif %}<div class="min-w-0">{{ food_mark(dish.is_veg) }} <span class="font-medium text-stone-900">{{ dish.name }}</span>{% if dish.kind == 'side' %} <span class="text-[11px] text-stone-500">side</span>{% endif %}{% if dish.cuisine_shown %} <span class="text-[11px] text-stone-500">· {{ dish.cuisine_shown }}</span>{% endif %} <span class="text-xs text-stone-400">{{ dish.code }}</span>{% if dish.description %}<span class="mt-0.5 block max-w-md text-xs text-stone-500">{{ dish.description }}</span>{% endif %}{% if see_ppp %}<a href="{{ url(tab='menu', dish=dish.code) }}#dish-form" class="mt-1 inline-block text-xs font-semibold text-brand-700 hover:underline" data-party-dish-edit="{{ dish.code }}">Edit</a>{% endif %}</div></div></td>{% endif %}
-          <td class="py-2">{{ size.label }}{% if not size.on_menu %} {{ ui.badge('Hidden') }}{% endif %}</td>
-          <td class="py-2 text-right tabular-nums">{{ show(size.price) }}</td>
-          {% if see_ppp %}<td class="py-2 text-right tabular-nums text-stone-600">{{ show(size.ppp) if size.ppp is not none else '–' }}</td>
-          <td class="px-5 py-2 text-right tabular-nums text-stone-500">{{ show(size.price - size.ppp) if size.ppp is not none else '–' }}</td>{% endif %}
-        </tr>
-        {% endfor %}
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+  </details>
   {% endfor %}
+  {% elif party_menu.dishes %}
+  <div class="rounded-xl border border-dashed border-stone-300 bg-white py-12 text-center">
+    <p class="text-sm text-stone-500">No dish here{% if menu_query %} matches “{{ menu_query }}”{% endif %}.</p>
+    <a href="{{ url(tab='menu') }}" class="mt-3 inline-block rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Show every dish</a>
+  </div>
+  {% else %}
+  <div class="rounded-xl border border-dashed border-stone-300 bg-white py-14 text-center" data-party-menu-empty>
+    <p class="text-sm text-stone-500">No party menu yet: the party page shows the everyday menu (Settings: Cuisines on the party menu).</p>
+    {% if see_ppp %}
+    <p class="mt-1 text-xs text-stone-400">Use <span class="font-medium">Add a dish</span> above, or upload the whole menu as a CSV (<span class="font-medium">Upload CSV</span>, top right).</p>
+    {% endif %}
+  </div>
+  {% endif %}
 </section>
+{% if see_ppp %}
+<script>
+/* A dish's Edit full details: its form fetched the first time it is opened
+   (toggle does not bubble, so it is caught on the way down). */
+document.addEventListener('toggle', function (event) {
+  var box = event.target;
+  if (!box.matches || !box.matches('[data-party-dish-full][data-form-url]') || !box.open) return;
+  var body = box.querySelector('[data-party-dish-full-body]');
+  if (!body || body.getAttribute('data-loaded')) return;
+  body.setAttribute('data-loaded', '1');
+  var fallback = body.innerHTML;
+  body.innerHTML = '<p class="mt-2 text-xs text-stone-400">Opening…</p>';
+  fetch(box.getAttribute('data-form-url'), {credentials: 'same-origin'})
+    .then(function (r) { if (!r.ok || r.redirected) throw new Error(r.status); return r.text(); })
+    .then(function (html) { body.innerHTML = html; })
+    .catch(function () { body.innerHTML = fallback; body.removeAttribute('data-loaded'); });
+}, true);
+
+/* "+ Another size" in a dish form: one more empty size row, up to the most a dish can have. */
+document.addEventListener('click', function (event) {
+  var more = event.target.closest('[data-party-size-more]');
+  if (!more) return;
+  var box = more.closest('form').querySelector('[data-party-dish-sizes]');
+  var rows = box.querySelectorAll('[data-size-row]');
+  var max = parseInt(more.getAttribute('data-max'), 10) || 6;
+  if (rows.length >= max) { more.hidden = true; return; }
+  var row = rows[rows.length - 1].cloneNode(true);
+  row.querySelectorAll('input').forEach(function (input) {
+    if (input.type === 'checkbox') {
+      if (input.name === 'size_remove') { input.closest('label').innerHTML = ''; return; }
+      input.value = String(rows.length); input.checked = true;
+    } else { input.value = ''; input.removeAttribute('placeholder'); }
+  });
+  var said = row.querySelector('[data-size-number]');
+  if (said) said.textContent = 'Size ' + (rows.length + 1);
+  box.appendChild(row);
+  row.querySelector('input[name="size_label"]').focus();
+  if (rows.length + 1 >= max) more.hidden = true;
+});
+</script>
+{% endif %}
 
 {# ====================================================================================== #}
 {% elif tab in ('offers', 'loyalty', 'kitchens', 'payouts', 'customers') %}
