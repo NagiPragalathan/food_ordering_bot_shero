@@ -298,6 +298,14 @@ async def change_slot(session: AsyncSession, order: Order, slot_id: str, who: st
         return ["The order is already in that slot."]
     if not overbook and int(slot.reserved_count or 0) >= int(slot.capacity or 0):
         raise EditError("That slot is full. Tick 'Book it even though it is full' to add it anyway.")
+    return await _move_to(session, order, slot, who, " (overbooked)" if overbook else "")
+
+
+async def _move_to(session: AsyncSession, order: Order, slot: DeliverySlot, who: str,
+                   note: str = "", *, reschedule: bool = True) -> list[str]:
+    """Put the order in this slot: its place taken, the old one given back,
+    and (reschedule) the kitchen and courier times moved with it."""
+    from app.services import slots
     outlet = await session.get(Outlet, order.outlet_id)
     tz = ZoneInfo(getattr(outlet, "timezone", None) or settings.default_timezone)
     before = order.slot_label or "-"
@@ -311,18 +319,79 @@ async def change_slot(session: AsyncSession, order: Order, slot_id: str, who: st
     order.slot_starts_at, order.slot_ends_at = slot.starts_at, slot.ends_at
     order.slot_label = slot.label(tz)
     # The kitchen and the courier are told relative to the slot.
-    try:
-        from app.services import dispatch, kitchen_alerts
-        order.uber_dispatch_due_at = dispatch.due_time(order.slot_starts_at)
-        if order.kitchen_notified_at is None:
-            order.kitchen_notify_at = kitchen_alerts.notify_time(order.slot_starts_at, outlet)
-    except Exception as exc:
-        log.warning("order_edit_reschedule_failed", order_number=order.order_number, error=str(exc)[:200])
-    record(order, who, f"Slot: {before} -> {order.slot_label}" + (" (overbooked)" if overbook else ""))
+    if reschedule:
+        try:
+            from app.services import dispatch, kitchen_alerts
+            order.uber_dispatch_due_at = dispatch.due_time(order.slot_starts_at)
+            if order.kitchen_notified_at is None:
+                order.kitchen_notify_at = kitchen_alerts.notify_time(order.slot_starts_at, outlet)
+        except Exception as exc:
+            log.warning("order_edit_reschedule_failed", order_number=order.order_number,
+                        error=str(exc)[:200])
+    record(order, who, f"Slot: {before} -> {order.slot_label}{note}")
     notes = []
     if rider_booked(order):
         notes.append("A rider is already booked for the old time: cancel the booking and book again.")
     return notes
+
+
+def window_values(order: Order, outlet: Outlet | None) -> dict:
+    """The order's delivery window as the form's day / start / end, in the kitchen's time."""
+    zone = ZoneInfo(getattr(outlet, "timezone", None) or settings.default_timezone)
+    starts, ends = _utc(order.slot_starts_at), _utc(order.slot_ends_at)
+    if starts is None:
+        return {"day": "", "start": "", "end": "", "zone": zone.key}
+    starts = starts.astimezone(zone)
+    ends = ends.astimezone(zone) if ends else starts + timedelta(hours=1)
+    return {"day": starts.strftime("%Y-%m-%d"), "start": starts.strftime("%H:%M"),
+            "end": ends.strftime("%H:%M"), "zone": zone.key}
+
+
+async def set_delivery_window(session: AsyncSession, order: Order, day: str, start: str,
+                              end: str, who: str, *, now: datetime | None = None) -> list[str]:
+    """Any delivery date and time, past or future (owner, 19 Dec 2026: "make the
+    delivery date editable"). The window is in the kitchen's own time. It goes
+    into the kitchen's slot with exactly these times, or into a new slot made
+    for this order alone (inactive: never offered to a customer), so the
+    courier, kitchen alert, Orders list and Dashboard all follow it. A window
+    already over moves the date only: no kitchen alert or courier is set off."""
+    if order.outlet_id is None:
+        raise EditError("This order has no kitchen: choose its kitchen first.")
+    outlet = await session.get(Outlet, order.outlet_id)
+    zone = ZoneInfo(getattr(outlet, "timezone", None) or settings.default_timezone)
+    try:
+        date_ = datetime.strptime((day or "").strip(), "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise EditError("Choose the delivery date.") from exc
+    try:
+        from_t = datetime.strptime((start or "").strip(), "%H:%M").time()
+        to_t = datetime.strptime((end or "").strip(), "%H:%M").time()
+    except ValueError as exc:
+        raise EditError("Give the delivery window's start and end times.") from exc
+    if to_t <= from_t:
+        raise EditError("The window must end after it starts (same day).")
+    starts = datetime.combine(date_, from_t, zone).astimezone(timezone.utc)
+    ends = datetime.combine(date_, to_t, zone).astimezone(timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    if abs((starts - now).days) > 366:
+        raise EditError("Choose a date within a year of today.")
+    if _utc(order.slot_starts_at) == starts and _utc(order.slot_ends_at) == ends:
+        return ["The order already has that delivery time."]
+    # The kitchen's own slot with these exact times, if it has one.
+    rows = (await session.execute(
+        select(DeliverySlot).where(DeliverySlot.outlet_id == order.outlet_id,
+                                   DeliverySlot.starts_at >= starts - timedelta(minutes=1),
+                                   DeliverySlot.starts_at <= starts + timedelta(minutes=1))
+    )).scalars().all()
+    slot = next((s for s in rows if _utc(s.starts_at) == starts and _utc(s.ends_at) == ends), None)
+    note = ""
+    if slot is None:
+        slot = DeliverySlot(outlet_id=order.outlet_id, starts_at=starts, ends_at=ends,
+                            capacity=0, reserved_count=0, is_active=False)
+        session.add(slot)
+        await session.flush()
+        note = " (a time set by hand)"
+    return await _move_to(session, order, slot, who, note, reschedule=ends > now)
 
 
 # --- dishes -------------------------------------------------------------------------------

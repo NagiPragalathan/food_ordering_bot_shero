@@ -110,6 +110,7 @@ async def _page(request: Request, session: AsyncSession, order: Order, customer,
         "order": order, "customer": customer, "outlet": outlet,
         "tab": tab if tab in ("details", "status", "dishes", "test", "history") else "details",
         "stages": order_edit.STAGES, "slots": await order_edit.slot_choices(session, order),
+        "window": order_edit.window_values(order, outlet),
         "menu": menu, "paid": order_edit.is_paid(order), "left": left,
         "can_money": user.is_admin, "rider_booked": order_edit.rider_booked(order),
         "edits": list(reversed(order.edits or [])), "top_ups": order.top_ups or [],
@@ -208,6 +209,27 @@ async def edit_slot(request: Request, order_number: str,
         return redirect(_edit_url(request, order, "status"), flash=("success", notes[0]))
     return await _done(request, session, order, "status", notes,
                        f"Moved to {order.slot_label}. The customer was not messaged.")
+
+
+@router.post("/{order_number}/edit/window", name="admin_order_edit_window")
+async def edit_window(request: Request, order_number: str,
+                      session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """Any delivery date and time window, typed (owner, 19 Dec 2026)."""
+    order, _ = await _load(session, order_number)
+    if order is None:
+        return redirect(str(request.url_for("admin_orders")), flash=("error", "Order not found."))
+    form = await request.form()
+    try:
+        notes = await order_edit.set_delivery_window(
+            session, order, str(form.get("day") or ""), str(form.get("start") or ""),
+            str(form.get("end") or ""), _who(current_user))
+    except order_edit.EditError as exc:
+        return redirect(_edit_url(request, order, "status"), flash=("error", str(exc)))
+    if notes and notes[0].startswith("The order already"):
+        return redirect(_edit_url(request, order, "status"), flash=("success", notes[0]))
+    return await _done(request, session, order, "status", notes,
+                       f"Delivery moved to {order.slot_label}. The customer was not messaged.")
 
 
 @router.post("/{order_number}/edit/refund", name="admin_order_edit_refund")

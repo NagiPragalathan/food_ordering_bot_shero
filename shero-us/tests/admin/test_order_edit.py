@@ -188,6 +188,62 @@ async def test_slot_move_gives_the_old_place_back(admin, session, customer, outl
     assert order.slot_id == full.id and full.reserved_count == 2
 
 
+
+async def test_any_delivery_date_and_time_can_be_set(admin, session, customer, outlet):
+    # Owner, 19 Dec 2026: "make the delivery date editable" - any date, past or future.
+    from zoneinfo import ZoneInfo
+    old = await _slot(session, outlet, 30)
+    order = await _order(session, customer, outlet, slot=old)
+    zone = ZoneInfo(outlet.timezone or settings.default_timezone)
+    page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    assert "data-edit-window" in page
+    shown = order_edit.window_values(order, outlet)
+    assert shown["day"] == old.starts_at.astimezone(zone).strftime("%Y-%m-%d")
+    # A time no slot has: a slot made for this order alone, never offered to customers.
+    day = (datetime.now(zone) + timedelta(days=3)).strftime("%Y-%m-%d")
+    res = admin.post(f"/admin/orders/{NUMBER}/edit/window",
+                     data={"day": day, "start": "18:30", "end": "19:15"})
+    assert res.status_code in (302, 303)
+    for row in (order, old):
+        await session.refresh(row)
+    own = await session.get(DeliverySlot, order.slot_id)
+    assert own.id != old.id and own.is_active is False and own.capacity == 0
+    start = order.slot_starts_at if order.slot_starts_at.tzinfo else order.slot_starts_at.replace(tzinfo=timezone.utc)
+    assert start.astimezone(zone).strftime("%Y-%m-%d %H:%M") == f"{day} 18:30"
+    assert old.reserved_count == 0 and own.reserved_count == 1
+    assert order.kitchen_notify_at is not None
+    assert any("a time set by hand" in e.get("what", "") or "a time set by hand" in str(e)
+               for e in order.edits)
+    # A time the kitchen has a slot for: the order goes into that slot.
+    other = await _slot(session, outlet, 54)
+    there = other.starts_at.astimezone(zone)
+    admin.post(f"/admin/orders/{NUMBER}/edit/window",
+               data={"day": there.strftime("%Y-%m-%d"), "start": there.strftime("%H:%M"),
+                     "end": (there + timedelta(hours=1)).strftime("%H:%M")})
+    await session.refresh(order)
+    assert order.slot_id == other.id
+    # A past date: the date moves, no kitchen alert or courier is set off.
+    order.kitchen_notify_at = None
+    past = (datetime.now(zone) - timedelta(days=5)).strftime("%Y-%m-%d")
+    admin.post(f"/admin/orders/{NUMBER}/edit/window",
+               data={"day": past, "start": "12:00", "end": "13:00"})
+    await session.refresh(order)
+    start = order.slot_starts_at if order.slot_starts_at.tzinfo else order.slot_starts_at.replace(tzinfo=timezone.utc)
+    assert start.astimezone(zone).strftime("%Y-%m-%d") == past and order.kitchen_notify_at is None
+
+
+async def test_a_bad_delivery_window_is_refused(admin, session, customer, outlet):
+    old = await _slot(session, outlet, 30)
+    order = await _order(session, customer, outlet, slot=old)
+    for data in ({"day": "", "start": "10:00", "end": "11:00"},
+                 {"day": "2026-12-20", "start": "11:00", "end": "10:00"},
+                 {"day": "2026-12-20", "start": "", "end": "11:00"},
+                 {"day": "2031-01-01", "start": "10:00", "end": "11:00"}):
+        admin.post(f"/admin/orders/{NUMBER}/edit/window", data=data)
+        await session.refresh(order)
+        assert order.slot_id == old.id, data
+
+
 async def test_taking_a_dish_off_a_paid_order_refunds_after_confirm(admin, session, customer,
                                                                    outlet, menu, sender):
     order = await _order(session, customer, outlet)
