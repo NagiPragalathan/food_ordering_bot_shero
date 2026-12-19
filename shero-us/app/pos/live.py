@@ -332,8 +332,15 @@ async def cancel_by_restaurant(session: AsyncSession, order, reason: str | None)
     from app.integrations.gallabox.client import gallabox
     from app.services import crm_sync, orders, payments, shiprocket_booking, slots
 
+    from app.services import order_edit
     customer = await session.get(Customer, order.customer_id)
     orders.set_stage(order, OrderStage.CANCELLED)
+    # The kitchen's reason, on the order (owner, 19 Dec 2026: "why refunded
+    # this": DST-261218-WZR09 showed Refunded with no word that the kitchen
+    # cancelled it as a test order).
+    why = ("Cancelled by the kitchen (POS)" + (f": {reason.strip()}" if (reason or "").strip() else ""))[:300]
+    order.cancel_reason = why
+    order_edit.record(order, "Kitchen POS", why)
     await session.flush()
     done = ["cancelled"]
     if shiprocket_booking.can_cancel(order):
@@ -349,7 +356,7 @@ async def cancel_by_restaurant(session: AsyncSession, order, reason: str | None)
     if (order.payment_status == PaymentStatus.PAID and order.stripe_payment_intent_id
             and customer is not None):
         try:
-            await payments.refund_order(session, order, customer)
+            await payments.refund_order(session, order, customer, reason=why)
             done.append("refunded in full")
         except PaymentError as exc:
             log.error("pos_cancel_refund_failed", order_number=order.order_number, error=str(exc))

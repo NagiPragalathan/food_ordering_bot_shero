@@ -585,3 +585,17 @@ async def _order_number(session, customer, outlet, number):
     session.add(order)
     await session.flush()
     return order
+
+
+async def test_a_cancelled_order_says_why(admin, session, customer, outlet):
+    """Owner, 19 Dec 2026: "why refunded this" - the reason sits by the badges."""
+    order = await _order(session, customer, outlet)
+    order.stage = str(OrderStage.REFUNDED)
+    order.cancel_reason = "Cancelled by the kitchen (POS): This is a test order"
+    await session.flush()
+    page = admin.get(f"/admin/orders/{NUMBER}/edit").text
+    block = page.split("data-cancel-reason", 1)[1].split("</span>\n", 1)[0]
+    assert "Why:" in block and "Cancelled by the kitchen (POS): This is a test order" in block
+    order.stage = str(OrderStage.PAID_SLOT_BOOKED)
+    await session.flush()
+    assert "data-cancel-reason" not in admin.get(f"/admin/orders/{NUMBER}/edit").text

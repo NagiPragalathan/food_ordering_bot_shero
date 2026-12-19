@@ -219,12 +219,14 @@ async def test_a_restaurant_cancel_refunds_and_is_not_sent_back(session, custome
                                                                  pos_mode, monkeypatch):
     order = await _paid_order(session, customer, outlet, pos_store_code="EDISON")
     sent, refunded = [], []
+    reasons = []
 
     async def send_template(*args, **kwargs):
         sent.append(args)
 
-    async def refund_order(_session, an_order, _customer, amount=None):
+    async def refund_order(_session, an_order, _customer, amount=None, *, reason=None):
         refunded.append(an_order.order_number)
+        reasons.append(reason)
         order_service.set_stage(an_order, OrderStage.REFUNDED)
         return True
 
@@ -234,6 +236,11 @@ async def test_a_restaurant_cancel_refunds_and_is_not_sent_back(session, custome
         outcome = await live.cancel_by_restaurant(session, order, "Item out of stock")
     await session.flush()
     assert "refunded in full" in outcome and refunded == [order.order_number] and sent
+    # The kitchen's reason is kept on the order and its refund (owner, 19 Dec 2026:
+    # "why refunded this" - a POS cancel showed Refunded with no reason).
+    why = "Cancelled by the kitchen (POS): Item out of stock"
+    assert order.cancel_reason == why and reasons == [why]
+    assert order.edits[-1]["by"] == "Kitchen POS" and order.edits[-1]["what"] == why
     assert (await session.execute(select(PosOutbox))).scalars().all() == []
 
 

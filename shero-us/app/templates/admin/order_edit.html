@@ -29,6 +29,11 @@
   {% if order.refund_amount and order.refund_amount > 0 %}
     <span class="text-xs text-stone-500">refunded {{ locale.money(order.refund_amount) }} · kept {{ locale.money(left) }}</span>
   {% endif %}
+  {# Why it was cancelled or refunded: the kitchen's POS, the Ops API or the team. #}
+  {% set why = order.cancel_reason or order.refund_reason %}
+  {% if why and order.stage in ('Cancelled', 'Refunded') %}
+  <span class="basis-full text-xs text-stone-600" data-cancel-reason><span class="font-semibold text-stone-700">Why:</span> {{ why }}</span>
+  {% endif %}
 </div>
 
 {{ ui.tabs([
