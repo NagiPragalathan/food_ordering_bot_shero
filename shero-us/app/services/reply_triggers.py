@@ -201,8 +201,10 @@ def matching(message: str) -> Trigger | None:
 async def decide(session: AsyncSession, event: InboundEvent,
                  now: datetime | None = None) -> Decision:
     """Should the bot answer this message? Reads, never creates, records."""
-    if mode() == ANY or not event.is_actionable:
+    if not event.is_actionable:
         return Decision(True, "any message")
+    if mode() == ANY:
+        return await _decide_any(session, event, now)
 
     from app.services import welcome_menu
     from app.services.conversation.engine import FREE_TEXT_STEPS
@@ -244,10 +246,61 @@ async def decide(session: AsyncSession, event: InboundEvent,
         return Decision(True, "order in progress")
     if await _answered_anyway(session, number, message):
         return Decision(True, "coupon or nudge reply")
-    if menu and menu.we_send and await welcome_menu.due(session, number, now,
-                                                        _last_active(conversation)):
+    if menu and menu.we_send and menu.for_number(number) and \
+            await welcome_menu.due(session, number, now, _last_active(conversation)):
         return Decision(False, "welcome menu", action=welcome_menu.SEND)
     return Decision(False, "no trigger")
+
+
+async def _decide_any(session: AsyncSession, event: InboundEvent,
+                      now: datetime | None = None) -> Decision:
+    """"Reply to any message": the bot answers everything, as ever - unless
+    this bot sends a welcome menu (SMO India, whose number Party Orders India
+    shares, 19 Dec 2026). Then, for the numbers that get the menu:
+
+      * an ordering option starts ordering afresh;
+      * another bot's option (Party Order...), or that bot's own button, leaves
+        the chat to it for QUIET_HOURS, so this bot does not talk over it;
+      * a new chat - not ordering, no menu or other bot lately - gets the menu
+        when it has two or more options;
+      * a trigger keyword ("Hungry Now? Order Food") always comes back here.
+    Everyone else is answered exactly as before."""
+    from app.services import welcome_menu
+
+    menu = welcome_menu.sent_by_us()
+    number, message = event.whatsapp_number, event.text or ""
+    if welcome_menu.other_bots_button(event.reply_id):
+        return Decision(False, "another bot's button", action=welcome_menu.LEFT_TO_GALLABOX,
+                        label=str(event.reply_id).split(":", 1)[0])
+    now = now or datetime.now(timezone.utc)
+    if menu is None or not menu.for_number(number):
+        if await welcome_menu.with_gallabox(session, number, now):
+            if matching(message):         # back from that bot: ordering afresh
+                return Decision(True, "any message", fresh_start=True)
+            return Decision(False, "with another bot")
+        return Decision(True, "any message")
+
+    button = menu.button(event.reply_title or event.reply_id or message)
+    if button is None and not event.reply_id and not matching(message):
+        button = menu.other_bots_option(message)     # "party", "I want a party order"
+    if button and (button.to_gallabox or button.to_sft):
+        return Decision(False, "another bot's option", action=welcome_menu.LEFT_TO_GALLABOX,
+                        label=button.label)
+    if button:
+        return Decision(True, "welcome menu", fresh_start=True, reply=button.goes_to,
+                        label=button.label)
+    with_other = await welcome_menu.with_gallabox(session, number, now)
+    if matching(message):
+        # Back from another bot: start ordering afresh. Otherwise as before.
+        return Decision(True, "any message", fresh_start=with_other)
+    if with_other:
+        return Decision(False, "with another bot")
+    conversation = await _conversation(session, number)
+    if _in_flow(conversation, now) is None \
+            and await welcome_menu.due(session, number, now, _last_active(conversation)) \
+            and len(await welcome_menu.shown_buttons(session, menu, number)) > 1:
+        return Decision(False, "welcome menu", action=welcome_menu.SEND)
+    return Decision(True, "any message")
 
 
 async def _answered_anyway(session: AsyncSession, number: str, message: str) -> bool:

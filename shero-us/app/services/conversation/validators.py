@@ -52,7 +52,8 @@ def clean_name(raw: str | None) -> str | None:
 # "My name is Asha", "I'm Asha", "This is Asha", "Name: Asha", "It's Asha".
 _GREETING = re.compile(r"^(?:hi+|hello|hey|hai|hlo|namaste|vanakkam)\b[,!.]*\s+(?=\S)", re.IGNORECASE)
 _NAME_LEAD = re.compile(
-    r"^(?:my\s+name\s+is|my\s+name'?s|name\s+is|name\s*[:\-]|i\s+am|i'?m|this\s+is|it'?s)\s+",
+    r"^(?:my\s+n[ae]{1,2}me?\s+is|my\s+name'?s|name\s+is|name\s*[:\-]|i\s+am|i'?m|this\s+is|"
+    r"it'?s|myself)\s+",
     re.IGNORECASE)
 # A whole answer that is a reply, a greeting or a request, never a name.
 _NOT_NAMES = frozenset("""
@@ -63,7 +64,9 @@ hungry interested details info information price prices cost rate rates offer of
 delivery deliver pickup today tomorrow now later what why how when where who which
 there sir madam mam maam bro brother sister team all everyone friend dear boss
 bye sorry welcome great nice cool
+not call me
 """.split())
+# ("Not interested", "Call" were saved as names, SMO India 16-18 Dec 2026.)
 # Words that mean the message is about the order, not who they are.
 _ORDER_WORDS = frozenset("""
 deliver delivery delivering zip zipcode pincode pin postal code address location area
@@ -99,6 +102,41 @@ def looks_like_a_name(name: str) -> bool:
     if any(w in _ORDER_WORDS for w in words):            # "zip is", "menu please", "need food"
         return False
     return True
+
+
+# What a message that is not a name is instead, so the name step can answer
+# it rather than only "Sorry, I did not catch that" (SMO India, 19 Dec 2026:
+# "hi", "hello" and "Menu card and price" all got that).
+GREETING, QUESTION, NOT_NOW = "greeting", "question", "not now"
+_GREETING_WORDS = frozenset("""
+hi hii hiii hiiii hy hai hello helo hallo hlo hey heyy hey namaste namaskar vanakkam
+good morning evening afternoon gm
+""".split())
+_NOT_NOW = frozenset({"not interested", "no thanks", "no thank you", "not now", "no",
+                      "nope", "later", "dont want", "don't want", "not needed", "no need"})
+_ASKS = frozenset("""
+menu card price prices cost rate rates list items dishes food details info information
+order available availability deliver delivery want need show send
+""".split())
+
+
+def not_a_name(raw: str | None) -> str:
+    """For a message clean_name() turned down: GREETING ("hi", "hello"),
+    QUESTION (a question or a request, "Menu card and price"), NOT_NOW ("not
+    interested"), or "" for anything else (an emoji, a number)."""
+    text = " ".join((raw or "").lower().split())
+    words = [w.strip(".,!:;'\"()-?") for w in text.split()]
+    words = [w for w in words if w]
+    if not words:
+        return ""
+    if all(w in _GREETING_WORDS for w in words):
+        return GREETING
+    if " ".join(words) in _NOT_NOW or text.startswith("not interested"):
+        return NOT_NOW
+    if "?" in text or any(w in _ASKS for w in words) or \
+            (words[0] in _QUESTION_START and len(words) > 1 and words[1] in _QUESTION_NEXT):
+        return QUESTION
+    return ""
 
 
 def clean_email(raw: str | None) -> str | None:

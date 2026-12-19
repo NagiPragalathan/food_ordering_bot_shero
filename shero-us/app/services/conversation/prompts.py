@@ -44,6 +44,12 @@ WELCOME_ASK_NAME = (
     "To get started, what is your full name?"
 )
 NAME_REASK = "Sorry, I did not catch that. Please type your full name."
+# Asked for their name, a question or a request ("Menu card and price"):
+# answered kindly, then the name asked once more (SMO India, 19 Dec 2026).
+NAME_FIRST = ("Happy to help! \U0001F60A I'll show you our menu with prices right after this.\n\n"
+              "May I know your full name first?")
+# "Not interested" at the name step: no re-ask.
+NAME_NOT_NOW = "No problem! \U0001F642 Whenever you'd like to order, just send *Hi* here."
 ASK_EMAIL = "Thanks {name}! What is your email ID? We will send your receipt there."
 # Shown under the email question, so a mistyped name - or a greeting the bot
 # took as one - can be put right before anything else is asked.

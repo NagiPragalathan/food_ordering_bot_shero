@@ -9,6 +9,7 @@ from app.integrations.gallabox import templates as tpl
 from app.integrations.gallabox.messages import Button
 from app.services.conversation import prompts as p
 from app.services.conversation.context import FlowContext
+from app.services.conversation import validators
 from app.services.conversation.validators import clean_email, clean_name
 from app.services import dst_crm, ops_webhooks, reply_triggers
 from app.services.crm_sync import ensure_record, push_details
@@ -39,7 +40,7 @@ async def handle_name(ctx: FlowContext) -> None:
     """Step 3: capture the name, re-asking if it is empty or nonsense."""
     name = clean_name(ctx.text)
     if name is None:
-        await ctx.reply_text(p.NAME_REASK)
+        await _not_a_name(ctx)
         return
 
     ctx.customer.name = name
@@ -51,6 +52,28 @@ async def handle_name(ctx: FlowContext) -> None:
         return
     await _ask_email(ctx, p.ASK_EMAIL.format(name=name))
     ctx.goto(ConversationStep.AWAIT_EMAIL)
+
+
+async def _not_a_name(ctx: FlowContext) -> None:
+    """Asked for their name, they wrote something else. A "hi" gets the
+    welcome again - or the welcome menu, where this business sends one, so
+    they can pick Party Orders instead - a question gets a kind answer, "not
+    interested" a polite one; only the rest "Sorry, I did not catch that"
+    (SMO India, 19 Dec 2026)."""
+    kind = validators.not_a_name(ctx.text)
+    if kind == validators.GREETING:
+        from app.services import welcome_menu
+
+        if await welcome_menu.offer(ctx.session, ctx.customer.whatsapp_number):
+            ctx.sent += 1
+            return
+        await ctx.reply_text(p.WELCOME_ASK_NAME)
+    elif kind == validators.QUESTION:
+        await ctx.reply_text(p.NAME_FIRST)
+    elif kind == validators.NOT_NOW:
+        await ctx.reply_text(p.NAME_NOT_NOW)
+    else:
+        await ctx.reply_text(p.NAME_REASK)
 
 
 async def _ask_email(ctx: FlowContext, question: str) -> None:

@@ -81,8 +81,18 @@ async def test_off_changes_nothing(session, monkeypatch):
     assert (decision.answer, decision.action) == (False, "")
 
 
-async def test_only_in_keyword_mode(session, menu_on, monkeypatch):
+async def test_with_reply_to_any_message(session, menu_on, monkeypatch):
+    """The bot answers everything itself - unless it sends the menu, which
+    then goes to a new chat too (SMO India, tests/services/test_menu_with_any_mode.py)."""
     monkeypatch.setattr(settings, "bot_reply_trigger", rt.ANY)
+    by_gallabox = wm.Menu(enabled=True, sent_by=wm.GALLABOX_SENDS)
+    monkeypatch.setattr(settings, "bot_welcome_menu", wm.dump(by_gallabox))
+    decision = await rt.decide(session, text("Hi"), NOW)
+    assert decision.answer and decision.action == ""
+    monkeypatch.setattr(settings, "bot_welcome_menu", wm.dump(wm.Menu(enabled=True)))
+    assert (await rt.decide(session, text("Hi"), NOW)).action == wm.SEND
+    others = wm.Menu(enabled=True, numbers=("15550000000",))
+    monkeypatch.setattr(settings, "bot_welcome_menu", wm.dump(others))
     decision = await rt.decide(session, text("Hi"), NOW)
     assert decision.answer and decision.action == ""
 

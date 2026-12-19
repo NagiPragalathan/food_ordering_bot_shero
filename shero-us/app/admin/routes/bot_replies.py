@@ -83,7 +83,8 @@ async def save_welcome_menu(
     menu = welcome_menu.Menu(enabled=form.get("enabled") == "1",
                              text=str(form.get("text") or "").replace("\r\n", "\n").strip(),
                              buttons=buttons,
-                             sent_by=str(form.get("sent_by") or welcome_menu.BOT_SENDS))
+                             sent_by=str(form.get("sent_by") or welcome_menu.BOT_SENDS),
+                             numbers=welcome_menu.clean_numbers(str(form.get("numbers") or "")))
     found = welcome_menu.problems(menu)
     if found:
         return redirect(url, flash=("error", " ".join(found)))
@@ -94,6 +95,10 @@ async def save_welcome_menu(
              changed=changed, by=current_user.email)
     if not menu.enabled:
         return redirect(url, flash=("success", "Welcome menu off."))
+    if not reply_triggers.is_keyword_mode() and menu.we_send:
+        return redirect(url, flash=("success", "Welcome menu on: a new chat gets it when it has "
+                                               "two or more options; the bot still answers "
+                                               "every other message."))
     if not reply_triggers.is_keyword_mode():
         return redirect(url, flash=("success", "Welcome menu saved. It is used once Reply to "
                                                "any message is switched off."))

@@ -24,9 +24,14 @@ More than three options go as a list (WhatsApp's buttons stop at three).
 Nobody part-way through SFT gets this menu: a chat SFT has been in lately
 is SFT's, as a chat a Gallabox flow has is that flow's.
 
-Only in keyword mode ("Reply to any message" off): with it on, the bot
-answers everything itself. Stored as one JSON setting, BOT_WELCOME_MENU,
-from the admin Bot replies page.
+Mostly in keyword mode ("Reply to any message" off). With it on, the bot
+answers everything itself, except where the bot sends the menu (SMO India,
+19 Dec 2026, whose number Party Orders India shares): a new chat with two or
+more options gets the menu, a tap on another bot's option leaves the chat to
+that bot for QUIET_HOURS, and a "hi" while the bot waits for a name gets
+the menu again (reply_triggers.decide, onboarding.handle_name). The menu can
+go to listed numbers only (Menu.numbers, the business's testers first).
+Stored as one JSON setting, BOT_WELCOME_MENU, from the admin Bot replies page.
 
 Who sends the menu: this bot (Shero US), or the business's own Gallabox bot
 flow (DST India, whose flow already opens every chat with its Welcome Menu -
@@ -118,6 +123,8 @@ class Menu:
     text: str = DEFAULT_TEXT
     buttons: tuple[MenuButton, ...] = field(default=DEFAULT_BUTTONS)
     sent_by: str = BOT_SENDS
+    # Only these WhatsApp numbers get the menu (testers first); none: everyone.
+    numbers: tuple[str, ...] = ()
 
     @property
     def we_send(self) -> bool:
@@ -140,6 +147,55 @@ class Menu:
         """The button whose label is the whole message (typed or tapped)."""
         words = rt.normalise(said)
         return next((b for b in self.buttons if words and rt.normalise(b.label) == words), None)
+
+    def other_bots_option(self, said: str) -> MenuButton | None:
+        """Another bot's option (Party Order, Sweets & Snacks...) named in what
+        they typed rather than tapped: "Party orders", "I want a party order",
+        or the option's first word alone ("party", as Party Orders India's own
+        keywords have it) - unless this bot's own options use that word too
+        ("food" is in "Hungry Now? Order Food"). SMO India, 19 Dec 2026."""
+        words = set(_stems(said))
+        if not words:
+            return None
+        theirs = [b for b in self.buttons if b.to_gallabox or b.to_sft]
+        ours = {w for b in self.buttons if b not in theirs for w in _stems(b.label)}
+        for b in theirs:
+            label = _stems(b.label)
+            if not label:
+                continue
+            if set(label) <= words or (words == {label[0]} and label[0] not in ours):
+                return b
+        return None
+
+    def for_number(self, number: str) -> bool:
+        """Does this number get the menu? Everyone, or one of Menu.numbers
+        (by the last ten digits, so 91... and a bare mobile number agree)."""
+        if not self.numbers:
+            return True
+        tail = _tail(number)
+        return bool(tail) and any(_tail(n) == tail for n in self.numbers)
+
+
+def _stems(text: str) -> list[str]:
+    """Its words, a plural "s" dropped: "Party orders" and "party order" agree."""
+    return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w
+            for w in rt.normalise(text).split()]
+
+
+def _tail(number: str) -> str:
+    digits = "".join(ch for ch in str(number or "") if ch.isdigit())
+    return digits[-10:] if len(digits) >= 7 else ""
+
+
+def clean_numbers(raw: str) -> tuple[str, ...]:
+    """Numbers typed one per line or comma separated ("91 74012 68091 | Nagi"
+    keeps the digits); each once."""
+    found: list[str] = []
+    for part in str(raw or "").replace(",", "\n").splitlines():
+        digits = "".join(ch for ch in part.split("|", 1)[0] if ch.isdigit())
+        if len(digits) >= 7 and digits not in found:
+            found.append(digits)
+    return tuple(found[:50])
 
 
 # --- the stored menu ---------------------------------------------------------
@@ -182,9 +238,11 @@ def parse(raw: str) -> Menu:
                     for b in data.get("buttons") or [] if isinstance(b, dict))
     buttons = tuple(b for b in buttons if b.label and b.goes_to in allowed)[:limit]
     text = str(data.get("text") or "").strip()
+    numbers = clean_numbers("\n".join(str(n) for n in data.get("numbers") or []
+                                      if isinstance(n, (str, int))))
     return Menu(enabled=bool(data.get("enabled")) and bool(buttons),
                 text=text or fallback.text, buttons=buttons or fallback.buttons[:limit],
-                sent_by=sent_by)
+                sent_by=sent_by, numbers=numbers)
 
 
 def dump(menu: Menu) -> str:
@@ -192,6 +250,8 @@ def dump(menu: Menu) -> str:
             "buttons": [{"label": b.label, "goes_to": b.goes_to} for b in menu.buttons]}
     if not menu.we_send:
         data["sent_by"] = menu.sent_by
+    if menu.numbers:
+        data["numbers"] = list(menu.numbers)
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -234,6 +294,46 @@ def active() -> Menu | None:
     """The menu, when it is switched on and the bot is in keyword mode."""
     menu = load()
     return menu if menu.enabled and rt.is_keyword_mode() else None
+
+
+def sent_by_us() -> Menu | None:
+    """The menu, when it is on and this bot sends it (either reply mode)."""
+    menu = load()
+    return menu if menu.enabled and menu.we_send else None
+
+
+# Buttons only the other bots on a shared number send: Party Orders' and
+# Sweet & Snacks' own (party:start, sns:keep...). A tap on one is never this
+# bot's: on SMO India's number those bots run on india.shero.in.
+OTHER_BOTS_BUTTONS = ("party:", "sns:")
+
+
+def other_bots_button(reply_id: str | None) -> bool:
+    return str(reply_id or "").lower().startswith(OTHER_BOTS_BUTTONS)
+
+
+async def offer(session: AsyncSession, number: str, now: datetime | None = None) -> bool:
+    """Send the menu again to someone the bot is waiting on (a "hi" at the
+    name question), when this bot sends it, this number gets it and it has
+    something to choose between. False when it was not sent. Only with
+    "Reply to any message" on (SMO India): in keyword mode (SMO US) the
+    name question stays as it was, the welcome again and no list."""
+    if rt.is_keyword_mode():
+        return False
+    menu = sent_by_us()
+    if menu is None or not menu.for_number(number):
+        return False
+    if len(await shown_buttons(session, menu, number)) < 2:
+        return False
+    now = now or datetime.now(timezone.utc)
+    row = await session.get(WelcomeMenuChat, number)
+    sent = _aware(row.menu_sent_at) if row is not None else None
+    if sent is not None and now - sent < timedelta(minutes=OFFER_AGAIN_MINUTES):
+        return False                  # "hi" then "hello": one menu, then the welcome
+    return await send(session, number, now)
+
+
+OFFER_AGAIN_MINUTES = 10
 
 
 # --- each chat ---------------------------------------------------------------

@@ -44,6 +44,12 @@
         <b>On.</b> A message with no trigger keyword gets this menu, once a day: not while the
         customer is ordering, already got the menu, or is in a Gallabox flow.
       </div>
+    {% elif welcome.enabled and welcome.we_send %}
+      <div data-menu-any-mode class="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+        <b>On, with Reply to any message.</b> A new chat gets this menu when it has two or more
+        options; a tap on a Gallabox flow or another bot's option leaves the chat to it for 24
+        hours. The bot still answers every other message itself.
+      </div>
     {% elif welcome.enabled %}
       <div class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
         <b>Saved as on, but not sent:</b> Reply to any message is on, so the bot answers every
@@ -54,6 +60,14 @@
         <b>Off.</b> A message with no trigger keyword goes to your team in Gallabox.
       </div>
     {% endif %}
+
+    <label class="block">
+      <span class="text-xs font-medium text-stone-700">Only these numbers get it
+        <span class="font-normal text-stone-400">(optional, for testing first)</span></span>
+      <textarea name="numbers" rows="2" data-menu-numbers
+                placeholder="One WhatsApp number per line, e.g. 917401268091. Blank: every new chat."
+                class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">{{ welcome.numbers | join('\n') }}</textarea>
+    </label>
 
     <label class="block">
       <span class="text-xs font-medium text-stone-700">Message</span>
