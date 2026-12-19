@@ -17,10 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.deps import redirect, render, require_admin
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import AdminUser, Customer, MenuItem, Order, Outlet
 from app.db.session import get_session
-from app.services import order_edit
+from app.services import delivery_timeline, order_edit
 from app.services import orders as order_service
 
 log = get_logger(__name__)
@@ -112,6 +113,8 @@ async def _page(request: Request, session: AsyncSession, order: Order, customer,
         "menu": menu, "paid": order_edit.is_paid(order), "left": left,
         "can_money": user.is_admin, "rider_booked": order_edit.rider_booked(order),
         "edits": list(reversed(order.edits or [])), "top_ups": order.top_ups or [],
+        # The delivery timeline, and the step times the team may set (owner, 19 Dec 2026).
+        "timeline": delivery_timeline.build(order), "time_steps": order_edit.TIME_STEPS,
         "current_user": user, **extra,
     })
 
@@ -165,6 +168,27 @@ async def edit_status(request: Request, order_number: str,
         return redirect(_edit_url(request, order, "status"), flash=("success", notes[0]))
     return await _done(request, session, order, "status", notes,
                        f"Status is now {order.stage}. The customer was not messaged.")
+
+
+@router.post("/{order_number}/edit/times", name="admin_order_edit_times")
+async def edit_times(request: Request, order_number: str,
+                     session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """When each step happened, set by hand (owner, 19 Dec 2026). No message."""
+    order, _ = await _load(session, order_number)
+    if order is None:
+        return redirect(str(request.url_for("admin_orders")), flash=("error", "Order not found."))
+    form = await request.form()
+    try:
+        changed = order_edit.set_times(order, dict(form), settings.default_timezone,
+                                       _who(current_user))
+    except order_edit.EditError as exc:
+        return redirect(_edit_url(request, order, "status"), flash=("error", str(exc)))
+    if not changed:
+        return redirect(_edit_url(request, order, "status"), flash=("success", "Nothing changed."))
+    await session.commit()
+    return redirect(_edit_url(request, order, "status"),
+                    flash=("success", "Saved. Nobody was messaged. " + " ".join(changed)))
 
 
 @router.post("/{order_number}/edit/slot", name="admin_order_edit_slot")

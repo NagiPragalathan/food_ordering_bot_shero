@@ -515,3 +515,73 @@ async def test_a_late_hand_set_delivered_asks_no_feedback(admin, session, custom
     assert order_updates.late_delivered(late) is True
     late.slot_starts_at = late.slot_ends_at = datetime.now(timezone.utc) - timedelta(hours=1)
     assert order_updates.late_delivered(late) is False
+
+
+async def test_the_team_sets_when_each_step_happened(admin, session, customer, outlet, sender):
+    """Owner, 19 Dec 2026: "delivery date option not available": an order pressed
+    Delivered late keeps the press as its delivery time unless the team can set
+    it. Times are typed in the business's zone; nobody is messaged."""
+    from zoneinfo import ZoneInfo
+    order = await _order(session, customer, outlet)
+    page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    assert "data-edit-times" in page and 'name="delivered_at"' in page
+    assert re.search(r'name="delivered_at"[^>]*disabled', page)          # not Delivered yet
+    # Not Delivered: no delivery time.
+    zone = ZoneInfo(settings.default_timezone)
+    two_h = (datetime.now(timezone.utc) - timedelta(hours=2)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    res = admin.post(f"/admin/orders/{NUMBER}/edit/times", data={"delivered_at": two_h})
+    await session.refresh(order)
+    assert order.delivered_at is None
+    admin.post(f"/admin/orders/{NUMBER}/edit/status", data={"stage": "Delivered"})
+    await session.refresh(order)
+    pressed = order.delivered_at
+    order.paid_at = datetime.now(timezone.utc) - timedelta(hours=5)
+    order.created_at = order.paid_at
+    await session.flush()
+    three_h = (datetime.now(timezone.utc) - timedelta(hours=3)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    res = admin.post(f"/admin/orders/{NUMBER}/edit/times",
+                     data={"sent_to_kitchen_at": three_h, "delivered_at": two_h})
+    assert res.status_code == 303
+    await session.refresh(order)
+    assert order.delivered_at != pressed
+    assert order.delivered_at.replace(tzinfo=order.delivered_at.tzinfo or timezone.utc).astimezone(zone).strftime("%Y-%m-%dT%H:%M") == two_h
+    assert any("Delivered time:" in e["what"] for e in order.edits)
+    assert sender.sent == []
+    # Out of order, in the future, or a Delivered order with no time: refused, nothing saved.
+    later = (datetime.now(timezone.utc) + timedelta(hours=2)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    for bad in ({"sent_to_kitchen_at": two_h, "delivered_at": three_h},
+                {"delivered_at": later}, {"delivered_at": ""}):
+        admin.post(f"/admin/orders/{NUMBER}/edit/times", data=bad)
+        await session.refresh(order)
+        assert order.delivered_at.replace(tzinfo=order.delivered_at.tzinfo or timezone.utc).astimezone(zone).strftime("%Y-%m-%dT%H:%M") == two_h, bad
+
+
+async def test_an_old_delivery_time_never_sends_a_late_feedback_request(session, customer, outlet):
+    order = await _order(session, customer, outlet)
+    order.stage = str(OrderStage.DELIVERED)
+    order.created_at = datetime.now(timezone.utc) - timedelta(days=3)
+    order.paid_at = order.created_at
+    order.delivered_at = None
+    order.feedback_requested_at = None
+    await session.flush()
+    from zoneinfo import ZoneInfo
+    zone = settings.default_timezone
+    two_days = (datetime.now(timezone.utc) - timedelta(days=2)).astimezone(ZoneInfo(zone)).strftime("%Y-%m-%dT%H:%M")
+    notes = order_edit.set_times(order, {"delivered_at": two_days}, zone, "ops@shero.test")
+    assert order.feedback_requested_at is not None and any("not be asked for feedback" in n for n in notes)
+    # A recent one leaves the feedback request to go as usual.
+    fresh = await _order_number(session, customer, outlet, "SHO-TIMES-2")
+    fresh.stage, fresh.feedback_requested_at = str(OrderStage.DELIVERED), None
+    fresh.created_at = fresh.paid_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    hour = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(ZoneInfo(zone)).strftime("%Y-%m-%dT%H:%M")
+    order_edit.set_times(fresh, {"delivered_at": hour}, zone, "ops@shero.test")
+    assert fresh.feedback_requested_at is None
+
+
+async def _order_number(session, customer, outlet, number):
+    order = Order(order_number=number, customer_id=customer.id, outlet_id=outlet.id, items=[],
+                  item_count=0, total=Decimal("10"), payment_status=PaymentStatus.PAID,
+                  stage=OrderStage.PAID_SLOT_BOOKED, paid_at=datetime.now(timezone.utc))
+    session.add(order)
+    await session.flush()
+    return order

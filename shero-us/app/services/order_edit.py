@@ -22,7 +22,7 @@ Money on a paid order:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
@@ -140,6 +140,93 @@ async def set_status(session: AsyncSession, order: Order, stage: str, who: str) 
         await slots.release_holds_for_order(session, order.id, reason="admin_cancelled",
                                             include_booked=True)
     return notes
+
+
+# --- step times -----------------------------------------------------------------------------
+
+# The steps whose time the team may set by hand (owner, 19 Dec 2026: "delivery
+# date option not available": an order pressed Delivered days late kept the
+# press as its delivery time). Paid is the payment's own record: never edited.
+TIME_STEPS = (("sent_to_kitchen_at", "Sent to kitchen"), ("ready_at", "Ready"),
+              ("out_for_delivery_at", "Out for delivery"), ("delivered_at", "Delivered"))
+_SLACK = 5 * 60       # seconds a typed time may run ahead of the clock
+
+
+def _utc(when: datetime | None) -> datetime | None:
+    if when is None:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def parse_local(text: str, tz: str) -> datetime | None:
+    """A datetime-local value ("2026-12-18T19:40") in the business's zone, as UTC."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise EditError(f"Not a date and time: {text}") from exc
+    return moment.replace(tzinfo=ZoneInfo(tz), second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def set_times(order: Order, form: dict, tz: str, who: str,
+              now: datetime | None = None) -> list[str]:
+    """Set when each step happened (no message to anyone). A blank box clears
+    a step's time, but a Delivered order keeps a delivery time; the Delivered
+    time is only for an order at Delivered. Times run in step order, after
+    the order was placed and not in the future. Returns what changed."""
+    now = now or datetime.now(timezone.utc)
+    delivered = order.stage == str(OrderStage.DELIVERED)
+    wanted = {}
+    for column, label in TIME_STEPS:
+        if column not in form:
+            continue
+        value = parse_local(str(form.get(column) or ""), tz)
+        if column == "delivered_at":
+            if value is not None and not delivered:
+                raise EditError("Set the status to Delivered first, then its delivery time.")
+            if value is None and delivered:
+                raise EditError("A delivered order needs its delivery time.")
+        wanted[column] = value
+    placed = _utc(order.created_at)
+    times = {column: _utc(getattr(order, column)) for column, _ in TIME_STEPS}
+    times.update(wanted)
+    previous = placed
+    for column, label in TIME_STEPS:
+        at = times[column]
+        if at is None:
+            continue
+        if (at - now).total_seconds() > _SLACK:
+            raise EditError(f"{label} cannot be in the future.")
+        if previous is not None and at < previous:
+            raise EditError(f"{label} cannot be before the step above it"
+                            f"{' (or before the order was placed)' if previous == placed else ''}.")
+        previous = at
+    changed = []
+    zone = ZoneInfo(tz)
+
+    def shown(at):
+        return at.astimezone(zone).strftime("%d %b %H:%M %Z") if at else "none"
+    for column, label in TIME_STEPS:
+        if column in wanted and wanted[column] != _utc(getattr(order, column)):
+            before = _utc(getattr(order, column))
+            setattr(order, column, wanted[column])
+            changed.append(f"{label} time: {shown(before)} -> {shown(wanted[column])}")
+            record(order, who, changed[-1])
+    # The feedback job asks every Delivered order with a delivery time and no
+    # request yet: an old time given now would send "how was your food?" days
+    # late (an order delivered with no time recorded had never been asked).
+    from app.services import order_updates
+    at = _utc(order.delivered_at)
+    if "delivered_at" in wanted and delivered and order.feedback_requested_at is None and at \
+            and now - at > timedelta(hours=order_updates.COURIER_MESSAGE_HOURS):
+        order.feedback_requested_at = now
+        record(order, who, "No feedback request: the delivery time set is more than "
+               f"{order_updates.COURIER_MESSAGE_HOURS} hours ago")
+        changed.append("The customer will not be asked for feedback: the delivery time is more "
+                       f"than {order_updates.COURIER_MESSAGE_HOURS} hours ago.")
+    return changed
 
 
 async def refund(session: AsyncSession, order: Order, customer: Customer, amount: Decimal,

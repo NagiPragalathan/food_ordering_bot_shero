@@ -75,6 +75,38 @@
   {% if not paid %}<p class="mt-2 text-xs text-stone-500">Never paid: it can only be Pending Payment or Cancelled.</p>{% endif %}
   {% endcall %}
 
+  {# When each step happened (owner, 19 Dec 2026: "delivery date option not
+     available"): the slot, where the order stands, and each step's time, set
+     by hand in this business's zone. No message to anyone. #}
+  {% set tl = timeline %}
+  <div class="mt-4">
+  {% call ui.card('Delivery timeline', 'When each step happened, in this business\'s time. Fix a step the team pressed late; nobody is messaged.') %}
+  <div class="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm" data-edit-timeline-status>
+    <span class="text-stone-500">Slot</span>
+    <span class="font-semibold text-stone-800">{% if tl.slot_label %}{{ tl.slot_label }}{% elif tl.slot_starts_at %}{{ tl.slot_starts_at | local('%a %d %b, %H:%M') }}{% else %}No slot booked{% endif %}</span>
+    <span class="rounded-md px-2 py-0.5 text-xs font-semibold ring-1 ring-inset {{ {'good': 'bg-emerald-50 text-emerald-800 ring-emerald-200', 'warn': 'bg-amber-50 text-amber-900 ring-amber-200', 'bad': 'bg-red-50 text-red-800 ring-red-200', 'muted': 'bg-stone-100 text-stone-600 ring-stone-200', 'default': 'bg-sky-50 text-sky-800 ring-sky-200'}[tl.tone] }}">{{ tl.headline }}{% if tl.note %} · {{ tl.note }}{% endif %}</span>
+  </div>
+  <form method="post" action="{{ url_for('admin_order_edit_times', order_number=order.order_number) }}" class="grid gap-3" data-edit-times>
+    <div class="grid gap-3 sm:grid-cols-3">
+      <div class="{{ label }}">Ordered<span class="py-1.5 text-sm font-normal normal-case tracking-normal text-stone-800">{{ order.created_at | local('%d %b %Y, %H:%M') }}</span></div>
+      <div class="{{ label }}">Paid<span class="py-1.5 text-sm font-normal normal-case tracking-normal text-stone-800">{{ (order.paid_at | local('%d %b %Y, %H:%M')) or 'Not paid' }}</span></div>
+    </div>
+    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {% for column, step in time_steps %}
+      {% set off = column == 'delivered_at' and order.stage != 'Delivered' %}
+      <label class="{{ label }}">{{ step }}
+        <input type="datetime-local" name="{{ column }}" class="{{ field }}" data-step-time="{{ column }}"
+               value="{{ order[column] | local('%Y-%m-%dT%H:%M', zone=False) }}" {% if off %}disabled{% endif %}>
+        {% if off %}<span class="font-normal normal-case tracking-normal text-stone-500">Set the status to Delivered first</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    <p class="text-xs text-stone-500">Times run in order and cannot be in the future. Clear a box to remove a time. If feedback has not gone yet, a delivery time more than 6 hours ago means the customer is not asked for it.</p>
+    <div><button class="{{ primary }}">Save times</button></div>
+  </form>
+  {% endcall %}
+  </div>
+
   <div class="mt-4">
   {% call ui.card('Delivery slot', "This kitchen's coming slots. The kitchen alert and courier booking move with it.") %}
   {% if slots %}
