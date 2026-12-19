@@ -27,14 +27,24 @@ log = get_logger(__name__)
 
 ANSWER_DAYS = 14        # a nudge older than this is not what they are answering
 WORDS = {"later": NudgeBucket.LATER, "no": NudgeBucket.NO, "stop": NudgeBucket.DEAD,
-         "order food": "order"}
+         "order food": "order",
+         # The buttons on templates written in WhatsApp Manager rather than on
+         # the Nudges page (19 Dec 2026: smo_india_old_db_first_nudge_v2, sent
+         # to 18,411 uploaded customers, has these three; 13 tapped "Stop
+         # Messages" and were not opted out).
+         "stop messages": NudgeBucket.DEAD, "stop message": NudgeBucket.DEAD,
+         "unsubscribe": NudgeBucket.DEAD,
+         "maybe later": NudgeBucket.LATER, "remind me later": NudgeBucket.LATER,
+         "not interested": NudgeBucket.NO,
+         "see today's menu": "order", "see todays menu": "order"}
 LABELS = {NudgeBucket.LATER: "Later", NudgeBucket.NO: "No", NudgeBucket.DEAD: "STOP",
           "order": "Order Food"}
 STOP_REPLY = "Done - you won't get these messages from us any more."
 
 
 def word(text: str | None) -> str | None:
-    clean = " ".join((text or "").lower().replace("-", " ").split()).strip(" .!")
+    clean = " ".join((text or "").lower().replace("-", " ").replace("\u2019", "'")
+                     .split()).strip(" .!")
     return WORDS.get(clean)
 
 

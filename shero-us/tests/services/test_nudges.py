@@ -14,7 +14,7 @@ from app.schemas.inbound import InboundEvent, InboundKind
 from app.services import reply_triggers
 from app.services.conversation.engine import handle_event
 from app.services.customers import get_or_create_conversation
-from app.services.nudges import config, crm, delivery, messages, runner
+from app.services.nudges import config, crm, delivery, messages, replies, runner
 from app.services.nudges.config import Message, NudgeConfigError, NudgeSettings
 from tests.conversation.test_happy_path import FakeGallabox, SentMessage
 
@@ -317,6 +317,27 @@ async def test_tapping_no_and_replying_stop(session, customer, phone):
     lead = await lead_of(session, customer)
     assert lead.bucket == NudgeBucket.DEAD and customer.nudges_opted_out_at is not None
     assert "won't get these messages" in phone.last().body
+
+
+async def test_stop_messages_button_opts_them_out(session, customer, phone):
+    """smo_india_old_db_first_nudge_v2's buttons (19 Dec 2026): 13 customers
+    tapped Stop Messages and kept getting nudges."""
+    await nudged(session, customer, phone)
+    await handle_event(session, tap("Stop Messages"))
+    lead = await lead_of(session, customer)
+    assert lead.bucket == NudgeBucket.DEAD and customer.nudges_opted_out_at is not None
+    assert "won't get these messages" in phone.last().body
+
+
+async def test_maybe_later_button_moves_them_to_later(session, customer, phone):
+    await nudged(session, customer, phone)
+    await handle_event(session, tap("Maybe Later"))
+    assert (await lead_of(session, customer)).bucket == NudgeBucket.LATER
+
+
+def test_see_todays_menu_counts_as_order_food_with_either_apostrophe():
+    assert replies.word("See Today's Menu") == "order"
+    assert replies.word("See Today\u2019s Menu") == "order"
 
 
 async def test_order_food_ends_the_bucket_and_starts_an_order(session, customer, phone):

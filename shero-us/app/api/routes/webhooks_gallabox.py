@@ -88,10 +88,12 @@ async def gallabox_webhook(
     # account is not ours to answer, record or send to a CRM. Checked first.
     tenant = channel.tenant_for(event)
     if tenant is None and delivery.is_status_event(event_name, body):
-        # A receipt only ever updates a message this business sent (matched
-        # by its message id), so one that names no channel is checked here
-        # as it always was.
-        tenant = tenants.current()
+        # A receipt only ever updates a message a business sent (matched by
+        # its message id). One that names no channel is looked for in each
+        # business's own database: all of them come to this one URL, and
+        # SMO India's were looked for in Shero US's only - 6,067 India nudges
+        # had no receipt at all (found 19 Dec 2026).
+        return await _receipt_anywhere(body, event, event_name, session)
     if tenant is None:
         log.info("other_channel_ignored", message_id=event.message_id,
                  channel_id=event.channel_id, channel_number_tail=event.channel_number[-4:])
@@ -102,6 +104,22 @@ async def gallabox_webhook(
             async with session_scope() as own_session:
                 return await _handle(body, event, event_name, own_session)
     return await _handle(body, event, event_name, session)
+
+
+async def _receipt_anywhere(body: dict, event, event_name: str, session: AsyncSession) -> dict:
+    """A receipt naming no channel: this business first, then the others."""
+    result = await _handle(body, event, event_name, session)
+    if result.get("status") == "ok":
+        return result
+    for other in tenants.enabled():
+        if other == tenants.current():
+            continue
+        with tenants.use(other):
+            async with session_scope() as own_session:
+                found = await _handle(body, event, event_name, own_session)
+        if found.get("status") == "ok":
+            return found
+    return result
 
 
 # A customer is looked at once per LEAD_CHECK_SECONDS: one Gallabox list call
