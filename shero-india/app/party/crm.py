@@ -12,7 +12,8 @@ made good by the next one, so the CRM never depends on seeing every step.
     the stage  -> the CRM's funnel stage (its Party Orders drop-off funnel:
                   newEnquiry ... converted) and its lead stage (NEW ... WON/LOST)
     paid       -> an Order in the CRM under Party Orders, with its dishes
-    the rest   -> the lead's event type, date, guests, address, notes
+    the rest   -> the lead's event type, date, guests, address, notes, the
+                  next follow-up, the reminders sent, the customised quote
 
 The CRM answers with its lead's id, kept on the order (crm_lead_id) so every
 later send updates that same lead. Orders made while Party Orders is in Test
@@ -34,7 +35,7 @@ from app.core import tenants
 from app.core.config import is_unset, settings
 from app.core.logging import get_logger
 from app.db.models import PartyOrder
-from app.party import config, payments
+from app.party import config, orders, payments, reports
 from app.party import content as c
 from app.party.config import PartyConfig
 
@@ -205,6 +206,15 @@ def snapshot(order: PartyOrder, cfg: PartyConfig | None = None) -> dict:
             "courier": {k: courier.get(k) for k in ("courier_name", "awb", "status", "tracking_url")
                         if courier.get(k)},
             "feedback": {"rating": order.feedback_rating, "text": order.feedback_text},
+            # Added 19 Dec 2026 (the owner's flow image), as the CSV has them:
+            # when it is followed up next (the Later date, else the next
+            # reminder or hand-over; None with no settings to read it from),
+            # how many reminders went, and the customised quote they asked
+            # for ("Masala Dosa (Large Tray) x 50; Diet: Veg; less spicy").
+            "next_follow_up": (reports.next_follow_up(order, cfg) or None) if cfg is not None
+            else None,
+            "reminders_sent": reports.reminders_sent(order),
+            "customisation_details": orders.custom_line(order) or None,
         },
     }
 

@@ -2,8 +2,12 @@
 of its own with its own sidebar (`side_nav`), one item per tab below.
 
     Dashboard    the cards (open leads, waiting for payment, confirmed, revenue,
-                 discount, ad spend) for the chosen dates, who needs an
-                 executive now, and the paid events of the next days
+                 discount, ad spend) for the chosen dates, the funnel cards
+                 (lead to qualified, qualified to order, average order value,
+                 repeat orders, executive conversion and response time,
+                 retargeting recovery, paid orders by event type) for the
+                 orders started in them, who needs an executive now, and the
+                 paid events of the next days
     Orders       every party order: who needs an executive, by stage, search;
                  one order's page - the event, the dishes, the bill, the tags,
                  the timeline - with what the team can do: take it, send a
@@ -11,6 +15,7 @@ of its own with its own sidebar (`side_nav`), one item per tab below.
                  the bot, kitchen / packing / delivery updates, a Shiprocket
                  rider (book, check, cancel), mark it paid, close it, open it
                  again; every detail and dish changed by hand (party/editing.py);
+                 the kitchen's prep sheet to print (no prices, no phone number);
                  and the CRM fields as a CSV
     Settings     on / test / live, what starts it, the questions on WhatsApp
                  (the email question's switch), the party page, the bulk-order
@@ -412,6 +417,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                 "revenue": rules.show(revenue),
                 "discount": rules.show(discount),
             },
+            # The funnel row (the owner's flow image): counted on the orders
+            # started between the same dates, whatever the dates count by.
+            funnel=await reports.funnel(session, first, last, cfg.tz),
             # Google Ads spend typed in by hand: admins only, never an executive.
             ads=ad_spend(cfg, first, last) if current_user.is_admin else None)
     elif tab == "nudges":
@@ -1414,6 +1422,22 @@ async def track_rider_live(number: str, request: Request, now: int = 0,
                   await _tracking_context(request, session, order, cfg, force=bool(now)))
 
 
+@router.get("/order/{number}/prep", name="admin_party_prep")
+async def prep_sheet(number: str, request: Request, session: AsyncSession = Depends(get_session),
+                     current_user: AdminUser = Depends(require_admin)):
+    """One order's kitchen prep sheet, a page of its own to print: the event,
+    the kitchen, where it goes, the dishes by meal with size and quantity,
+    and what they asked for besides. No prices, no PPP, no phone number."""
+    order = await orders.by_number(session, number)
+    if order is None:
+        return redirect(_url(request), flash=("error", f"No party order {number}."))
+    cfg = await config.load(session)
+    return render(request, "admin/party_prep.html", {
+        "current_user": current_user, "sheet": reports.prep_sheet(order),
+        "printed": datetime.now(cfg.tz).strftime("%d %b %Y, %I:%M %p"),
+        "back": _url(request, order=order.number)})
+
+
 # --- one order's actions --------------------------------------------------------------------
 @router.post("/order/{number}/{action}", name="admin_party_action")
 async def order_action(number: str, action: str, request: Request,
@@ -1680,8 +1704,8 @@ async def export(view: str = "all",
                       for l in rules.lines(o)),
             rules.subtotal(o), o.order_type or "", "yes" if o.customisation else "no",
             orders.custom_line(o), o.special_instructions or "", o.stage, o.response_tag or "", o.retarget_tag or "",
-            o.executive_name or "", o.executive_reason or "", _local(cfg, o.followup_at),
-            sum(v for k, v in (o.nudges_sent or {}).items() if ":" not in k),
+            o.executive_name or "", o.executive_reason or "", reports.next_follow_up(o, cfg),
+            reports.reminders_sent(o),
             o.payment_status, o.promo_code or "", o.discount if o.discount else "",
             o.total, o.amount_paid if o.amount_paid is not None else "",
             o.fulfilment or "", o.feedback_rating or "", "yes" if o.opted_out else "no",
