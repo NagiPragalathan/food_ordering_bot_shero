@@ -53,7 +53,9 @@ async def test_the_page_asks_the_images_customised_quote_questions(session, cfg,
     assert page.index("How would you like to order?") < page.index("What&#39;s the occasion?") \
         if "What&#39;s the occasion?" in page else page.index("What's the occasion?")
     assert 'id="ask-custom"' not in page
-    assert "Tray size" in page and "the tray size and how many" in page
+    # India: quantity-based, not tray-based (the owner's flow image, 19 Dec).
+    assert "the size and how many" in page and "the tray size and how many" not in page
+    assert "Tray size" not in page and 'var SIZE_WORD = "size"' in page
     # Only the trays (Small, Medium, Large), not the packs of pieces (Anand, 18 Dec);
     # on India's menu the trays are its 1000/2000/3000 ml containers.
     assert "/tray/i.test(label)" in page and "'Not sure'" not in page

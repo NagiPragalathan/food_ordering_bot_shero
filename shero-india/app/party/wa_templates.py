@@ -34,7 +34,7 @@ FIELDS: dict[str, str] = {
 # Where a template may be used: a stage's reminders (content.NUDGE_RULES
 # keys), the Later check-in, and the updates after payment (paid +
 # content.FULFILMENT keys).
-EARLY = frozenset({"details", "location", "menu", "cart"})
+EARLY = frozenset({"start", "details", "location", "menu", "cart"})
 QUOTE, PAYMENT, LATER = "quote", "payment", "later"
 UPDATES = ("paid", "allocated", "preparing", "packed", "dispatched", "delivered")
 

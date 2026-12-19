@@ -4,12 +4,14 @@ bot's answer out.
     1  Entry      "Party Order" (a keyword, or the welcome menu's button):
                   the welcome, with Start Party Order
     2  Details    their name (asked when unknown); the number is the one they
-                  write from, shown back with: Yes, Proceed (typed "later" or
-                  "no" still work)
+                  write from, shown back with: Yes, Proceed / Later / No (the
+                  last two are a Settings switch; typed they always work)
                     Yes    -> their email, only while that question is
                               switched on (Skip is offered), then 3
-                    Later  -> when to check back; the bot writes then
-                    No     -> closed politely
+                    Later  -> which day and what time to check back; the bot
+                              writes then (Later works at the page and Pay
+                              Now steps too, and the follow-up gets an owner)
+                    No     -> closed politely (also at Pay Now)
     3  The page   one link: the event (type, date, guests, serving time), the
                   delivery location, the menu and the cart are all on the
                   party page (web.py)
@@ -18,7 +20,8 @@ bot's answer out.
                   the quote here
     5  Paid       the confirmation with the Party Order ID (payments.py)
     6  After      kitchen, packing and delivery updates from the admin page,
-                  then feedback and "Plan next event"
+                  then the rating, a short review, "shall we save your order?"
+                  and Reorder / Plan next event
 
 "help" (or Talk to our team) hands the chat to an executive at any point:
 the bot then says nothing until it is handed back on the admin page.
@@ -51,6 +54,10 @@ FEEDBACK_WAITS = "feedback:waiting"
 LATER_PREFIX = "party:later:"
 LATER_WORDS_DAYS = {"tomorrow": 1, "in 3 days": 3, "3 days": 3, "next week": 7, "in a week": 7,
                     "a week": 7}
+LATER_AT_PREFIX = "party:at:"
+LATER_WORDS_HOURS = {"morning": 10, "afternoon": 14, "evening": 18, "night": 19}
+SAVE_YES_WORDS = {"yes", "y", "yes save it", "save", "save it", "ok", "okay", "sure"}
+SAVE_NO_WORDS = {"no", "n", "no thanks", "dont", "don't", "do not save"}
 
 
 # --- the entry point ---------------------------------------------------------------
@@ -63,6 +70,8 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
 
     if tap.startswith(RATE_PREFIX):
         return await _feedback_tap(session, ev, cfg, order)
+    if tap.startswith(c.REORDER_PREFIX):
+        return await reorder(session, ev, cfg, order)
 
     if order is not None and order.is_paid:
         # A confirmed customer who mentions the party ("the party was great",
@@ -88,6 +97,10 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
         clid = capi.clid_of(click.referral) if click else None
     if clid and order.ctwa_clid != clid:
         order.ctwa_clid = clid
+    if fresh and order.ctwa_clid and order.source == "WhatsApp":
+        # Where the lead came from (the flow image: Ad / Website / Google /
+        # Referral): a click-to-WhatsApp ad is the one WhatsApp tells us of.
+        order.source = "Meta ad"
     if fresh and order.ctwa_clid:
         await capi.record(session, capi.LEAD, f"party-lead:{order.number}", order.ctwa_clid,
                           content="Party order")
@@ -235,9 +248,14 @@ async def _after_name(session, order, cfg) -> str:
     await sending.buttons(
         session, order,
         c.say(cfg, "proceed", first=orders.first(order), number=orders.masked(order)),
-        [c.B_YES], what="proceed")
+        proceed_buttons(cfg), what="proceed")
     order.step = c.PROCEED
     return "asked to proceed"
+
+
+def proceed_buttons(cfg) -> list:
+    """Yes, Proceed, with Later and No when Settings shows them."""
+    return [c.B_YES, c.B_LATER, c.B_NO] if cfg.proceed_choices else [c.B_YES]
 
 
 async def _after_yes(session, order, cfg) -> str:
@@ -245,6 +263,11 @@ async def _after_yes(session, order, cfg) -> str:
     order.followup_at = None
     if order.retarget_tag == c.RT_LATER:
         order.retarget_tag = None
+    if order.stage in (c.QUOTE_SENT, c.PAYMENT_PENDING) and order.payment_requested_at:
+        # Back from a Later they asked for at Pay Now: Pay Now again, or the
+        # team when the link has lapsed meanwhile.
+        order.step = c.PAY
+        return await _at_pay(session, order, cfg, None, "")
     if cfg.ask_email and not order.email:
         await sending.buttons(session, order, c.say(cfg, "ask_email"), [c.B_SKIP_EMAIL],
                               what="ask_email")
@@ -284,12 +307,17 @@ async def _at_proceed(session, order, cfg, ev, said) -> str:
     if tap == c.B_NO.id or (not tap and said in c.NO_WORDS):
         return await _declined(session, order, cfg)
     if tap == c.B_LATER.id or (not tap and said in c.LATER_WORDS):
-        order.response_tag = c.RESP_LATER
-        await sending.buttons(session, order, c.say(cfg, "later_ask"), list(c.LATER_CHOICES),
-                              what="later_ask")
-        order.step = c.LATER_WHEN
-        return "asked when"
+        return await ask_later(session, order, cfg)
     return await _after_name(session, order, cfg)
+
+
+async def ask_later(session, order, cfg) -> str:
+    """Later (at any step before payment): which day to check back."""
+    order.response_tag = c.RESP_LATER
+    await sending.buttons(session, order, c.say(cfg, "later_ask"), list(c.LATER_CHOICES),
+                          what="later_ask")
+    order.step = c.LATER_WHEN
+    return "asked when"
 
 
 async def _declined(session, order, cfg) -> str:
@@ -318,17 +346,96 @@ async def _at_later(session, order, cfg, ev, said) -> str:
         await sending.buttons(session, order, c.say(cfg, "later_ask"), list(c.LATER_CHOICES),
                               what="later_ask")
         return "asked when again"
-    when = datetime.combine(rules.today(cfg) + timedelta(days=min(days, 90)),
-                            time(hour=max(cfg.send_from_hour, 10)), tzinfo=cfg.tz)
+    # The day is kept at once (at the usual hour), so an unanswered time
+    # question still brings the check-in; then the time of day is asked.
+    when = _later_at(cfg, days, _default_hour(cfg))
+    _keep_later(order, cfg, when)
+    order.step = c.LATER_TIME
+    await event(session, order, "detail", f"Later: check back {when:%a %d %b}")
+    await sending.buttons(session, order,
+                          c.say(cfg, "later_time", day=_day(when)), list(c.LATER_TIMES),
+                          what="later_time")
+    return "asked what time"
+
+
+async def _at_later_time(session, order, cfg, ev, said) -> str:
+    """The time of day for the Later check-in (a button, or typed: "evening",
+    "5 pm", "17:30")."""
+    tap = ev.reply_id or ""
+    if tap == c.B_NO.id or (not tap and said in c.NO_WORDS):
+        return await _declined(session, order, cfg)
+    if not tap and said in c.YES_WORDS:
+        return await _after_yes(session, order, cfg)
+    at = None
+    if tap.startswith(LATER_AT_PREFIX) and tap[len(LATER_AT_PREFIX):].isdigit():
+        at = (int(tap[len(LATER_AT_PREFIX):]), 0)
+    elif not tap:
+        at = _typed_time(said)
+    due = orders.aware(order.followup_at)
+    if at is None or due is None:
+        if due is None:
+            return await ask_later(session, order, cfg)
+        await sending.buttons(session, order, c.say(cfg, "later_time", day=_day(due.astimezone(cfg.tz))),
+                              list(c.LATER_TIMES), what="later_time")
+        return "asked what time again"
+    hour, minute = at
+    hour = min(max(hour, cfg.send_from_hour), cfg.send_until_hour - 1)
+    local = due.astimezone(cfg.tz)
+    when = datetime.combine(local.date(), time(hour=hour, minute=minute if hour == at[0] else 0),
+                            tzinfo=cfg.tz)
+    _keep_later(order, cfg, when)
+    order.step = c.IDLE
+    await event(session, order, "detail", f"Later: check back {when:%a %d %b, %I:%M %p}")
+    await sending.text(session, order, c.say(cfg, "later_set", when=_day(when, with_time=True)),
+                       what="later_set")
+    return "later set"
+
+
+def _default_hour(cfg) -> int:
+    return max(cfg.send_from_hour, 10)
+
+
+def _later_at(cfg, days: int, hour: int) -> datetime:
+    return datetime.combine(rules.today(cfg) + timedelta(days=min(days, 90)),
+                            time(hour=hour), tzinfo=cfg.tz)
+
+
+def _keep_later(order, cfg, when: datetime) -> None:
+    """The check-in's moment, the Later tags and the follow-up's owner."""
     order.followup_at = when.astimezone(timezone.utc)
     order.response_tag = c.RESP_LATER
     order.retarget_tag = c.RT_LATER
-    order.step = c.IDLE
-    await event(session, order, "detail", f"Later: check back {when:%a %d %b}")
-    await sending.text(session, order,
-                       c.say(cfg, "later_set", when=when.strftime("%A, %d %B").replace(" 0", " ")),
-                       what="later_set")
-    return "later set"
+    if cfg.later_owner and not order.executive_name:
+        order.executive_name = cfg.later_owner
+
+
+def _day(when: datetime, *, with_time: bool = False) -> str:
+    """"Saturday, 20 December" (", 6:00 PM" too)."""
+    text = when.strftime("%A, %d %B").replace(" 0", " ")
+    if with_time:
+        text += ", " + when.strftime("%I:%M %p").lstrip("0")
+    return text
+
+
+def _typed_time(said: str) -> tuple[int, int] | None:
+    """A time of day they typed: "evening", "5", "5 pm", "5:30pm", "17:30"."""
+    import re
+
+    if said in LATER_WORDS_HOURS:
+        return LATER_WORDS_HOURS[said], 0
+    found = re.fullmatch(r"(?:at\s+)?(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?", said)
+    if not found:
+        return None
+    hour, minute, half = int(found.group(1)), int(found.group(2) or 0), found.group(3)
+    if minute > 59 or hour > 23:
+        return None
+    if half == "pm" and hour < 12:
+        hour += 12
+    elif half == "am" and hour == 12:
+        hour = 0
+    elif half is None and 1 <= hour <= 7:
+        hour += 12                       # "5": the evening, not 5 in the morning
+    return hour, minute
 
 
 async def _at_email(session, order, cfg, ev, said) -> str:
@@ -349,6 +456,8 @@ async def _on_page(session, order, cfg, ev, said) -> str:
     if not ev.reply_id and said in c.NO_WORDS:
         # "No" to a reminder's "are you still planning your order with us?"
         return await _declined(session, order, cfg)
+    if ev.reply_id == c.B_LATER.id or (not ev.reply_id and said in c.LATER_WORDS):
+        return await ask_later(session, order, cfg)
     return await send_link(session, order, cfg, "link_again")
 
 
@@ -357,6 +466,13 @@ async def _at_pay(session, order, cfg, ev, said) -> str:
     quoted = order.quoted_at is not None
     if tap == c.B_QUOTE_CHANGE.id or (quoted and not tap and said in c.CHANGE_WORDS):
         return await quote_changes(session, order, cfg)
+    if tap == c.B_NO.id or (not tap and said in c.NO_WORDS):
+        # No at Pay Now (the flow image, B: "Mark as declined, stop this
+        # journey"): the link is closed so nobody pays it later.
+        await payments.withdraw(session, order, "Declined at Pay Now")
+        return await _declined(session, order, cfg)
+    if tap == c.B_LATER.id or (not tap and said in c.LATER_WORDS):
+        return await ask_later(session, order, cfg)
     if not payments.link_open(order):
         await to_team(session, order, cfg, "Wrote after the payment link expired")
         return "to team"
@@ -562,11 +678,118 @@ async def _rated(session, order, cfg, rating: str) -> str:
         order.step = c.PAID
         await to_team(session, order, cfg, "Poor feedback after delivery", tell=False)
         return "poor feedback"
-    await sending.buttons(session, order,
-                          c.say(cfg, "feedback_thanks", first=orders.first(order)),
-                          [c.B_PLAN_NEXT], what="feedback_thanks")
+    return await ask_review(session, order, cfg)
+
+
+async def ask_review(session, order, cfg) -> str:
+    """After a Great / Good rating: a few words of review (Skip is offered)."""
+    order.step = c.REVIEW_TEXT
+    await sending.buttons(session, order, c.say(cfg, "review_ask", first=orders.first(order)),
+                          [c.B_SKIP_REVIEW], what="review_ask")
+    return "asked review"
+
+
+async def _at_review(session, order, cfg, ev, said) -> str:
+    if ev.reply_id != c.B_SKIP_REVIEW.id and said not in {"skip", "no", "no thanks"} \
+            and ev.kind is InboundKind.TEXT and ev.text.strip():
+        order.feedback_text = ev.text.strip()[:600]
+        await event(session, order, "detail", "Review written")
+    return await ask_consent(session, order, cfg)
+
+
+async def ask_consent(session, order, cfg) -> str:
+    """The flow image, step 11: save the order for their next event, only
+    with their yes."""
+    order.step = c.CONSENT
+    await sending.buttons(session, order, c.say(cfg, "consent_ask", first=orders.first(order)),
+                          [c.B_SAVE_YES, c.B_SAVE_NO], what="consent_ask")
+    return "asked consent"
+
+
+async def _at_consent(session, order, cfg, ev, said) -> str:
+    tap = ev.reply_id or ""
+    if tap == c.B_SAVE_YES.id or (not tap and said in SAVE_YES_WORDS):
+        order.save_consent = True
+    elif tap == c.B_SAVE_NO.id or (not tap and said in SAVE_NO_WORDS):
+        order.save_consent = False
+    else:
+        return await ask_consent(session, order, cfg)
+    await event(session, order, "detail",
+                "Saved for next time: " + ("yes" if order.save_consent else "no"))
+    return await _thanked(session, order, cfg)
+
+
+async def _thanked(session, order, cfg) -> str:
+    """The last word after the feedback: Reorder (when they let us keep the
+    order) and Plan next event; the order is complete."""
+    if order.save_consent:
+        choices = [c.Button(f"{c.REORDER_PREFIX}{order.number}", c.REORDER_TITLE), c.B_PLAN_NEXT]
+        key = "feedback_thanks"
+    else:
+        choices, key = [c.B_PLAN_NEXT], "feedback_thanks_unsaved"
+    await sending.buttons(session, order, c.say(cfg, key, first=orders.first(order)), choices,
+                          what=key)
     await orders.close(session, order, "completed")
     return "feedback"
+
+
+async def reorder(session, ev, cfg, current) -> str:
+    """Reorder: a new party order with the dishes, food choice, cuisines,
+    guests and address of one they let us save. The new event's date and
+    meals are chosen on the page; prices are today's (the page reprices)."""
+    number = (ev.reply_id or "")[len(c.REORDER_PREFIX):]
+    old = await orders.by_number(session, number) if number else None
+    mine = old is not None and old.whatsapp_number == orders.digits(ev.whatsapp_number)
+    order = current if current is not None and not current.is_paid and not current.items \
+        else await orders.create(session, ev.whatsapp_number, profile_name=ev.contact_name,
+                                 source="Reorder")
+    order.last_inbound_at = now()
+    touch(order)
+    await event(session, order, "said", _said(ev), data={"reply_id": ev.reply_id or None})
+    if not mine or not old.save_consent or not old.items:
+        await sending.buttons(session, order, c.say(cfg, "reorder_none", first=orders.first(order)),
+                              [c.B_START], what="reorder_none")
+        order.step = c.WELCOME
+        return "reorder: nothing saved"
+    order.customer_name = order.customer_name or old.customer_name
+    order.email = order.email or old.email
+    # The dishes without their old meal: the new event's meals decide (a dish
+    # with no meal goes to the first one, sessions.py).
+    order.items = [{k: v for k, v in line.items() if k != "meal"}
+                   for line in old.items or [] if isinstance(line, dict)]
+    order.food_preference, order.cuisines = old.food_preference, old.cuisines
+    order.guest_count, order.event_type = old.guest_count, old.event_type
+    # The address is filled in; the page checks it against today's kitchens.
+    order.postal_code, order.address = old.postal_code, old.address
+    order.latitude, order.longitude = old.latitude, old.longitude
+    order.special_instructions = old.special_instructions
+    await event(session, order, "detail", f"Reorder of {old.number}")
+    await sending.link(session, order,
+                       c.say(cfg, "reorder", first=orders.first(order), number=order.number,
+                             previous=old.number),
+                       url=sending.page_url(order), label=c.OPEN_MENU, what="reorder")
+    order.step = c.ON_PAGE
+    await move(session, order, c.LINK_SENT, forward_only=True)
+    return "reorder"
+
+
+async def remind_start(session, order, cfg, body: str) -> bool:
+    """The "not started" reminder: their own words, then the question the bot
+    is waiting on asked again with its buttons."""
+    step = order.step
+    if step == c.WELCOME:
+        return await sending.buttons(session, order, body, [c.B_START, c.B_TRACK],
+                                     what="nudge_start")
+    if step == c.ASK_NAME:
+        return await sending.text(session, order, body + "\n\n" + c.say(cfg, "ask_name"),
+                                  what="nudge_start")
+    if step == c.ASK_EMAIL:
+        return await sending.buttons(session, order, body + "\n\n" + c.say(cfg, "ask_email"),
+                                     [c.B_SKIP_EMAIL], what="nudge_start")
+    if step == c.LATER_WHEN:
+        return await sending.buttons(session, order, body + "\n\n" + c.say(cfg, "later_ask"),
+                                     list(c.LATER_CHOICES), what="nudge_start")
+    return await sending.buttons(session, order, body, proceed_buttons(cfg), what="nudge_start")
 
 
 async def _at_feedback(session, order, cfg, ev, said) -> str:
@@ -582,11 +805,7 @@ async def _at_feedback(session, order, cfg, ev, said) -> str:
         # Their own words, with no rating put in their mouth.
         order.feedback_text = ev.text.strip()[:600]
         await event(session, order, "detail", "Feedback written")
-        await sending.buttons(session, order,
-                              c.say(cfg, "feedback_thanks", first=orders.first(order)),
-                              [c.B_PLAN_NEXT], what="feedback_thanks")
-        await orders.close(session, order, "completed")
-        return "feedback"
+        return await ask_consent(session, order, cfg)
     return await ask_feedback(session, order, cfg)
 
 
@@ -595,4 +814,5 @@ STEPS = {
     c.WELCOME: _at_welcome, c.ASK_NAME: _at_name, c.PROCEED: _at_proceed,
     c.LATER_WHEN: _at_later, c.ASK_EMAIL: _at_email, c.ON_PAGE: _on_page,
     c.PAY: _at_pay, c.PAID: _at_paid, c.FEEDBACK: _at_feedback,
+    c.LATER_TIME: _at_later_time, c.REVIEW_TEXT: _at_review, c.CONSENT: _at_consent,
 }

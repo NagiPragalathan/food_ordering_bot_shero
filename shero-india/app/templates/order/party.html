@@ -1,3 +1,8 @@
+{#- The flow image for India: "Quantity-Based Ordering (Not Tray-Based)". The
+    US menu sells trays; India's sells ml containers and pieces, so its page
+    says "size", never "tray". #}
+{%- set us_trays = (maps is defined and maps and maps.country == 'US') -%}
+{%- set size_word = 'tray size' if us_trays else 'size' -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -83,7 +88,7 @@
         <div class="mt-2 grid gap-2.5 sm:grid-cols-2" id="order-mode" role="radiogroup" aria-labelledby="order-mode-label">
           <button type="button" role="radio" aria-checked="true" data-order-mode="menu" class="flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition">
             <span data-mode-mark class="mt-0.5"></span>
-            <span class="min-w-0"><span class="block text-sm font-semibold">Order from our menu</span><span class="mt-0.5 block text-xs text-stone-500">Pick dishes and tray sizes, see the price and pay online.</span></span>
+            <span class="min-w-0"><span class="block text-sm font-semibold">Order from our menu</span><span class="mt-0.5 block text-xs text-stone-500">Pick dishes and {{ 'tray sizes' if us_trays else 'quantities' }}, see the price and pay online.</span></span>
           </button>
           <button type="button" role="radio" aria-checked="false" data-order-mode="quote" data-ask-quote class="flex items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition">
             <span data-mode-mark class="mt-0.5"></span>
@@ -195,7 +200,7 @@
           </span>
           <div class="min-w-0 flex-1">
             <p class="text-[15px] font-semibold">Can't find your dish?</p>
-            <p class="mt-0.5 text-xs text-stone-500">Add it with the tray size and how many. Our party team prices it and sends your quote on WhatsApp.</p>
+            <p class="mt-0.5 text-xs text-stone-500">Add it with the {{ size_word }} and how many. Our party team prices it and sends your quote on WhatsApp.</p>
             <p id="menu-own-count" class="mt-1 hidden text-xs font-medium text-brand-700"></p>
           </div>
         </div>
@@ -248,7 +253,7 @@
         <button type="button" role="checkbox" aria-checked="false" id="rv-own" class="flex w-full items-start gap-3 rounded-2xl border px-3.5 py-3 text-left transition">
           <span class="mt-0.5 shrink-0" data-own-mark></span>
           <span class="min-w-0"><span class="block text-[15px] font-semibold">Can't find a dish on our menu?</span>
-            <span class="mt-0.5 block text-xs font-normal text-stone-500">Add your own dishes with the tray size and how many. Our party team prices them and sends your quote on WhatsApp.</span></span>
+            <span class="mt-0.5 block text-xs font-normal text-stone-500">Add your own dishes with the {{ size_word }} and how many. Our party team prices them and sends your quote on WhatsApp.</span></span>
         </button>
         {# Ticked by the first step's choice (Need a Customised Quote?), never by hand. #}
         <input type="checkbox" id="rv-custom" class="hidden" tabindex="-1" aria-hidden="true">
@@ -272,7 +277,7 @@
           </div>
           <div>
             <p class="flex items-center text-sm font-medium" id="rv-custom-items-label"><span class="mr-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white" aria-hidden="true" data-quote-only>2</span><span id="rv-custom-items-title">Add items &amp; quantities</span></p>
-            <p class="mt-0.5 text-xs text-stone-500" id="rv-custom-items-help">List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the tray size and how many.</p>
+            <p class="mt-0.5 text-xs text-stone-500" id="rv-custom-items-help">List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the {{ size_word }} and how many.</p>
             <div id="rv-custom-items" class="mt-2 space-y-2" role="group" aria-labelledby="rv-custom-items-label"></div>
             <button type="button" id="rv-custom-add" class="mt-2 rounded-lg px-1 py-1.5 text-sm font-semibold text-brand-700 hover:underline">+ Add another item</button>
           </div>
@@ -1845,7 +1850,7 @@
   // requests, 4 Submit Quote Request (the bar's button). -------------------------------------
   var customRows = [], customSource = '', customDiet = [], customCuisines = [];
   // The menu path's "Can't find a dish on our menu?": dishes of their own,
-  // with the tray size and how many, that the team prices (owner, 17 Dec 2026).
+  // with the size (a tray in the US) and how many, that the team prices (owner, 17 Dec 2026).
   var menuExtra = false;
   function ownMode() { return !quoteMode && menuExtra; }
   function ownItems() { return customRows.filter(function (r) { return String(r.name || '').trim(); }); }
@@ -1860,6 +1865,10 @@
     return {name: name || '', quantity: '', size: '', sizes: sizes || null,
             session: list.length > 1 ? (meal && list.some(function (m) { return m.key === meal; }) ? meal : list[0].key) : ''};
   }
+  // How the page names a size: "tray size" (US), "size" (India's ml and pieces).
+  var SIZE_WORD = {{ size_word | tojson }};
+  var SIZE_LABEL = SIZE_WORD.charAt(0).toUpperCase() + SIZE_WORD.slice(1);
+  var SIZE_EXAMPLE = {{ ('e.g. Large tray' if us_trays else 'e.g. 2000 ml') | tojson }};
   // The tray sizes to choose from: only the trays, not the packs of pieces
   // (Anand, 18 Dec 2026). The US menu's trays are Small, Medium and Large
   // Tray; India's are its 1000, 2000 and 3000 ml containers. A dish of
@@ -1902,11 +1911,11 @@
   function sizeField(row, i) {
     var options = (row.sizes && row.sizes.length ? row.sizes : (dishSizes(row.name) || menuSizes())).slice();
     if (!options.length) {           // no sized menu: their own words
-      return '<input type="text" data-custom-size="' + i + '" maxlength="40" value="' + esc(row.size) + '" aria-label="Tray size of item ' + (i + 1) + '" placeholder="Tray size, e.g. Large tray" class="' + ROW_FIELD + ' min-w-0 flex-1 px-3">';
+      return '<input type="text" data-custom-size="' + i + '" maxlength="40" value="' + esc(row.size) + '" aria-label="' + SIZE_LABEL + ' of item ' + (i + 1) + '" placeholder="' + SIZE_LABEL + ', ' + SIZE_EXAMPLE + '" class="' + ROW_FIELD + ' min-w-0 flex-1 px-3">';
     }
     if (row.size && options.indexOf(row.size) < 0) { options.push(row.size); }   // saved before
-    return '<select data-custom-size="' + i + '" aria-label="Tray size of item ' + (i + 1) + '" class="' + ROW_FIELD + ' min-w-0 flex-1 px-2.5' + (row.size ? '' : ' text-stone-500') + '">' +
-      '<option value="">Tray size</option>' + options.map(function (label) {
+    return '<select data-custom-size="' + i + '" aria-label="' + SIZE_LABEL + ' of item ' + (i + 1) + '" class="' + ROW_FIELD + ' min-w-0 flex-1 px-2.5' + (row.size ? '' : ' text-stone-500') + '">' +
+      '<option value="">' + SIZE_LABEL + '</option>' + options.map(function (label) {
         return '<option value="' + esc(label) + '"' + (label === row.size ? ' selected' : '') + '>' + esc(label) + '</option>';
       }).join('') + '</select>';
   }
@@ -2004,8 +2013,8 @@
     show($('rv-own'), !quote);
     document.querySelectorAll('[data-quote-only]').forEach(function (el) { show(el, quote); });
     $('rv-custom-items-title').textContent = quote ? 'Add items & quantities' : 'Your own dishes';
-    $('rv-custom-items-help').textContent = quote ? 'List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the tray size and how many.'
-      : 'Each dish with its tray size and how many. Our party team prices them for you.';
+    $('rv-custom-items-help').textContent = quote ? 'List the items you need (e.g. Dosa, Idli, Biryani, Dessert), the ' + SIZE_WORD + ' and how many.'
+      : 'Each dish with its ' + SIZE_WORD + ' and how many. Our party team prices them for you.';
     show(box, on);
     if (!on) { return; }
     if (!quote) {
@@ -2183,7 +2192,7 @@
       if (!body.custom.items.length && !localTotals().count) {
         var firstName = document.querySelector('[data-custom-name]');
         if (firstName) { firstName.focus(); }
-        return fail('review', 'Please add your dish: its name, tray size and how many.');
+        return fail('review', 'Please add your dish: its name, ' + SIZE_WORD + ' and how many.');
       }
     }
     if (body.customisation && !body.custom.items.length && !body.custom.note) {

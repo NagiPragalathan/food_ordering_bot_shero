@@ -610,6 +610,8 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
             "keywords": str(form.get("keywords") or ""),
             "ask_email": form.get("ask_email") == "1",
             "ask_proceed": form.get("ask_proceed") == "1",
+            "proceed_choices": form.get("proceed_choices") == "1",
+            "later_owner": " ".join(str(form.get("later_owner") or "").split())[:120],
             "event_types": str(form.get("event_types") or ""),
             "cuisines": str(form.get("cuisines") or ""),
             "min_lead_days": _int(form.get("min_lead_days"), "Lead days"),

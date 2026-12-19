@@ -317,8 +317,14 @@ async def test_kitchen_and_delivery_updates_reach_the_customer_then_feedback(
     assert buttons[0] == (f"party:rate:great:{order.number}", "Great")
 
     await say(session, cfg, button=f"party:rate:great:{order.number}", title="Great")
-    assert order.feedback_rating == "great" and order.closed_reason == "completed"
-    assert rec.buttons() == ["Plan next event"]
+    # The flow image, step 11: a review, then "shall we save it?", then Reorder.
+    assert order.feedback_rating == "great" and order.step == c.REVIEW_TEXT
+    assert rec.buttons() == ["Skip"] and "short review" in rec.last()[1]
+    await say(session, cfg, "Lovely food, on time")
+    assert order.feedback_text == "Lovely food, on time" and rec.buttons() == ["Yes, save it", "No, thanks"]
+    await say(session, cfg, button="party:save:yes", title="Yes, save it")
+    assert order.save_consent is True and order.closed_reason == "completed"
+    assert rec.buttons() == ["Reorder", "Plan next event"]
     assert await orders.current(session, NUMBER) is None
 
 

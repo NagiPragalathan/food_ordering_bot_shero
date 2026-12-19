@@ -32,7 +32,7 @@ log = get_logger(__name__)
 TYPING_HOURS = 24
 # Steps where the bot is waiting on the customer's own words or tap.
 WAITING_STEPS = (c.WELCOME, c.ASK_NAME, c.PROCEED, c.ASK_EMAIL, c.LATER_WHEN, c.ON_PAGE,
-                 c.PAY, c.FEEDBACK)
+                 c.PAY, c.FEEDBACK, c.LATER_TIME, c.REVIEW_TEXT, c.CONSENT)
 # An order handed to an executive keeps its chat this long: the customer's
 # messages are not given to the ordering bot meanwhile.
 WITH_TEAM_DAYS = 7

@@ -40,10 +40,12 @@ DEFAULT_EVENT_TYPES = ["Birthday", "Wedding", "Housewarming", "Corporate event",
 # hours after their last move for each reminder, then hours until an
 # executive takes over. From the retargeting table in the flow.
 DEFAULT_NUDGE_HOURS: dict[str, list[float]] = {
+    "start": [1, 24],
     "details": [1, 24], "location": [2, 24], "menu": [6, 24], "cart": [3, 24],
     "quote": [4, 24], "payment": [1, 12],
 }
 DEFAULT_ESCALATE_HOURS: dict[str, float] = {
+    "start": 26,
     "details": 26, "location": 24, "menu": 48, "cart": 48, "quote": 48, "payment": 24,
 }
 # After WhatsApp's 24-hour window (wa_templates.py): the approved template a
@@ -51,6 +53,7 @@ DEFAULT_ESCALATE_HOURS: dict[str, float] = {
 # check-in's; and each update's after payment. "" sends nothing then.
 _CHECK_IN = ["dst_rnr_1", "dst_rnr_2"]
 DEFAULT_NUDGE_TEMPLATES: dict[str, list[str]] = {
+    "start": list(_CHECK_IN),
     "details": list(_CHECK_IN), "location": list(_CHECK_IN), "menu": list(_CHECK_IN),
     "cart": list(_CHECK_IN), "quote": ["dst_quotation_party", "dst_quotation_followup"],
     "payment": ["smo_payment_retry", "smo_payment_retry"],
@@ -91,6 +94,13 @@ class PartyConfig(BaseModel):
     ask_email: bool = False
     # "Shall we plan your event?": Yes, Proceed (typed "later" / "no" work too).
     ask_proceed: bool = True
+    # Its Later and No buttons too (the owner's flow image, 19 Dec 2026); off:
+    # Yes, Proceed only (Anand, 18 Dec 2026).
+    proceed_choices: bool = True
+    # Who owns a Later follow-up (the flow image: "schedule retargeting &
+    # assign owner"): this executive's name goes on the order when they pick
+    # a day. Empty: nobody by name; the team still sees it on the Later list.
+    later_owner: str = Field(default="", max_length=120)
 
     # The party page.
     event_types: list[str] = Field(default_factory=lambda: list(DEFAULT_EVENT_TYPES))

@@ -765,6 +765,8 @@
   <div class="grid gap-4">
     {{ toggle('Ask for their email', 'ask_email', cfg.ask_email, 'On: the bot asks for an email after the name (the customer can tap Skip). Off: it is never asked.') }}
     {{ toggle('Ask "Shall we plan your event?"', 'ask_proceed', cfg.ask_proceed, 'Shows their number with Yes, Proceed. Off: the link goes right after the name.') }}
+    {{ toggle('Show Later and No buttons', 'proceed_choices', cfg.proceed_choices, 'On: Yes, Proceed / Later / No, as in the flow image. Off: Yes, Proceed only; typed "later" or "no" still work.') }}
+    {{ field('Owner of Later follow-ups', 'later_owner', cfg.later_owner, 'The executive whose name goes on an order when the customer asks to be contacted later. Empty: no name.') }}
   </div>
   {% endcall %}
 

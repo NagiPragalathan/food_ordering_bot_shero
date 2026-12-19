@@ -36,10 +36,19 @@ from app.party.orders import aware, now
 log = get_logger(__name__)
 
 NOT_STARTED, LINK_SENT, PAID, EXPIRED = "not_started", "link_sent", "paid", "expired"
+CANCELLED = "cancelled"
 STATUSES = {NOT_STARTED: "Not requested", LINK_SENT: "Waiting for payment", PAID: "Paid",
-            EXPIRED: "Link expired"}
+            EXPIRED: "Link expired", CANCELLED: "Link cancelled"}
 PAID_EVENTS = {"payment_link.paid"}
 CLOSED_EVENTS = {"payment_link.expired", "payment_link.cancelled"}
+# A try that failed (a declined card, a UPI payment not approved): the flow
+# image's "Payment failure" row, for an executive at once.
+FAILED_EVENTS = {"payment.failed"}
+# In PartyOrder.nudges_sent: a failed try was handed to an executive; when
+# Razorpay was last asked about failed tries (epoch seconds).
+FAILED_FLAG, FAILED_CHECKED = "payment:failed", "payment:checked"
+# Razorpay is asked about an open link's failed tries at most this often.
+FAILED_CHECK_MINUTES = 15
 
 
 def gateway_ready() -> bool:
@@ -162,6 +171,60 @@ async def _cancel_link(order: PartyOrder) -> None:
     order.checkout_url = None
 
 
+async def withdraw(session: AsyncSession, order: PartyOrder, why: str) -> None:
+    """Close Pay Now unpaid (the customer said No): nobody can pay it later."""
+    if order.paid_at is not None:
+        return
+    try:
+        await _cancel_link(order)
+    except (PaymentError, IntegrationError) as exc:   # unreachable: it lapses anyway
+        log.warning("party_link_cancel_failed", number=order.number, error=str(exc))
+        order.payment_link_id, order.checkout_url = None, None
+    if order.payment_status == LINK_SENT:
+        order.payment_status = CANCELLED
+    await orders.event(session, order, "payment", f"Payment link cancelled: {why}")
+
+
+async def payment_failed(session: AsyncSession, order: PartyOrder, cfg: PartyConfig,
+                         detail: str = "") -> bool:
+    """A try to pay failed: an executive verifies it and helps them pay (once
+    per order; Pay Now stays open for another try). True when handed over."""
+    if order.paid_at is not None or (order.nudges_sent or {}).get(FAILED_FLAG):
+        return False
+    order.nudges_sent = {**(order.nudges_sent or {}), FAILED_FLAG: 1}
+    reason = "Payment failed" + (f": {detail}" if detail else "")
+    await orders.event(session, order, "payment", reason)
+    order.retarget_tag = c.RT_PAYMENT
+    if await orders.need_executive(session, order, reason):
+        await sending.alert_team(session, order, cfg, "payment failed: please help them pay")
+    return True
+
+
+async def check_failed(session: AsyncSession, order: PartyOrder, cfg: PartyConfig,
+                       at=None) -> bool:
+    """Ask Razorpay whether a try on the open link failed (no webhook needed),
+    at most every FAILED_CHECK_MINUTES. True when it went to an executive."""
+    at = at or now()
+    sent = order.nudges_sent or {}
+    if order.payment_status != LINK_SENT or not order.payment_link_id \
+            or sent.get(FAILED_FLAG) or not gateway_ready() \
+            or order.payment_link_id.startswith(razorpay.MOCK_SESSION_PREFIX):
+        return False
+    last = int(sent.get(FAILED_CHECKED) or 0)
+    if last and at.timestamp() - last < FAILED_CHECK_MINUTES * 60:
+        return False
+    order.nudges_sent = {**sent, FAILED_CHECKED: int(at.timestamp())}
+    try:
+        link = await razorpay._api("GET", f"/payment_links/{order.payment_link_id}")
+    except IntegrationError as exc:
+        log.warning("party_failed_check_skipped", number=order.number, error=str(exc))
+        return False
+    tries = [str(p.get("status") or "").lower() for p in (link or {}).get("payments") or []]
+    if "failed" in tries and not any(t in ("captured", "authorized") for t in tries):
+        return await payment_failed(session, order, cfg, "Razorpay shows a failed try")
+    return False
+
+
 async def mark_paid(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, *,
                     payment_id: str | None = None, amount: Decimal | None = None,
                     test: bool = False, by: str | None = None,
@@ -282,6 +345,16 @@ async def handle_webhook(session: AsyncSession, kind: str, link: dict,
                          payment: dict) -> dict | None:
     """Razorpay's webhook for a party order's link; None when the link is not
     a party order's (the ordering bot's webhook carries on)."""
+    if kind in FAILED_EVENTS:
+        # A failed try names the order in its notes (copied from the link's).
+        number = str((payment.get("notes") or {}).get("party_order") or "")
+        order = await orders.by_number(session, number) if number else None
+        if order is None:
+            return None
+        cfg = await party_config.load(session)
+        reason = str(payment.get("error_description") or "").strip()[:120]
+        await payment_failed(session, order, cfg, reason)
+        return {"status": "ok", "type": kind, "party_order": order.number}
     order = await find_for_link(session, link)
     if order is None:
         return None

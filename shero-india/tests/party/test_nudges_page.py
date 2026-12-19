@@ -163,7 +163,7 @@ async def test_templates_the_rules_use_that_are_not_usable_are_flagged(
 
     messages = client.get(f"{PAGE}?tab=nudges&part=messages").text
     first = _between(messages, 'data-party-template="dst_rnr_1"', "</li>")
-    assert "Approved" in first and "Used by: Event details pending · 1st" in first
+    assert "Approved" in first and "Used by: Not started (quiet after Party Order) · 1st, Event details pending · 1st" in first
     assert "Later check-in" in first
     assert "Waiting for approval" in _between(messages, 'data-party-template="dst_order_delivered"',
                                               "</li>")

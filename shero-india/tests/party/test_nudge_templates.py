@@ -161,7 +161,9 @@ async def test_feedback_is_asked_when_they_write_after_a_late_delivery(
     assert kind == "buttons" and "How was your party order" in body
     assert order.feedback_text is None and order.closed_at is None
     await say(session, cfg, "The food was lovely")
-    assert order.feedback_text == "The food was lovely" and order.closed_reason == "completed"
+    assert order.feedback_text == "The food was lovely" and order.step == c.CONSENT
+    await say(session, cfg, button="party:save:yes", title="Yes, save it")
+    assert order.save_consent is True and order.closed_reason == "completed"
 
 
 async def test_the_link_again_after_24_hours_goes_as_the_reminder_template(

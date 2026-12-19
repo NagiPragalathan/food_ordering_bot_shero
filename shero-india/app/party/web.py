@@ -41,7 +41,7 @@ from app.core.logging import get_logger
 from app.db.models import PartyOrder
 from app.db.session import get_session
 from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geocode
-from app.party import config, coupons, flow, orders, payments, rules
+from app.party import config, coupons, flow, orders, payments, rules, sending
 from app.party import content as c
 from app.party import menu as party_menu
 from app.party import sessions as meal_sessions
@@ -653,7 +653,30 @@ async def save_location(token: str, request: Request,
                        + (f"served by {order.outlet_name}" if served
                           else "outside the delivery areas (needs review)"))
     await orders.move(session, order, c.MENU_VIEWED, forward_only=True)
+    await _location_review(session, order, cfg, served)
     return {"ok": True, "serviceable": served, "location": state(order, cfg)["location"]}
+
+
+NOT_SERVED = "Location not delivered to"
+
+
+async def _location_review(session: AsyncSession, order: PartyOrder, cfg: PartyConfig,
+                           served: bool) -> None:
+    """The flow image, step 4: a PIN no kitchen delivers to goes to an
+    executive at once (not only when they press Confirm), and the customer is
+    told on WhatsApp; they can keep planning meanwhile. A PIN that is served
+    after all closes that task."""
+    if served:
+        if order.needs_executive and (order.executive_reason or "").startswith(NOT_SERVED):
+            await orders.resolve(session, order, "changed to an address we deliver to",
+                                 by="the customer")
+        return
+    if await orders.need_executive(session, order,
+                                   f"{NOT_SERVED}: PIN {order.postal_code}, needs review"):
+        await sending.alert_team(session, order, cfg, "location not delivered to: please review")
+        await sending.text(session, order,
+                           c.say(cfg, "unserviceable", first=orders.first(order),
+                                 pin=order.postal_code or ""), what="unserviceable")
 
 
 # The cart is one list on the order: a change reads it, sets its own dish

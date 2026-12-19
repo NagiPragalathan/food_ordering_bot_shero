@@ -3,16 +3,21 @@
 
 For each open, unpaid order that is not with an executive:
 
-    Later       "check back on <day>": the bot asks again then (Yes, Proceed)
+    Later       "check back on <day> at <time>": the bot asks again then
+                (Yes, Proceed / Later / No); the stage's clock starts again
+                from that check-in, so no reply brings reminders and then an
+                executive
     Nudges      quiet at a stage: its reminders, timed from the customer's
                 last move (PartyConfig.nudge_hours, the retargeting table):
+                  not started    1 h, 24 h      (tapped Party Order, then quiet)
                   event details  1 h, 24 h      location  2 h, 24 h
                   menu           6 h, 24 h      cart      3 h, 24 h
                   quote          4 h, 24 h      payment   1 h, 12 h
     Escalation  still quiet after the stage's limit (escalate_hours): the
                 order becomes an executive's task, once
     Payment     Pay Now past its time: Razorpay is asked, then the link is
-                closed and the order goes to an executive
+                closed and the order goes to an executive; a failed try on
+                an open link goes to an executive at once
 
 Reminders go out only inside the sending hours. WhatsApp delivers an ordinary
 message only within 24 hours of the customer's last one; a reminder due after
@@ -101,6 +106,8 @@ async def one(session: AsyncSession, order: PartyOrder, cfg: PartyConfig, at: da
         if expires is not None and expires <= at:
             await payments.lapse(session, order, cfg)
             return True
+        if await payments.check_failed(session, order, cfg, at):
+            return True
     if order.with_team or order.opted_out:
         return False
     if order.followup_at is not None:
@@ -122,6 +129,7 @@ async def _later(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> 
                 session, order, cfg.later_template, sending.template_values(order),
                 what="later_due"):
             order.step = c.PROCEED
+            _restart_clock(order, at)
             await event(session, order, "nudge", "Later check-in sent (template)",
                         data={"what": "later_due", "how": "template",
                               "template": cfg.later_template})
@@ -134,13 +142,25 @@ async def _later(session, order: PartyOrder, cfg: PartyConfig, at: datetime) -> 
                                        "Asked to be contacted later: follow up now"):
             await sending.alert_team(session, order, cfg, "asked to be contacted today")
         return True
+    from app.party import flow
+
     ok = await sending.buttons(session, order,
                                c.say(cfg, "later_due", first=orders.first(order)),
-                               [c.B_YES], what="later_due")
+                               flow.proceed_buttons(cfg), what="later_due")
     order.step = c.PROCEED
+    _restart_clock(order, at)
     await event(session, order, "nudge", "Later check-in sent" if ok else "Later check-in (failed)",
                 data={"what": "later_due", "how": "buttons" if ok else ""})
     return True
+
+
+def _restart_clock(order: PartyOrder, at: datetime) -> None:
+    """After the Later check-in its stage starts afresh: its reminders, then
+    an executive if they still don't reply (the flow image, F: "Later (any
+    stage) ... if no reply at scheduled time")."""
+    order.last_activity_at = at
+    order.nudges_sent = {k: v for k, v in (order.nudges_sent or {}).items()
+                         if k != order.stage and k != f"{order.stage}:escalated"}
 
 
 class Plan:
@@ -165,6 +185,8 @@ def plan(order: PartyOrder, cfg: PartyConfig) -> Plan | None:
     since = aware(order.last_activity_at)
     if rule is None or since is None:
         return None
+    if order.stage == c.NEW and order.step not in c.START_STEPS:
+        return None                    # a lead the bot never wrote to (a CSV import)
     key, tag = rule
     if key in ("quote", "payment"):
         if order.payment_status == payments.EXPIRED:
@@ -246,14 +268,18 @@ async def _nudge(session, order: PartyOrder, cfg: PartyConfig, key: str, which: 
                  guests=order.guest_count or "your", items=order.quantity,
                  subtotal=rules.show(rules.subtotal(order)),
                  total=rules.show(order.total))
-    if key in ("quote", "payment"):
+    if key == "start":
+        from app.party import flow
+
+        ok = await flow.remind_start(session, order, cfg, body)
+    elif key in ("quote", "payment"):
         ok = await sending.link(session, order, body, url=sending.pay_url(order),
                                 label=c.VIEW_QUOTE if key == "quote" else c.PAY_NOW, what=name)
     else:
         ok = await sending.link(session, order, body, url=sending.page_url(order),
                                 label=c.OPEN_MENU, what=name)
     await event(session, order, "nudge", f"{c.TEXTS[name][0]} ({'sent' if ok else 'failed'})",
-                data={"what": name, "how": "link" if ok else ""})
+                data={"what": name, "how": ("buttons" if key == "start" else "link") if ok else ""})
     return ok
 
 

@@ -165,6 +165,10 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     feedback_rating: Mapped[str | None] = mapped_column(String(20))
     feedback_text: Mapped[str | None] = mapped_column(String(600))
+    # After the feedback: may we keep this order for their next event and a
+    # Reorder (the owner's flow image, step 11 "with consent")? None: not asked
+    # or not answered.
+    save_consent: Mapped[bool | None] = mapped_column(Boolean)
     # The Shiprocket rider booked for it (app/party/delivery.py): Shiprocket's
     # ids, the courier, AWB, tracking link, status, rider, and any error.
     courier: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)

@@ -25,7 +25,8 @@ async def test_party_order_gets_the_welcome_then_the_name_then_the_link(session,
     assert await say(session, cfg, "priya raman") == "asked to proceed"
     kind, body, buttons = rec.last()
     assert body.startswith("Thanks Priya!") and "••••• 0001" in body
-    assert [t for _, t in buttons] == ["Yes, Proceed"]       # no Later / No (Anand, 18 Dec)
+    # Yes, Proceed / Later / No: the owner's flow image (19 Dec; a Settings switch).
+    assert [t for _, t in buttons] == ["Yes, Proceed", "Later", "No"]
 
     # The email question is off by default: Yes goes straight to the link.
     assert await say(session, cfg, button="party:yes", title="Yes, Proceed") == "link sent"
@@ -85,10 +86,14 @@ async def test_later_asks_when_and_keeps_the_date(session, cfg, rec):
     await say(session, cfg, "Priya")
     assert await say(session, cfg, button="party:later", title="Later") == "asked when"
     assert rec.buttons() == ["Tomorrow", "In 3 days", "Next week"]
-    assert await say(session, cfg, button="party:later:3", title="In 3 days") == "later set"
+    assert await say(session, cfg, button="party:later:3", title="In 3 days") == "asked what time"
+    assert rec.buttons() == ["Morning (10 AM)", "Afternoon (2 PM)", "Evening (6 PM)"]
     order = await _order(session)
-    assert order.followup_at is not None and order.response_tag == c.RESP_LATER
-    assert order.retarget_tag == c.RT_LATER and "I'll message you on" in rec.last()[1]
+    assert order.followup_at is not None and order.step == c.LATER_TIME   # the day is kept
+    assert await say(session, cfg, button="party:at:18", title="Evening (6 PM)") == "later set"
+    assert orders.aware(order.followup_at).astimezone(cfg.tz).hour == 18
+    assert order.response_tag == c.RESP_LATER and order.retarget_tag == c.RT_LATER
+    assert "I'll message you on" in rec.last()[1] and "6:00 PM" in rec.last()[1]
 
 
 async def test_a_keyword_is_not_taken_as_a_name(session, cfg, rec):
@@ -150,8 +155,10 @@ async def test_a_paid_customer_mentioning_the_party_does_not_start_a_new_order(s
     await session.flush()
     rec.clear()
     # Their feedback holds the word "party": it is kept as feedback.
-    assert await say(session, cfg, "The party was great, thank you") == "feedback"
+    assert await say(session, cfg, "The party was great, thank you") == "asked consent"
     assert order.feedback_text == "The party was great, thank you"
+    assert await say(session, cfg, "no") == "feedback"                 # not saved
+    assert order.save_consent is False
     assert (await orders.current(session, NUMBER)) is None            # closed, and no new lead
     assert "Welcome" not in " ".join(str(s[1]) for s in rec.to_customer())
 

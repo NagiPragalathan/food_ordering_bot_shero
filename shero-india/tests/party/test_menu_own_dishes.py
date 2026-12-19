@@ -41,7 +41,8 @@ async def test_the_menu_offers_a_box_for_a_dish_we_do_not_have(session, cfg, rec
     # At the review, as in the client's picture: the tick, then dish, tray size, how many.
     assert 'id="rv-own"' in page and "Can't find a dish on our menu?" in page
     assert "Your own dishes" in page and "+ Add another dish" in page
-    assert "Dish name, e.g. Pepper Chicken" in page and "Tray size" in page
+    # India sells by ml and pieces: "Size", never "Tray size" (the flow image).
+    assert "Dish name, e.g. Pepper Chicken" in page and '"size"' in page and "Tray size" not in page
     assert "Please add the quantity" in page
     # The customised quote at the front is still there, and not in the menu.
     assert 'data-order-mode="quote"' in page and 'id="ask-custom"' not in page
