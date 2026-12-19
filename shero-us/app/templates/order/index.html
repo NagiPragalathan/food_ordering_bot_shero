@@ -450,23 +450,41 @@
     return menu;
   }
 
-  // Another address picked: its kitchens' menu, and a word about cart dishes
-  // those kitchens do not sell (checkout would refuse them).
+  // Another address picked: its kitchens' menu, and out of the cart any dish
+  // those kitchens do not sell (checkout would refuse it).
   async function followAddress(id) {
     if (!AREA || !id || id === AREA.address_id) return;
     try {
       const menu = await loadMenu(id);
       if (!menu || !menu.ok) return;
       renderCart();
-      const gone = Object.keys(CART).filter(dish => !ITEMS[dish]).length;
-      if (gone) {
-        toast(gone + (gone === 1 ? ' dish' : ' dishes') + ' in your cart ' +
-              (gone === 1 ? 'is' : 'are') + ' not sold by the kitchens that deliver to ' +
-              AREA.label + '. Please remove ' + (gone === 1 ? 'it' : 'them') + ' before checkout.');
-      }
+      await dropUnavailable();
     } catch (err) {
       toast('Could not load the menu for that address: ' + err.message);
     }
+  }
+
+  // Saved cart dishes this menu does not have: sold only by kitchens that
+  // don't deliver to the customer's address, or off the menu now. They can't
+  // be seen in the cart or ordered (checkout refuses them), so they come out
+  // of the cart, and the customer is told which.
+  async function dropUnavailable() {
+    const gone = Object.keys(CART).filter(dish => !ITEMS[dish]);
+    if (!gone.length) return;
+    const names = gone.map(dish => (LINES[dish] && LINES[dish].name) || 'A dish');
+    gone.forEach(dish => { WANT[dish] = 0; delete CART[dish]; });
+    renderCart();
+    for (const dish of gone) {
+      try {
+        await api('/cart', { retailer_id: dish, quantity: 0 });
+      } catch (err) {
+        console.warn('cart remove failed', err);
+      }
+    }
+    await resync();
+    const where = AREA && AREA.label ? 'the kitchens that deliver to ' + AREA.label : 'our menu right now';
+    toast(names.join(', ') + (gone.length === 1 ? ' is' : ' are') + ' not available from ' + where +
+          ', so we took ' + (gone.length === 1 ? 'it' : 'them') + ' out of your cart.');
   }
 
   function card(item) {
@@ -822,6 +840,7 @@
       const [menu, cart] = await Promise.all([loadMenu(null), api('/cart')]);
       if (!menu || !menu.ok) return;
       if (cart.ok) applyCart(cart);
+      if (cart.ok) await dropUnavailable();
       loadOffers();
     } catch (err) {
       $('list').innerHTML =
