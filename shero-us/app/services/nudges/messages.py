@@ -63,6 +63,9 @@ VALUES_US: dict[str, tuple[str, ...]] = {
     "smo_us_payment_retry": ("name", "link"),
     "smo_us_party_intro": ("name",),
     "smo_us_party_reminder": ("name",),
+    # Repeat orders (retention templates doc, approved 2026-12-19).
+    "smo_usa_first_reorder": ("name",),
+    "smo_usa_repeat_order": ("name",),
 }
 # What the page shows for each value in a message's preview.
 SAMPLES = {"name": "Asha", "dish": "Chettinad Chicken Curry", "slot": "Today 7:00 PM - 8:00 PM",

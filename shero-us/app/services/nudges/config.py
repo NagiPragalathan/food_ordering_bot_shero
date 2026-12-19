@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenants
 from app.core.config import settings
 from app.db.models import AppSetting, LeadStage, NudgeBucket
 
@@ -233,6 +234,42 @@ class PartyNudge(BaseModel):
         return self
 
 
+# The repeat-order nudges' sends (NudgeSend.kind) and what they are called:
+# their stage on the Report and the timeline (NudgeSend.stage).
+REPEAT_STAGES: dict[str, str] = {"reorder_1": "After 1st order", "reorder_2": "After 2nd order"}
+REPEAT_NAME = "Repeat orders"
+MAX_REPEAT_DAYS = 90
+
+
+def _repeat_days(india: int, us: int):
+    """The client's suggested wait (retention templates doc, 19 Dec 2026):
+    3 and 5 days after delivery in India, 5-7 days in the USA."""
+    return lambda: us if tenants.current().is_default else india
+
+
+class RepeatNudge(BaseModel):
+    """Repeat orders (Targeting rules, "Repeat orders"): `first_days` after a
+    customer's 1st order is delivered, if they have not ordered again,
+    `first_message`; `second_days` after their 2nd, `second_message`
+    (services/nudges/reorder.py). A step without a message is not sent."""
+    active: bool = False
+    first_days: int = Field(default_factory=_repeat_days(3, 5), ge=1, le=MAX_REPEAT_DAYS)
+    first_message: str | None = None
+    second_days: int = Field(default_factory=_repeat_days(5, 7), ge=1, le=MAX_REPEAT_DAYS)
+    second_message: str | None = None
+
+    @model_validator(mode="after")
+    def _needs_message(self) -> RepeatNudge:
+        if self.active and not (self.first_message or self.second_message):
+            raise ValueError(f"{REPEAT_NAME}: choose a message before turning it on")
+        return self
+
+    def steps(self) -> list[tuple[int, str, int, str | None]]:
+        """(orders delivered, NudgeSend.kind, days to wait, message) per step."""
+        return [(1, "reorder_1", self.first_days, self.first_message),
+                (2, "reorder_2", self.second_days, self.second_message)]
+
+
 def _default_rules() -> list[StageRule]:
     return [StageRule(stage=s, wait_hours=DEFAULT_WAIT_HOURS.get(s, 24)) for s in STAGES]
 
@@ -269,6 +306,7 @@ class NudgeSettings(BaseModel):
     rules: list[StageRule] = Field(default_factory=_default_rules)
     sequences: dict[str, Sequence] = Field(default_factory=_default_sequences)
     party: PartyNudge = Field(default_factory=PartyNudge)
+    repeat: RepeatNudge = Field(default_factory=RepeatNudge)
     messages: list[Message] = Field(default_factory=list)
 
     @field_validator("timezone")
@@ -295,16 +333,21 @@ class NudgeSettings(BaseModel):
             raise ValueError("two messages have the same name")
         used = [r.message for r in self.rules] + [
             n for s in self.sequences.values() for n in (s.first_message, s.follow_up_message)] + [
-            self.party.message, self.party.reminder]
+            self.party.message, self.party.reminder,
+            self.repeat.first_message, self.repeat.second_message]
         missing = sorted({n for n in used if n and n not in names})
         if missing:
             raise ValueError(f"no such message: {', '.join(missing)}")
-        # Party messages go to anyone, ordered or not: nothing to fill in but the name.
-        for name in (self.party.message, self.party.reminder):
-            chosen = self.message(name)
-            if chosen is not None and set(chosen.fields) - {"name"}:
-                raise ValueError(f"{PARTY_STAGE}: {name} fills in more than the first name; "
-                                 "choose a message with only {name}")
+        # Party and repeat-order messages go to customers outside the order
+        # funnel (no cart, slot or link to fill in): nothing but the name.
+        for where, chosen_names in ((PARTY_STAGE, (self.party.message, self.party.reminder)),
+                                    (REPEAT_NAME, (self.repeat.first_message,
+                                                   self.repeat.second_message))):
+            for name in chosen_names:
+                chosen = self.message(name)
+                if chosen is not None and set(chosen.fields) - {"name"}:
+                    raise ValueError(f"{where}: {name} fills in more than the first name; "
+                                     "choose a message with only {name}")
         return self
 
     def rule(self, stage: str) -> StageRule | None:
@@ -321,6 +364,8 @@ class NudgeSettings(BaseModel):
                 where.append(BUCKETS[bucket])
         if name in (self.party.message, self.party.reminder):
             where.append(PARTY_STAGE)
+        if name in (self.repeat.first_message, self.repeat.second_message):
+            where.append(REPEAT_NAME)
         return where
 
 

@@ -210,6 +210,46 @@
 </section>
 </form>
 
+{# --- Repeat orders: after a delivered 1st / 2nd order (services/nudges/reorder.py) --- #}
+{% set rp = cfg.repeat %}
+<form method="post" action="{{ url_for('admin_nudges_repeat') }}" class="mt-5" data-repeat-nudge>
+<section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
+  <header class="border-b border-stone-100 px-5 py-4">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Repeat orders</h2>
+    <p class="mt-0.5 text-xs text-stone-500">Asks customers to order again after a delivered order: once after their 1st order, once after their 2nd, only if they haven't started another order since.
+      Counts orders marked Delivered. Never on the same day as another nudge, and only for deliveries within 7 days of the wait ending, so switching it on doesn't message every past customer at once.</p>
+  </header>
+  <div class="overflow-x-auto">
+  <table class="min-w-full text-sm">
+    <thead class="bg-stone-50 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">
+      <tr><th class="px-4 py-3">Customer journey</th><th class="px-4 py-3">Wait time</th><th class="px-4 py-3">Trigger condition</th>
+          <th class="px-4 py-3">Message</th><th class="px-4 py-3">Status</th></tr>
+    </thead>
+    <tbody class="border-t border-stone-100 {{ '' if rp.active else 'bg-stone-50/40' }}">
+      <tr class="align-top">
+        <td class="px-4 pt-4 font-semibold text-stone-900">1st order delivered</td>
+        <td class="whitespace-nowrap px-4 pt-3"><input name="repeat_first_days" type="number" min="1" max="90" value="{{ rp.first_days }}" class="{{ num }}"> days after delivery</td>
+        <td class="px-4 pt-4 text-stone-600">No new order placed &rarr; encourage the second order</td>
+        <td class="px-4 pt-3"><div class="flex flex-wrap items-center gap-2">{{ message_select('repeat_first_message', rp.first_message, blank='Not sent') }} {{ wa_status(rp.first_message) }}</div></td>
+        <td class="px-4 pt-4">{{ switch('repeat_active', rp.active) }}</td>
+      </tr>
+      <tr class="align-top">
+        <td class="px-4 py-3 font-semibold text-stone-900">2nd order delivered</td>
+        <td class="whitespace-nowrap px-4 py-2"><input name="repeat_second_days" type="number" min="1" max="90" value="{{ rp.second_days }}" class="{{ num }}"> days after delivery</td>
+        <td class="px-4 py-3 text-stone-600">No new order placed &rarr; introduce more menu variety</td>
+        <td class="px-4 py-2"><div class="flex flex-wrap items-center gap-2">{{ message_select('repeat_second_message', rp.second_message, blank='Not sent') }} {{ wa_status(rp.second_message) }}</div></td>
+        <td class="px-4 py-3">{{ ui.badge('Active', 'good') if rp.active else ui.badge('Off') }}</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="flex items-center justify-between gap-3 border-t border-stone-100 px-5 py-4">
+    <p class="text-xs text-stone-500">Sends only while Nudges are on (top of the page). Choose messages that fill in only {name}; leave one on "Not sent" to skip that step.</p>
+    <button class="{{ button }}">Save repeat orders</button>
+  </div>
+</section>
+</form>
+
 {% elif tab == 'sequence' %}
 {# --- No / Later / No response ------------------------------------------- #}
 <form method="post" action="{{ url_for('admin_nudges_sequences') }}">
@@ -411,7 +451,7 @@
         <td class="px-4 py-2.5"><div class="font-medium text-stone-900">{{ c.shown_name or 'No name' }}</div>
           <div class="whitespace-nowrap font-mono text-xs text-stone-500">+{{ c.whatsapp_number }}</div>
           {% if c.lead_source and c.lead_source.startswith('Upload') %}<div class="mt-0.5">{{ ui.badge('Uploaded', 'info') }}</div>{% endif %}</td>
-        <td class="px-4 py-2.5 text-xs">{% if s.kind == 'stage' %}{{ s.stage }}{% elif s.kind == 'party' %}Party order{% elif s.kind == 'party_reminder' %}Party order · reminder{% else %}{{ bucket_names.get(s.kind, s.kind) }} · message {{ s.attempt }}{% endif %}</td>
+        <td class="px-4 py-2.5 text-xs">{% if s.kind == 'stage' %}{{ s.stage }}{% elif s.kind == 'party' %}Party order{% elif s.kind == 'party_reminder' %}Party order · reminder{% elif s.kind in repeat_stages %}{{ repeat_stages[s.kind] }}{% else %}{{ bucket_names.get(s.kind, s.kind) }} · message {{ s.attempt }}{% endif %}</td>
         <td class="px-4 py-2.5 font-mono text-xs">{{ s.template }}</td>
         <td class="px-4 py-2.5">
           {%- if s.status == 'failed' -%}{{ ui.badge('Failed', 'bad') }}
@@ -497,7 +537,7 @@
   {%- else -%}{{ ui.badge('Sent', 'info') }}{%- endif -%}
 {%- endmacro %}
 {% macro about(kind, stage, attempt) -%}
-  {%- if kind == 'stage' %}{{ stage }}{% elif kind == 'party' %}Party order{% elif kind == 'party_reminder' %}Party order · reminder{% else %}{{ bucket_names.get(kind, kind) }} · message {{ attempt }}{% endif -%}
+  {%- if kind == 'stage' %}{{ stage }}{% elif kind == 'party' %}Party order{% elif kind == 'party_reminder' %}Party order · reminder{% elif kind in repeat_stages %}{{ repeat_stages[kind] }}{% else %}{{ bucket_names.get(kind, kind) }} · message {{ attempt }}{% endif -%}
 {%- endmacro %}
 {% set leads_url = url_for('admin_nudges') ~ '?tab=leads' %}
 

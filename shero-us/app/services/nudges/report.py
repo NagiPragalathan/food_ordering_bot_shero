@@ -5,7 +5,8 @@ One row per stage a customer was in when a message went. A stage's own
 message (the targeting rule) and the follow-ups sent to customers who went
 quiet in that stage (No response / Later / No) are counted apart. The
 party-order invitation has a row of its own ("Party order"): the invitation
-as its first message, the reminder as its follow-up.
+as its first message, the reminder as its follow-up. So has each repeat-order
+message ("After 1st order", "After 2nd order").
 """
 
 from __future__ import annotations
@@ -17,10 +18,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Customer, NudgeSend, Order, PaymentStatus
-from app.services.nudges.config import STAGES
+from app.services.nudges.config import REPEAT_STAGES, STAGES
 
 STAGE_KIND = "stage"
-FIRST_KINDS = (STAGE_KIND, "party")          # a row's first message (nudges/party.INVITE)
+# A row's first message: the stage's own, the party invitation (nudges/party.INVITE)
+# and each repeat-order message (nudges/reorder.KINDS).
+FIRST_KINDS = (STAGE_KIND, "party", *REPEAT_STAGES)
 DELIVERED = ("delivered", "read")
 COLUMNS = ("Stage", "Stage message sent", "Follow-ups sent", "Not sent (failed)", "Delivered",
            "Read", "Replied", "Replies", "Customers messaged", "Ordered after", "Ordered %")

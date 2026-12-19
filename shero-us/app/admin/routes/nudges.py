@@ -71,6 +71,8 @@ def _in_use(cfg: config.NudgeSettings) -> set[str]:
             used |= {n for n in (seq.first_message, seq.follow_up_message) if n}
     if cfg.party.active:
         used |= {n for n in (cfg.party.message, cfg.party.reminder) if n}
+    if cfg.repeat.active:
+        used |= {n for n in (cfg.repeat.first_message, cfg.repeat.second_message) if n}
     return used
 
 
@@ -97,7 +99,8 @@ async def nudges_page(request: Request, tab: str = "rules", stage: str | None = 
                "zoho_in_use": crm.in_use(),
                "zoho_stages": list(crm.STAGES.values()), "local": lambda when: _local(cfg, when),
                # What a message fills in beyond the first name (SMO India's dish, slot...).
-               "fields_of": config.fields_of, "field_names": config.FIELDS}
+               "fields_of": config.fields_of, "field_names": config.FIELDS,
+               "repeat_stages": config.REPEAT_STAGES}
     if tab == "messages":
         context["addable"] = await messages.addable({m.name for m in cfg.messages})
     if tab == "leads":
@@ -168,6 +171,8 @@ def _sent_for(send: NudgeSend) -> str:
         return "Party order"
     if send.kind == "party_reminder":
         return "Party order · reminder"
+    if send.kind in config.REPEAT_STAGES:
+        return config.REPEAT_STAGES[send.kind]
     return f"{BUCKET_NAMES.get(send.kind, send.kind)} · message {send.attempt}"
 
 
@@ -318,6 +323,25 @@ async def save_party(request: Request, session: AsyncSession = Depends(get_sessi
     return await _save(request, session, cfg.model_dump() | {"party": party}, current_user.email,
                        "rules", "Party order nudge is on." if party["active"]
                        else "Party order nudge saved. It is off: nothing is sent.")
+
+
+@router.post("/repeat", name="admin_nudges_repeat")
+async def save_repeat(request: Request, session: AsyncSession = Depends(get_session),
+                      current_user: AdminUser = Depends(require_admin)):
+    """The repeat-order nudges' card on Targeting rules (nudges/reorder.py)."""
+    form = await request.form()
+    cfg = await config.load(session)
+    try:
+        repeat = {"active": form.get("repeat_active") == "on",
+                  "first_days": _int(form.get("repeat_first_days"), cfg.repeat.first_days),
+                  "first_message": str(form.get("repeat_first_message") or "") or None,
+                  "second_days": _int(form.get("repeat_second_days"), cfg.repeat.second_days),
+                  "second_message": str(form.get("repeat_second_message") or "") or None}
+    except NudgeConfigError as exc:
+        return redirect(_url(request, "rules"), flash=("error", f"Not saved: {exc}"))
+    return await _save(request, session, cfg.model_dump() | {"repeat": repeat}, current_user.email,
+                       "rules", "Repeat order nudges are on." if repeat["active"]
+                       else "Repeat order nudges saved. They are off: nothing is sent.")
 
 
 @router.post("/sequences", name="admin_nudges_sequences")

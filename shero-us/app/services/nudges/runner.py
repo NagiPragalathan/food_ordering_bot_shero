@@ -437,6 +437,9 @@ async def run(session: AsyncSession, now: datetime | None = None) -> dict:
     if cfg.party.active:
         from app.services.nudges import party
         await party.run(session, job)
+    if cfg.repeat.active:
+        from app.services.nudges import reorder
+        await reorder.run(session, job)
     if any(job.counts.values()):
         log.info("nudges_run", **job.counts)
     return job.counts

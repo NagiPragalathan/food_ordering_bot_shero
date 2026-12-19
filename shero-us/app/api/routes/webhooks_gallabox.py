@@ -26,6 +26,7 @@ from app.services.conversation.engine import claim_message, handle_event, rememb
 from app.party import router as party_router
 from app.services.nudges import delivery
 from app.services.nudges import party as party_nudge
+from app.services.nudges import reorder as reorder_nudge
 from app.sft import ad_clicks
 from app.sft import router as sft
 
@@ -227,6 +228,7 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
         try:
             async with session.begin_nested():
                 await party_nudge.note_reply(session, event.whatsapp_number)
+                await reorder_nudge.note_reply(session, event.whatsapp_number)
         except Exception:  # noqa: BLE001 - the message must still be handled
             log.exception("party_nudge_reply_not_noted")
 

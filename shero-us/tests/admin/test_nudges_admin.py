@@ -230,3 +230,45 @@ async def test_the_party_order_nudge_card(admin, session):
     admin.post("/admin/nudges/party", data={"party_wait": "24",
                                             "party_message": "shero_nudge_cart_reminder"})
     assert not (await config.load(session)).party.active
+
+
+async def test_the_repeat_orders_card(admin, session):
+    page = admin.get("/admin/nudges?tab=rules").text
+    assert "Repeat orders" in page and "Save repeat orders" in page
+    assert "1st order delivered" in page and "2nd order delivered" in page
+    # Shero US's defaults: 5 and 7 days after delivery.
+    assert 'name="repeat_first_days" type="number" min="1" max="90" value="5"' in page
+
+    refused = admin.post("/admin/nudges/repeat", data={"repeat_active": "on"})
+    assert refused.status_code == 303 and not (await config.load(session)).repeat.active
+
+    add_message(admin)
+    admin.post("/admin/nudges/repeat", data={
+        "repeat_active": "on", "repeat_first_days": "6",
+        "repeat_first_message": "shero_nudge_cart_reminder",
+        "repeat_second_days": "8", "repeat_second_message": ""})
+    repeat = (await config.load(session)).repeat
+    assert (repeat.active, repeat.first_days, repeat.first_message, repeat.second_days,
+            repeat.second_message) == (True, 6, "shero_nudge_cart_reminder", 8, None)
+    page = admin.get("/admin/nudges?tab=rules").text
+    assert 'name="repeat_first_days" type="number" min="1" max="90" value="6"' in page
+
+    # A message the repeat-order nudge uses can't be removed, and an unapproved
+    # one it uses is flagged at the top of the page.
+    assert "Repeat orders" in (await config.load(session)).uses("shero_nudge_cart_reminder")
+    removed = admin.post("/admin/nudges/messages/shero_nudge_cart_reminder/remove")
+    assert "shero_nudge_cart_reminder" in [m.name for m in (await config.load(session)).messages]
+    assert removed.status_code == 303
+
+    admin.post("/admin/nudges/repeat", data={"repeat_first_days": "6",
+                                             "repeat_first_message": "shero_nudge_cart_reminder"})
+    assert not (await config.load(session)).repeat.active
+
+
+async def test_repeat_order_sends_are_named_on_sent_messages(admin, session, customer):
+    session.add(NudgeSend(customer_id=customer.id, kind="reorder_2", stage="After 2nd order",
+                          attempt=1, template="smo_usa_repeat_order", status="sent",
+                          sent_at=datetime.now(timezone.utc)))
+    await session.flush()
+    page = admin.get("/admin/nudges?tab=sent").text
+    assert "After 2nd order" in page and "smo_usa_repeat_order" in page
