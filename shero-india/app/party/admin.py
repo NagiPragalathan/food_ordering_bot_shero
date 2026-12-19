@@ -1667,7 +1667,8 @@ CSV_COLUMNS = ("Party Order ID", "Customer name", "WhatsApp number", "Email", "E
                "Response tag", "Retargeting tag", "Executive", "Intervention reason",
                "Next follow-up", "Follow-ups sent", "Payment status", "Coupon", "Discount",
                "Total", "Amount paid",
-               "Fulfilment", "Feedback", "Marketing opt-out", "Created", "Last activity")
+               "Fulfilment", "Feedback", "Review", "Saved for reorder", "Marketing opt-out", "Created",
+               "Last activity")
 
 
 @router.get("/export.csv", name="admin_party_export")
@@ -1708,7 +1709,8 @@ async def export(view: str = "all",
             reports.reminders_sent(o),
             o.payment_status, o.promo_code or "", o.discount if o.discount else "",
             o.total, o.amount_paid if o.amount_paid is not None else "",
-            o.fulfilment or "", o.feedback_rating or "", "yes" if o.opted_out else "no",
+            o.fulfilment or "", o.feedback_rating or "", o.feedback_text or "",
+            {True: "yes", False: "no"}.get(o.save_consent, ""), "yes" if o.opted_out else "no",
             _local(cfg, o.created_at), _local(cfg, o.last_activity_at)]
             + ([ppp if ppp is not None else ""] if see_ppp else []))
     return StreamingResponse(

@@ -205,7 +205,8 @@ def snapshot(order: PartyOrder, cfg: PartyConfig | None = None) -> dict:
             "delivered_at": _when(order.delivered_at),
             "courier": {k: courier.get(k) for k in ("courier_name", "awb", "status", "tracking_url")
                         if courier.get(k)},
-            "feedback": {"rating": order.feedback_rating, "text": order.feedback_text},
+            "feedback": {"rating": order.feedback_rating, "text": order.feedback_text,
+                         "save_for_reorder": order.save_consent},
             # Added 19 Dec 2026 (the owner's flow image), as the CSV has them:
             # when it is followed up next (the Later date, else the next
             # reminder or hand-over; None with no settings to read it from),
