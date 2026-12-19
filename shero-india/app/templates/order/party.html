@@ -360,6 +360,20 @@
   </div>
 </div>
 
+{# A problem to put right ("Please choose the date.") or something that went
+   wrong: a popup, not a line at the foot of the card that is easy to miss on a
+   phone (owner, 19 Dec 2026). OK goes back to the field to fill. #}
+<div id="problem" class="fixed inset-0 z-50 hidden items-center justify-center bg-ink-900/50 p-4" role="alertdialog" aria-modal="true" aria-labelledby="problem-title" aria-describedby="problem-text">
+  <div class="rise w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-card">
+    <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600" aria-hidden="true">
+      <svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>
+    </div>
+    <h2 id="problem-title" class="mt-3 text-lg font-semibold tracking-tight">Please check</h2>
+    <p id="problem-text" class="mt-2 whitespace-pre-line text-sm leading-relaxed text-stone-600"></p>
+    <button type="button" id="problem-ok" class="mt-5 h-12 w-full rounded-xl bg-brand-600 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700">OK</button>
+  </div>
+</div>
+
 <div id="toast" class="pointer-events-none fixed inset-x-0 top-4 z-40 mx-auto hidden w-fit max-w-[92%] rounded-xl bg-ink-900 px-4 py-2.5 text-center text-sm text-white shadow-card" role="status"></div>
 
 <script id="party-state" type="application/json">{{ state | tojson }}</script>
@@ -462,11 +476,34 @@
     clearTimeout(toast.timer);
     toast.timer = setTimeout(function () { show(el, false); }, 4200);
   }
-  function fail(where, text) {
+  // A problem: in the popup (#problem), never only a line at the foot of the
+  // card. `field` (an element or a selector) is where OK takes them - the
+  // date to choose, the guests to enter; else back where they were.
+  var problemBack = null;
+  function problem(text, field) {
+    if (!text) { return; }
+    $('problem-text').textContent = text;
+    var to = typeof field === 'string' ? document.querySelector(field) : field;
+    problemBack = to || document.activeElement;
+    var box = $('problem');
+    box.classList.remove('hidden'); box.classList.add('flex');
+    $('problem-ok').focus();
+  }
+  function closeProblem() {
+    var box = $('problem'), back = problemBack;
+    if (box.classList.contains('hidden')) { return; }
+    box.classList.add('hidden'); box.classList.remove('flex');
+    problemBack = null;
+    if (!back || back === document.body || !document.contains(back)) { return; }
+    if (back.scrollIntoView) { back.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+    try { back.focus({preventScroll: true}); } catch (e) { /* not focusable */ }
+  }
+  $('problem-ok').addEventListener('click', closeProblem);
+  $('problem').addEventListener('click', function (e) { if (e.target === this) { closeProblem(); } });
+  function fail(where, text, field) {
     var el = document.querySelector('[data-error="' + where + '"]');
-    el.textContent = text || '';
-    show(el, !!text);
-    if (text && el.scrollIntoView) { el.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+    if (el) { el.textContent = ''; show(el, false); }    // the old line under the card stays empty
+    if (text) { problem(text, field); }
   }
   function settle(data) {
     if (data && (data.gone || data.locked)) { location.reload(); }
@@ -869,7 +906,7 @@
   function closePopup() { var box = $('popup'); box.classList.add('hidden'); box.classList.remove('flex'); }
   $('popup-ok').addEventListener('click', closePopup);
   $('popup').addEventListener('click', function (e) { if (e.target === this) { closePopup(); } });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePopup(); } });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePopup(); closeProblem(); } });
 
   $('session-add').addEventListener('click', function () {
     if (mealCount() >= CFG.max_sessions || days.length >= CFG.max_sessions) { return; }
@@ -943,23 +980,23 @@
   $('event-other').addEventListener('input', function () { fail('event', ''); });
   function saveEvent(button) {
     fail('event', '');
-    if (!picked) { return fail('event', 'Please choose the type of event.'); }
+    if (!picked) { return fail('event', 'Please choose the type of event.', '#event-types [data-type]'); }
     var occasion = picked;
     if (isOther(picked)) {
       occasion = $('event-other').value.replace(/\s+/g, ' ').trim();
-      if (!occasion) { $('event-other').focus(); return fail('event', 'Please type the occasion.'); }
+      if (!occasion) { return fail('event', 'Please type the occasion.', $('event-other')); }
     }
-    if (!food) { return fail('event', 'Please choose Veg, Non-veg or Both.'); }
+    if (!food) { return fail('event', 'Please choose Veg, Non-veg or Both.', '[data-food]'); }
     // A session a meal: each meal on a day, with that day's date and guests.
     var list = [];
     for (var i = 0; i < days.length; i++) {
       var d = days[i], name = days.length > 1 ? 'Session ' + (i + 1) + ': ' : '';
-      if (!d.meals.length) { return fail('event', name + 'Please choose the meal (breakfast, lunch, snacks or dinner).'); }
-      if (!d.date) { return fail('event', name + 'Please choose the date.'); }
+      if (!d.meals.length) { return fail('event', name + 'Please choose the meal (breakfast, lunch, snacks or dinner).', '[data-s-meal="' + i + '"]'); }
+      if (!d.date) { return fail('event', name + 'Please choose the date.', '[data-s-date="' + i + '"]'); }
       for (var j = 0; j < d.meals.length; j++) {
-        if (!d.meals[j].time) { return fail('event', name + 'Please choose the serving time for ' + d.meals[j].meal + '.'); }
+        if (!d.meals[j].time) { return fail('event', name + 'Please choose the serving time for ' + d.meals[j].meal + '.', '[data-s-time="' + i + ':' + j + '"] [data-s-hour]'); }
       }
-      if (!(parseInt(d.guests, 10) > 0)) { return fail('event', name + 'Please enter how many guests you expect.'); }
+      if (!(parseInt(d.guests, 10) > 0)) { return fail('event', name + 'Please enter how many guests you expect.', '[data-s-guests="' + i + '"]'); }
       if (tooFew(d.guests)) { return popup(); }
       d.meals.forEach(function (m) { list.push({meal: m.meal, date: d.date, time: m.time, guests: d.guests}); });
     }
@@ -1106,13 +1143,13 @@
   $('loc-search').addEventListener('submit', function (e) {
     e.preventDefault();
     var q = ($('loc-q').value || '').trim(), button = $('loc-q-go');
-    if (q.length < 3) { return toast('Type the hall or street, and the area.'); }
+    if (q.length < 3) { return problem('Type the hall or street, and the area.', $('loc-q')); }
     var mine = ++lookup;                               // a pin lookup still under way is stale now
     busy(button, true, 'Searching…');
     get('/search?q=' + encodeURIComponent(q)).then(function (data) {
       busy(button, false, 'Search');
       if (mine !== lookup) { return; }
-      if (!data.ok) { return toast(data.error || 'We could not find that place.'); }
+      if (!data.ok) { return problem(data.error || 'We could not find that place.', $('loc-q')); }
       pin.lat = data.lat; pin.lng = data.lng;
       pin.exact = !map;                              // with a map, the customer places it on the venue
       fillFields(data.address, data.postal_code);
@@ -1136,7 +1173,7 @@
   $('locate-me').addEventListener('click', function () {
     if (locating) { return; }
     if (!window.isSecureContext || !navigator.geolocation) {
-      return toast('This browser cannot share its location. Move the map to the venue, or search it.');
+      return problem('This browser cannot share its location. Move the map to the venue, or search it.');
     }
     var label = $('locate-label'), done = false;
     locating = true;
@@ -1152,7 +1189,7 @@
     var giveUp = setTimeout(function () {
       if (done) { return; }
       finish();
-      toast('Your browser did not share your location. Move the map to the venue, or search it.');
+      problem('Your browser did not share your location. Move the map to the venue, or search it.');
     }, 20000);
     function ask(precise) {
       navigator.geolocation.getCurrentPosition(function (pos) {
@@ -1166,7 +1203,7 @@
         // A laptop has no GPS: the precise fix times out where Wi-Fi location answers.
         if (precise && err.code !== 1) { return ask(false); }
         finish();
-        toast(err.code === 1 ? BLOCKED
+        problem(err.code === 1 ? BLOCKED
           : 'We could not find your location. Move the map to the venue, or search it.');
       // A fresh GPS fix first: a position cached from earlier may be somewhere else.
       }, precise ? {enableHighAccuracy: true, timeout: 10000, maximumAge: 0}
@@ -1242,7 +1279,7 @@
     clearTimeout(cuisineTimer);
     cuisineTimer = setTimeout(function () {
       post('/cuisines', {cuisines: chosen}).then(function (data) {
-        if (data.ok) { S.cuisines = data.cuisines; } else if (data.error) { toast(data.error); }
+        if (data.ok) { S.cuisines = data.cuisines; } else if (data.error) { problem(data.error); }
       });
     }, 400);
   }
@@ -1459,7 +1496,7 @@
     if (forMeal) { body.session = forMeal; }
     cartQueue = cartQueue.then(function () { return post('/cart', body); }).then(function (data) {
       inFlight--;
-      if (!data.ok) { toast(data.error || 'That could not be saved.'); }
+      if (!data.ok) { problem(data.error || 'That could not be saved.'); }
       if (!data.cart || inFlight || Object.keys(waiting).length) { return; }   // a newer change is on its way
       S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || [];
       if (!data.ok) { showServerCart(); }
@@ -1579,7 +1616,7 @@
     busy(button, true);
     cartSettled().then(function () { return post('/cart/copy', {from: from, to: to}); }).then(function (data) {
       busy(button, false);
-      if (!data.ok) { toast(data.error || 'That could not be copied.'); return; }
+      if (!data.ok) { problem(data.error || 'That could not be copied.'); return; }
       S.cart = data.cart; S.count = data.count; S.subtotal = data.subtotal; S.meals = data.meals || [];
       analysed = null;
       showServerCart(); drawBar();
@@ -2109,7 +2146,7 @@
       var empty = customRows.filter(function (r) { return !String(r.name || '').trim(); })[0];
       if (empty) { empty.name = name; empty.sizes = dishSizes(name); empty.size = ''; }
       else if (customRows.length < 30) { customRows.push(newRow(name, dishSizes(name))); }
-      else { return toast('Up to 30 items: send the rest in Special requests.'); }
+      else { return problem('Up to 30 items: send the rest in Special requests.'); }
     }
     drawCustomRows(); drawSuggestions(); customChanged();
   });
@@ -2235,7 +2272,7 @@
     busy(button, true);
     post('/reopen').then(function (data) {
       busy(button, false);
-      if (data.ok) { S = data.state; render(); } else { toast(data.error); }
+      if (data.ok) { S = data.state; render(); } else { problem(data.error); }
     });
   });
 
