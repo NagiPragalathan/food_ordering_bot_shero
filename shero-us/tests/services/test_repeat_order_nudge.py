@@ -35,7 +35,7 @@ _numbers = iter(range(1, 10_000))
 
 
 def order(session, customer, *, delivered_days=None, paid_days=None, created_days=None,
-          paid=True, stage=None, test=False, marked_test=False) -> Order:
+          paid=True, stage=None, test=False, marked_test=False, slot_end_days=None) -> Order:
     """An order of the customer's: paid `paid_days` ago (a day before delivery
     by default), delivered `delivered_days` ago (None: not delivered)."""
     n = next(_numbers)
@@ -52,6 +52,7 @@ def order(session, customer, *, delivered_days=None, paid_days=None, created_day
         stripe_payment_intent_id=None if test else f"pi_{n}", marked_test=marked_test,
         paid_at=NOW - timedelta(days=paid_days) if paid else None,
         delivered_at=NOW - timedelta(days=delivered_days) if delivered_days is not None else None,
+        slot_ends_at=NOW - timedelta(days=slot_end_days) if slot_end_days is not None else None,
         created_at=NOW - timedelta(days=created_days))
     session.add(record)
     return record
@@ -88,11 +89,70 @@ async def test_a_second_order_gets_the_second_message_only(session, customer, ph
     assert await repeat_sends(session) == [("reorder_2", "After 2nd order", SECOND)]
 
 
-async def test_a_third_order_gets_nothing(session, customer, phone):
+async def test_a_third_order_gets_nothing_without_a_later_message(session, customer, phone):
     await repeat_on(session)
     order(session, customer, delivered_days=40)
     order(session, customer, delivered_days=20)
     order(session, customer, delivered_days=7.5)
+    await session.flush()
+    await runner.run(session, NOW)
+    assert phone.nudges() == []
+
+
+# --- each later order: the cycle goes on ---------------------------------------------------
+async def test_each_later_order_gets_the_later_message_once(session, customer, phone):
+    await repeat_on(session, later_days=5, later_message=FIRST)
+    order(session, customer, delivered_days=40)
+    order(session, customer, delivered_days=20)
+    order(session, customer, delivered_days=5.5)
+    await session.flush()
+    await runner.run(session, NOW)
+    await runner.run(session, NOW + timedelta(days=1))
+    assert phone.nudges() == [FIRST]
+    assert (await repeat_sends(session))[-1] == ("reorder_3", "After each later order", FIRST)
+
+    # A 4th order, delivered on day 3: the same message again 5 days later.
+    order(session, customer, delivered_days=-3, paid_days=-2.5)
+    await session.flush()
+    await runner.run(session, NOW + timedelta(days=7))
+    assert phone.nudges() == [FIRST]
+    await runner.run(session, NOW + timedelta(days=8, hours=1))
+    assert phone.nudges() == [FIRST, FIRST]
+    assert [s.attempt for s in await sends(session)] == [1, 2]
+
+
+async def test_the_later_message_waits_for_its_own_days(session, customer, phone):
+    await repeat_on(session, later_days=5, later_message=SECOND)
+    order(session, customer, delivered_days=40)
+    order(session, customer, delivered_days=20)
+    order(session, customer, delivered_days=4.5)
+    await session.flush()
+    await runner.run(session, NOW)
+    assert phone.nudges() == []
+    await runner.run(session, NOW + timedelta(days=1))
+    assert phone.nudges() == [SECOND]
+
+
+# --- orders nobody marked Delivered --------------------------------------------------------
+async def test_with_assume_delivered_the_slot_end_counts(session, customer, phone):
+    await repeat_on(session, assume_delivered=True)
+    order(session, customer, paid_days=6, slot_end_days=5.5)        # still Sent to Kitchen
+    await session.flush()
+    await runner.run(session, NOW)
+    assert phone.nudges() == [FIRST]
+
+
+async def test_without_it_an_unmarked_order_sends_nothing(session, customer, phone):
+    await repeat_on(session, assume_delivered=False)
+    order(session, customer, paid_days=6, slot_end_days=5.5)
+    await session.flush()
+    await runner.run(session, NOW)
+    assert phone.nudges() == []
+
+
+async def test_a_cancelled_order_never_counts_as_delivered(session, customer, phone):
+    await repeat_on(session, assume_delivered=True)
+    order(session, customer, paid_days=6, slot_end_days=5.5, stage=OrderStage.REFUNDED)
     await session.flush()
     await runner.run(session, NOW)
     assert phone.nudges() == []
@@ -278,11 +338,16 @@ async def test_where_a_message_is_used(session):
     cfg = await repeat_on(session)
     assert "Repeat orders" in cfg.uses(FIRST)
     assert "Repeat orders" in cfg.uses(SECOND)
+    data = cfg.model_dump()
+    data["repeat"].update(first_message=None, second_message=None, later_message=FIRST)
+    later_only = await config.save(session, data, "test")
+    assert "Repeat orders" in later_only.uses(FIRST)
 
 
 def test_old_settings_load_off_with_the_clients_days():
     us = NudgeSettings.model_validate({"enabled": True})
     assert (us.repeat.active, us.repeat.first_days, us.repeat.second_days) == (False, 5, 7)
+    assert (us.repeat.later_days, us.repeat.later_message, us.repeat.assume_delivered) == (5, None, False)
     with tenants.use(tenants.DST):
         india = NudgeSettings.model_validate({"enabled": True})
     assert (india.repeat.first_days, india.repeat.second_days) == (3, 5)

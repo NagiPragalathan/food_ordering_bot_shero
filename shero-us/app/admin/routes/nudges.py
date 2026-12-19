@@ -72,7 +72,7 @@ def _in_use(cfg: config.NudgeSettings) -> set[str]:
     if cfg.party.active:
         used |= {n for n in (cfg.party.message, cfg.party.reminder) if n}
     if cfg.repeat.active:
-        used |= {n for n in (cfg.repeat.first_message, cfg.repeat.second_message) if n}
+        used |= {n for n in cfg.repeat.messages if n}
     return used
 
 
@@ -336,7 +336,10 @@ async def save_repeat(request: Request, session: AsyncSession = Depends(get_sess
                   "first_days": _int(form.get("repeat_first_days"), cfg.repeat.first_days),
                   "first_message": str(form.get("repeat_first_message") or "") or None,
                   "second_days": _int(form.get("repeat_second_days"), cfg.repeat.second_days),
-                  "second_message": str(form.get("repeat_second_message") or "") or None}
+                  "second_message": str(form.get("repeat_second_message") or "") or None,
+                  "later_days": _int(form.get("repeat_later_days"), cfg.repeat.later_days),
+                  "later_message": str(form.get("repeat_later_message") or "") or None,
+                  "assume_delivered": form.get("repeat_assume_delivered") == "on"}
     except NudgeConfigError as exc:
         return redirect(_url(request, "rules"), flash=("error", f"Not saved: {exc}"))
     return await _save(request, session, cfg.model_dump() | {"repeat": repeat}, current_user.email,

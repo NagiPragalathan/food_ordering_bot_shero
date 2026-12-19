@@ -216,7 +216,7 @@
 <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card">
   <header class="border-b border-stone-100 px-5 py-4">
     <h2 class="text-sm font-semibold uppercase tracking-wide text-stone-700">Repeat orders</h2>
-    <p class="mt-0.5 text-xs text-stone-500">Asks customers to order again after a delivered order: once after their 1st order, once after their 2nd, only if they haven't started another order since.
+    <p class="mt-0.5 text-xs text-stone-500">Asks customers to order again after a delivered order: once after their 1st order, once after their 2nd, then once after every later order, only if they haven't started another order since.
       Counts orders marked Delivered. Never on the same day as another nudge, and only for deliveries within 7 days of the wait ending, so switching it on doesn't message every past customer at once.</p>
   </header>
   <div class="overflow-x-auto">
@@ -239,6 +239,22 @@
         <td class="px-4 py-3 text-stone-600">No new order placed &rarr; introduce more menu variety</td>
         <td class="px-4 py-2"><div class="flex flex-wrap items-center gap-2">{{ message_select('repeat_second_message', rp.second_message, blank='Not sent') }} {{ wa_status(rp.second_message) }}</div></td>
         <td class="px-4 py-3">{{ ui.badge('Active', 'good') if rp.active else ui.badge('Off') }}</td>
+      </tr>
+      <tr class="align-top">
+        <td class="px-4 py-3 font-semibold text-stone-900">Each later order delivered<span class="block text-xs font-normal text-stone-500">3rd, 4th, 5th…</span></td>
+        <td class="whitespace-nowrap px-4 py-2"><input name="repeat_later_days" type="number" min="1" max="90" value="{{ rp.later_days }}" class="{{ num }}"> days after delivery</td>
+        <td class="px-4 py-3 text-stone-600">No new order placed &rarr; the cycle goes on, once after every order</td>
+        <td class="px-4 py-2"><div class="flex flex-wrap items-center gap-2">{{ message_select('repeat_later_message', rp.later_message, blank='Not sent') }} {{ wa_status(rp.later_message) }}</div></td>
+        <td class="px-4 py-3">{{ ui.badge('Active', 'good') if rp.active else ui.badge('Off') }}</td>
+      </tr>
+      <tr class="align-top">
+        <td colspan="5" class="px-4 pb-4 pt-2">
+          <label class="inline-flex cursor-pointer items-start gap-2 text-sm text-stone-700">
+            <input type="checkbox" name="repeat_assume_delivered" {% if rp.assume_delivered %}checked{% endif %} class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+            <span><b>Count an order as delivered at its delivery time</b> when nobody marked it Delivered.
+              <span class="block text-xs text-stone-500">An order is Delivered when the rider partner (Shiprocket, Shadowfax, Uber) reports it, or the team presses Mark delivered. Tick this when kitchens deliver without updating it; cancelled and refunded orders never count.</span></span>
+          </label>
+        </td>
       </tr>
     </tbody>
   </table>

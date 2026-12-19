@@ -246,12 +246,17 @@ async def test_the_repeat_orders_card(admin, session):
     admin.post("/admin/nudges/repeat", data={
         "repeat_active": "on", "repeat_first_days": "6",
         "repeat_first_message": "shero_nudge_cart_reminder",
-        "repeat_second_days": "8", "repeat_second_message": ""})
+        "repeat_second_days": "8", "repeat_second_message": "",
+        "repeat_later_days": "5", "repeat_later_message": "shero_nudge_cart_reminder",
+        "repeat_assume_delivered": "on"})
     repeat = (await config.load(session)).repeat
     assert (repeat.active, repeat.first_days, repeat.first_message, repeat.second_days,
             repeat.second_message) == (True, 6, "shero_nudge_cart_reminder", 8, None)
+    assert (repeat.later_days, repeat.later_message, repeat.assume_delivered) == (
+        5, "shero_nudge_cart_reminder", True)
     page = admin.get("/admin/nudges?tab=rules").text
     assert 'name="repeat_first_days" type="number" min="1" max="90" value="6"' in page
+    assert "Each later order delivered" in page and "Count an order as delivered" in page
 
     # A message the repeat-order nudge uses can't be removed, and an unapproved
     # one it uses is flagged at the top of the page.
