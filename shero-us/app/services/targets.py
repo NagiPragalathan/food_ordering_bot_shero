@@ -88,6 +88,9 @@ class Line:
     # one month (owner, 19 Dec 2026: "I updated as 5000 but it showing 3064":
     # 3064 was the share of 19 of 31 days, and nothing said so).
     month_target: Decimal | None = None
+    # The share of the month's target for the days picked (pro rata), shown
+    # beside a month view as "on pace for these days".
+    to_date: Decimal | None = None
 
     @property
     def achieved(self) -> int | None:
@@ -109,6 +112,11 @@ class Result:
     month: date | None = None                # the one month the dates are in
     forecast_to: date | None = None          # the day the forecast runs to
     month_days: int | None = None            # days in that month
+    # Dates from the 1st of one month ("This month"): the target is the whole
+    # month's, constant (owner, 19 Dec 2026: "That Target should be constant
+    # because we show overall month. If it is day wise target vs achv we can
+    # show like that"). Other dates: each month's target spread over its days.
+    month_view: bool = False
 
 
 def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: date,
@@ -150,19 +158,24 @@ def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: 
     for metric in ("orders", "revenue"):
         if not has[metric]:
             continue
-        target = sums[metric].quantize(Decimal(1) if metric == "orders" else CENT, ROUND_HALF_UP)
+        unit = Decimal(1) if metric == "orders" else CENT
+        share = sums[metric].quantize(unit, ROUND_HALF_UP)
+        whole_month = entered.get(metric)
+        month_view = one_month and first.day == 1 and whole_month is not None
+        target = Decimal(whole_month).quantize(unit, ROUND_HALF_UP) if month_view else share
         forecast = None
         if forecast_days:
             gone, total = forecast_days
             forecast = (actuals[metric] / gone * total).quantize(
                 Decimal(1) if metric == "orders" else CENT, ROUND_HALF_UP)
-        whole_month = entered.get(metric)
         lines.append(Line(metric=metric, target=target, actual=actuals[metric], forecast=forecast,
-                          month_target=Decimal(whole_month) if whole_month is not None else None))
+                          month_target=Decimal(whole_month) if whole_month is not None else None,
+                          to_date=share))
     whole = first.day == 1 and last.day == month_size
     return Result(lines=lines, days_with_target=with_target, days=days, whole_months=whole,
                   forecast_days=forecast_days, month=first.replace(day=1) if one_month else None,
-                  forecast_to=forecast_to, month_days=month_size if one_month else None)
+                  forecast_to=forecast_to, month_days=month_size if one_month else None,
+                  month_view=one_month and first.day == 1 and bool(entered))
 
 
 def _is_month(text) -> bool:

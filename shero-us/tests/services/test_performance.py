@@ -64,20 +64,20 @@ async def test_cuisine_contribution_is_largest_first_and_adds_up(session, everyt
     assert shown == [r["cuisine"] for r in rows]
 
 
-async def test_targets_for_part_of_a_month_are_spread_over_its_days(session, everything, monkeypatch):
-    # December: 31 orders and $3,100.00, so 1-15 Dec is 15 orders and $1,500.00.
+async def test_from_the_1st_the_target_is_the_whole_month(session, everything, monkeypatch):
+    # Owner, 19 Dec 2026: "That Target should be constant because we show overall
+    # month". December: 31 orders and $3,100.00; 1-15 Dec is measured against them,
+    # and the 15 days' share (15 orders, $1,500.00) is said underneath.
     monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
     block = _page(session)
     goal = block.split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
     orders = goal.split('data-target-row="orders"', 1)[1].split("</tr>", 1)[0]
     revenue = goal.split('data-target-row="revenue"', 1)[1].split("</tr>", 1)[0]
-    assert ">15<" in orders and ">19<" in orders and "127%" in orders and "4 above target" in orders
-    assert "$1500.00" in revenue and "$1295.82" in revenue and "86%" in revenue and "$204.18 remaining" in revenue
-    # The month's own target sits beside its share (owner, 19 Dec 2026: "I updated
-    # as 5000 but it showing 3064" - the share of 19 of 31 days, unexplained).
-    assert "Dec target" in goal and "Target to date" in goal
-    assert re.search(r"data-month-target>\$3100\.00<", revenue) and re.search(r"data-month-target>31<", orders)
-    assert "December's target for 15 of its 31 days" in goal and "range=month" in goal
+    assert "Dec target" in goal
+    assert ">31<" in orders and ">19<" in orders and "61%" in orders and "12 remaining" in orders
+    assert "$3100.00" in revenue and "$1295.82" in revenue and "42%" in revenue and "$1804.18 remaining" in revenue
+    assert "for the whole month" in goal and "15 of 31 days: 15 orders, $1500.00" in goal
+    assert "range=month" in goal
 
 
 async def test_no_target_says_where_to_set_one(session, everything, monkeypatch):
@@ -108,15 +108,18 @@ def test_this_month_shows_the_month_target_and_forecasts_to_its_end():
     r = targets.for_range(date(2026, 12, 1), date(2026, 12, 19), 21, Decimal("1358.32"),
                           today=date(2026, 12, 19), months=months)
     orders, revenue = r.lines
-    assert (revenue.month_target, revenue.target) == (Decimal("5000"), Decimal("3064.52"))
-    assert (orders.month_target, orders.target) == (100, 61)
+    # The whole month's target, constant; the 19 days' share beside it.
+    assert r.month_view and (revenue.target, revenue.to_date) == (Decimal("5000.00"), Decimal("3064.52"))
+    assert (orders.target, orders.to_date, orders.achieved, orders.gap) == (100, 61, 21, 79)
     # The pace runs to 31 Dec, not to today (it only repeated the actual figures).
     assert r.forecast_days == (19, 31) and r.forecast_to == date(2026, 12, 31) and r.month_days == 31
     assert (orders.forecast, revenue.forecast) == (34, Decimal("2216.21"))
     # Dates not from the 1st: the forecast stays on the dates; two months: no month target.
     mid = targets.for_range(date(2026, 12, 10), date(2026, 12, 20), 5, Decimal(100),
                             today=date(2026, 12, 15), months=months)
-    assert mid.forecast_to == date(2026, 12, 20) and mid.lines[0].month_target == 100
+    # Day-wise dates (not from the 1st): the share of their days.
+    assert mid.forecast_to == date(2026, 12, 20) and not mid.month_view
+    assert mid.lines[0].target == round(Decimal(100) * 11 / 31)
     months["2027-01"] = {"orders": 62}
     across = targets.for_range(date(2026, 12, 20), date(2027, 1, 5), 0, Decimal(0),
                                today=date(2026, 12, 25), months=months)
