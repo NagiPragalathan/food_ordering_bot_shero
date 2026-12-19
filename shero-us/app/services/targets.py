@@ -84,6 +84,10 @@ class Line:
     target: Decimal        # for these dates (pro rata)
     actual: Decimal
     forecast: Decimal | None = None
+    # The whole month's target as entered in Settings, when the dates are in
+    # one month (owner, 19 Dec 2026: "I updated as 5000 but it showing 3064":
+    # 3064 was the share of 19 of 31 days, and nothing said so).
+    month_target: Decimal | None = None
 
     @property
     def achieved(self) -> int | None:
@@ -101,7 +105,10 @@ class Result:
     days_with_target: int
     days: int
     whole_months: bool
-    forecast_days: tuple[int, int] | None    # (days gone, days in the range)
+    forecast_days: tuple[int, int] | None    # (days gone, days the forecast runs to)
+    month: date | None = None                # the one month the dates are in
+    forecast_to: date | None = None          # the day the forecast runs to
+    month_days: int | None = None            # days in that month
 
 
 def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: date,
@@ -129,9 +136,15 @@ def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: 
     if not any(has.values()):
         return None
     # A forecast only for one month's dates that run to today (or past it).
-    forecast_days = None
-    if first.strftime("%Y-%m") == last.strftime("%Y-%m") and first <= today <= last:
-        forecast_days = ((today - first).days + 1, days)
+    # From the 1st it runs to the month's end ("This month" ends today, and a
+    # forecast to today only repeated the actual figures); else to the last day.
+    forecast_days = forecast_to = None
+    one_month = first.strftime("%Y-%m") == last.strftime("%Y-%m")
+    month_size = calendar.monthrange(last.year, last.month)[1]
+    if one_month and first <= today <= last:
+        forecast_to = last.replace(day=month_size) if first.day == 1 else last
+        forecast_days = ((today - first).days + 1, (forecast_to - first).days + 1)
+    entered = (months.get(first.strftime("%Y-%m")) or {}) if one_month else {}
     actuals = {"orders": Decimal(delivered), "revenue": Decimal(revenue)}
     lines = []
     for metric in ("orders", "revenue"):
@@ -143,10 +156,13 @@ def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: 
             gone, total = forecast_days
             forecast = (actuals[metric] / gone * total).quantize(
                 Decimal(1) if metric == "orders" else CENT, ROUND_HALF_UP)
-        lines.append(Line(metric=metric, target=target, actual=actuals[metric], forecast=forecast))
-    whole = first.day == 1 and last.day == calendar.monthrange(last.year, last.month)[1]
+        whole_month = entered.get(metric)
+        lines.append(Line(metric=metric, target=target, actual=actuals[metric], forecast=forecast,
+                          month_target=Decimal(whole_month) if whole_month is not None else None))
+    whole = first.day == 1 and last.day == month_size
     return Result(lines=lines, days_with_target=with_target, days=days, whole_months=whole,
-                  forecast_days=forecast_days)
+                  forecast_days=forecast_days, month=first.replace(day=1) if one_month else None,
+                  forecast_to=forecast_to, month_days=month_size if one_month else None)
 
 
 def _is_month(text) -> bool:

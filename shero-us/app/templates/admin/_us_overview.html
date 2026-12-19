@@ -411,10 +411,15 @@
     {{ head('Target vs. achievement', 'Monthly targets, for the dates picked') }}
     {% set goal = p.target %}
     {% if goal %}
+    {# Part of a month picked: the month's own target beside its share for
+       these days (owner, 19 Dec 2026: "I updated as 5000 but it showing 3064"). #}
+    {% set part = goal.month and not goal.whole_months and (goal.lines | selectattr('month_target', 'ne', none) | list) %}
     <div class="overflow-x-auto no-scrollbar">
     <table class="w-full text-sm">
       <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
-        <tr><th class="px-5 py-2 font-semibold">Metric</th><th class="px-3 py-2 text-right font-semibold">Target</th>
+        <tr><th class="px-5 py-2 font-semibold">Metric</th>
+            {% if part %}<th class="whitespace-nowrap px-3 py-2 text-right font-semibold" data-month-target-head>{{ goal.month.strftime('%b') }} target</th>{% endif %}
+            <th class="whitespace-nowrap px-3 py-2 text-right font-semibold">{{ 'Target to date' if part else 'Target' }}</th>
             <th class="px-3 py-2 text-right font-semibold">Actual</th><th class="px-3 py-2 text-right font-semibold">Achieved</th>
             <th class="px-5 py-2 text-right font-semibold">Gap</th></tr>
       </thead>
@@ -423,6 +428,7 @@
         {% set is_money = line.metric == 'revenue' %}
         <tr data-target-row="{{ line.metric }}">
           <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ 'Revenue' if is_money else 'Orders delivered' }}</td>
+          {% if part %}<td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900" data-month-target>{% if line.month_target is not none %}{{ money(line.month_target) if is_money else line.month_target | int }}{% else %}—{% endif %}</td>{% endif %}
           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(line.target) if is_money else line.target }}</td>
           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ money(line.actual) if is_money else line.actual | int }}</td>
           <td class="px-3 py-2 text-right">
@@ -442,10 +448,10 @@
     </div>
     <div class="space-y-1 border-t border-stone-100 px-5 py-3 text-xs text-stone-500" data-target-note>
       {% if goal.forecast_days %}
-      <p data-target-forecast>At this pace ({{ goal.forecast_days[0] }} of {{ goal.forecast_days[1] }} days):
-        {% for line in goal.lines %}{{ 'revenue ' ~ money(line.forecast) if line.metric == 'revenue' else (line.forecast | int) ~ ' orders delivered' }}{{ ', ' if not loop.last }}{% endfor %} by the end of these dates.</p>
+      <p data-target-forecast>At this pace ({{ goal.forecast_days[0] }} of {{ goal.forecast_days[1] }} days), by {{ goal.forecast_to.strftime('%d %b') }}:
+        {% for line in goal.lines %}{{ 'revenue ' ~ money(line.forecast) if line.metric == 'revenue' else (line.forecast | int) ~ ' orders delivered' }}{% if line.month_target is not none and goal.forecast_to.day == goal.month_days %} (target {{ money(line.month_target) if line.metric == 'revenue' else line.month_target | int }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}.</p>
       {% endif %}
-      <p>{% if goal.whole_months %}Targets for these months.{% else %}Each month's target spread over its days: {{ goal.days_with_target }} of these {{ goal.days }} days have one.{% endif %}
+      <p>{% if goal.whole_months %}Targets for these months.{% elif part %}Target to date is {{ goal.month.strftime('%B') }}'s target for {{ goal.days }} of its {{ goal.month_days }} days.{% else %}Each month's target spread over its days: {{ goal.days_with_target }} of these {{ goal.days }} days have one.{% endif %}
         {% if p.month_query %}<a href="?{{ p.month_query }}" class="font-semibold text-brand-700 hover:text-brand-800">Select this month for a forecast</a>.{% endif %}
         {% if current_user.is_admin %}<a href="{{ url_for('admin_settings') }}#targets" class="font-semibold text-brand-700 hover:text-brand-800">Change targets</a>{% endif %}</p>
     </div>

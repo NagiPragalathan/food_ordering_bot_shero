@@ -73,7 +73,11 @@ async def test_targets_for_part_of_a_month_are_spread_over_its_days(session, eve
     revenue = goal.split('data-target-row="revenue"', 1)[1].split("</tr>", 1)[0]
     assert ">15<" in orders and ">19<" in orders and "127%" in orders and "4 above target" in orders
     assert "$1500.00" in revenue and "$1295.82" in revenue and "86%" in revenue and "$204.18 remaining" in revenue
-    assert "15 of these 15 days" in goal and "range=month" in goal
+    # The month's own target sits beside its share (owner, 19 Dec 2026: "I updated
+    # as 5000 but it showing 3064" - the share of 19 of 31 days, unexplained).
+    assert "Dec target" in goal and "Target to date" in goal
+    assert re.search(r"data-month-target>\$3100\.00<", revenue) and re.search(r"data-month-target>31<", orders)
+    assert "December's target for 15 of its 31 days" in goal and "range=month" in goal
 
 
 async def test_no_target_says_where_to_set_one(session, everything, monkeypatch):
@@ -95,6 +99,28 @@ def test_a_month_running_to_today_gets_a_forecast():
     r = targets.for_range(date(2026, 12, 17), date(2027, 1, 2), 0, Decimal(0), today=date(2026, 12, 20), months=months)
     assert r.lines[0].target == round(Decimal(100) * 15 / 31 + Decimal(62) * 2 / 31) and r.forecast_days is None
     assert targets.for_range(date(2026, 11, 1), date(2026, 11, 30), 1, Decimal(1), date(2026, 12, 1), months) is None
+
+
+def test_this_month_shows_the_month_target_and_forecasts_to_its_end():
+    """The owner's case, 19 Dec 2026: "This month" (1-19 Dec), December's target
+    $5,000 and 100 orders, $1,358.32 and 21 orders so far."""
+    months = {"2026-12": {"orders": 100, "revenue": Decimal("5000")}}
+    r = targets.for_range(date(2026, 12, 1), date(2026, 12, 19), 21, Decimal("1358.32"),
+                          today=date(2026, 12, 19), months=months)
+    orders, revenue = r.lines
+    assert (revenue.month_target, revenue.target) == (Decimal("5000"), Decimal("3064.52"))
+    assert (orders.month_target, orders.target) == (100, 61)
+    # The pace runs to 31 Dec, not to today (it only repeated the actual figures).
+    assert r.forecast_days == (19, 31) and r.forecast_to == date(2026, 12, 31) and r.month_days == 31
+    assert (orders.forecast, revenue.forecast) == (34, Decimal("2216.21"))
+    # Dates not from the 1st: the forecast stays on the dates; two months: no month target.
+    mid = targets.for_range(date(2026, 12, 10), date(2026, 12, 20), 5, Decimal(100),
+                            today=date(2026, 12, 15), months=months)
+    assert mid.forecast_to == date(2026, 12, 20) and mid.lines[0].month_target == 100
+    months["2027-01"] = {"orders": 62}
+    across = targets.for_range(date(2026, 12, 20), date(2027, 1, 5), 0, Decimal(0),
+                               today=date(2026, 12, 25), months=months)
+    assert across.month is None and all(line.month_target is None for line in across.lines)
 
 
 def test_the_targets_setting_reads_and_writes_safely():
