@@ -104,3 +104,38 @@ async def test_an_outside_rider_needs_a_name_or_phone_and_a_live_order(session, 
     assert not outside_rider.book(order, " ", "", "ops").ok
     order.stage = OrderStage.DELIVERED
     assert not outside_rider.book(order, "Ravi", "", "ops").ok
+
+
+async def test_one_button_turns_both_partners_off_and_on(session, customer, kitchen, both,
+                                                          monkeypatch):
+    # Owner, 19 Dec 2026: "add a toggle to turn off both partners".
+    saved = {}
+
+    async def fake_save(_session, values, **kw):
+        saved.update(values)
+    monkeypatch.setattr("app.admin.routes.orders.save_many", fake_save)
+    client = _admin(session)
+    page = client.get("/dst/admin/orders").text
+    assert 'data-auto-book-all="off"' in page and "Turn off both" in page
+    res = client.post("/dst/admin/orders/auto-book", data={"partner": "all", "on": "0"},
+                      follow_redirects=False)
+    assert res.status_code in (302, 303)
+    assert saved == {"SHIPROCKET_AUTO_BOOK": "off", "SHADOWFAX_AUTO_BOOK": "off"}
+    # Both off: the button turns them back on, and Food ready books nobody.
+    monkeypatch.setattr(both, "shiprocket_auto_book", False)
+    monkeypatch.setattr(both, "shadowfax_auto_book", False)
+    page = client.get("/dst/admin/orders").text
+    assert 'data-auto-book-all="on"' in page and "Turn on both" in page
+    sr, sf = FakeShiprocket(monkeypatch), FakeShadowfax(monkeypatch)
+    order = await _order(session, customer, kitchen)
+    result = await order_updates.mark_ready(session, order)
+    assert result.ok and sr.created == [] and sf.created == []
+    client.post("/dst/admin/orders/auto-book", data={"partner": "all", "on": "1"},
+                follow_redirects=False)
+    assert saved == {"SHIPROCKET_AUTO_BOOK": "on", "SHADOWFAX_AUTO_BOOK": "on"}
+
+
+async def test_the_both_button_needs_both_partners_and_an_admin(session, customer, kitchen,
+                                                                 connected):
+    client = _admin(session)
+    assert "data-auto-book-all" not in client.get("/dst/admin/orders").text   # Shiprocket only

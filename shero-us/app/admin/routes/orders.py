@@ -199,13 +199,15 @@ async def auto_book(request: Request, session: AsyncSession = Depends(get_sessio
     partner = str(form.get("partner") or "")
     if not current_user.is_admin:
         return redirect(back, flash=("error", "Only an admin can switch automatic booking."))
-    if partner not in AUTO_BOOK_KEYS:
+    if partner not in AUTO_BOOK_KEYS and partner != "all":
         return redirect(back, flash=("error", "Choose Shiprocket or Shadowfax."))
     on = str(form.get("on") or "") == "1"
-    await save_many(session, {AUTO_BOOK_KEYS[partner]: "on" if on else "off"},
+    # "all": both partners at once (owner, 19 Dec 2026: "a toggle to turn off both").
+    keys = list(AUTO_BOOK_KEYS.values()) if partner == "all" else [AUTO_BOOK_KEYS[partner]]
+    await save_many(session, {key: "on" if on else "off" for key in keys},
                     updated_by=current_user.email)
     await session.commit()
-    name = "Shiprocket" if partner == "shiprocket" else "Shadowfax"
+    name = {"shiprocket": "Shiprocket", "shadowfax": "Shadowfax"}.get(partner, "Shiprocket and Shadowfax")
     log.info("auto_book_switched", partner=partner, on=on, by=current_user.email)
     return redirect(back, flash=("success", f"{name}: riders are booked automatically when the food is ready."
                                  if on else f"{name}: automatic booking is off. Book riders with the buttons, "

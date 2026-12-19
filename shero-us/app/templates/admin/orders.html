@@ -86,6 +86,18 @@
   <span class="rounded-full px-2.5 py-1 font-semibold ring-1 ring-inset {{ 'bg-emerald-50 text-emerald-800 ring-emerald-300' if on else 'bg-stone-100 text-stone-600 ring-stone-300' }}" data-auto-book-state="{{ key }}">{{ name }}: {{ 'On' if on else 'Off' }}</span>
   {% endif %}
   {% endfor %}
+  {% if current_user.is_admin and shiprocket and shadowfax %}
+  {% set any_on = auto_book.shiprocket or auto_book.shadowfax %}
+  <form method="post" action="{{ url_for('admin_orders_auto_book') }}" class="inline">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="partner" value="all">
+    <input type="hidden" name="on" value="{{ '0' if any_on else '1' }}">
+    <button type="submit" data-auto-book-all="{{ 'off' if any_on else 'on' }}"
+            class="rounded-full px-3 py-1 font-semibold ring-1 ring-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 {{ 'bg-white text-rose-700 ring-rose-300 hover:bg-rose-50' if any_on else 'bg-white text-emerald-700 ring-emerald-300 hover:bg-emerald-50' }}">
+      {{ 'Turn off both' if any_on else 'Turn on both' }}
+    </button>
+  </form>
+  {% endif %}
   {% if not (auto_book.shiprocket and shiprocket) and not (auto_book.shadowfax and shadowfax) %}
   <span class="text-stone-500">Nothing is booked by itself: use the buttons on each order.</span>
   {% endif %}
