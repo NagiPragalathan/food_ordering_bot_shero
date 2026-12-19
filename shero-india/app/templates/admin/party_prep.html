@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+{# A party order's kitchen prep sheet (party/admin.py prep_sheet, reports.prep_sheet):
+   a page of its own, made to print on A4. Its own small stylesheet, so it prints
+   the same whatever the dashboard's CSS has: no prices, no PPP, no phone number. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Prep sheet · {{ sheet.number }}</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #F6FAFA; color: #122523;
+           font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .bar { max-width: 820px; margin: 20px auto 0; display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+    .bar a { color: #026B69; font-weight: 600; text-decoration: none; font-size: 13px; }
+    .bar button { border: 0; border-radius: 10px; background: #028582; color: #fff; font: inherit;
+                  font-weight: 600; padding: 8px 16px; cursor: pointer; }
+    .bar button:hover { background: #026B69; }
+    .sheet { max-width: 820px; margin: 12px auto 32px; background: #fff; border: 1px solid #DCE8E7;
+             border-radius: 14px; padding: 28px 32px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+             border-bottom: 2px solid #029B99; padding-bottom: 12px; }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
+    .id { font-size: 22px; font-weight: 700; letter-spacing: .02em; }
+    .muted { color: #627B79; font-size: 12px; }
+    .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 16px 0 4px; }
+    .facts dt { color: #627B79; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+    .facts dd { margin: 2px 0 0; font-weight: 600; }
+    .wide { grid-column: 1 / -1; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #026B69; margin: 22px 0 6px; }
+    h3 { font-size: 14px; margin: 14px 0 4px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #627B79;
+         border-bottom: 1px solid #C2D4D3; padding: 6px 8px; }
+    td { border-bottom: 1px solid #EDF4F3; padding: 8px; vertical-align: top; }
+    td.qty, th.qty { text-align: right; width: 90px; font-variant-numeric: tabular-nums; }
+    th.size { width: 28%; }
+    td.tick, th.tick { width: 48px; text-align: center; }
+    .box { display: inline-block; width: 14px; height: 14px; border: 1.5px solid #8BA3A1; border-radius: 3px; }
+    tfoot td { font-weight: 700; border-bottom: 0; }
+    .note { background: #FFF8E6; border: 1px solid #F3DFA8; border-radius: 10px; padding: 10px 12px; margin-top: 8px;
+            white-space: pre-line; }
+    .empty { color: #8BA3A1; font-style: italic; }
+    .meal { break-inside: avoid; }
+    footer { margin-top: 24px; display: flex; justify-content: space-between; gap: 16px; }
+    .sign { border-top: 1px solid #8BA3A1; padding-top: 4px; width: 45%; color: #627B79; font-size: 12px; }
+    @media print {
+      body { background: #fff; }
+      .no-print { display: none !important; }
+      .sheet { margin: 0; max-width: none; border: 0; border-radius: 0; padding: 0; }
+      tr { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar no-print">
+    <a href="{{ back }}">&larr; Back to {{ sheet.number }}</a>
+    <button type="button" onclick="window.print()" data-party-prep-print>Print</button>
+  </div>
+
+  <main class="sheet" data-party-prep>
+    <header>
+      <div>
+        <h1>Kitchen prep sheet</h1>
+        <div class="muted">Shero Party Orders · printed {{ printed }}</div>
+      </div>
+      <div style="text-align:right">
+        <div class="muted">Party Order ID</div>
+        <div class="id">{{ sheet.number }}</div>
+        {% if not sheet.paid %}<div class="muted" style="color:#A80109;font-weight:600">Not paid yet</div>{% endif %}
+      </div>
+    </header>
+
+    <dl class="facts">
+      <div><dt>Event</dt><dd>{{ sheet.event_type or 'Not given' }}</dd></div>
+      <div><dt>Guests</dt><dd>{{ sheet.guests or 'Not given' }}</dd></div>
+      <div class="wide"><dt>{% if sheet.sessions | length > 1 %}Meals{% else %}Date and serving time{% endif %}</dt>
+        <dd>
+          {% for s in sheet.sessions %}
+          <div>{% if s.meal %}{{ s.meal }} · {% endif %}{{ s.day }}{% if s.time %} · serve at {{ s.time }}{% endif %}{% if s.guests and sheet.sessions | length > 1 %} · {{ s.guests }} guests{% endif %}</div>
+          {% else %}<span class="empty">Not given yet</span>{% endfor %}
+        </dd></div>
+      <div><dt>Kitchen</dt><dd>{{ sheet.kitchen }}</dd></div>
+      <div><dt>Customer</dt><dd>{{ sheet.first_name }}</dd></div>
+      <div class="wide"><dt>Deliver to</dt><dd>{{ sheet.address or 'Not given yet' }}</dd></div>
+      {% if sheet.food or sheet.cuisines %}
+      <div class="wide"><dt>Food</dt><dd>{{ sheet.food }}{% if sheet.food and sheet.cuisines %} · {% endif %}{{ sheet.cuisines }}</dd></div>
+      {% endif %}
+    </dl>
+
+    <h2>Dishes</h2>
+    {% set dishes_in = sheet.meals | map(attribute='dishes') | map('length') | sum %}
+    {% if dishes_in %}
+    {% for meal in sheet.meals %}
+    <section class="meal" data-party-prep-meal>
+      {% if meal.label %}<h3>{{ meal.label }}</h3>{% endif %}
+      {% if meal.dishes %}
+      <table>
+        <thead><tr><th>Dish</th><th class="size">Size</th><th class="qty">Qty</th><th class="tick">Done</th></tr></thead>
+        <tbody>
+          {% for d in meal.dishes %}
+          <tr><td>{{ d.dish }}</td><td>{{ d.size or '—' }}</td><td class="qty">{{ d.quantity }}</td><td class="tick"><span class="box"></span></td></tr>
+          {% endfor %}
+        </tbody>
+        <tfoot><tr><td colspan="2">{% if meal.label %}This meal{% else %}In all{% endif %}</td><td class="qty">{{ meal.quantity }}</td><td></td></tr></tfoot>
+      </table>
+      {% else %}
+      <p class="empty">No dishes for this meal.</p>
+      {% endif %}
+    </section>
+    {% endfor %}
+    {% else %}
+    <p class="empty">No dishes from the menu on this order.</p>
+    {% endif %}
+
+    {% if sheet.custom['items'] %}
+    <section class="meal" data-party-prep-custom>
+      <h2>Customised items</h2>
+      <table>
+        <thead><tr><th>Item</th><th class="size">Size</th><th class="qty">Qty</th><th class="tick">Done</th></tr></thead>
+        <tbody>
+          {% for i in sheet.custom['items'] %}
+          <tr><td>{{ i.dish }}{% if i.meal %} <span class="muted">· {{ i.meal }}</span>{% endif %}</td><td>{{ i.size or '—' }}</td><td class="qty">{{ i.quantity or '—' }}</td><td class="tick"><span class="box"></span></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endif %}
+
+    {% if sheet.special_instructions or sheet.custom.note or sheet.custom.diet or sheet.custom.cuisines or sheet.customisation %}
+    <section data-party-prep-notes>
+      <h2>Instructions</h2>
+      {% if sheet.special_instructions %}<div class="note"><b>Special instructions:</b> {{ sheet.special_instructions }}</div>{% endif %}
+      {% if sheet.custom.note %}<div class="note"><b>Special requests:</b> {{ sheet.custom.note }}</div>{% endif %}
+      {% if sheet.custom.diet %}<div class="note"><b>Dietary preference:</b> {{ sheet.custom.diet }}</div>{% endif %}
+      {% if sheet.custom.cuisines %}<div class="note"><b>Cuisine preference:</b> {{ sheet.custom.cuisines }}</div>{% endif %}
+      {% if sheet.customisation and not (sheet.custom['items'] or sheet.custom.note) %}<div class="note">Asked for a custom menu or special arrangements: check with the party team.</div>{% endif %}
+    </section>
+    {% endif %}
+
+    <footer>
+      <div class="sign">Prepared by</div>
+      <div class="sign">Checked and packed by</div>
+    </footer>
+  </main>
+</body>
+</html>
