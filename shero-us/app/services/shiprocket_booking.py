@@ -78,9 +78,10 @@ def booked(order: Order) -> bool:
 
 
 def can_mark_ready(order: Order) -> bool:
+    # A rider the team booked outside (services/outside_rider.py) is a booking too.
     return (order.payment_status == PaymentStatus.PAID
             and order.stage in {str(s) for s in READY_STAGES}
-            and not booked(order))
+            and not booked(order) and not details(order).get("outside"))
 
 
 def awaits_rider(order: Order) -> bool:

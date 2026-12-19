@@ -127,6 +127,9 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("ASK_CUSTOMER_EMAIL", "Ask new customers for their email (on / off)", False),
     ("TEST_PAYMENTS", "Test payments for the bot's test numbers (on / off)", False),
     ("ORDER_ALERT_NUMBERS", "WhatsApp numbers told about every paid order", False),
+    # The Orders page's Book riders automatically switches (SMO India).
+    ("SHIPROCKET_AUTO_BOOK", "Book a Shiprocket rider when the food is ready (on / off)", False),
+    ("SHADOWFAX_AUTO_BOOK", "Book a Shadowfax rider when the food is ready (on / off)", False),
     # The Settings page's Monthly targets card (services/targets.py).
     ("DASHBOARD_TARGETS", "Monthly targets: orders delivered and revenue", False),
     # The Dashboard's "Arrange cards" (admin/routes/dashboard.py kpi_order_save).

@@ -25,7 +25,8 @@ from app.db.models import (
 )
 from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
-from app.services import delivery_timeline
+from app.services import delivery_timeline, outside_rider
+from app.services.settings_store import save_many
 from app.services import (crm_sync, kitchen_alerts, order_updates, payouts, rider_tracking,
                           shadowfax_booking, shiprocket_booking)
 from app.services import orders as order_service
@@ -178,8 +179,56 @@ async def orders_index(
         # A second partner's button beside it (SMO India only).
         "shadowfax": shadowfax_booking.enabled(),
         "awaits_rider": order_updates.awaits_ready,
+        # Book riders automatically, per partner (owner, 19 Dec 2026): the switches.
+        "auto_book": {"shiprocket": settings.shiprocket_auto_book,
+                      "shadowfax": settings.shadowfax_auto_book},
         "back": str(request.url),
     })
+
+
+AUTO_BOOK_KEYS = {"shiprocket": "SHIPROCKET_AUTO_BOOK", "shadowfax": "SHADOWFAX_AUTO_BOOK"}
+
+
+@router.post("/auto-book", name="admin_orders_auto_book")
+async def auto_book(request: Request, session: AsyncSession = Depends(get_session),
+                    current_user: AdminUser = Depends(require_admin)):
+    """Switch a rider partner's automatic booking on or off (admins only):
+    off, the food ready step books nobody and the team books by hand."""
+    form = await request.form()
+    back = _back(request, form)
+    partner = str(form.get("partner") or "")
+    if not current_user.is_admin:
+        return redirect(back, flash=("error", "Only an admin can switch automatic booking."))
+    if partner not in AUTO_BOOK_KEYS:
+        return redirect(back, flash=("error", "Choose Shiprocket or Shadowfax."))
+    on = str(form.get("on") or "") == "1"
+    await save_many(session, {AUTO_BOOK_KEYS[partner]: "on" if on else "off"},
+                    updated_by=current_user.email)
+    await session.commit()
+    name = "Shiprocket" if partner == "shiprocket" else "Shadowfax"
+    log.info("auto_book_switched", partner=partner, on=on, by=current_user.email)
+    return redirect(back, flash=("success", f"{name}: riders are booked automatically when the food is ready."
+                                 if on else f"{name}: automatic booking is off. Book riders with the buttons, "
+                                            "or record a rider booked outside."))
+
+
+@router.post("/{order_number}/rider-outside", name="admin_order_rider_outside")
+async def rider_outside(request: Request, order_number: str,
+                        session: AsyncSession = Depends(get_session),
+                        current_user: AdminUser = Depends(require_admin)):
+    """A rider booked outside the bot, or (remove=1) taken off again."""
+    form = await request.form()
+    back = _back(request, form)
+    order = await order_service.get_by_number(session, order_number.upper())
+    if order is None:
+        return redirect(back, flash=("error", f"Order {order_number} not found."))
+    who = current_user.email
+    result = (outside_rider.clear(order, who) if str(form.get("remove") or "") == "1"
+              else outside_rider.book(order, str(form.get("name") or ""),
+                                      str(form.get("phone") or ""), who))
+    if result.ok:
+        await session.commit()
+    return redirect(back, flash=("success" if result.ok else "error", result.message))
 
 
 @router.post("/{order_number}/advance", name="admin_order_advance")

@@ -59,6 +59,39 @@
   </form>
 </div>
 
+{# Book riders automatically, one switch per partner (owner, 19 Dec 2026: "a
+   button to switch on and off ... book manually"). Off: the kitchen's Food ready
+   books nobody; the team books with the buttons, or records a rider booked
+   outside. Admins switch it; everyone sees it. #}
+{% if shiprocket or shadowfax %}
+<div class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs" data-auto-book>
+  <span class="font-semibold text-stone-700">Book riders automatically when the food is ready:</span>
+  {% for key, name, connected in (('shiprocket', 'Shiprocket', shiprocket), ('shadowfax', 'Shadowfax', shadowfax)) if connected %}
+  {% set on = auto_book[key] %}
+  {% if current_user.is_admin %}
+  <form method="post" action="{{ url_for('admin_orders_auto_book') }}" class="inline">
+    <input type="hidden" name="back" value="{{ back }}">
+    <input type="hidden" name="partner" value="{{ key }}">
+    <input type="hidden" name="on" value="{{ '0' if on else '1' }}">
+    <button type="submit" role="switch" aria-checked="{{ 'true' if on else 'false' }}" data-auto-book-switch="{{ key }}"
+            title="{{ 'Switch off: Food ready will not book ' ~ name ~ '; the team books by hand' if on else 'Switch on: Food ready books ' ~ name ~ ' by itself' }}"
+            class="inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 font-semibold ring-1 ring-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 {{ 'bg-emerald-50 text-emerald-800 ring-emerald-300' if on else 'bg-stone-100 text-stone-600 ring-stone-300' }}">
+      <span class="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full {{ 'bg-emerald-600' if on else 'bg-stone-400' }}" aria-hidden="true">
+        <span class="inline-block h-3 w-3 rounded-full bg-white shadow transition {{ 'translate-x-3.5' if on else 'translate-x-0.5' }}"></span>
+      </span>
+      {{ name }}: {{ 'On' if on else 'Off' }}
+    </button>
+  </form>
+  {% else %}
+  <span class="rounded-full px-2.5 py-1 font-semibold ring-1 ring-inset {{ 'bg-emerald-50 text-emerald-800 ring-emerald-300' if on else 'bg-stone-100 text-stone-600 ring-stone-300' }}" data-auto-book-state="{{ key }}">{{ name }}: {{ 'On' if on else 'Off' }}</span>
+  {% endif %}
+  {% endfor %}
+  {% if not (auto_book.shiprocket and shiprocket) and not (auto_book.shadowfax and shadowfax) %}
+  <span class="text-stone-500">Nothing is booked by itself: use the buttons on each order.</span>
+  {% endif %}
+</div>
+{% endif %}
+
 {% if days_on %}
 <div class="mb-4 flex flex-wrap items-center gap-1.5 text-xs" data-order-day-shortcuts>
   <span class="font-medium text-stone-500">{{ date_bases[date_by] }}:</span>

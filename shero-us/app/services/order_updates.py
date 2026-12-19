@@ -213,17 +213,30 @@ async def mark_ready(session: AsyncSession, order: Order, partner: str = "") -> 
     pressed; blank is Shiprocket, else Shadowfax (each records the time and
     tells the customer); otherwise it records the time and tells them."""
     from app.services import shadowfax_booking, shiprocket_booking
+    if (order.courier or {}).get("outside"):
+        # The team booked a rider outside (services/outside_rider.py): never a second one.
+        return Result(False, f"{order.order_number} has a rider booked outside: remove that "
+                             "rider first to book one here.")
     if partner == shadowfax_booking.PROVIDER and not shadowfax_booking.enabled():
         return Result(False, "Shadowfax is not connected, so no rider was booked.")
     if partner == "shiprocket" and not shiprocket_booking.enabled():
         return Result(False, "Shiprocket is not connected, so no rider was booked.")
-    if partner == shadowfax_booking.PROVIDER or (
-            not partner and shadowfax_booking.enabled() and not shiprocket_booking.enabled()):
+    if partner == shadowfax_booking.PROVIDER:
         result = await shadowfax_booking.mark_ready(session, order)
         return Result(result.ok, result.message)
-    if shiprocket_booking.enabled():
+    if partner == "shiprocket":
         result = await shiprocket_booking.mark_ready(session, order)
         return Result(result.ok, result.message)
+    # No button named (the kitchen's POS Food ready, the Ops API): a partner
+    # books by itself only while its switch is on (owner, 19 Dec 2026: "a button
+    # to switch on and off ... book manually"), Shiprocket first.
+    if shiprocket_booking.enabled() and settings.shiprocket_auto_book:
+        result = await shiprocket_booking.mark_ready(session, order)
+        return Result(result.ok, result.message)
+    if shadowfax_booking.enabled() and settings.shadowfax_auto_book:
+        result = await shadowfax_booking.mark_ready(session, order)
+        return Result(result.ok, result.message)
+    booking = shiprocket_booking.enabled() or shadowfax_booking.enabled()
     number = order.order_number
     if order.payment_status != PaymentStatus.PAID:
         return Result(False, f"{number} is not paid.")
@@ -236,7 +249,8 @@ async def mark_ready(session: AsyncSession, order: Order, partner: str = "") -> 
     return Result(True, f"{number} is ready" + (
         "; the customer was told on WhatsApp." if told else
         "." if not settings.send_delivery_updates else
-        ", but the customer's WhatsApp message could not be sent."))
+        ", but the customer's WhatsApp message could not be sent.")
+        + (" Automatic rider booking is off: book a rider on the Orders page." if booking else ""))
 
 
 async def record_ready(session: AsyncSession, order: Order) -> bool:

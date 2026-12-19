@@ -314,6 +314,11 @@ class Settings(BaseSettings):
     shiprocket_base_url: str = "https://apiv2.shiprocket.in/v1/external"
     # The parcel Shiprocket is told about: one food order, in kg.
     shiprocket_weight_kg: float = Field(default=1.0, gt=0, le=20)
+    # Book a Shiprocket rider by itself when the food is ready (the kitchen's POS
+    # Food ready, the Ops API, a plain Mark ready). Off (owner, 19 Dec 2026: "a
+    # button to switch on and off ... book manually"): Food ready only records it
+    # and tells the customer; the team books with its button, or books outside.
+    shiprocket_auto_book: bool = True
 
     # --- Shadowfax (a second rider partner beside Shiprocket, SMO India only) ---
     # The API token from the Shadowfax 360 portal (shadowfax360.in > Integrations >
@@ -327,6 +332,8 @@ class Settings(BaseSettings):
     shadowfax_webhook_token: str = ""
     # marketplace: picked up from the kitchen's own address (no Shadowfax warehouse).
     shadowfax_order_type: Literal["marketplace", "hyperlocal"] = "marketplace"
+    # As shiprocket_auto_book, for Shadowfax.
+    shadowfax_auto_book: bool = True
 
     # --- DST India's own CRM (its Lead Pipeline & Tracker) ---------------------
     # The CRM's ordering-bot endpoint (services/dst_crm.py): its address, e.g.

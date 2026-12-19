@@ -232,7 +232,9 @@ def test_every_grouped_field_is_editable():
                       "POS_TEST_ORDERS", "POS_KITCHEN_SYNC",
                       "POS_KITCHENS_ONLY",               # SMO India Kitchens page's switch
                       # the Status webhook card
-                      "OPS_WEBHOOK_URL", "OPS_WEBHOOK_SECRET"}
+                      "OPS_WEBHOOK_URL", "OPS_WEBHOOK_SECRET",
+                      # the Orders page's Book riders automatically switches
+                      "SHIPROCKET_AUTO_BOOK", "SHADOWFAX_AUTO_BOOK"}
 
 
 def test_every_editable_key_is_a_real_setting():
