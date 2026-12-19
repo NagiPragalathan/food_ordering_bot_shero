@@ -139,3 +139,33 @@ async def test_the_both_button_needs_both_partners_and_an_admin(session, custome
                                                                  connected):
     client = _admin(session)
     assert "data-auto-book-all" not in client.get("/dst/admin/orders").text   # Shiprocket only
+
+
+async def test_settings_has_the_delivery_partner_switches(session, customer, kitchen, both,
+                                                           monkeypatch):
+    # Owner, 19 Dec 2026: "where is the toggle ... to turn off the delivery partners in settings".
+    saved = {}
+
+    async def fake_save(_session, values, **kw):
+        saved.update(values)
+    monkeypatch.setattr("app.admin.routes.orders.save_many", fake_save)
+    client = _admin(session)
+    page = client.get("/dst/admin/settings").text
+    assert "data-riders-card" in page
+    assert 'data-riders-switch="shiprocket"' in page and 'data-riders-switch="shadowfax"' in page
+    assert 'data-riders-all="off"' in page
+    res = client.post("/dst/admin/orders/auto-book",
+                      data={"partner": "all", "on": "0",
+                            "back": "http://testserver/dst/admin/settings#delivery-partners"},
+                      follow_redirects=False)
+    assert saved == {"SHIPROCKET_AUTO_BOOK": "off", "SHADOWFAX_AUTO_BOOK": "off"}
+    assert "/dst/admin/settings" in res.headers["location"]          # back to Settings
+    monkeypatch.setattr(both, "shiprocket_auto_book", False)
+    monkeypatch.setattr(both, "shadowfax_auto_book", False)
+    page = client.get("/dst/admin/settings").text
+    assert 'data-riders-all="on"' in page and "all off: book by hand" in page
+
+
+async def test_no_delivery_partner_card_without_a_partner(session):
+    res = _admin(session).get("/admin/settings")
+    assert res.status_code == 200 and "Settings" in res.text and "data-riders-card" not in res.text

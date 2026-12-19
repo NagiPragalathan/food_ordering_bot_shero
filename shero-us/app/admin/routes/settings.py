@@ -95,8 +95,26 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         "ops_webhook": await ops_webhook_card(session),
         # SMO India's Shero POS switch and connection (app/pos/).
         "pos": await pos_card(session) if tenants.current() == tenants.DST else None,
+        # Delivery partners (owner, 19 Dec 2026: "the toggle ... to turn off the
+        # delivery partners in settings"): the same switches as the Orders page.
+        "riders": riders_card(),
         **extra,
     })
+
+
+def riders_card() -> dict | None:
+    """Shiprocket and Shadowfax, each connected one with its automatic booking
+    switch; None when neither is connected (SMO US)."""
+    from app.services import shadowfax_booking, shiprocket_booking
+    partners = [{"key": key, "name": name, "on": bool(on)}
+                for key, name, connected, on in (
+                    ("shiprocket", "Shiprocket", shiprocket_booking.enabled(),
+                     settings.shiprocket_auto_book),
+                    ("shadowfax", "Shadowfax", shadowfax_booking.enabled(),
+                     settings.shadowfax_auto_book)) if connected]
+    if not partners:
+        return None
+    return {"partners": partners, "any_on": any(p["on"] for p in partners)}
 
 
 async def pos_card(session: AsyncSession) -> dict:

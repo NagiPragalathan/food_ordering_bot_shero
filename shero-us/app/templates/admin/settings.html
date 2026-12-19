@@ -175,6 +175,54 @@
 </section>
 {% endif %}
 
+{% if riders %}
+{# Delivery partners (owner, 19 Dec 2026): the Orders page's rider switches,
+   here too. Off, the kitchen's Food ready books no rider; the team books with
+   the buttons on each order, or records a rider booked outside. #}
+{% set settings_url = url_for('admin_settings') ~ '#delivery-partners' %}
+<section id="delivery-partners" class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-riders-card>
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <div class="flex items-center gap-2">
+      <h2 class="text-sm font-semibold">Delivery partners</h2>
+      {% if riders.any_on %}{{ ui.badge('booking riders automatically', 'good') }}{% else %}{{ ui.badge('all off: book by hand', 'warn') }}{% endif %}
+    </div>
+    {% if current_user.is_admin and riders.partners | length > 1 %}
+    <form method="post" action="{{ url_for('admin_orders_auto_book') }}">
+      <input type="hidden" name="back" value="{{ settings_url }}">
+      <input type="hidden" name="partner" value="all">
+      <input type="hidden" name="on" value="{{ '0' if riders.any_on else '1' }}">
+      <button data-riders-all="{{ 'off' if riders.any_on else 'on' }}"
+              class="rounded-lg px-3 py-1.5 text-xs font-semibold shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500
+                     {{ 'border border-rose-300 bg-white text-rose-700 hover:bg-rose-50' if riders.any_on else 'bg-emerald-600 text-white hover:bg-emerald-700' }}">
+        {{ 'Turn off both' if riders.any_on else 'Turn on both' }}</button>
+    </form>
+    {% endif %}
+  </header>
+  <div class="divide-y divide-stone-100">
+    {% for p in riders.partners %}
+    <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+      <div>
+        <p class="text-sm font-medium text-stone-800">{{ p.name }}: {{ 'On' if p.on else 'Off' }}</p>
+        <p class="mt-0.5 text-xs text-stone-500">{{ 'Food ready books a ' ~ p.name ~ ' rider by itself.' if p.on else 'Food ready books nobody: book ' ~ p.name ~ ' with the button on the order, or record a rider booked outside.' }}</p>
+      </div>
+      {% if current_user.is_admin %}
+      <form method="post" action="{{ url_for('admin_orders_auto_book') }}">
+        <input type="hidden" name="back" value="{{ settings_url }}">
+        <input type="hidden" name="partner" value="{{ p.key }}">
+        <input type="hidden" name="on" value="{{ '0' if p.on else '1' }}">
+        <button role="switch" aria-checked="{{ 'true' if p.on else 'false' }}" aria-label="{{ p.name }} automatic booking"
+                data-riders-switch="{{ p.key }}"
+                class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 {{ 'bg-emerald-600' if p.on else 'bg-stone-300' }}">
+          <span class="inline-block h-5 w-5 rounded-full bg-white shadow transition {{ 'translate-x-5' if p.on else 'translate-x-0.5' }}"></span>
+        </button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
 {% if pos %}
 {# SMO India's Shero POS (app/pos/): one switch decides whether the POS or our
    own database runs the menu, kitchens and orders. #}
