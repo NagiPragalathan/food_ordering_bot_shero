@@ -12,6 +12,7 @@ Genuine infrastructure failures (database down) do return 500, because those
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import tenants
@@ -114,9 +115,20 @@ async def _receipt_anywhere(body: dict, event, event_name: str, session: AsyncSe
     for other in tenants.enabled():
         if other == tenants.current():
             continue
-        with tenants.use(other):
-            async with session_scope() as own_session:
-                found = await _handle(body, event, event_name, own_session)
+        try:
+            with tenants.use(other):
+                async with session_scope() as own_session:
+                    found = await _handle(body, event, event_name, own_session)
+        except OperationalError as exc:
+            if "locked" not in str(exc.orig).lower():
+                raise                     # database down: a real 500, as above
+            # SQLite busy: the nudge job holds the other business's database
+            # while it sends. The receipt is dropped (a later one - delivered,
+            # read - still lands) rather than failing Gallabox's webhook: 2,578
+            # did on 20 Dec 2026.
+            log.warning("receipt_not_saved_db_busy", business=other.key,
+                        error=str(exc.orig)[:80])
+            continue
         if found.get("status") == "ok":
             return found
     return result

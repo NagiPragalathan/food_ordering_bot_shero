@@ -41,6 +41,37 @@ async def test_a_us_receipt_stops_at_us(monkeypatch):
     assert tried == ["us"]
 
 
+async def test_a_busy_india_database_does_not_fail_the_webhook(monkeypatch):
+    """20 Dec 2026: 2,578 India receipts hit "database is locked" while the
+    nudge job was sending, and each failed Gallabox's webhook call."""
+    import sqlite3
+
+    import pytest
+    from sqlalchemy.exc import OperationalError
+
+    tried = _patch(monkeypatch, "dst")
+    real = wh._handle
+
+    async def locked(body, event, event_name, session):
+        if tenants.current().key == "dst":
+            tried.append("dst-locked")
+            raise OperationalError("UPDATE nudge_sends", {}, sqlite3.OperationalError("database is locked"))
+        return await real(body, event, event_name, session)
+
+    monkeypatch.setattr(wh, "_handle", locked)
+    assert (await wh._receipt_anywhere({}, None, "x.Status", object()))["status"] == "ignored"
+    assert tried == ["us", "dst-locked"]
+
+    async def down(body, event, event_name, session):
+        if tenants.current().key == "dst":
+            raise OperationalError("SELECT 1", {}, sqlite3.OperationalError("unable to open database file"))
+        return await real(body, event, event_name, session)
+
+    monkeypatch.setattr(wh, "_handle", down)
+    with pytest.raises(OperationalError):
+        await wh._receipt_anywhere({}, None, "x.Status", object())
+
+
 async def test_a_receipt_for_no_nudge_is_ignored_after_both(monkeypatch):
     tried = _patch(monkeypatch, None)
     assert (await wh._receipt_anywhere({}, None, "x.Status", object()))["status"] == "ignored"
