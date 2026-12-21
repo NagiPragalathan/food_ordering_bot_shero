@@ -293,6 +293,19 @@ def _pay_view(order: PartyOrder, cfg: PartyConfig) -> str:
     return "pay" if payments.can_pay(order, cfg) else "unavailable"
 
 
+@router.get("/keywords.json", name="party_keywords")
+async def keywords(session: AsyncSession = Depends(get_session)) -> dict:
+    """What starts a party order, for SMO India (shero-us
+    services/party_keywords.py): it shares this WhatsApp number, answers
+    every message, and stays out of these. Listed only while Party Orders
+    answers everyone (Live); in Test or Off the list is empty, so SMO India
+    answers as before. Keywords only: nothing about anyone. Before /{token}."""
+    cfg = await config.load(session)
+    live = cfg.mode == config.LIVE
+    return {"live": live,
+            "keywords": [{"keyword": k, "match": m} for k, m in cfg.keyword_rows] if live else []}
+
+
 @router.get("/pay/{token}", response_class=HTMLResponse, name="party_pay")
 async def pay_page(token: str, request: Request, session: AsyncSession = Depends(get_session)):
     order, cfg = await _load(session, token)
