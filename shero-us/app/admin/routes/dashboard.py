@@ -403,10 +403,13 @@ async def kpi_order_save(
         value = ""
     else:
         order = body.get("order")
-        if not isinstance(order, list) or sorted(map(str, order)) != sorted(performance.KPI_KEYS):
+        # The cards the page shows: known cards only, each once. One it does not
+        # send (an order saved before a card was added) keeps going last.
+        keys = list(map(str, order)) if isinstance(order, list) else []
+        if not keys or len(set(keys)) != len(keys) or not set(keys) <= set(performance.KPI_KEYS):
             return JSONResponse({"ok": False, "error": "Not saved: the cards sent are not this dashboard's."},
                                 status_code=400)
-        value = ",".join(map(str, order))
+        value = ",".join(keys)
     await save_many(session, {"DASHBOARD_KPI_ORDER": value}, updated_by=current_user.email,
                     allow_blank={"DASHBOARD_KPI_ORDER"})
     log.info("kpi_order_saved", order=value or "default", by=current_user.email)

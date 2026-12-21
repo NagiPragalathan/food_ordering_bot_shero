@@ -145,6 +145,17 @@
          [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ WhatsApp bot (SMO) delivered orders', bot_done),
           ('Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—'),
           ('Website and party orders are left out: the ads are the bot\'s', '')])}) %}
+  {# Conversion (owner, 21 Dec 2026, every dashboard): total delivered orders
+     ÷ total leads. Leads are the bot's, so the bot's own rate is in Details. #}
+  {% set conversion = (100 * k.delivered / k.leads) if p.bot and k.leads else none %}
+  {% set bot_conversion = (100 * bot_done / k.leads) if p.bot and k.leads else none %}
+  {% set _ = cards.update({'conversion': kpi('conversion', 'Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—',
+         ('%d delivered ÷ %d leads' | format(k.delivered, k.leads or 0)) if p.bot else bot_only, orders_url ~ '&bucket=completed',
+         [('Delivered orders', k.delivered), ('÷ Total leads', k.leads if p.bot and k.leads is not none else '—'),
+          ('= Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—'),
+          ('WhatsApp bot (SMO) delivered only', bot_done),
+          ('= WhatsApp conversion', ('%.1f%%' | format(bot_conversion)) if bot_conversion is not none else '—'),
+          ('Leads are the WhatsApp bot\'s; website and party delivered orders are counted in the total too', '')], tone='good')}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
@@ -157,7 +168,7 @@
    Save order (admin/routes/dashboard.py kpi_order_save). #}
 {% macro kpi_rows(cards, order, arrange_url, extra_attr='', split=5) %}
 {# `split`: cards in the first row (5; SFT and Party without ad cards: 3 and 3). #}
-{% set cols = {3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5'} %}
+{% set cols = {3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6'} %}
 {% set order = order | select('in', cards) | list %}
 <div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board {{ extra_attr }}
      {% if arrange_url %}data-save-url="{{ arrange_url }}"{% endif %}>
@@ -175,7 +186,7 @@
     {% for key in order[:split] %}{{ cards[key] }}{% endfor %}
   </div>
   {% if order[split:] %}
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[[order[split:] | length, 3] | max] if order[split:] | length <= 5 else cols[5] }}" data-kpi-row="2">
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[[order[split:] | length, 3] | max] if order[split:] | length <= 6 else cols[5] }}" data-kpi-row="2">
     {% for key in order[split:] %}{{ cards[key] }}{% endfor %}
   </div>
   {% endif %}

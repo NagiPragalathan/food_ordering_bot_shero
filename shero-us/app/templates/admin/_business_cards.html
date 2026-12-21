@@ -126,6 +126,15 @@
            ('ad spend ÷ %d booked' | format(f.booked)) if has_ads else ('Meta not connected' if ads is none else 'Meta could not be read'), '#meta-campaigns',
            [('Ad spend', money(ads.total) if has_ads else '—'), ('÷ booked (paid) orders', f.booked),
             ('Cost per order', money(cpo) if cpo is not none else '—')])}) %}
+    {# Conversion (owner, 21 Dec 2026): delivered orders ÷ total leads, the
+       same dates as the Delivered Orders and Total leads cards. #}
+    {% set conversion = (100 * f.delivered / stats.leads) if stats.leads else none %}
+    {% set _ = cards.update({'conversion': usc.kpi('conversion', 'Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—',
+           '%d delivered ÷ %d leads' | format(f.delivered, stats.leads), orders_url ~ '&stage=Delivered',
+           [('Delivered orders', f.delivered), ('÷ Total leads', stats.leads),
+            ('= Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—'),
+            ('Orders paid in these dates and delivered, over leads who first messaged in them; a buyer can be an earlier lead', '')],
+           tone='good')}) %}
   {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis') }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}

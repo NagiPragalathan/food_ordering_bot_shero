@@ -25,10 +25,12 @@ def _page(session, query=QUERY) -> str:
 async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
-        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order"]
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
+         "conversion"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
+    assert stat(block, "Conversion") == "—"      # no leads: no rate, never a made-up 0
     leads = block.split('data-us-card="leads"', 1)[1].split("data-kpi-details", 1)[0]
     assert "SMO 0 · Website —" in leads
 
@@ -315,9 +317,27 @@ async def test_new_orders_card_and_two_rows(session, everything):
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered"]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas", "cost-per-order"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
+                                                                "conversion"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
+
+
+async def test_conversion_is_total_delivered_over_total_leads(session, everything):
+    """Owner, 21 Dec 2026: a Conversion card on every dashboard, delivered
+    orders ÷ leads; the website alone has no leads, so no rate."""
+    from datetime import datetime, timezone
+    from app.db.models import Customer
+    for n in range(4):
+        session.add(Customer(whatsapp_number=f"1301555200{n}", name=f"Lead {n}", lead_source="WhatsApp",
+                             created_at=datetime(2026, 12, 5, 15, tzinfo=timezone.utc)))
+    await session.flush()
+    block = _page(session)
+    delivered, leads = int(stat(block, "Delivered Orders")), int(stat(block, "Total leads"))
+    assert leads > 0
+    assert stat(block, "Conversion") == "%.1f%%" % (100 * delivered / leads)
+    web = _page(session, QUERY + "&channel=website")
+    assert stat(web, "Conversion") == "—"
 
 
 def test_the_kpi_order_keeps_known_cards_once_and_adds_new_ones_last():
@@ -345,11 +365,16 @@ async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:5]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[5:]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[5:] + ["conversion"]
     assert "data-kpi-arrange" in block and "/admin/kpi-order" in block
     # Only this dashboard's cards, each once; reset brings the default back.
     bad = client.post("/admin/kpi-order", json={"order": order[:-1] + ["revenue"]})
     assert bad.status_code == 400 and not bad.json()["ok"]
+    foreign = client.post("/admin/kpi-order", json={"order": order + ["executive"]})
+    assert foreign.status_code == 400 and not foreign.json()["ok"]
+    # An order saved before the Conversion card came (21 Dec 2026) still saves;
+    # the new card goes last.
+    assert "conversion" not in order and saved["DASHBOARD_KPI_ORDER"] == ",".join(order)
     reset = client.post("/admin/kpi-order", json={"reset": True})
     assert reset.json()["order"] == performance.KPI_KEYS and saved["DASHBOARD_KPI_ORDER"] == ""
 

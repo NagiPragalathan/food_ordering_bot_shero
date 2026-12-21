@@ -20,7 +20,8 @@ def test_india_has_the_us_layout(admin, december):  # noqa: F811
     html = admin.get(PAGE).text
     block = _block(html)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
-        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order"]
+        ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
+         "conversion"]
     for module in ("data-order-status", "data-customer-mix", "data-cuisine-contribution",
                    "data-target-achievement", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
         assert module in block, module
@@ -48,6 +49,30 @@ def test_india_modules_add_up_to_its_kpis(admin, december):  # noqa: F811
     assert ">2<" in total and ">1<" in total and "₹502.00" in total       # booked, delivered, 240 + 262
     cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-target-achievement", 1)[0]
     assert "₹502.00" in cuisines
+
+
+async def test_india_conversion_is_delivered_orders_over_leads(admin, december, session):  # noqa: F811
+    """Owner, 21 Dec 2026: a Conversion card, total delivered orders ÷ leads."""
+    from app.db.models import Customer
+    day = utc(2026, 12, 5, 6)
+    for n in range(2):
+        session.add(Customer(whatsapp_number=f"9198400077{n:02d}", name=f"Lead {n}", created_at=day,
+                             lead_source="WhatsApp", stage_timestamps={"New Enquiry": day.isoformat()}))
+    await session.flush()
+    block = _block(admin.get(PAGE).text)
+
+    def number(key):
+        part = block.split(f'data-us-card="{key}"', 1)[1]
+        return re.search(r'text-2xl[^>]*>\s*([^<]+?)\s*<', part).group(1)
+    delivered, leads = int(number("delivered")), int(number("leads"))
+    assert delivered == 1 and leads > 0
+    assert number("conversion") == "%.1f%%" % (100 * delivered / leads)
+    short = re.search(r"data-kpi-short>([^<]*)<", block.split('data-us-card="conversion"', 1)[1]).group(1)
+    assert short == f"{delivered} delivered ÷ {leads} leads", short
+    # Two rows: five, then six.
+    second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
+    assert "lg:grid-cols-6" in block.split('data-kpi-row="2"', 1)[0][-200:]
+    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 6
 
 
 async def test_india_cuisine_is_the_menu_tab_of_most_of_the_order(session):
