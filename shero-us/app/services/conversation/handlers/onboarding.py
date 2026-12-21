@@ -32,7 +32,7 @@ async def start(ctx: FlowContext) -> None:
         await show_main_menu(ctx, returning=True)
         return
 
-    await ctx.reply_text(p.WELCOME_ASK_NAME)
+    await ctx.reply_text(p.welcome_ask_name())
     ctx.goto(ConversationStep.AWAIT_NAME)
 
 
@@ -67,7 +67,7 @@ async def _not_a_name(ctx: FlowContext) -> None:
         if await welcome_menu.offer(ctx.session, ctx.customer.whatsapp_number):
             ctx.sent += 1
             return
-        await ctx.reply_text(p.WELCOME_ASK_NAME)
+        await ctx.reply_text(p.welcome_ask_name())
     elif kind == validators.QUESTION:
         await ctx.reply_text(p.NAME_FIRST)
     elif kind == validators.NOT_NOW:
