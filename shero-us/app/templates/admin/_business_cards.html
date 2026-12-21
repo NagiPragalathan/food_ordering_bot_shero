@@ -49,7 +49,11 @@
            + ([('Still settling: Meta revises the last 2 days', '')] if has_ads and ads.settling else []))}) %}
     {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
     {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
-    {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
+    {# The card gives Meta's own total for our campaigns (owner, 21 Dec 2026:
+       "total count 698 in the description"); the details split it into new
+       leads and repeat chats. Without Meta's Results, the matched leads. #}
+    {% set conv_total = campaigns.ad_total.conversations if campaigns and not stats.meta_split_unknown else none %}
+    {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(conv_total if conv_total is not none else stats.meta_leads)] %}
     {% if stats.uploaded %}{% set _ = lead_more.append('%d uploaded, not counted' | format(stats.uploaded)) %}{% endif %}
     {# Details: the split that tallies with Meta's Ads Manager (owner, 17 Dec
        2026: "show the split in details"). Ad leads split into this business's

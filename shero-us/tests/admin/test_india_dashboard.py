@@ -134,7 +134,7 @@ async def test_leads_details_tally_with_meta_results(admin, session, monkeypatch
 
     async def fake_fetch(account, params):
         return [{"campaign_name": "IN_SMO_Chennai", "spend": "300.00", "account_currency": "INR",
-                 "actions": [{"action_type": ad_spend.CONVERSATIONS, "value": "3"}]},
+                 "actions": [{"action_type": ad_spend.CONVERSATIONS, "value": "4"}]},
                 {"campaign_name": "IN_KOB_Locations", "spend": "1000.00"}]
 
     async def fake_ads(account):
@@ -155,9 +155,12 @@ async def test_leads_details_tally_with_meta_results(admin, session, monkeypatch
     assert got["Not from an ad (typed the number, shared link)"] == "1"
     assert got["= Leads (each person once, on the day they first wrote)"] == "5"
     assert got["Counted for the CPL (all but other businesses&#39; campaigns and direct)"] == "3"
-    assert got["Meta&#39;s Results: chats started by our campaigns"] == "3"
+    assert got["Meta&#39;s Results: chats started by our campaigns"] == "4"
     assert got["− our new leads matched to those campaigns"] == "2"
-    assert got["= repeat chats, or people who wrote before"] == "1"
+    assert got["= repeat chats, or people who wrote before"] == "2"
+    # Owner, 21 Dec 2026: the card writes Meta's total; Details split it.
+    short = re.search(r"data-kpi-short>([^<]*)<", html.split('data-us-card="leads"', 1)[1]).group(1)
+    assert "4 from our campaigns" in short, short
     ad_spend._cache.clear()
 
 
