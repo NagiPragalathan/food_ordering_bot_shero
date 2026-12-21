@@ -75,6 +75,36 @@ async def test_india_conversion_is_delivered_orders_over_leads(admin, december, 
     assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 6
 
 
+async def test_india_uploaded_leads_have_their_own_funnel(admin, december, session):  # noqa: F811
+    """Owner, 21 Dec 2026: "separate funnel to the uploaded leads actual stage".
+    Three uploaded people: one still at New Enquiry, one at Cart Created (went
+    past Details and Cuisine), one Not Serviceable after Details. A messaged lead
+    stays out of it, and the uploads stay out of the leads funnel."""
+    from app.db.models import Customer
+    day = utc(2026, 12, 5, 6)
+    at = day.isoformat()
+    for n, stage, stamps in (
+            (0, "New Enquiry", {"New Enquiry": at}),
+            (1, "Cart Created", {"New Enquiry": at, "Cart Created": at}),
+            (2, "Not Serviceable", {"New Enquiry": at, "Details Captured": at, "Not Serviceable": at})):
+        session.add(Customer(whatsapp_number=f"9198400088{n:02d}", name=f"Upload {n}", created_at=day,
+                             lead_source="Upload: old db", lead_stage=stage, stage_timestamps=stamps))
+    session.add(Customer(whatsapp_number="919840008899", name="Messaged", created_at=day,
+                         lead_source="WhatsApp", lead_stage="New Enquiry", stage_timestamps={"New Enquiry": at}))
+    await session.flush()
+    block = _block(admin.get(PAGE).text)
+    box = block.split("data-uploaded-funnel", 1)[1].split("</section>", 1)[0]
+
+    def count(stage):
+        part = box.split(f'data-uploaded-step="{stage}"', 1)[1].split("</li>", 1)[0]
+        return int(re.search(r'tabular-nums text-stone-900">(\d+)', part).group(1))
+    assert [count(s) for s in ("New Enquiry", "Details Captured", "Cuisine Selected", "Cart Created",
+                               "Outlet Selected", "Converted")] == [3, 2, 1, 1, 0, 0]
+    assert "origin=uploaded" in box and "stage=Cart+Created" in box
+    leads = block.split("data-conversion-funnel", 1)[1].split("</section>", 1)[0]
+    assert "Upload 0" not in leads
+
+
 async def test_india_cuisine_is_the_menu_tab_of_most_of_the_order(session):
     from app.services.business_orders import cuisine_of
     tabs = {"idly": "Breakfast", "biryani": "Biryani"}

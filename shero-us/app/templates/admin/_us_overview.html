@@ -603,6 +603,16 @@
       {% endif %}
     </div>
   </section>
+  <section class="{{ box }}" data-uploaded-funnel>
+    {{ head('Uploaded leads funnel', 'People uploaded in these dates, by the stage each reached · not in the leads or the funnel above') }}
+    <div class="p-5">
+      {% if p.uploaded_funnel.steps and p.uploaded_funnel.steps[0].count %}
+      {{ steps(p.uploaded_funnel, 'uploaded', None) }}
+      {% else %}
+      <p class="text-xs text-stone-500">No one was uploaded in these dates.</p>
+      {% endif %}
+    </div>
+  </section>
 </div>
 {% endif %}
 <script>

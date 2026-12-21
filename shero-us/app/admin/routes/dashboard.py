@@ -287,6 +287,13 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     if goal is None or not goal.forecast_days:
         # "Select month for forecast": this month's dates, kept on this channel.
         month_query = urlencode({"range": "month", **({"channel": channel} if channel != "india" else {})})
+    # Uploaded people (Customers > Upload CSV) by the real stage each reached,
+    # apart from the leads' funnel (owner, 21 Dec 2026: "separate funnel to the
+    # uploaded leads actual stage"); a step opens them on Customers' Uploaded tab.
+    uploaded_rows = []
+    if bot and s is not None:
+        uploaded_rows = await metrics.funnel_counts(session, metrics.uploaded_in(s.rng))
+    came = funnel_link(s.rng, False) if s is not None else None
     status = performance.order_status(combined, rows, stats.get("refunded_orders") or 0,
                                       stats.get("refunded") or 0)
     status.update(open_note=extra["open_note"], cancelled_note=extra["cancelled_note"],
@@ -312,6 +319,8 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "funnel": performance.funnel(s.funnel if s is not None and bot else [], link),
         # A reorder step opens its people on Customers (?reorder=<step>).
         "reorder": performance.funnel(reorder if bot else [], reorder_link),
+        "uploaded_funnel": performance.funnel(
+            uploaded_rows, (lambda row: came(row) + "&origin=uploaded") if came else None),
         "by_event": by_event,
     }
 
