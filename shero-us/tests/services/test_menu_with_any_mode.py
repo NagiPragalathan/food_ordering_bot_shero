@@ -12,6 +12,7 @@ or "not interested" kindly.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 import pytest
@@ -82,6 +83,12 @@ async def chat(session, india_menu, monkeypatch):
     return send
 
 
+async def _a_moment() -> None:
+    """A customer reads the list before tapping: without this, the list and the
+    tap can share one clock tick (Windows: about 15 ms) and look simultaneous."""
+    await asyncio.sleep(0.05)
+
+
 def _bodies(sent: list) -> list[str]:
     return [m.body for m in sent]
 
@@ -118,13 +125,37 @@ async def test_hi_brings_the_list_and_party_order_is_left_to_party_orders(sessio
     assert row.gallabox_flow == PARTY and row.gallabox_at is not None
     assert await chat("Sam") == []                                    # its name question
     assert await chat(button=("party:yes", "Yes, Proceed")) == []     # its own button
-    assert await chat("hi") == []                                     # no list over it
+    await _a_moment()
+    # "hi" gets the list again (owner, 19 Dec 2026): Party Orders leaves a bare
+    # greeting to it, and may have no order of theirs any more (deleted).
+    again = await chat("hi")
+    assert [m.kind for m in again] == ["list"] and again[0].payload["rows"] == OPTIONS
+    assert await chat("hello") == []                                  # not twice in a row
+    assert await chat("Sam Kumar") == []                              # Party Orders' answer
 
     back = await chat("Hungry Now? Order Food")                       # the ad's words
     assert "full name" in back[-1].body
     assert (await session.get(WelcomeMenuChat, TESTER)).gallabox_at is None
     assert await chat("Mani")
     assert (await session.execute(select(Customer.name))).scalar_one() == "Mani"
+
+
+async def test_hi_after_picking_party_again_gets_the_list_again(session, chat):
+    """A Party Order pick after the last list: the next "hi" gets the list even
+    within OFFER_AGAIN_MINUTES (the reported chat, 19 Dec 2026: the party order
+    was deleted from the dashboard, and "hi" got no answer from either bot)."""
+    assert [m.kind for m in await chat("hi")] == ["list"]
+    await _a_moment()
+    assert await chat(pick=PARTY) == []
+    await _a_moment()
+    assert [m.kind for m in await chat("hi")] == ["list"]
+    await _a_moment()
+    assert await chat(pick=PARTY) == []
+    await _a_moment()
+    assert [m.kind for m in await chat("Hi!")] == ["list"]
+    await _a_moment()
+    assert await chat("hii") == []
+    assert await chat("what is the price?") == []                     # not a greeting: Party Orders'
 
 
 async def test_order_food_on_the_list_starts_ordering(session, chat):

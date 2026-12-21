@@ -336,6 +336,23 @@ async def offer(session: AsyncSession, number: str, now: datetime | None = None)
 OFFER_AGAIN_MINUTES = 10
 
 
+async def again_for_greeting(session: AsyncSession, menu: Menu, number: str,
+                             now: datetime) -> bool:
+    """A "hi" while another bot (Party Orders India) has the chat: send the
+    menu again, so the customer can pick where to go - that bot may have no
+    order of theirs any more (closed, or deleted from its dashboard) and then
+    answers nobody. Not twice in OFFER_AGAIN_MINUTES ("hi" then "hello"),
+    unless they picked another bot since the last menu."""
+    if len(await shown_buttons(session, menu, number)) < 2:
+        return False
+    row = await session.get(WelcomeMenuChat, number)
+    sent = _aware(row.menu_sent_at) if row is not None else None
+    if sent is None or now - sent >= timedelta(minutes=OFFER_AGAIN_MINUTES):
+        return True
+    picked = _aware(row.gallabox_at)
+    return picked is not None and picked > sent
+
+
 # --- each chat ---------------------------------------------------------------
 def _aware(moment: datetime | None) -> datetime | None:
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=timezone.utc)

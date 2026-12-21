@@ -263,9 +263,11 @@ async def _decide_any(session: AsyncSession, event: InboundEvent,
         the chat to it for QUIET_HOURS, so this bot does not talk over it;
       * a new chat - not ordering, no menu or other bot lately - gets the menu
         when it has two or more options;
-      * a trigger keyword ("Hungry Now? Order Food") always comes back here.
+      * a trigger keyword ("Hungry Now? Order Food") always comes back here;
+      * a greeting ("hi") while another bot has the chat gets the menu again.
     Everyone else is answered exactly as before."""
     from app.services import welcome_menu
+    from app.services.conversation import validators
 
     menu = welcome_menu.sent_by_us()
     number, message = event.whatsapp_number, event.text or ""
@@ -294,6 +296,14 @@ async def _decide_any(session: AsyncSession, event: InboundEvent,
         # Back from another bot: start ordering afresh. Otherwise as before.
         return Decision(True, "any message", fresh_start=with_other)
     if with_other:
+        # "hi" while another bot has the chat: the menu again (owner, 19 Dec
+        # 2026: everyone gets the menu first, then goes where they pick). A
+        # deleted or closed party order otherwise left the "hi" to nobody:
+        # Party Orders India answers no greeting of a chat it has no order in,
+        # and leaves a bare greeting to this menu in any case (party/router.py).
+        if not event.reply_id and validators.not_a_name(message) == validators.GREETING \
+                and await welcome_menu.again_for_greeting(session, menu, number, now):
+            return Decision(False, "welcome menu", action=welcome_menu.SEND)
         return Decision(False, "with another bot")
     conversation = await _conversation(session, number)
     if _in_flow(conversation, now) is None \
