@@ -63,6 +63,7 @@ from app.core.config import settings
 from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyEvent, PartyOrder
+from app.services import targets
 from app.db.session import get_session
 from app.party import (config, coupons, delivery, editing, flow, imports, kitchen_views,
                        loyalty, nudge_views, nudges, orders, payments, reports, rules,
@@ -472,6 +473,18 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                                  PartyOrder.test_payment.is_(False))
         context["perf"] = performance(leads, converted, context["kpis"]["confirmed"],
                                       Decimal(revenue), context["ads"], context["meta_ads"])
+        # Run rate (owner, 21 Dec 2026, every dashboard, "filter wise"): revenue
+        # in the dates / their days (to today) * days in the month they end in;
+        # All time from the first paid order.
+        since = first
+        if since is None:
+            earliest = await session.scalar(select(func.min(PartyOrder.paid_at)).where(*real))
+            if earliest is not None:
+                aware = earliest if earliest.tzinfo else earliest.replace(tzinfo=timezone.utc)
+                since = aware.astimezone(cfg.tz).date()
+        upto = min(last or today, today)
+        context["run_pace"] = targets.pace(since, upto, context["kpis"]["confirmed"], Decimal(revenue), {}) \
+            if since is not None and upto >= since else None
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
                                              lead_flow=lead_flow, page=page,

@@ -159,14 +159,14 @@ async def test_the_dashboard_is_laid_out_as_smo_us(session, cfg, party_orders, c
     login(client, "admin")
     page = client.get(PAGE).text
     assert rows(page) == [["ad-spend", "leads", "cpl", "confirmed", "revenue"],
-                          ["cost-per-order", "roas", "conversion", "pending", "executive"]]
+                          ["cost-per-order", "roas", "conversion", "run-rate", "pending", "executive"]]
     assert _card(page, "Cost per order") == rules.show(750)          # 1500 / 2 paid
     assert _card(page, "ROAS") == "1.33×"                             # 2000 / 1500
     assert _card(page, "Lead to order") == "50%"                      # 2 of 4 leads, real payments
     assert page.index("data-kpi-row") < page.index("data-party-waiting") < page.index("data-party-details")
     login(client, "executive")
     page = client.get(PAGE).text
-    assert rows(page) == [["leads", "confirmed", "revenue"], ["conversion", "pending", "executive"]]
+    assert rows(page) == [["leads", "confirmed", "revenue"], ["conversion", "run-rate", "pending", "executive"]]
     assert "Ad spend" not in page and ">ROAS<" not in page
 
 
@@ -184,3 +184,18 @@ def test_party_figures_never_divide_by_nothing():
     down = performance(10, 3, 3, Decimal("600"), {"total": Decimal(0), "months": []},
                        SimpleNamespace(total=Decimal(0), error="Meta is down"))
     assert down["spend"] is None and down["roas"] is None
+
+
+async def test_the_run_rate_card_follows_the_dates(session, cfg, party_orders, client):
+    """Owner, 21 Dec 2026: Run rate on the Party dashboard too: revenue in the
+    dates / their days (to today) * days in the month. All time starts at the
+    first paid order (today here): 2000 of real payments in 1 day."""
+    from app.services import targets
+    login(client, "executive")
+    today = datetime.now(cfg.tz).date()
+    pace = targets.pace(today, today, 2, Decimal("2000"), {})
+    page = client.get(PAGE).text
+    assert _card(page, "Run rate") == rules.show(pace.revenue_rate)
+    assert f"÷ 1 days × {pace.days_in_month}" in page.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+    # Dates that have not started yet: nothing to count, never a made-up pace.
+    assert _card(client.get(f"{PAGE}?{DAYS}").text, "Run rate") == "—"
