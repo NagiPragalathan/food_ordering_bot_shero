@@ -91,6 +91,21 @@ class Line:
     # The share of the month's target for the days picked (pro rata), shown
     # beside a month view as "on pace for these days".
     to_date: Decimal | None = None
+    # Run rate (owner, 21 Dec 2026: "run rate, as per the target how are we
+    # performing"), only beside a forecast: the forecast is where this pace
+    # ends; `goal` is the target it is held against (the month's, when the
+    # forecast runs to the month's end); a day's pace now and the pace each
+    # day left needs to make the goal (None when no day is left or it is made).
+    goal: Decimal | None = None
+    per_day: Decimal | None = None
+    need_per_day: Decimal | None = None
+
+    @property
+    def run_rate_pct(self) -> int | None:
+        """Where this pace ends, as a share of the goal."""
+        if self.forecast is None or not self.goal:
+            return None
+        return round(self.forecast / self.goal * 100)
 
     @property
     def achieved(self) -> int | None:
@@ -163,14 +178,23 @@ def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: 
         whole_month = entered.get(metric)
         month_view = one_month and first.day == 1 and whole_month is not None
         target = Decimal(whole_month).quantize(unit, ROUND_HALF_UP) if month_view else share
-        forecast = None
+        forecast = goal = per_day = need = None
         if forecast_days:
             gone, total = forecast_days
             forecast = (actuals[metric] / gone * total).quantize(
                 Decimal(1) if metric == "orders" else CENT, ROUND_HALF_UP)
+            to_month_end = forecast_to is not None and forecast_to.day == month_size
+            goal = Decimal(whole_month).quantize(unit, ROUND_HALF_UP) \
+                if to_month_end and whole_month is not None else target
+            # A day's pace: orders to one decimal (0.4 a day is not 0).
+            step = Decimal("0.1") if metric == "orders" else CENT
+            per_day = (actuals[metric] / gone).quantize(step, ROUND_HALF_UP)
+            left = total - gone
+            if left > 0 and goal > actuals[metric]:
+                need = ((goal - actuals[metric]) / left).quantize(step, ROUND_HALF_UP)
         lines.append(Line(metric=metric, target=target, actual=actuals[metric], forecast=forecast,
                           month_target=Decimal(whole_month) if whole_month is not None else None,
-                          to_date=share))
+                          to_date=share, goal=goal, per_day=per_day, need_per_day=need))
     whole = first.day == 1 and last.day == month_size
     return Result(lines=lines, days_with_target=with_target, days=days, whole_months=whole,
                   forecast_days=forecast_days, month=first.replace(day=1) if one_month else None,

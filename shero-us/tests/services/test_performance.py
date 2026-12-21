@@ -128,6 +128,40 @@ def test_this_month_shows_the_month_target_and_forecasts_to_its_end():
     assert across.month is None and all(line.month_target is None for line in across.lines)
 
 
+def test_run_rate_holds_the_pace_against_the_month_target():
+    """Owner, 21 Dec 2026: "run rate, as per the target how are we performing".
+    The 19 Dec case: 21 orders and $1,358.32 in 19 days against 100 and $5,000."""
+    months = {"2026-12": {"orders": 100, "revenue": Decimal("5000")}}
+    orders, revenue = targets.for_range(date(2026, 12, 1), date(2026, 12, 19), 21, Decimal("1358.32"),
+                                        today=date(2026, 12, 19), months=months).lines
+    # The pace ends at 34 orders = 34% of 100; 1.1 a day now, 79 more over 12 days = 6.6.
+    assert (orders.goal, orders.run_rate_pct, orders.per_day, orders.need_per_day) == \
+        (100, 34, Decimal("1.1"), Decimal("6.6"))
+    assert (revenue.goal, revenue.run_rate_pct, revenue.per_day, revenue.need_per_day) == \
+        (Decimal("5000.00"), 44, Decimal("71.49"), Decimal("303.47"))
+    # Made already: nothing more needed; no forecast (dates before today): no run rate.
+    done = targets.for_range(date(2026, 12, 1), date(2026, 12, 31), 120, Decimal("6000"),
+                             today=date(2026, 12, 19), months=months).lines[0]
+    assert done.run_rate_pct == 196 and done.need_per_day is None
+    past = targets.for_range(date(2026, 12, 1), date(2026, 12, 15), 5, Decimal(5),
+                             today=date(2026, 12, 21), months=months).lines[0]
+    assert past.run_rate_pct is None and past.per_day is None
+
+
+async def test_the_card_shows_the_run_rate_for_this_month(session, everything, monkeypatch):
+    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
+    real = targets.for_range
+    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
+    goal = _page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
+    orders = goal.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
+    revenue = goal.split('data-run-rate="revenue"', 1)[1].split("</td>", 1)[0]
+    # 19 delivered in 15 days -> 39 by 31 Dec = 126% of 31; 1.3 a day, 12 more over 16 days.
+    assert "39" in orders and "126%" in orders and "1.3/day, need 0.8" in orders
+    # $1295.82 in 15 days -> $2678.03 = 86% of $3100; need ($3100 - $1295.82) / 16.
+    assert "$2678.03" in revenue and "86%" in revenue and "$86.39/day" in revenue and "need $112.76" in revenue
+    assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
+
+
 def test_the_targets_setting_reads_and_writes_safely():
     months, bad = targets.read_form(["2026-12", "2027-01", "2027-02", "bad"],
                                     ["100", "", "1.5", "4"], ["$5,000", "", "", "1"])
