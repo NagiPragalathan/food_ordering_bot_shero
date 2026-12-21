@@ -176,7 +176,7 @@ def _window(now: datetime, between) -> list:
 
 
 async def queue(session: AsyncSession, now: datetime | None = None,
-                limit: int = 100, between=None) -> list[QueueRow]:
+                limit: int | None = None, between=None) -> list[QueueRow]:
     """Every paid order the courier matters for, soonest slot first: those
     still to deliver, and those whose slot ended in the last two days."""
     now = now or datetime.now(timezone.utc)
@@ -186,6 +186,8 @@ async def queue(session: AsyncSession, now: datetime | None = None,
         .join(Customer, Customer.id == Order.customer_id)
         .where(Order.payment_status == str(PaymentStatus.PAID), *_window(now, between))
         .order_by(DeliverySlot.starts_at)
+        # No cap (owner, 21 Dec 2026: "list should be properly paginated"): a
+        # cap of 100/200 dropped a busy month's latest days; the page pages.
         .limit(limit)
     )
     out = []
@@ -455,7 +457,7 @@ OWN_STATUSES = (TO_DELIVER, ON_THE_WAY, DELIVERED, MISSED, CANCELLED)
 
 
 async def own_queue(session: AsyncSession, now: datetime | None = None,
-                    limit: int = 200, between=None) -> list[QueueRow]:
+                    limit: int | None = None, between=None) -> list[QueueRow]:
     """Every paid order for the business's own riders, soonest slot first:
     those still to deliver, and those whose slot ended in the last two days.
     The riders' steps are the order's own stages (Out for Delivery, Delivered),
@@ -468,6 +470,8 @@ async def own_queue(session: AsyncSession, now: datetime | None = None,
         .where(Order.payment_status.in_((str(PaymentStatus.PAID), str(PaymentStatus.REFUNDED))),
                *_window(now, between))
         .order_by(DeliverySlot.starts_at)
+        # No cap (owner, 21 Dec 2026: "list should be properly paginated"): a
+        # cap of 100/200 dropped a busy month's latest days; the page pages.
         .limit(limit)
     )
     out = []

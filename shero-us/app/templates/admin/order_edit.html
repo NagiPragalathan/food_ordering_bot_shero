@@ -324,6 +324,36 @@
       {% endif %}{% endfor %}
       </tbody>
     </table>
+    {# The bill summary (owner, 21 Dec 2026: "where can I see the bill summary?";
+       Nagi's list, point 2): what the order was billed, line by line, and what
+       it kept after refunds. #}
+    {% set m = locale.money %}
+    {% set coupon = (order.discount or 0) - (order.loyalty_discount or 0) %}
+    {% set refunded = order.refund_amount or 0 %}
+    <div class="mt-4 rounded-xl bg-stone-50 p-4 text-sm" data-bill-summary>
+      <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-500">Bill summary</h3>
+      <table class="w-full">
+        <tr><td class="py-0.5 text-stone-600">Dishes ({{ order.item_count or 0 }} item{{ '' if (order.item_count or 0) == 1 else 's' }})</td>
+            <td class="py-0.5 text-right tabular-nums" data-bill="dishes">{{ m(order.dish_total or 0) }}</td></tr>
+        <tr><td class="py-0.5 text-stone-600">Delivery fee</td>
+            <td class="py-0.5 text-right tabular-nums" data-bill="delivery">{{ m(order.delivery_fee or 0) }}</td></tr>
+        {% if order.extra_fees %}<tr><td class="py-0.5 text-stone-600">Courier taxes and fees</td>
+            <td class="py-0.5 text-right tabular-nums" data-bill="extra">{{ m(order.extra_fees) }}</td></tr>{% endif %}
+        <tr><td class="py-0.5 text-stone-600">Tax</td>
+            <td class="py-0.5 text-right tabular-nums" data-bill="tax">{{ m(order.tax or 0) }}</td></tr>
+        {% if coupon %}<tr><td class="py-0.5 text-stone-600">Coupon{% if order.promo_code %} {{ order.promo_code }}{% endif %}{% if order.promo_title %} <span class="text-xs text-stone-400">({{ order.promo_title }})</span>{% endif %}</td>
+            <td class="py-0.5 text-right tabular-nums text-emerald-700" data-bill="coupon">−{{ m(coupon) }}</td></tr>{% endif %}
+        {% if order.loyalty_discount %}<tr><td class="py-0.5 text-stone-600">Loyalty points{% if order.loyalty_points %} ({{ order.loyalty_points }}){% endif %}</td>
+            <td class="py-0.5 text-right tabular-nums text-emerald-700" data-bill="loyalty">−{{ m(order.loyalty_discount) }}</td></tr>{% endif %}
+        <tr class="border-t border-stone-200 font-semibold"><td class="pt-1.5 text-stone-900">Total billed</td>
+            <td class="pt-1.5 text-right tabular-nums text-stone-900" data-bill="total">{{ m(order.total or 0) }}</td></tr>
+        {% if refunded %}<tr><td class="py-0.5 text-stone-600">Refunded</td>
+            <td class="py-0.5 text-right tabular-nums text-red-700" data-bill="refunded">−{{ m(refunded) }}</td></tr>
+        <tr class="font-semibold"><td class="py-0.5 text-stone-900">Kept after refunds</td>
+            <td class="py-0.5 text-right tabular-nums text-stone-900" data-bill="kept">{{ m((order.total or 0) - refunded) }}</td></tr>{% endif %}
+      </table>
+      <p class="mt-2 text-xs text-stone-500" data-bill-paid>{% if order.paid_at %}Paid{% else %}Not paid yet: {{ order.payment_status }}{% endif %}</p>
+    </div>
     <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_6rem]">
       <label class="{{ label }}">Add a dish
         <select name="add_id" class="{{ field }}">

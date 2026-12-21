@@ -751,3 +751,20 @@ async def test_a_cancelled_order_says_why(admin, session, customer, outlet):
     order.stage = str(OrderStage.PAID_SLOT_BOOKED)
     await session.flush()
     assert "data-cancel-reason" not in admin.get(f"/admin/orders/{NUMBER}/edit").text
+
+
+async def test_the_dishes_tab_shows_the_bill_summary(admin, session, customer, outlet, menu):
+    """Owner, 21 Dec 2026: "where can I see the bill summary?" (SMO India had
+    none): dishes, delivery fee, tax, coupon, total billed, refunded and kept."""
+    import re
+    order = await _order(session, customer, outlet)
+    order.discount, order.promo_code, order.total = Decimal("4.00"), "SAVE4", order.total - Decimal("4.00")
+    order.refund_amount = Decimal("9.50")
+    await session.flush()
+    page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=dishes").text
+    bill = page.split("data-bill-summary", 1)[1].split("</table>", 1)[0]
+    got = dict(re.findall(r'data-bill="([a-z]+)">([^<]+)<', bill))
+    assert got["dishes"].endswith("34.50") and got["delivery"].endswith("5.00")
+    assert got["tax"].endswith(f"{order.tax:.2f}") and got["coupon"].startswith("−") and got["coupon"].endswith("4.00")
+    assert got["total"].endswith(f"{order.total:.2f}") and got["refunded"].endswith("9.50")
+    assert got["kept"].endswith(f"{order.total - Decimal('9.50'):.2f}") and "SAVE4" in bill

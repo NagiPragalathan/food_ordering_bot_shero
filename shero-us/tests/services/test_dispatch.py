@@ -225,3 +225,25 @@ async def test_the_job_books_nothing_while_paused(monkeypatch):
         raise AssertionError("the queue must not even be read")
     monkeypatch.setattr(jobs.dispatch, "due_orders", never)
     assert await jobs.dispatch_couriers() == 0
+
+
+async def test_a_busy_month_is_never_cut_short(session, customer, outlet):
+    """Owner, 21 Dec 2026: "list should be properly paginated". The Deliveries
+    queue stopped at 100 (Uber) / 200 (own riders) before paging, so a busy
+    month lost its latest days; every order in the dates is there now."""
+    from app.sft import periods
+    start = datetime(2026, 12, 1, 15, tzinfo=timezone.utc)
+    for i in range(230):
+        slot = DeliverySlot(outlet_id=outlet.id, starts_at=start + timedelta(hours=2 * i),
+                            ends_at=start + timedelta(hours=2 * i + 1), capacity=2)
+        session.add(slot)
+        await session.flush()
+        session.add(Order(order_number=f"SHO-BUSY-{i:03d}", customer_id=customer.id, outlet_id=outlet.id,
+                          slot_id=slot.id, total=Decimal("20"), items=[], payment_status=PaymentStatus.PAID,
+                          stage=OrderStage.DELIVERED))
+    await session.flush()
+    month = periods.resolve("custom", "2026-12-01", "2026-12-31", tz="America/New_York")
+    uber_rows = await dispatch.queue(session, now=start, between=month)
+    own_rows = await dispatch.own_queue(session, now=start, between=month)
+    assert len(uber_rows) == 230 and len(own_rows) == 230
+    assert uber_rows[-1].order.order_number == "SHO-BUSY-229"      # the month's last day is there
