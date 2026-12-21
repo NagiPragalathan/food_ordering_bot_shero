@@ -23,7 +23,7 @@ from __future__ import annotations
 import io
 from functools import partial
 import uuid
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import csv_safe
 from app.admin import listing, uploads
+from app.admin.routes import targets as target_routes
 from app.admin.deps import redirect, render, require_admin
 from app.core import tenants
 from app.core.config import is_unset, settings
@@ -44,7 +45,7 @@ from app.db.models import AdminUser, SftEvent, SftLead, SftOffer
 from app.db.session import get_session
 from app.integrations.gallabox.client import use_channel
 from app.integrations.gallabox.sender import use_sender
-from app.services import ad_report, ad_spend, settings_store
+from app.services import ad_report, ad_spend, settings_store, targets
 from app.schemas.inbound import InboundEvent, InboundKind
 from app.sft import ad_clicks, analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
 from app.sft import nudge_report, payments, platform, receipt
@@ -224,11 +225,46 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
         select(SftLead).where(or_(SftLead.needs_attention.is_(True), SftLead.with_team.is_(True)))
         .order_by(SftLead.attention_priority.desc(), SftLead.attention_since)
         .limit(25))).scalars().all()
+    goal, month_goal, month_query = await _targets(session, rng, report)
     top = max([max(n, p) for _, n, p in report.daily] or [0]) or 1
     # The chart draws the last CHART_DAYS of a longer range: say so.
     cut = len(report.daily) >= periods.CHART_DAYS and (
         rng.first is None or report.daily[0][0] > rng.first)
-    return {"report": report, "queue": queue, "chart_top": top, "chart_cut": cut}
+    return {"report": report, "queue": queue, "chart_top": top, "chart_cut": cut,
+            "goal": goal, "month_goal": month_goal, "month_query": month_query,
+            "targets_href": _url(request, "settings") + "#targets"}
+
+
+async def _enrolled(session, rng: periods.Range) -> tuple[int, Decimal]:
+    """Real enrolments paid in the range and what they paid (the Overview's
+    Enrolled and Revenue cards: no test chat, no test payment)."""
+    rows = (await session.execute(
+        select(SftLead.amount_paid).where(
+            SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),
+            SftLead.test_payment.is_not(True), *rng.where(SftLead.paid_at)))).scalars().all()
+    return len(rows), sum((Decimal(a or 0) for a in rows), Decimal(0))
+
+
+async def _targets(session, rng: periods.Range, report) -> tuple:
+    """SFT's Target vs achievement (owner, 21 Dec 2026: "build SFT targets with
+    run rate"): its own monthly targets (SFT_TARGETS: enrolments and revenue),
+    on SFT's days. Dates with no pace of their own (All time, other months)
+    still get this month's run rate under it."""
+    months = targets.parse(settings.sft_targets)
+    today = datetime.now(ZoneInfo(settings.sft_timezone)).date()
+    first, last = rng.first, rng.last or today
+    goal = None
+    if first is not None and months:
+        goal = targets.for_range(first, last, report.paid, report.revenue_amount, today, months)
+    month_goal = month_query = None
+    if goal is None or not goal.forecast_days:
+        month_query = urlencode({"tab": "overview", "range": "month"})
+        start = today.replace(day=1)
+        if months.get(start.strftime("%Y-%m")):
+            this = periods.resolve("custom", start.isoformat(), today.isoformat(), tz=settings.sft_timezone)
+            done, paid = await _enrolled(session, this)
+            month_goal = targets.for_range(start, today, done, paid, today, months)
+    return goal, month_goal, month_query
 
 
 # --- Leads -------------------------------------------------------------------------
@@ -605,7 +641,30 @@ async def _settings(request, session, cfg, rng, page, url) -> dict:
             "zoho_statuses": crm.statuses(), "platform_on": platform.ready(),
             "can_store_secret": not is_unset(settings.settings_encryption_key),
             "ads_on": ad_spend.configured(),
-            "ads_campaign_match": settings.meta_ads_sft_campaign_match or ""}
+            "ads_campaign_match": settings.meta_ads_sft_campaign_match or "",
+            # SFT's Monthly targets card: enrolments and revenue, SFT's days.
+            "targets_card": target_routes.card(
+                targets.parse(settings.sft_targets),
+                datetime.now(ZoneInfo(settings.sft_timezone)).date())}
+
+
+@router.post("/targets", name="admin_sft_targets")
+async def save_targets(request: Request, session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """SFT's monthly targets (enrolments and revenue), apart from SMO US's."""
+    form = await request.form()
+    months, bad = targets.read_form([str(v) for v in form.getlist("month")],
+                                    [str(v) for v in form.getlist("orders")],
+                                    [str(v) for v in form.getlist("revenue")])
+    back = _url(request, "settings") + "#targets"
+    if bad:
+        return redirect(back, flash=("error", "Targets must be whole enrolments and an amount "
+                                              "of 0 or more. Check: " + ", ".join(bad)))
+    await settings_store.save_many(session, {targets.SFT_KEY: targets.dump(months)},
+                                   updated_by=current_user.email, allow_blank={targets.SFT_KEY})
+    log.info("sft_targets_saved", months=len(months), by=current_user.email)
+    return redirect(back, flash=("success", f"SFT targets saved for {len(months)} month(s)."
+                                 if months else "SFT targets cleared."))
 
 
 async def _timeline(session, lead, kinds: tuple[str, ...] | None = None, limit: int = 300):

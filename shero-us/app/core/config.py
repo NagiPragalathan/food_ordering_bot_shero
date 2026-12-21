@@ -217,6 +217,8 @@ class Settings(BaseSettings):
     # from the Settings page's Monthly targets card (services/targets.py):
     # JSON {"2026-12": {"orders": 100, "revenue": "5000"}}.
     dashboard_targets: str = ""
+    # The same for Shero Food Training: enrolments and revenue (SFT Settings).
+    sft_targets: str = ""
     # The Dashboard's KPI cards in the team's order (card keys, comma-separated),
     # arranged on the Dashboard by an admin (services/performance.kpi_order).
     dashboard_kpi_order: str = ""

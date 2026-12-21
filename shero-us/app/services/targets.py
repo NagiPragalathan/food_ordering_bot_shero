@@ -19,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from app.core.config import settings
 
 KEY = "DASHBOARD_TARGETS"
+SFT_KEY = "SFT_TARGETS"      # SFT's own: enrolments and revenue (owner, 21 Dec 2026)
 CENT = Decimal("0.01")
 
 
@@ -186,12 +187,15 @@ def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: 
             to_month_end = forecast_to is not None and forecast_to.day == month_size
             goal = Decimal(whole_month).quantize(unit, ROUND_HALF_UP) \
                 if to_month_end and whole_month is not None else target
-            # A day's pace: orders to one decimal (0.4 a day is not 0).
-            step = Decimal("0.1") if metric == "orders" else CENT
-            per_day = (actuals[metric] / gone).quantize(step, ROUND_HALF_UP)
+            # A day's pace: orders to one decimal, two below 1 (1 enrolment in
+            # 21 days is 0.05 a day, never 0.0).
+            def pace(value: Decimal) -> Decimal:
+                step = CENT if metric == "revenue" or value < 1 else Decimal("0.1")
+                return value.quantize(step, ROUND_HALF_UP)
+            per_day = pace(actuals[metric] / gone)
             left = total - gone
             if left > 0 and goal > actuals[metric]:
-                need = ((goal - actuals[metric]) / left).quantize(step, ROUND_HALF_UP)
+                need = pace((goal - actuals[metric]) / left)
         lines.append(Line(metric=metric, target=target, actual=actuals[metric], forecast=forecast,
                           month_target=Decimal(whole_month) if whole_month is not None else None,
                           to_date=share, goal=goal, per_day=per_day, need_per_day=need))

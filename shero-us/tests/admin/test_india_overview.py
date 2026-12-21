@@ -105,6 +105,43 @@ async def test_india_uploaded_leads_have_their_own_funnel(admin, december, sessi
     assert "Upload 0" not in leads
 
 
+async def test_india_shows_this_month_s_run_rate_whatever_the_dates(admin, december, session,  # noqa: F811
+                                                                    monkeypatch):
+    """Owner, 21 Dec 2026: "Run Rate in SMO India?" - the Dashboard opens on
+    dates that cross months (no pace of their own): this month's run rate shows
+    under the card, from this month so far."""
+    from datetime import date, datetime
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    from app.admin.routes import dashboard
+    from app.core import tenants
+    from app.core.config import settings
+    from app.services import targets
+    # This month so far, as India counts it: 1-15 Dec of the fixture = 1 delivered, Rs 502.
+    with tenants.use(tenants.DST):
+        assert await dashboard._india_month(session, date(2026, 12, 1), date(2026, 12, 15)) == \
+            (1, Decimal("502.00"))
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    month = today.strftime("%Y-%m")
+    with tenants.use(tenants.DST):
+        monkeypatch.setattr(settings, "dashboard_targets", '{"%s":{"orders":30,"revenue":"9000"}}' % month)
+
+    async def so_far(session, first, last):
+        return 3, Decimal("1200")
+    monkeypatch.setattr(dashboard, "_india_month", so_far)
+    # PAGE is 1-15 Dec: dates with no pace of their own (they end before today).
+    box = _block(admin.get(PAGE).text).split("data-target-achievement", 1)[1]
+    run = box.split("data-month-run-rate", 1)[1].split("</section>", 1)[0]
+    want = targets.for_range(today.replace(day=1), today, 3, Decimal("1200"), today,
+                             {month: {"orders": 30, "revenue": Decimal("9000")}}).lines
+    orders = run.split('data-month-run-rate-row="orders"', 1)[1].split("</tr>", 1)[0]
+    revenue = run.split('data-month-run-rate-row="revenue"', 1)[1].split("</tr>", 1)[0]
+    assert f">{want[0].forecast}" in orders.replace("\n", "").replace(" ", "") and f"{want[0].run_rate_pct}%" in orders
+    assert f"{want[0].per_day}/day" in orders and ">3<" in orders
+    assert f"₹{want[1].forecast}" in revenue and "₹1200.00" in revenue
+
+
 async def test_india_cuisine_is_the_menu_tab_of_most_of_the_order(session):
     from app.services.business_orders import cuisine_of
     tabs = {"idly": "Breakfast", "biryani": "Biryani"}

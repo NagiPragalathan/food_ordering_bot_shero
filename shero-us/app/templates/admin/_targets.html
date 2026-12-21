@@ -1,12 +1,13 @@
 {# Settings page: monthly targets for the Dashboard's Target vs achievement.
    Saved by admin_targets_save (services/targets.py). `targets_card` from
    admin/routes/targets.py card(). #}
-<form id="targets" method="post" action="{{ url_for('admin_targets_save') }}"
+{% set t_unit = targets_unit | default('Orders delivered') %}
+<form id="targets" method="post" action="{{ targets_action | default(url_for('admin_targets_save')) }}"
       class="mb-5 scroll-mt-24 overflow-hidden rounded-xl border border-stone-200 bg-white">
   <header class="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-5 py-3">
     <div>
       <h2 class="text-sm font-semibold">Monthly targets</h2>
-      <p class="text-xs text-stone-500">What the Dashboard's Target vs achievement compares with: orders delivered and revenue for each month, counted as that Dashboard counts them.</p>
+      <p class="text-xs text-stone-500">What the Dashboard's Target vs achievement compares with: {{ t_unit | lower }} and revenue for each month, counted as that Dashboard counts them.</p>
     </div>
     <div class="flex shrink-0 items-center gap-2">
       <span class="whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ 'bg-emerald-50 text-emerald-700' if targets_card.set else 'bg-stone-100 text-stone-600' }}">
@@ -16,14 +17,14 @@
   </header>
   <div class="p-5">
     <div class="mb-1 grid grid-cols-[6rem_1fr_1fr] gap-2 px-1 text-[11px] font-medium uppercase tracking-wide text-stone-400">
-      <span>Month</span><span>Orders delivered</span><span>Revenue</span>
+      <span>Month</span><span>{{ t_unit }}</span><span>Revenue</span>
     </div>
     <div class="space-y-2">
       {% for row in targets_card.rows %}
       <div class="grid grid-cols-[6rem_1fr_1fr] items-center gap-2" data-target-month="{{ row.month }}">
         <input type="hidden" name="month" value="{{ row.month }}">
         <span class="text-sm {{ 'font-semibold text-stone-900' if row.current else 'text-stone-700' }}">{{ row.label }}{% if row.current %} <span class="text-[11px] font-normal text-brand-700">now</span>{% endif %}</span>
-        <input name="orders" value="{{ row.orders }}" inputmode="numeric" placeholder="e.g. 100" aria-label="{{ row.label }} orders delivered target"
+        <input name="orders" value="{{ row.orders }}" inputmode="numeric" placeholder="e.g. 100" aria-label="{{ row.label }} {{ t_unit | lower }} target"
                class="min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-sm tabular-nums outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
         <input name="revenue" value="{{ row.revenue }}" inputmode="decimal" placeholder="e.g. 5000" aria-label="{{ row.label }} revenue target"
                class="min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-sm tabular-nums outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">

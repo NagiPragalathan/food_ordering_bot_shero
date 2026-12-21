@@ -111,6 +111,12 @@
     <button class="rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">Save settings</button>
   </div>
 </form>
+
+{# SFT's own monthly targets (enrolments and revenue) for the Overview's
+   Target vs achievement, apart from SMO US's (owner, 21 Dec 2026). #}
+<div class="mt-5">
+{% with targets_action=url_for('admin_sft_targets'), targets_unit='Enrolments' %}{% include "admin/_targets.html" %}{% endwith %}
+</div>
 <div class="mt-5 flex flex-wrap gap-3">
   <form method="post" action="{{ url_for('admin_sft_zoho') }}"><input type="hidden" name="action" value="prepare">
     <button class="rounded-lg bg-white px-3 py-2 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">Prepare Zoho (add the SFT Lead Sources and Statuses)</button></form>

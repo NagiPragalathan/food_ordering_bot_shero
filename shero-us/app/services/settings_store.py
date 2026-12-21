@@ -132,6 +132,7 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("SHADOWFAX_AUTO_BOOK", "Book a Shadowfax rider when the food is ready (on / off)", False),
     # The Settings page's Monthly targets card (services/targets.py).
     ("DASHBOARD_TARGETS", "Monthly targets: orders delivered and revenue", False),
+    ("SFT_TARGETS", "SFT monthly targets: enrolments and revenue", False),
     # The Dashboard's "Arrange cards" (admin/routes/dashboard.py kpi_order_save).
     ("DASHBOARD_KPI_ORDER", "Dashboard KPI cards order", False),
     # Made by the Settings page's Integration API card (a new random key).

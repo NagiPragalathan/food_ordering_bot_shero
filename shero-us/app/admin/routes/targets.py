@@ -28,19 +28,21 @@ def today() -> date:
     return datetime.now(ZoneInfo(tz)).date()
 
 
-def card() -> dict:
-    """The card's rows: the months offered, each with what is saved."""
-    saved = targets.parse()
+def card(saved: dict | None = None, now: date | None = None) -> dict:
+    """The card's rows: the months offered, each with what is saved (SFT
+    passes its own months and day)."""
+    saved = targets.parse() if saved is None else saved
+    this_month = (now or today()).strftime("%Y-%m")
     # A short list (owner, 18 Dec 2026: Nov and Dec typed in were never saved,
     # the Save button sat under 13 months): three back, this one, three ahead.
-    shown = targets.form_months(today(), back=3, ahead=3)
+    shown = targets.form_months(now or today(), back=3, ahead=3)
     # A month saved outside the offered ones is kept, and shown too.
     months = sorted(set(shown) | set(saved))
     return {"rows": [{"month": m,
                       "label": date(int(m[:4]), int(m[5:]), 1).strftime("%b %Y"),
                       "orders": "" if saved.get(m, {}).get("orders") is None else saved[m]["orders"],
                       "revenue": "" if saved.get(m, {}).get("revenue") is None else saved[m]["revenue"],
-                      "current": m == today().strftime("%Y-%m")}
+                      "current": m == this_month}
                      for m in months],
             "set": len(saved)}
 

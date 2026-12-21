@@ -73,6 +73,13 @@
 </div>
 {% endif %}
 
+{# Target vs achievement with run rate, as SMO US and SMO India show it. #}
+<div class="mt-3" data-sft-targets>
+  {{ ov.target_card(goal, money, month_query, targets_href if current_user.is_admin else none,
+                    'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card',
+                    'Enrolments', 'enrolments', month_goal) }}
+</div>
+
 <div class="mt-3 grid gap-3 lg:grid-cols-5" data-sft-modules>
   <div class="min-w-0 lg:col-span-3">
     {% set by_event = by == 'converted' and rng.key != 'all' %}

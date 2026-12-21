@@ -155,8 +155,9 @@ async def test_the_card_shows_the_run_rate_for_this_month(session, everything, m
     goal = _page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
     orders = goal.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
     revenue = goal.split('data-run-rate="revenue"', 1)[1].split("</td>", 1)[0]
-    # 19 delivered in 15 days -> 39 by 31 Dec = 126% of 31; 1.3 a day, 12 more over 16 days.
-    assert "39" in orders and "126%" in orders and "1.3/day, need 0.8" in orders
+    # 19 delivered in 15 days -> 39 by 31 Dec = 126% of 31; 1.3 a day, 12 more over 16 days
+    # = 0.75 (under 1 a day: two decimals).
+    assert "39" in orders and "126%" in orders and "1.3/day, need 0.75" in orders
     # $1295.82 in 15 days -> $2678.03 = 86% of $3100; need ($3100 - $1295.82) / 16.
     assert "$2678.03" in revenue and "86%" in revenue and "$86.39/day" in revenue and "need $112.76" in revenue
     assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
