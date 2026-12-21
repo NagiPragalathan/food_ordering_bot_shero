@@ -7,6 +7,8 @@ the business's own number, before the ordering bot's own checks.
     keyword ("Party Order", also as a welcome-menu button's label) - or comes
     from someone the journey is waiting on (their name, their email, a
     follow-up's answer), or whose party order is with an executive.
+  * A bare "hi" is not, unless an executive has the chat: SMO India's
+    welcome menu answers it (GREETING_WORDS).
 
 Everything else goes to the ordering bot exactly as before.
 """
@@ -36,6 +38,18 @@ WAITING_STEPS = (c.WELCOME, c.ASK_NAME, c.PROCEED, c.ASK_EMAIL, c.LATER_WHEN, c.
 # An order handed to an executive keeps its chat this long: the customer's
 # messages are not given to the ordering bot meanwhile.
 WITH_TEAM_DAYS = 7
+# A bare greeting ("hi", "Hello!") is SMO India's: its welcome menu answers it
+# (it shares this number and sends its list to everyone, owner 19 Dec 2026),
+# and Party Order on that list carries on an open party order (flow.resume).
+# Answering it here as well made two replies; and with no order of theirs
+# (deleted from the dashboard) the "hi" went to nobody, as SMO India leaves a
+# chat to Party Orders for a day after the Party Order pick (19 Dec 2026).
+# The same words as SMO India's (shero-us validators._GREETING_WORDS), so both
+# bots agree on what a greeting is.
+GREETING_WORDS = frozenset("""
+hi hii hiii hiiii hy hai hello helo hallo hlo hey heyy namaste namaskar vanakkam
+good morning evening afternoon gm
+""".split())
 
 
 async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
@@ -68,10 +82,20 @@ async def route(session: AsyncSession, event: InboundEvent) -> dict | None:
 
 def _after_closing(event: InboundEvent) -> bool:
     """A message for a recently closed party order: anything but another
-    flow's button or one of the ordering bot's own keywords ("Order Food")."""
+    flow's button, one of the ordering bot's own keywords ("Order Food") or a
+    bare greeting (SMO India's menu answers that, with Party Order on it)."""
     if event.reply_id and event.reply_id != c.B_TEAM.id:
         return False
-    return not _for_the_ordering_bot(event)
+    return not _for_the_ordering_bot(event) and not greeting(event)
+
+
+def greeting(event: InboundEvent) -> bool:
+    """A typed "hi", "Hello!", "good morning" and nothing else."""
+    if event.reply_id:
+        return False
+    words = [w.strip(".,!:;'\"()-?") for w in (event.text or "").lower().split()]
+    words = [w for w in words if w]
+    return bool(words) and all(w in GREETING_WORDS for w in words)
 
 
 async def _closed(session: AsyncSession, event: InboundEvent, cfg: PartyConfig,
@@ -121,6 +145,8 @@ def wants(event: InboundEvent, order: PartyOrder | None, cfg: PartyConfig) -> bo
         # keep the chat from the ordering bot for another week.
         since = orders.aware(order.executive_since) or orders.aware(order.last_outbound_at)
         return since is not None and orders.now() - since < timedelta(days=WITH_TEAM_DAYS)
+    if greeting(event):
+        return False                  # SMO India's menu answers it (GREETING_WORDS)
     recent = orders.aware(order.last_outbound_at)
     if recent is None or orders.now() - recent >= timedelta(hours=TYPING_HOURS):
         return False
