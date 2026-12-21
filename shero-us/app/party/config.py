@@ -100,6 +100,18 @@ def available() -> bool:
     return tenants.current().is_default
 
 
+# How a keyword matches a message, as SMO's trigger keywords (shero-us
+# services/reply_triggers.MATCHES): the whole message, its words anywhere, or
+# its first words. Shown on the Settings page in this order.
+EXACT, CONTAINS, STARTS = "exact", "contains", "starts"
+KEYWORD_MATCHES = {EXACT: "Exact message", CONTAINS: "Contains the word", STARTS: "Starts with"}
+
+
+def keyword_words(text: str) -> str:
+    """Lower-case words only: "Party Order!" and " party  order " agree."""
+    return " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
+
+
 class PartyConfigError(ValueError):
     pass
 
@@ -123,6 +135,9 @@ class PartyConfig(BaseModel):
     # the party journey.
     keywords: list[str] = Field(default_factory=lambda: ["party order", "party orders",
                                                          "party"])
+    # Each keyword's match (KEYWORD_MATCHES), by its words (keyword_words).
+    # A keyword not here is CONTAINS, as every keyword was before 21 Dec 2026.
+    keyword_match: dict[str, str] = Field(default_factory=dict)
 
     # The questions on WhatsApp before the link. The name is always asked.
     ask_email: bool = False
@@ -245,6 +260,14 @@ class PartyConfig(BaseModel):
             if word and word.lower() not in [f.lower() for f in found]:
                 found.append(word[:60])
         return found
+
+    @field_validator("keyword_match", mode="before")
+    @classmethod
+    def _matches(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        return {keyword_words(str(k)): str(v) for k, v in value.items()
+                if keyword_words(str(k)) and v in KEYWORD_MATCHES and v != CONTAINS}
 
     @field_validator("keywords")
     @classmethod
@@ -397,19 +420,38 @@ class PartyConfig(BaseModel):
         return bool(digits) and any(digits == n or digits.endswith(n[-10:])
                                     for n in self.test_numbers)
 
+    def match_of(self, keyword: str) -> str:
+        return self.keyword_match.get(keyword_words(keyword), CONTAINS)
+
+    @property
+    def keyword_rows(self) -> list[tuple[str, str]]:
+        """(keyword, match) for the Settings page."""
+        return [(k, self.match_of(k)) for k in self.keywords]
+
     def has_keyword(self, text: str) -> bool:
-        said = " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
+        """A keyword matches the message, each by its own match: the whole
+        message (Exact), its words anywhere (Contains) or its first words
+        (Starts with). Capitals, punctuation and emoji are ignored."""
+        said = keyword_words(text)
         if not said:
             return False
-        return any(re.search(rf"(?<!\w){re.escape(k.lower())}(?!\w)", said)
-                   for k in self.keywords)
+        for k in self.keywords:
+            word, how = keyword_words(k), self.match_of(k)
+            if not word:
+                continue
+            if how == EXACT and said == word:
+                return True
+            if how == STARTS and (said == word or said.startswith(word + " ")):
+                return True
+            if how == CONTAINS and f" {word} " in f" {said} ":
+                return True
+        return False
 
     def is_keyword(self, text: str) -> bool:
         """The message is a keyword and nothing else ("Party Order"), not a
         sentence that happens to hold one ("the party was great")."""
-        said = " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
-        return bool(said) and any(
-            said == " ".join(re.sub(r"[^\w\s]", " ", k.lower()).split()) for k in self.keywords)
+        said = keyword_words(text)
+        return bool(said) and any(said == keyword_words(k) for k in self.keywords)
 
 
 _cache: tenants.PerTenant[list] = tenants.PerTenant(lambda: [0.0, None])

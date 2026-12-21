@@ -84,6 +84,16 @@ def _no_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_party_keywords(monkeypatch):
+    """SMO India reads Party Orders India's keywords from india.shero.in
+    (services/party_keywords.py): none in a test, unless it sets its own."""
+    from app.services import party_keywords
+
+    monkeypatch.setattr(party_keywords, "url", lambda: "")
+    party_keywords.forget()
+
+
+@pytest.fixture(autouse=True)
 def _answer_everyone(monkeypatch):
     """The suite runs as production: the bot answers every number.
 

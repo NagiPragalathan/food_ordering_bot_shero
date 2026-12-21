@@ -654,6 +654,24 @@ async def _settings_problem(session, data: dict) -> None:
                              "choose another")
 
 
+def _keyword_rows(form) -> dict:
+    """The Settings page's keyword rows - each keyword with its match (Exact
+    message / Contains the word / Starts with), as SMO's trigger keywords.
+    The older one-per-line box (keywords) is still read when sent."""
+    typed = form.getlist("keyword")
+    if not typed:
+        return {"keywords": str(form.get("keywords") or "")}
+    hows = form.getlist("match")
+    words, matches = [], {}
+    for i, raw in enumerate(typed):
+        word = " ".join(str(raw).split())
+        if not word:
+            continue
+        words.append(word)
+        matches[config.keyword_words(word)] = str(hows[i]) if i < len(hows) else config.CONTAINS
+    return {"keywords": words, "keyword_match": matches}
+
+
 @router.post("/settings", name="admin_party_settings")
 async def save_settings(request: Request, session: AsyncSession = Depends(get_session),
                         current_user: AdminUser = Depends(require_admin)):
@@ -666,7 +684,7 @@ async def save_settings(request: Request, session: AsyncSession = Depends(get_se
             "mode": str(form.get("mode") or cfg.mode),
             "test_numbers": str(form.get("test_numbers") or ""),
             "test_payments": form.get("test_payments") == "1",
-            "keywords": str(form.get("keywords") or ""),
+            **_keyword_rows(form),
             "ask_email": form.get("ask_email") == "1",
             "ask_proceed": form.get("ask_proceed") == "1",
             "event_types": str(form.get("event_types") or ""),

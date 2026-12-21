@@ -315,3 +315,47 @@ def test_the_page_shows_the_numbers_and_the_any_mode_note(india_menu):
         trigger_mode=rt.ANY)
     assert "data-menu-any-mode" in html and "data-menu-numbers" in html
     assert ">917401268091</textarea>" in html
+
+
+# --- keywords set on Party Orders India's Settings page (21 Dec 2026) -------------------
+@pytest.fixture
+def party_india_keywords(monkeypatch):
+    """india.shero.in/dst/party/keywords.json, faked: what it lists, and how
+    often it was read."""
+    from app.services import party_keywords
+
+    reads = []
+
+    async def fetch(address):
+        reads.append(address)
+        return [rt.Trigger("catering", rt.CONTAINS), rt.Trigger("bday party", rt.EXACT)]
+
+    monkeypatch.setattr(party_keywords, "url", lambda: party_keywords.URL)
+    monkeypatch.setattr(party_keywords, "_fetch", fetch)
+    return reads
+
+
+async def test_a_party_orders_india_keyword_is_left_to_it(session, chat, party_india_keywords):
+    from app.services import party_keywords
+
+    assert await chat("need catering for 40 on Sunday") == []           # its "contains" keyword
+    row = await session.get(WelcomeMenuChat, TESTER)
+    assert row.gallabox_flow == party_keywords.LABEL and row.gallabox_at is not None
+    # Without the menu (not a listed number) too: nobody gets two replies.
+    assert await chat("Bday party", number=CUSTOMER) == []                # its "exact" one
+    assert await chat("bday party plans", number="919840022222") != []   # not exact: as before
+    # The food bot's own words are still its own.
+    assert "full name" in (await chat("Hungry Now? Order Food"))[-1].body
+    assert party_india_keywords == [party_keywords.URL]                  # read once, then kept
+
+
+async def test_party_orders_india_out_of_reach_changes_nothing(session, chat, monkeypatch):
+    from app.services import party_keywords
+
+    async def down(address):
+        raise RuntimeError("india.shero.in did not answer")
+
+    monkeypatch.setattr(party_keywords, "url", lambda: party_keywords.URL)
+    monkeypatch.setattr(party_keywords, "_fetch", down)
+    assert [m.kind for m in await chat("hi")] == ["list"]
+    assert await chat(pick=PARTY) == []

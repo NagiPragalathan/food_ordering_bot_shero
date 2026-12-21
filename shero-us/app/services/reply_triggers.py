@@ -264,9 +264,11 @@ async def _decide_any(session: AsyncSession, event: InboundEvent,
       * a new chat - not ordering, no menu or other bot lately - gets the menu
         when it has two or more options;
       * a trigger keyword ("Hungry Now? Order Food") always comes back here;
-      * a greeting ("hi") while another bot has the chat gets the menu again.
+      * a greeting ("hi") while another bot has the chat gets the menu again;
+      * a keyword set on Party Orders India's Settings page is left to it
+        (services/party_keywords.py), with or without the menu.
     Everyone else is answered exactly as before."""
-    from app.services import welcome_menu
+    from app.services import party_keywords, welcome_menu
     from app.services.conversation import validators
 
     menu = welcome_menu.sent_by_us()
@@ -276,6 +278,10 @@ async def _decide_any(session: AsyncSession, event: InboundEvent,
                         label=str(event.reply_id).split(":", 1)[0])
     now = now or datetime.now(timezone.utc)
     if menu is None or not menu.for_number(number):
+        if not event.reply_id and not matching(message) \
+                and await party_keywords.matching(message):
+            return Decision(False, "a Party Orders keyword", action=welcome_menu.LEFT_TO_GALLABOX,
+                            label=party_keywords.LABEL)
         if await welcome_menu.with_gallabox(session, number, now):
             if matching(message):         # back from that bot: ordering afresh
                 return Decision(True, "any message", fresh_start=True)
@@ -285,6 +291,10 @@ async def _decide_any(session: AsyncSession, event: InboundEvent,
     button = menu.button(event.reply_title or event.reply_id or message)
     if button is None and not event.reply_id and not matching(message):
         button = menu.other_bots_option(message)     # "party", "I want a party order"
+        if button is None and await party_keywords.matching(message):
+            # One of the keywords set on Party Orders India's Settings page.
+            return Decision(False, "a Party Orders keyword", action=welcome_menu.LEFT_TO_GALLABOX,
+                            label=party_keywords.LABEL)
     if button and (button.to_gallabox or button.to_sft):
         return Decision(False, "another bot's option", action=welcome_menu.LEFT_TO_GALLABOX,
                         label=button.label)
