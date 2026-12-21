@@ -203,12 +203,12 @@ def test_the_overview_is_laid_out_as_smo_us(session, enrolments, meta):
 
     admin = client(session, "admin").get("/admin/sft?tab=overview").text
     assert rows(admin) == [["ad-spend", "leads", "cpl", "enrolled", "revenue"],
-                           ["cost-per-enrolment", "roas", "conversion", "needs-team", "with-team"]]
+                           ["cost-per-enrolment", "roas", "conversion", "run-rate", "needs-team", "with-team"]]
     assert stat(admin, "ROAS") == "3.30×"                     # $198 of 2 real enrolments ÷ $60
     assert stat(admin, "Lead to enrolment") == "67%"           # 2 of the 3 leads paid for real
     for module in ("data-sft-funnel", "data-sft-daily", "data-sft-details"):
         assert module in admin
     assert admin.index("data-sft-funnel") < admin.index("data-sft-daily") < admin.index("data-sft-details")
     executive = client(session, "executive").get("/admin/sft?tab=overview").text
-    assert rows(executive) == [["leads", "enrolled", "revenue"], ["conversion", "needs-team", "with-team"]]
+    assert rows(executive) == [["leads", "enrolled", "revenue"], ["conversion", "run-rate", "needs-team", "with-team"]]
     assert ">ROAS<" not in executive
