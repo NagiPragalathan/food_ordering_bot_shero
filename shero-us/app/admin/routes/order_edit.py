@@ -112,7 +112,9 @@ async def _page(request: Request, session: AsyncSession, order: Order, customer,
         "stages": order_edit.STAGES, "slots": await order_edit.slot_choices(session, order),
         "window": order_edit.window_values(order, outlet),
         "menu": menu, "paid": order_edit.is_paid(order), "left": left,
-        "can_money": user.is_admin, "rider_booked": order_edit.rider_booked(order),
+        "can_money": user.is_admin, "rider_booked": order_edit.rider_in_the_way(order),
+        "rider_summary": order_edit.rider_summary(order),
+        "rider_outside": bool((order.courier or {}).get("outside")),
         "edits": list(reversed(order.edits or [])), "top_ups": order.top_ups or [],
         # The delivery timeline, and the step times the team may set (owner, 19 Dec 2026).
         "timeline": delivery_timeline.build(order), "time_steps": order_edit.TIME_STEPS,
@@ -181,8 +183,8 @@ async def edit_times(request: Request, order_number: str,
         return redirect(str(request.url_for("admin_orders")), flash=("error", "Order not found."))
     form = await request.form()
     try:
-        changed = order_edit.set_times(order, dict(form), settings.default_timezone,
-                                       _who(current_user))
+        changed = await order_edit.save_times(session, order, dict(form),
+                                              settings.default_timezone, _who(current_user))
     except order_edit.EditError as exc:
         return redirect(_edit_url(request, order, "status"), flash=("error", str(exc)))
     if not changed:

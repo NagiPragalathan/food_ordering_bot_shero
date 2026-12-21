@@ -72,8 +72,34 @@ def is_paid(order: Order) -> bool:
 
 
 def rider_booked(order: Order) -> bool:
-    return bool(order.uber_delivery_id or (order.courier or {}).get("awb")
-                or (order.courier or {}).get("status"))
+    """A rider booking stands: an AWB, a Shiprocket order not cancelled, or a
+    rider booked outside. A cancelled or failed booking only leaves its status
+    behind ("Cancelled on Shiprocket"), which used to count as booked forever."""
+    courier = order.courier or {}
+    return bool(order.uber_delivery_id or courier.get("awb") or courier.get("order_id")
+                or courier.get("outside"))
+
+
+# Stages where the rider is history (kept on record), not a booking to move.
+_CLOSED = {str(OrderStage.DELIVERED), str(OrderStage.CANCELLED), str(OrderStage.REFUNDED)}
+
+
+def rider_in_the_way(order: Order) -> bool:
+    """A live rider booking that moving the delivery would leave on the old time."""
+    return rider_booked(order) and order.stage not in _CLOSED
+
+
+def rider_summary(order: Order) -> str:
+    """Who has the booking, for the page: "Shiprocket · AWB 123", "Outside · Ravi"."""
+    courier = order.courier or {}
+    if courier.get("outside"):
+        return "Booked outside" + (f" · {courier['rider']}" if courier.get("rider") else "")
+    who = courier.get("courier_name") or str(courier.get("provider") or "Courier").title()
+    if courier.get("awb"):
+        return f"{who} · AWB {courier['awb']}"
+    if courier.get("order_id"):
+        return f"{who} · waiting for an AWB"
+    return "Uber" if order.uber_delivery_id else who
 
 
 # --- delivery details -------------------------------------------------------------------
@@ -101,7 +127,7 @@ async def edit_details(session: AsyncSession, order: Order, customer: Customer |
         return ["Nothing changed."]
     record(order, who, "Details: " + "; ".join(changes))
     notes = []
-    if rider_booked(order) and any(c.startswith(("Address", "Apartment", "ZIP")) for c in changes):
+    if rider_in_the_way(order) and any(c.startswith(("Address", "Apartment", "ZIP")) for c in changes):
         notes.append("A rider is already booked to the old address: cancel the booking and book again.")
     return notes
 
@@ -171,13 +197,15 @@ def parse_local(text: str, tz: str) -> datetime | None:
 
 
 def set_times(order: Order, form: dict, tz: str, who: str,
-              now: datetime | None = None) -> list[str]:
+              now: datetime | None = None, *, deliver: bool = False) -> list[str]:
     """Set when each step happened (no message to anyone). A blank box clears
     a step's time, but a Delivered order keeps a delivery time; the Delivered
-    time is only for an order at Delivered. Times run in step order, after
-    the order was placed and not in the future. Returns what changed."""
+    time is only for an order at Delivered, or one being set Delivered with it
+    (deliver: save_times). Times run in step order, after the order was placed
+    and not in the future. Everything is checked before anything is set.
+    Returns what changed."""
     now = now or datetime.now(timezone.utc)
-    delivered = order.stage == str(OrderStage.DELIVERED)
+    delivered = order.stage == str(OrderStage.DELIVERED) or deliver
     wanted = {}
     for column, label in TIME_STEPS:
         if column not in form:
@@ -266,6 +294,28 @@ async def _push_stage(order: Order, stage: OrderStage) -> None:
 
 # --- slot -----------------------------------------------------------------------------------
 
+async def save_times(session: AsyncSession, order: Order, form: dict, tz: str, who: str,
+                     now: datetime | None = None) -> list[str]:
+    """The Delivery timeline's Save (owner, 21 Dec 2026: the Delivered box was
+    locked behind "Set the status to Delivered first"). A delivery time typed
+    for an order not yet Delivered also sets it Delivered, as the Status tab
+    would: nobody is messaged, and the feedback request is skipped when the
+    time is more than COURIER_MESSAGE_HOURS ago. Every check runs before
+    anything changes - the request's session commits even after an error."""
+    deliver = bool(str(form.get("delivered_at") or "").strip()) \
+        and order.stage != str(OrderStage.DELIVERED)
+    if deliver:
+        if order.stage in _CLOSED or order.stage == str(OrderStage.PENDING_PAYMENT):
+            raise EditError(f"This order is {order.stage}: it cannot be given a delivery time.")
+        if not is_paid(order):
+            raise EditError("This order was never paid: it cannot be set Delivered.")
+    changed = set_times(order, form, tz, who, now, deliver=deliver)
+    if deliver:
+        changed = [*changed, *await set_status(session, order, str(OrderStage.DELIVERED), who),
+                   "The order is now Delivered."]
+    return changed
+
+
 async def slot_choices(session: AsyncSession, order: Order, limit: int = 60) -> list[dict]:
     """The order's kitchen's coming slots, with places left."""
     if order.outlet_id is None:
@@ -282,6 +332,14 @@ async def slot_choices(session: AsyncSession, order: Order, limit: int = 60) -> 
              "current": s.id == order.slot_id} for s in rows]
 
 
+def _no_rider_in_the_way(order: Order) -> None:
+    """Moving a booked order left the rider on the old time with only a note
+    (21 Dec 2026): the booking is cancelled first, then the delivery moved."""
+    if rider_in_the_way(order):
+        raise EditError(f"A rider is booked for the current time ({rider_summary(order)}): "
+                        "cancel the booking first, then move the delivery.")
+
+
 async def change_slot(session: AsyncSession, order: Order, slot_id: str, who: str,
                       *, overbook: bool = False) -> list[str]:
     """Move the order to another slot of its kitchen: the new place is taken,
@@ -296,6 +354,7 @@ async def change_slot(session: AsyncSession, order: Order, slot_id: str, who: st
         raise EditError("Choose one of this kitchen's slots.")
     if slot.id == order.slot_id:
         return ["The order is already in that slot."]
+    _no_rider_in_the_way(order)
     if not overbook and int(slot.reserved_count or 0) >= int(slot.capacity or 0):
         raise EditError("That slot is full. Tick 'Book it even though it is full' to add it anyway.")
     return await _move_to(session, order, slot, who, " (overbooked)" if overbook else "")
@@ -329,10 +388,9 @@ async def _move_to(session: AsyncSession, order: Order, slot: DeliverySlot, who:
             log.warning("order_edit_reschedule_failed", order_number=order.order_number,
                         error=str(exc)[:200])
     record(order, who, f"Slot: {before} -> {order.slot_label}{note}")
-    notes = []
-    if rider_booked(order):
-        notes.append("A rider is already booked for the old time: cancel the booking and book again.")
-    return notes
+    # A live booking was refused before this (_no_rider_in_the_way); a delivered
+    # order's rider is history and stays as it was.
+    return []
 
 
 def window_values(order: Order, outlet: Outlet | None) -> dict:
@@ -377,6 +435,7 @@ async def set_delivery_window(session: AsyncSession, order: Order, day: str, sta
         raise EditError("Choose a date within a year of today.")
     if _utc(order.slot_starts_at) == starts and _utc(order.slot_ends_at) == ends:
         return ["The order already has that delivery time."]
+    _no_rider_in_the_way(order)
     # The kitchen's own slot with these exact times, if it has one.
     rows = (await session.execute(
         select(DeliverySlot).where(DeliverySlot.outlet_id == order.outlet_id,

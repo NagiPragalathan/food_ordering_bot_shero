@@ -96,43 +96,72 @@
       <div class="{{ label }}">Ordered<span class="py-1.5 text-sm font-normal normal-case tracking-normal text-stone-800">{{ order.created_at | local('%d %b %Y, %H:%M') }}</span></div>
       <div class="{{ label }}">Paid<span class="py-1.5 text-sm font-normal normal-case tracking-normal text-stone-800">{{ (order.paid_at | local('%d %b %Y, %H:%M')) or 'Not paid' }}</span></div>
     </div>
-    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {% for column, step in time_steps %}
-      {% set off = column == 'delivered_at' and order.stage != 'Delivered' %}
+      {% set sets_delivered = column == 'delivered_at' and order.stage != 'Delivered' %}
       <label class="{{ label }}">{{ step }}
         <input type="datetime-local" name="{{ column }}" class="{{ field }}" data-step-time="{{ column }}"
-               value="{{ order[column] | local('%Y-%m-%dT%H:%M', zone=False) }}" {% if off %}disabled{% endif %}>
-        {% if off %}<span class="font-normal normal-case tracking-normal text-stone-500">Set the status to Delivered first</span>{% endif %}
+               value="{{ order[column] | local('%Y-%m-%dT%H:%M', zone=False) }}">
+        {% if sets_delivered %}<span class="font-normal normal-case tracking-normal text-stone-500" data-sets-delivered>Saving a time here also marks the order Delivered</span>{% endif %}
       </label>
       {% endfor %}
     </div>
-    <p class="text-xs text-stone-500">Times run in order and cannot be in the future. Clear a box to remove a time. If feedback has not gone yet, a delivery time more than 6 hours ago means the customer is not asked for it.</p>
+    <p class="text-xs text-stone-500">Times run in order and cannot be in the future. Clear a box to remove a time. Nobody is messaged. A delivery time more than 6 hours ago means the customer is not asked for feedback; a more recent one gets the usual feedback request.</p>
     <div><button class="{{ primary }}">Save times</button></div>
   </form>
   {% endcall %}
   </div>
 
   <div class="mt-4">
-  {% call ui.card('Delivery slot', "This kitchen's coming slots. The kitchen alert and courier booking move with it.") %}
-  {% if slots %}
-  <form method="post" action="{{ url_for('admin_order_edit_slot', order_number=order.order_number) }}" class="grid gap-3" data-edit-slot>
+  {# One card for when the food is due (owner, 21 Dec 2026): the current time
+     first, a live rider booking with its own Cancel, then the two ways to move it.
+     The slot list never pre-selects a slot the order is not in. #}
+  {% call ui.card('Delivery time', "When the food is due. The kitchen alert and courier booking follow it. The customer is not messaged.") %}
+  <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm" data-delivery-now>
+    <span class="text-stone-500">Now</span>
+    <span class="font-semibold text-stone-900">{{ order.slot_label or 'No delivery time set' }}</span>
+  </div>
+
+  {% if rider_booked %}
+  <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-rider-in-the-way>
+    <p><span class="font-semibold">A rider is booked for this time</span> · {{ rider_summary }}</p>
+    <p class="mt-0.5 text-xs">Cancel the booking before moving the delivery; book a rider again after.</p>
+    <details class="mt-2" data-cancel-rider>
+      <summary class="inline-block cursor-pointer list-none rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 hover:bg-red-50">Cancel rider booking</summary>
+      <form method="post" class="mt-2 flex flex-wrap items-center gap-2"
+            action="{{ url_for('admin_order_rider_outside', order_number=order.order_number) if rider_outside else url_for('admin_order_rider_cancel', order_number=order.order_number) }}">
+        <input type="hidden" name="back" value="{{ edit_url }}?tab=status">
+        {% if rider_outside %}<input type="hidden" name="remove" value="1">{% endif %}
+        <span class="text-xs">The rider is released.</span>
+        <button class="whitespace-nowrap rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700">Yes, cancel it</button>
+      </form>
+    </details>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('admin_order_edit_slot', order_number=order.order_number) }}"
+        class="mt-4 grid gap-3 border-t border-stone-100 pt-4" data-edit-slot>
+    <p class="text-sm font-semibold text-stone-800">Move to a coming slot</p>
+    {% if slots %}
+    {% set in_list = slots | selectattr('current') | list %}
     <label class="{{ label }}">Slot
-      <select name="slot_id" class="{{ field }}">
-        {% for s in slots %}<option value="{{ s.id }}" {% if s.current %}selected{% endif %}>{{ s.label }} · {{ s.left }} left{% if s.current %} (current){% endif %}</option>{% endfor %}
+      <select name="slot_id" class="{{ field }}" required>
+        {% if not in_list %}<option value="" selected disabled>Choose a slot</option>{% endif %}
+        {% for s in slots %}<option value="{{ s.id }}" {% if s.current %}selected{% endif %}>{{ s.label }} · {{ s.left }} left{% if s.current %} (now){% endif %}</option>{% endfor %}
       </select></label>
     <label class="flex items-center gap-2 text-sm text-stone-700">
       <input type="checkbox" name="overbook" value="1" class="rounded border-stone-300"> Book it even though it is full</label>
-    {% if rider_booked %}<p class="text-xs text-amber-800">A rider is already booked: cancel and book again after moving.</p>{% endif %}
-    <div><button class="{{ primary }}">Move to this slot</button></div>
+    <div><button class="{{ primary }}" {% if rider_booked %}disabled title="Cancel the rider booking first"{% endif %}>Move to this slot</button></div>
+    {% else %}
+    <p class="text-sm text-stone-500">No coming slots for this order's kitchen.</p>
+    {% endif %}
   </form>
-  {% else %}
-  <p class="text-sm text-stone-500">No coming slots for this order's kitchen.</p>
-  {% endif %}
+
   {# Any date and time, past or future (owner, 19 Dec 2026: "make the delivery date editable"). #}
   {% if order.outlet_id %}
   <form method="post" action="{{ url_for('admin_order_edit_window', order_number=order.order_number) }}"
         class="mt-4 grid gap-3 border-t border-stone-100 pt-4" data-edit-window>
-    <p class="text-sm font-semibold text-stone-800">Or set any delivery date and time</p>
+    <p class="text-sm font-semibold text-stone-800">Or type a date and time</p>
     <div class="grid gap-3 sm:grid-cols-3">
       <label class="{{ label }}">Delivery date
         <input type="date" name="day" value="{{ window.day }}" required class="{{ field }}"></label>
@@ -141,9 +170,8 @@
       <label class="{{ label }}">To
         <input type="time" name="end" value="{{ window.end }}" required class="{{ field }}"></label>
     </div>
-    <p class="text-xs text-stone-500">In the kitchen's time ({{ window.zone }}). Past dates are allowed: a time already over moves the date only, with no kitchen alert or courier booking. The customer is not messaged.</p>
-    {% if rider_booked %}<p class="text-xs text-amber-800">A rider is already booked: cancel and book again after moving.</p>{% endif %}
-    <div><button class="{{ primary }}">Save delivery date</button></div>
+    <p class="text-xs text-stone-500">In the kitchen's time ({{ window.zone }}). Past dates are allowed: a time already over changes the date only, with no kitchen alert or courier booking.</p>
+    <div><button class="{{ primary }}" {% if rider_booked %}disabled title="Cancel the rider booking first"{% endif %}>Save delivery time</button></div>
   </form>
   {% endif %}
   {% endcall %}

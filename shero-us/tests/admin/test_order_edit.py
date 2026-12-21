@@ -244,6 +244,96 @@ async def test_a_bad_delivery_window_is_refused(admin, session, customer, outlet
         assert order.slot_id == old.id, data
 
 
+# --- the Delivery time card (owner, 21 Dec 2026) ------------------------------------------
+
+def test_a_cancelled_or_failed_booking_is_not_a_rider_booked():
+    """"A rider is already booked" stayed after Cancel booking: the cancel
+    leaves status "Cancelled on Shiprocket", and any status counted."""
+    o = Order(order_number="X", courier={"status": "Cancelled on Shiprocket", "cancelled": [{}]})
+    assert not order_edit.rider_booked(o)
+    o.courier = {"provider": "shiprocket", "error": "no courier", "failed_at": "x"}
+    assert not order_edit.rider_booked(o)
+    for live in ({"awb": "123", "courier_name": "Ekart"}, {"order_id": "9"},
+                 {"outside": True, "rider": "Ravi"}):
+        o.courier = live
+        assert order_edit.rider_booked(o), live
+    o.courier, o.stage = {"awb": "123"}, str(OrderStage.DELIVERED)
+    assert order_edit.rider_booked(o) and not order_edit.rider_in_the_way(o)   # history
+
+
+async def test_a_live_rider_booking_blocks_moving_the_delivery(admin, session, customer, outlet):
+    old = await _slot(session, outlet, 30)
+    new = await _slot(session, outlet, 54)
+    order = await _order(session, customer, outlet, slot=old)
+    order.courier = {"provider": "shiprocket", "order_id": "77", "awb": "AWB1", "courier_name": "Ekart"}
+    await session.flush()
+    page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    assert "data-rider-in-the-way" in page and "Ekart · AWB AWB1" in page
+    assert "data-cancel-rider" in page and "/rider/cancel" in page
+    assert "confirm(" not in page.split("data-rider-in-the-way")[1].split("data-edit-slot")[0]
+    assert re.search(r"<button[^>]*disabled[^>]*>Move to this slot", page)
+    assert re.search(r"<button[^>]*disabled[^>]*>Save delivery time", page)
+    day = old.starts_at.strftime("%Y-%m-%d")
+    for path, data in (("slot", {"slot_id": str(new.id)}),
+                       ("window", {"day": day, "start": "18:30", "end": "19:15"})):
+        res = admin.post(f"/admin/orders/{NUMBER}/edit/{path}", data=data, follow_redirects=True)
+        await session.refresh(order)
+        assert order.slot_id == old.id, path                     # refused: nothing moved
+        assert "cancel the booking first" in res.text, path
+    # Cancelled booking: the warning goes and the move works.
+    order.courier = {"status": "Cancelled on Shiprocket", "cancelled": [{"awb": "AWB1"}]}
+    await session.flush()
+    page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    assert "data-rider-in-the-way" not in page
+    admin.post(f"/admin/orders/{NUMBER}/edit/slot", data={"slot_id": str(new.id)})
+    await session.refresh(order)
+    assert order.slot_id == new.id
+
+
+async def test_a_delivered_order_s_date_moves_with_its_rider_on_record(admin, session, customer,
+                                                                       outlet):
+    old = await _slot(session, outlet, 30)
+    order = await _order(session, customer, outlet, slot=old)
+    order.stage, order.courier = str(OrderStage.DELIVERED), {"awb": "AWB1", "courier_name": "Ekart"}
+    await session.flush()
+    assert "data-rider-in-the-way" not in admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    past = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+    admin.post(f"/admin/orders/{NUMBER}/edit/window", data={"day": past, "start": "12:00", "end": "13:00"})
+    await session.refresh(order)
+    assert order.slot_id != old.id and order.courier["awb"] == "AWB1"
+
+
+async def test_the_slot_list_never_preselects_a_slot_the_order_is_not_in(admin, session, customer,
+                                                                         outlet):
+    """The order's slot had passed, so the list (coming slots only) showed the
+    next one as if it were the order's: Move would have put it there."""
+    await _slot(session, outlet, 30)
+    order = await _order(session, customer, outlet)               # no coming slot of its own
+    page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    select_html = page.split('name="slot_id"')[1].split("</select>")[0]
+    assert '<option value="" selected disabled>Choose a slot</option>' in select_html
+    assert select_html.count("selected") == 1
+    assert "data-delivery-now" in page and order.slot_label in page
+    res = admin.post(f"/admin/orders/{NUMBER}/edit/slot", data={"slot_id": ""}, follow_redirects=True)
+    assert "Choose one of this kitchen" in res.text
+
+
+async def test_a_delivery_time_is_refused_for_an_unpaid_or_cancelled_order(admin, session, customer,
+                                                                           outlet):
+    order = await _order(session, customer, outlet, paid=False)
+    order.created_at = datetime.now(timezone.utc) - timedelta(hours=5)
+    await session.flush()
+    from zoneinfo import ZoneInfo
+    two_h = (datetime.now(timezone.utc) - timedelta(hours=2)).astimezone(
+        ZoneInfo(settings.default_timezone)).strftime("%Y-%m-%dT%H:%M")
+    for stage in (OrderStage.PENDING_PAYMENT, OrderStage.CANCELLED):
+        order.stage = str(stage)
+        await session.flush()
+        admin.post(f"/admin/orders/{NUMBER}/edit/times", data={"delivered_at": two_h})
+        await session.refresh(order)
+        assert order.stage == str(stage) and order.delivered_at is None, stage
+
+
 async def test_taking_a_dish_off_a_paid_order_refunds_after_confirm(admin, session, customer,
                                                                    outlet, menu, sender):
     order = await _order(session, customer, outlet)
@@ -581,19 +671,25 @@ async def test_the_team_sets_when_each_step_happened(admin, session, customer, o
     order = await _order(session, customer, outlet)
     page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
     assert "data-edit-times" in page and 'name="delivered_at"' in page
-    assert re.search(r'name="delivered_at"[^>]*disabled', page)          # not Delivered yet
-    # Not Delivered: no delivery time.
+    # Owner, 21 Dec 2026: the box was locked behind "Set the status to Delivered
+    # first". It is open; a time saved there also sets the order Delivered.
+    assert not re.search(r'name="delivered_at"[^>]*disabled', page)
+    assert "data-sets-delivered" in page and "Set the status to Delivered first" not in page
     zone = ZoneInfo(settings.default_timezone)
-    two_h = (datetime.now(timezone.utc) - timedelta(hours=2)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
-    res = admin.post(f"/admin/orders/{NUMBER}/edit/times", data={"delivered_at": two_h})
-    await session.refresh(order)
-    assert order.delivered_at is None
-    admin.post(f"/admin/orders/{NUMBER}/edit/status", data={"stage": "Delivered"})
-    await session.refresh(order)
-    pressed = order.delivered_at
     order.paid_at = datetime.now(timezone.utc) - timedelta(hours=5)
     order.created_at = order.paid_at
     await session.flush()
+    four_h = (datetime.now(timezone.utc) - timedelta(hours=4)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    two_h = (datetime.now(timezone.utc) - timedelta(hours=2)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+    res = admin.post(f"/admin/orders/{NUMBER}/edit/times", data={"delivered_at": four_h})
+    assert res.status_code == 303
+    await session.refresh(order)
+    assert order.stage == str(OrderStage.DELIVERED)
+    assert order.delivered_at.replace(tzinfo=order.delivered_at.tzinfo or timezone.utc).astimezone(zone).strftime("%Y-%m-%dT%H:%M") == four_h
+    assert any(e["what"].endswith("-> Delivered") for e in order.edits)
+    assert sender.sent == []                                           # nobody messaged
+    assert "data-sets-delivered" not in admin.get(f"/admin/orders/{NUMBER}/edit?tab=status").text
+    pressed = order.delivered_at
     three_h = (datetime.now(timezone.utc) - timedelta(hours=3)).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
     res = admin.post(f"/admin/orders/{NUMBER}/edit/times",
                      data={"sent_to_kitchen_at": three_h, "delivered_at": two_h})
