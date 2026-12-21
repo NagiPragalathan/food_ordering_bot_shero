@@ -349,7 +349,7 @@ async def test_the_kpi_cards_come_in_the_owner_s_order_and_open_their_lists(sess
     order = re.findall(r'data-us-card="([a-z-]+)"', block)
     # The owner's row (18 Dec 2026): every card always there, "—" where Meta is not set up.
     assert order == ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-                     "conversion"]
+                     "conversion", "run-rate"]
     assert "bucket=completed&amp;customer=new" in block or "bucket=completed&customer=new" in block
     listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=existing").text
     assert listing.count("data-order-row data-detail") == 2

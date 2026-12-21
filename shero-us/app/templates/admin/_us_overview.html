@@ -156,7 +156,9 @@
           ('WhatsApp bot (SMO) delivered only', bot_done),
           ('= WhatsApp conversion', ('%.1f%%' | format(bot_conversion)) if bot_conversion is not none else '—'),
           ('Leads are the WhatsApp bot\'s; website and party delivered orders are counted in the total too', '')], tone='good')}) %}
-{{ kpi_rows(cards, p.kpi_order, p.arrange_url) }}
+  {% set _ = cards.update({'run-rate': run_rate_kpi(kpi, p.target, p.month_goal, money,
+         url_for('admin_settings') ~ '#targets' if current_user.is_admin else none)}) %}
+{{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
 {% endmacro %}
@@ -170,7 +172,7 @@
 {# `split`: cards in the first row (5; SFT and Party without ad cards: 3 and 3). #}
 {% set cols = {3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6'} %}
 {% set order = order | select('in', cards) | list %}
-<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board {{ extra_attr }}
+<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board data-kpi-split="{{ split }}" {{ extra_attr }}
      {% if arrange_url %}data-save-url="{{ arrange_url }}"{% endif %}>
   {% if arrange_url %}
   <div class="flex flex-wrap items-center justify-end gap-2 text-xs" data-kpi-tools>
@@ -202,9 +204,10 @@
     const keys = function () { return cards().map(function (c) { return c.dataset.usCard; }); };
     let editing = false, start = keys(), dragged = null;
 
-    // Five in the first row, the rest in the second, whatever the order.
+    // The first row's cards (data-kpi-split), the rest in the second, whatever the order.
+    const split = Number(board.dataset.kpiSplit) || 5;
     function flow(list) {
-      list.forEach(function (card, i) { rows[i < 5 ? 0 : 1].appendChild(card); });
+      list.forEach(function (card, i) { rows[i < split ? 0 : 1].appendChild(card); });
     }
     function move(card, by) {
       const list = cards(), i = list.indexOf(card), j = i + by;
@@ -318,11 +321,45 @@
 {# Everything below the KPI row, shared by SMO US and SMO India: it reads only
    `p` (admin/routes/dashboard.py overview()), whose links and wording say
    which business's rules its figures follow. #}
+{# Run rate card (owner, 21 Dec 2026: "add the run rate kpi to the dashboard"):
+   this month's pace against its target, whatever dates are picked: where the
+   month ends at the pace so far, as a share of the month's target. Orders
+   (enrolments) lead; revenue when only it has a target. `goal`/`month_goal`
+   as target_card takes them. #}
+{% macro run_rate_kpi(kpi, goal, month_goal, money, settings_href, label='Orders delivered', word='orders') %}
+{% set rr = goal if goal and goal.forecast_days else month_goal %}
+{% set lines = (rr.lines | rejectattr('run_rate_pct', 'none') | list) if rr and rr.forecast_days else [] %}
+{% set counted = lines | rejectattr('metric', 'equalto', 'revenue') | list %}
+{% set lead = (counted + lines) | first if lines else none %}
+{% if lead %}
+{% set by = rr.forecast_to.strftime('%d %b') %}
+{% set is_money = lead.metric == 'revenue' %}
+{% set short %}on pace for {{ money(lead.forecast) if is_money else lead.forecast | int }} of {{ money(lead.goal) if is_money else lead.goal | int }}{{ '' if is_money else ' ' ~ word }} by {{ by }}
+{{ money(lead.per_day) if is_money else lead.per_day }}/day{% if lead.need_per_day is not none %}, need {{ money(lead.need_per_day) if is_money else lead.need_per_day }}{% endif %}{% endset %}
+{% set details = [] %}
+{% for line in lines %}
+{% set m = line.metric == 'revenue' %}
+{% set name = 'Revenue' if m else label %}
+{% set _ = details.extend([(name ~ ': at this pace by ' ~ by, money(line.forecast) if m else line.forecast | int),
+                            ('of the target', money(line.goal) if m else line.goal | int),
+                            ('= Run rate', line.run_rate_pct ~ '%'),
+                            ('Pace a day now', money(line.per_day) if m else line.per_day),
+                            ('Needed a day to make it', (money(line.need_per_day) if m else line.need_per_day) if line.need_per_day is not none else 'on track')]) %}
+{% endfor %}
+{% set _ = details.append(('The pace of the %d of %d days so far in %s' | format(rr.forecast_days[0], rr.forecast_days[1], rr.month.strftime('%B')), '')) %}
+{{ kpi('run-rate', 'Run rate', lead.run_rate_pct ~ '%', short | trim, '#target-achievement', details,
+       tone='good' if lead.run_rate_pct >= 100 else 'warn') }}
+{% else %}
+{{ kpi('run-rate', 'Run rate', '—', 'no monthly target set', settings_href or '#target-achievement',
+       [("Set this month's targets in Settings, Monthly targets", '')]) }}
+{% endif %}
+{% endmacro %}
+
 {# Target vs achievement with run rate (owner, 21 Dec 2026), shared by SMO US,
    SMO India and SFT. `goal` from services/targets.for_range; `label`/`word`
    name the counted unit (Orders delivered / Enrolments). #}
 {% macro target_card(goal, money, month_query, settings_href, box, label='Orders delivered', word='orders', month_goal=none) %}
-  <section class="{{ box }}" data-target-achievement>
+  <section class="{{ box }}" id="target-achievement" data-target-achievement>
     {{ head('Target vs. achievement', 'Monthly targets, for the dates picked') }}
     {% if goal %}
     {# From the 1st of a month the target is the whole month's, constant (owner,

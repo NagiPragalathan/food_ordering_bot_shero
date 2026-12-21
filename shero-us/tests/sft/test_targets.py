@@ -56,6 +56,21 @@ def test_this_month_shows_enrolments_against_the_target_with_run_rate(admin, pai
         .replace('data-run-rate="orders"', "")
 
 
+def test_the_run_rate_kpi_card_on_any_dates(admin, paid, sft_targets):  # noqa: F811
+    """Owner, 21 Dec 2026: a Run rate card in the KPI row; this month's pace
+    whatever dates are picked, enrolments first."""
+    want = targets.for_range(TODAY.replace(day=1), TODAY, 1, Decimal("499"), TODAY,
+                             targets.parse(settings.sft_targets)).lines[0]
+    for rng in ("month", "all"):
+        page = admin.get(f"/admin/sft?tab=overview&range={rng}").text
+        card = page.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+        assert f">{want.run_rate_pct}%<" in card and "of 10 enrolments" in card, rng
+    # Lead to enrolment, then Run rate, then the team's two.
+    keys = page.split("data-sft-cards", 1)[1].split("data-sft-targets", 1)[0]
+    import re
+    assert re.findall(r'data-us-card="([a-z-]+)"', keys)[-4:] == ["conversion", "run-rate", "needs-team", "with-team"]
+
+
 def test_all_time_still_shows_this_month_s_run_rate(admin, paid, sft_targets):  # noqa: F811
     card = _card(admin.get("/admin/sft?tab=overview&range=all").text)
     row = card.split('data-month-run-rate-row="orders"', 1)[1].split("</tr>", 1)[0]

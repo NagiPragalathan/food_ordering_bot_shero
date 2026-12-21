@@ -55,7 +55,9 @@
 {% set _ = cards.update({'with-team': usc.kpi('with-team', 'With the team', r.with_team,
        'from these dates · %d with the team now, all dates' | format(team_count), url('leads', view='team'),
        [('Leads of these dates the team has taken', r.with_team), ('With the team now, all dates', team_count)])}) %}
-{% set order = ['ad-spend', 'leads', 'cpl', 'enrolled', 'revenue', 'cost-per-enrolment', 'roas', 'conversion', 'needs-team', 'with-team'] %}
+{% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, goal, month_goal, money,
+       targets_href if current_user.is_admin else none, 'Enrolments', 'enrolments')}) %}
+{% set order = ['ad-spend', 'leads', 'cpl', 'enrolled', 'revenue', 'cost-per-enrolment', 'roas', 'conversion', 'run-rate', 'needs-team', 'with-team'] %}
 {{ ov.kpi_rows(cards, order, none, 'data-sft-cards' ~ (' data-marketing-cards' if has_ads else ''), 5 if has_ads else 3) }}
 
 {# The ad cards cannot be worked out: say why (admins only). #}

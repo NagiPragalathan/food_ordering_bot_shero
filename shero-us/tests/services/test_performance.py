@@ -26,7 +26,7 @@ async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion"]
+         "conversion", "run-rate"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
@@ -161,6 +161,23 @@ async def test_the_card_shows_the_run_rate_for_this_month(session, everything, m
     # $1295.82 in 15 days -> $2678.03 = 86% of $3100; need ($3100 - $1295.82) / 16.
     assert "$2678.03" in revenue and "86%" in revenue and "$86.39/day" in revenue and "need $112.76" in revenue
     assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
+
+
+async def test_the_run_rate_kpi_card(session, everything, monkeypatch):
+    """Owner, 21 Dec 2026: "add the run rate kpi to the dashboard": this
+    month's pace as a share of its target, orders first, in the KPI row."""
+    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
+    real = targets.for_range
+    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
+    block = _page(session)
+    assert stat(block, "Run rate") == "126%"
+    card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+    assert "on pace for 39 of 31 orders by 31 Dec" in card and "1.3/day, need 0.75" in card
+    assert "$2678.03" in card and "86%" in card and 'href="#target-achievement"' in card
+    assert 'id="target-achievement"' in block
+    # No target this month: a dash, never a made-up pace.
+    monkeypatch.setattr(settings, "dashboard_targets", "")
+    assert stat(_page(session), "Run rate") == "—"
 
 
 def test_the_targets_setting_reads_and_writes_safely():
@@ -351,9 +368,10 @@ async def test_new_orders_card_and_two_rows(session, everything):
     assert rows == ["1", "2"]
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered"]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-                                                                "conversion"]
+    # Six and six since the Run rate card (owner, 21 Dec 2026).
+    assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["repeat-orders", "revenue", "roas", "cost-per-order",
+                                                                "conversion", "run-rate"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
 
@@ -394,13 +412,13 @@ async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
              "cost-per-order"]
     ok = client.post("/admin/kpi-order", json={"order": order})
     assert ok.status_code == 200 and ok.json()["ok"] and saved["DASHBOARD_KPI_ORDER"] == ",".join(order)
-    # The page lays the cards out in that order: five, then five.
+    # The page lays the cards out in that order: six, then the rest.
     monkeypatch.setattr(settings, "dashboard_kpi_order", saved["DASHBOARD_KPI_ORDER"])
     block = _page(session)
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:5]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[5:] + ["conversion"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:6]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion", "run-rate"]
     assert "data-kpi-arrange" in block and "/admin/kpi-order" in block
     # Only this dashboard's cards, each once; reset brings the default back.
     bad = client.post("/admin/kpi-order", json={"order": order[:-1] + ["revenue"]})

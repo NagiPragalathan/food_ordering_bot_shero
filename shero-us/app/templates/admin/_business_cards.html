@@ -135,7 +135,9 @@
             ('= Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—'),
             ('Orders paid in these dates and delivered, over leads who first messaged in them; a buyer can be an earlier lead', '')],
            tone='good')}) %}
-  {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis') }}
+    {% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, biz.perf.target, biz.perf.month_goal, money,
+           url_for('admin_settings') ~ '#targets' if current_user.is_admin else none)}) %}
+  {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis', split=6) }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}
 
