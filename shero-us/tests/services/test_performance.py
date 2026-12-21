@@ -163,21 +163,37 @@ async def test_the_card_shows_the_run_rate_for_this_month(session, everything, m
     assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
 
 
+def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
+    """Owner, 21 Dec 2026: "(Revenue / No of days) * no of days in a month,
+    like (1526/20)*31"."""
+    pace = targets.month_pace(date(2026, 12, 20), 4, Decimal("1526"), {})
+    assert pace.revenue_rate == Decimal("2365.30") and pace.days_gone == 20 and pace.days_in_month == 31
+    assert pace.orders_rate == Decimal("6.2") and pace.revenue_pct is None
+    with_target = targets.month_pace(date(2026, 12, 20), 4, Decimal("1526"), {"2026-12": {"revenue": "3000"}})
+    assert with_target.revenue_pct == 79      # 2365.30 / 3000
+
+
 async def test_the_run_rate_kpi_card(session, everything, monkeypatch):
-    """Owner, 21 Dec 2026: "add the run rate kpi to the dashboard": this
-    month's pace as a share of its target, orders first, in the KPI row."""
-    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
-    real = targets.for_range
-    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
-    block = _page(session)
-    assert stat(block, "Run rate") == "126%"
-    card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "on pace for 39 of 31 orders by 31 Dec" in card and "1.3/day, need 0.75" in card
-    assert "$2678.03" in card and "86%" in card and 'href="#target-achievement"' in card
-    assert 'id="target-achievement"' in block
-    # No target this month: a dash, never a made-up pace.
+    """The Run rate card: this month's revenue run rate in the KPI row, any
+    dates, with or without a target."""
+    from app.admin.routes import dashboard
+
+    async def month(session, channel, first, today):
+        return 4, Decimal("1526.00")
+    monkeypatch.setattr(dashboard, "_us_month", month)
     monkeypatch.setattr(settings, "dashboard_targets", "")
-    assert stat(_page(session), "Run rate") == "—"
+    block = _page(session)
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo(settings.order_timezone)).date()     # SMO US's today
+    pace = targets.month_pace(today, 4, Decimal("1526.00"), {})
+    assert stat(block, "Run rate") == f"${pace.revenue_rate}"
+    card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+    assert "$1526.00 ÷ " in card and " days × " in card and 'href="#target-achievement"' in card
+    assert 'id="target-achievement"' in block
+    monkeypatch.setattr(settings, "dashboard_targets", '{"%s":{"revenue":"3000"}}' % today.strftime("%Y-%m"))
+    card = _page(session).split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+    assert "% of $3000.00 target" in card
 
 
 def test_the_targets_setting_reads_and_writes_safely():

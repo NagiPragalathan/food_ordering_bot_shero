@@ -156,8 +156,7 @@
           ('WhatsApp bot (SMO) delivered only', bot_done),
           ('= WhatsApp conversion', ('%.1f%%' | format(bot_conversion)) if bot_conversion is not none else '—'),
           ('Leads are the WhatsApp bot\'s; website and party delivered orders are counted in the total too', '')], tone='good')}) %}
-  {% set _ = cards.update({'run-rate': run_rate_kpi(kpi, p.target, p.month_goal, money,
-         url_for('admin_settings') ~ '#targets' if current_user.is_admin else none)}) %}
+  {% set _ = cards.update({'run-rate': run_rate_kpi(kpi, p.pace, money)}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
@@ -322,36 +321,24 @@
    `p` (admin/routes/dashboard.py overview()), whose links and wording say
    which business's rules its figures follow. #}
 {# Run rate card (owner, 21 Dec 2026: "add the run rate kpi to the dashboard"):
-   this month's pace against its target, whatever dates are picked: where the
-   month ends at the pace so far, as a share of the month's target. Orders
-   (enrolments) lead; revenue when only it has a target. `goal`/`month_goal`
-   as target_card takes them. #}
-{% macro run_rate_kpi(kpi, goal, month_goal, money, settings_href, label='Orders delivered', word='orders') %}
-{% set rr = goal if goal and goal.forecast_days else month_goal %}
-{% set lines = (rr.lines | rejectattr('run_rate_pct', 'none') | list) if rr and rr.forecast_days else [] %}
-{% set counted = lines | rejectattr('metric', 'equalto', 'revenue') | list %}
-{% set lead = (counted + lines) | first if lines else none %}
-{% if lead %}
-{% set by = rr.forecast_to.strftime('%d %b') %}
-{% set is_money = lead.metric == 'revenue' %}
-{% set short %}on pace for {{ money(lead.forecast) if is_money else lead.forecast | int }} of {{ money(lead.goal) if is_money else lead.goal | int }}{{ '' if is_money else ' ' ~ word }} by {{ by }}
-{{ money(lead.per_day) if is_money else lead.per_day }}/day{% if lead.need_per_day is not none %}, need {{ money(lead.need_per_day) if is_money else lead.need_per_day }}{% endif %}{% endset %}
-{% set details = [] %}
-{% for line in lines %}
-{% set m = line.metric == 'revenue' %}
-{% set name = 'Revenue' if m else label %}
-{% set _ = details.extend([(name ~ ': at this pace by ' ~ by, money(line.forecast) if m else line.forecast | int),
-                            ('of the target', money(line.goal) if m else line.goal | int),
-                            ('= Run rate', line.run_rate_pct ~ '%'),
-                            ('Pace a day now', money(line.per_day) if m else line.per_day),
-                            ('Needed a day to make it', (money(line.need_per_day) if m else line.need_per_day) if line.need_per_day is not none else 'on track')]) %}
-{% endfor %}
-{% set _ = details.append(('The pace of the %d of %d days so far in %s' | format(rr.forecast_days[0], rr.forecast_days[1], rr.month.strftime('%B')), '')) %}
-{{ kpi('run-rate', 'Run rate', lead.run_rate_pct ~ '%', short | trim, '#target-achievement', details,
-       tone='good' if lead.run_rate_pct >= 100 else 'warn') }}
+   (this month's revenue / days so far) * days in the month, whatever dates
+   are picked (owner's formula, 21 Dec 2026), with its share of the month's
+   revenue target when one is set. `pace` is services/targets.month_pace. #}
+{% macro run_rate_kpi(kpi, pace, money, label='Orders delivered', word='orders') %}
+{% if pace %}
+{% set m = pace.month.strftime('%b') %}
+{% set pct = pace.revenue_pct %}
+{% set short %}{{ money(pace.revenue) }} ÷ {{ pace.days_gone }} days × {{ pace.days_in_month }}
+{% if pct is not none %}{{ pct }}% of {{ money(pace.revenue_target) }} target{% else %}{{ pace.orders_rate }} {{ word }} at this pace{% endif %}{% endset %}
+{% set details = [(m ~ ' revenue so far', money(pace.revenue)), ('÷ days so far (today included)', pace.days_gone),
+                  ('× days in ' ~ m, pace.days_in_month), ('= Revenue run rate', money(pace.revenue_rate))]
+   + ([('Revenue target', money(pace.revenue_target)), ('Run rate of the target', pct ~ '%')] if pct is not none else [])
+   + [(label ~ ' so far', pace.orders | int), ('= ' ~ label ~ ' run rate', pace.orders_rate)]
+   + ([(label ~ ' target', pace.orders_target | int), ('Run rate of the target', pace.orders_pct ~ '%')] if pace.orders_pct is not none else []) %}
+{{ kpi('run-rate', 'Run rate', money(pace.revenue_rate), short | trim, '#target-achievement', details,
+       tone='good' if pct is none or pct >= 100 else 'warn') }}
 {% else %}
-{{ kpi('run-rate', 'Run rate', '—', 'no monthly target set', settings_href or '#target-achievement',
-       [("Set this month's targets in Settings, Monthly targets", '')]) }}
+{{ kpi('run-rate', 'Run rate', '—', 'this month at its pace so far', '#target-achievement', [('Not read for this dashboard', '')]) }}
 {% endif %}
 {% endmacro %}
 

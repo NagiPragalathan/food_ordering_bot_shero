@@ -206,6 +206,51 @@ def for_range(first: date, last: date, delivered: int, revenue: Decimal, today: 
                   month_view=one_month and first.day == 1 and bool(entered))
 
 
+@dataclass
+class Pace:
+    """This month's run rate (owner, 21 Dec 2026: "(Revenue / No of days) *
+    no of days in a month"): what the month so far comes to over the whole
+    month at the same pace. Needs no target; the share of one when it is set."""
+    month: date
+    days_gone: int          # the 1st to today, today included
+    days_in_month: int
+    orders: Decimal         # done so far
+    revenue: Decimal
+    orders_rate: Decimal    # (orders / days_gone) * days_in_month
+    revenue_rate: Decimal
+    orders_target: Decimal | None = None
+    revenue_target: Decimal | None = None
+
+    @staticmethod
+    def _pct(rate, target) -> int | None:
+        return round(rate / target * 100) if target else None
+
+    @property
+    def revenue_pct(self) -> int | None:
+        return self._pct(self.revenue_rate, self.revenue_target)
+
+    @property
+    def orders_pct(self) -> int | None:
+        return self._pct(self.orders_rate, self.orders_target)
+
+
+def month_pace(today: date, orders, revenue, months: dict[str, dict] | None = None) -> Pace:
+    """The run rate of today's month from what it has done so far (the 1st to today)."""
+    months = parse() if months is None else months
+    size = calendar.monthrange(today.year, today.month)[1]
+    gone = today.day
+    orders, revenue = Decimal(orders), Decimal(revenue)
+    entered = months.get(today.strftime("%Y-%m")) or {}
+
+    def figure(key, unit):
+        value = entered.get(key)
+        return Decimal(value).quantize(unit, ROUND_HALF_UP) if value is not None else None
+    return Pace(month=today.replace(day=1), days_gone=gone, days_in_month=size, orders=orders, revenue=revenue,
+                orders_rate=(orders / gone * size).quantize(Decimal("0.1"), ROUND_HALF_UP),
+                revenue_rate=(revenue / gone * size).quantize(CENT, ROUND_HALF_UP),
+                orders_target=figure("orders", Decimal(1)), revenue_target=figure("revenue", CENT))
+
+
 def _is_month(text) -> bool:
     try:
         year, month = str(text).split("-")

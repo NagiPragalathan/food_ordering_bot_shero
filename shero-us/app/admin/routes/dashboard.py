@@ -301,11 +301,13 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     # Run rate whatever the dates (owner, 21 Dec 2026: "Run Rate in SMO India?" -
     # the Dashboard opens on All time, which never gets one): this month so far
     # against this month's target, read apart by `month_totals(first, today)`.
-    month_goal = None
-    if (goal is None or not goal.forecast_days) and month_totals is not None:
+    month_goal = pace = None
+    if month_totals is not None:
         start = today.replace(day=1)
-        if targets.parse().get(start.strftime("%Y-%m")):
-            done, kept = await month_totals(start, today)
+        done, kept = await month_totals(start, today)
+        # The Run rate card: (this month's revenue / days so far) * days in the month.
+        pace = targets.month_pace(today, done, kept)
+        if (goal is None or not goal.forecast_days) and targets.parse().get(start.strftime("%Y-%m")):
             month_goal = targets.for_range(start, today, done, kept, today)
     month_query = None
     if goal is None or not goal.forecast_days:
@@ -334,7 +336,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "status": status,
         "mix": performance.customer_mix(combined),
         "cuisines": performance.cuisines(combined),
-        "target": goal, "month_query": month_query, "month_goal": month_goal,
+        "target": goal, "month_query": month_query, "month_goal": month_goal, "pace": pace,
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
         "days_page": page, "days_url": days_url,
         "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,

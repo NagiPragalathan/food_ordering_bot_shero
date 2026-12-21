@@ -225,13 +225,13 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
         select(SftLead).where(or_(SftLead.needs_attention.is_(True), SftLead.with_team.is_(True)))
         .order_by(SftLead.attention_priority.desc(), SftLead.attention_since)
         .limit(25))).scalars().all()
-    goal, month_goal, month_query = await _targets(session, rng, report)
+    goal, month_goal, month_query, pace = await _targets(session, rng, report)
     top = max([max(n, p) for _, n, p in report.daily] or [0]) or 1
     # The chart draws the last CHART_DAYS of a longer range: say so.
     cut = len(report.daily) >= periods.CHART_DAYS and (
         rng.first is None or report.daily[0][0] > rng.first)
     return {"report": report, "queue": queue, "chart_top": top, "chart_cut": cut,
-            "goal": goal, "month_goal": month_goal, "month_query": month_query,
+            "goal": goal, "month_goal": month_goal, "month_query": month_query, "pace": pace,
             "targets_href": _url(request, "settings") + "#targets"}
 
 
@@ -257,14 +257,16 @@ async def _targets(session, rng: periods.Range, report) -> tuple:
     if first is not None and months:
         goal = targets.for_range(first, last, report.paid, report.revenue_amount, today, months)
     month_goal = month_query = None
+    start = today.replace(day=1)
+    this = periods.resolve("custom", start.isoformat(), today.isoformat(), tz=settings.sft_timezone)
+    done, paid = await _enrolled(session, this)
+    # The Run rate card: (this month's revenue / days so far) * days in the month.
+    pace = targets.month_pace(today, done, paid, months)
     if goal is None or not goal.forecast_days:
         month_query = urlencode({"tab": "overview", "range": "month"})
-        start = today.replace(day=1)
         if months.get(start.strftime("%Y-%m")):
-            this = periods.resolve("custom", start.isoformat(), today.isoformat(), tz=settings.sft_timezone)
-            done, paid = await _enrolled(session, this)
             month_goal = targets.for_range(start, today, done, paid, today, months)
-    return goal, month_goal, month_query
+    return goal, month_goal, month_query, pace
 
 
 # --- Leads -------------------------------------------------------------------------
