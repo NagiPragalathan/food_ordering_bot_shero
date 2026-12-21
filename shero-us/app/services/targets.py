@@ -236,9 +236,17 @@ class Pace:
 
 def month_pace(today: date, orders, revenue, months: dict[str, dict] | None = None) -> Pace:
     """The run rate of today's month from what it has done so far (the 1st to today)."""
+    return pace(today.replace(day=1), today, orders, revenue, months)
+
+
+def pace(first: date, last: date, orders, revenue, months: dict[str, dict] | None = None) -> Pace:
+    """The run rate of the dates picked (owner, 21 Dec 2026: "filter wise"):
+    what they did a day, times the days of the month they end in. `last` is
+    the last day counted (today at most: days to come have done nothing)."""
     months = parse() if months is None else months
+    today = last
     size = calendar.monthrange(today.year, today.month)[1]
-    gone = today.day
+    gone = max((last - first).days + 1, 1)
     orders, revenue = Decimal(orders), Decimal(revenue)
     entered = months.get(today.strftime("%Y-%m")) or {}
 

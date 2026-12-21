@@ -301,14 +301,17 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     # Run rate whatever the dates (owner, 21 Dec 2026: "Run Rate in SMO India?" -
     # the Dashboard opens on All time, which never gets one): this month so far
     # against this month's target, read apart by `month_totals(first, today)`.
-    month_goal = pace = None
-    if month_totals is not None:
+    month_goal = None
+    if (goal is None or not goal.forecast_days) and month_totals is not None:
         start = today.replace(day=1)
-        done, kept = await month_totals(start, today)
-        # The Run rate card: (this month's revenue / days so far) * days in the month.
-        pace = targets.month_pace(today, done, kept)
-        if (goal is None or not goal.forecast_days) and targets.parse().get(start.strftime("%Y-%m")):
+        if targets.parse().get(start.strftime("%Y-%m")):
+            done, kept = await month_totals(start, today)
             month_goal = targets.for_range(start, today, done, kept, today)
+    # The Run rate card (owner, 21 Dec 2026: "(Revenue / No of days) * no of
+    # days in a month", "filter wise"): the dates picked, up to today.
+    upto = min(last, today) if last else today
+    pace = targets.pace(first, upto, combined.total.completed, combined.total.revenue) \
+        if first is not None and upto >= first else None
     month_query = None
     if goal is None or not goal.forecast_days:
         # "Select month for forecast": this month's dates, kept on this channel.

@@ -321,16 +321,16 @@
    `p` (admin/routes/dashboard.py overview()), whose links and wording say
    which business's rules its figures follow. #}
 {# Run rate card (owner, 21 Dec 2026: "add the run rate kpi to the dashboard"):
-   (this month's revenue / days so far) * days in the month, whatever dates
-   are picked (owner's formula, 21 Dec 2026), with its share of the month's
-   revenue target when one is set. `pace` is services/targets.month_pace. #}
+   (revenue in the dates picked / their days, to today) * days in the month
+   they end in (owner's formula, 21 Dec 2026, "filter wise"), with its share
+   of that month's revenue target when one is set. `pace`: targets.pace. #}
 {% macro run_rate_kpi(kpi, pace, money, label='Orders delivered', word='orders') %}
 {% if pace %}
 {% set m = pace.month.strftime('%b') %}
 {% set pct = pace.revenue_pct %}
 {% set short %}{{ money(pace.revenue) }} ÷ {{ pace.days_gone }} days × {{ pace.days_in_month }}
 {% if pct is not none %}{{ pct }}% of {{ money(pace.revenue_target) }} target{% else %}{{ pace.orders_rate }} {{ word }} at this pace{% endif %}{% endset %}
-{% set details = [(m ~ ' revenue so far', money(pace.revenue)), ('÷ days so far (today included)', pace.days_gone),
+{% set details = [('Revenue in these dates', money(pace.revenue)), ('÷ days in these dates (to today)', pace.days_gone),
                   ('× days in ' ~ m, pace.days_in_month), ('= Revenue run rate', money(pace.revenue_rate))]
    + ([('Revenue target', money(pace.revenue_target)), ('Run rate of the target', pct ~ '%')] if pct is not none else [])
    + [(label ~ ' so far', pace.orders | int), ('= ' ~ label ~ ' run rate', pace.orders_rate)]
@@ -338,7 +338,7 @@
 {{ kpi('run-rate', 'Run rate', money(pace.revenue_rate), short | trim, '#target-achievement', details,
        tone='good' if pct is none or pct >= 100 else 'warn') }}
 {% else %}
-{{ kpi('run-rate', 'Run rate', '—', 'this month at its pace so far', '#target-achievement', [('Not read for this dashboard', '')]) }}
+{{ kpi('run-rate', 'Run rate', '—', 'no days to count in these dates', '#target-achievement', [('The dates picked have not started yet', '')]) }}
 {% endif %}
 {% endmacro %}
 

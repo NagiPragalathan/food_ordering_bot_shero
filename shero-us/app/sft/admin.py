@@ -257,15 +257,19 @@ async def _targets(session, rng: periods.Range, report) -> tuple:
     if first is not None and months:
         goal = targets.for_range(first, last, report.paid, report.revenue_amount, today, months)
     month_goal = month_query = None
-    start = today.replace(day=1)
-    this = periods.resolve("custom", start.isoformat(), today.isoformat(), tz=settings.sft_timezone)
-    done, paid = await _enrolled(session, this)
-    # The Run rate card: (this month's revenue / days so far) * days in the month.
-    pace = targets.month_pace(today, done, paid, months)
     if goal is None or not goal.forecast_days:
         month_query = urlencode({"tab": "overview", "range": "month"})
+        start = today.replace(day=1)
         if months.get(start.strftime("%Y-%m")):
+            this = periods.resolve("custom", start.isoformat(), today.isoformat(), tz=settings.sft_timezone)
+            done, paid = await _enrolled(session, this)
             month_goal = targets.for_range(start, today, done, paid, today, months)
+    # The Run rate card (owner, 21 Dec 2026: "filter wise"): the dates picked,
+    # up to today; All time from the first day with figures.
+    since = rng.first or (report.daily[0][0] if report.daily else None)
+    upto = min(rng.last or today, today)
+    pace = targets.pace(since, upto, report.paid, report.revenue_amount, months) \
+        if since is not None and upto >= since else None
     return goal, month_goal, month_query, pace
 
 

@@ -174,26 +174,20 @@ def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
 
 
 async def test_the_run_rate_kpi_card(session, everything, monkeypatch):
-    """The Run rate card: this month's revenue run rate in the KPI row, any
-    dates, with or without a target."""
-    from app.admin.routes import dashboard
-
-    async def month(session, channel, first, today):
-        return 4, Decimal("1526.00")
-    monkeypatch.setattr(dashboard, "_us_month", month)
+    """The Run rate card follows the dates picked (owner, 21 Dec 2026:
+    "filter wise"): revenue in them / their days * days in the month."""
     monkeypatch.setattr(settings, "dashboard_targets", "")
-    block = _page(session)
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    today = datetime.now(ZoneInfo(settings.order_timezone)).date()     # SMO US's today
-    pace = targets.month_pace(today, 4, Decimal("1526.00"), {})
-    assert stat(block, "Run rate") == f"${pace.revenue_rate}"
+    block = _page(session)                       # 1-15 Dec: $1295.82 in 15 days
+    assert stat(block, "Run rate") == "$2678.03"  # 1295.82 / 15 * 31
     card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "$1526.00 ÷ " in card and " days × " in card and 'href="#target-achievement"' in card
+    assert "$1295.82 ÷ 15 days × 31" in card and 'href="#target-achievement"' in card
     assert 'id="target-achievement"' in block
-    monkeypatch.setattr(settings, "dashboard_targets", '{"%s":{"revenue":"3000"}}' % today.strftime("%Y-%m"))
+    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3000"}}')
     card = _page(session).split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "% of $3000.00 target" in card
+    assert "89% of $3000.00 target" in card
+    # Other dates, other figures: 1-5 Dec has its own revenue and 5 days.
+    five = _page(session, "range=custom&from=2026-12-01&to=2026-12-05")
+    assert "÷ 5 days × 31" in five.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
 
 
 def test_the_targets_setting_reads_and_writes_safely():
