@@ -1,0 +1,163 @@
+{# The whole US business on the Dashboard (services/all_orders.py): the
+   WhatsApp bot's orders and the shero.us website's own (website and party
+   channels), one rule for all: completed = paid and delivered, on its
+   delivery day, US Eastern. The website's copy of the bot's orders (its smo
+   channel) is never added: it is the same orders. `us` comes from
+   admin/routes/dashboard.py. #}
+{# One KPI card: every card the same height (the value and one short line,
+   cut to one line). The card opens its list; "Details" opens the full
+   split-up in a panel over the page (Escape or a click outside closes it). #}
+{% macro kpi(key, label, value, short, href, details, tone='default') %}
+<div class="relative h-full" data-us-card="{{ key }}">
+  <a href="{{ href }}" class="flex h-full flex-col rounded-2xl border border-stone-200 bg-white p-4 pb-9 shadow-card transition hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-5 sm:pb-10">
+    {# Two lines kept for every label, so the values line up across a row. #}
+    <div class="line-clamp-2 min-h-[2.25rem] text-[13px] font-medium leading-[1.15rem] text-stone-500">{{ label }}</div>
+    <div class="mt-1 text-2xl font-semibold tracking-tight tabular-nums
+      {% if tone == 'good' %}text-emerald-700{% elif tone == 'warn' %}text-amber-700{% else %}text-stone-900{% endif %}">{{ value }}</div>
+    {# Short lines under the value (the Leads split): room for two on every card, three at most. #}
+    <div class="mt-0.5 line-clamp-3 min-h-[2rem] whitespace-pre-line text-xs leading-4 text-stone-500" title="{{ short }}" data-kpi-short>{{ short }}</div>
+  </a>
+  {# A closed panel takes no room: laid out, it widened the page on a phone (scrolled sideways). #}
+  <details class="group absolute bottom-2 left-4 sm:left-5" data-kpi-details>
+    <summary class="cursor-pointer list-none rounded-md text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Details</summary>
+    <div class="absolute left-0 top-6 z-30 hidden w-[min(20rem,80vw)] rounded-xl group-open:block bg-white p-3 text-xs shadow-lg ring-1 ring-stone-200" role="dialog" aria-label="{{ label }}" data-kpi-panel>
+      <div class="mb-2 font-semibold text-stone-900">{{ label }}</div>
+      <table class="w-full">
+        {% for name, amount in details %}
+        <tr><td class="py-1 pr-3 text-stone-600">{{ name }}</td><td class="whitespace-nowrap py-1 text-right font-semibold tabular-nums text-stone-900">{{ amount }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </details>
+</div>
+{% endmacro %}
+
+{% import "admin/_us_overview.html" as ov with context %}
+{% macro block(us, ui, locale, request) %}
+{% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
+<section class="mb-6" data-us-channels>
+  <div class="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+    <div>
+      <h3 class="{{ group_label }} !mb-0">Whole US business</h3>
+      <p class="mt-0.5 text-xs text-stone-500">WhatsApp bot + shero.us website + party orders · counted on delivery day (US Eastern), as the website's Order Management counts them</p>
+    </div>
+    <a href="{{ url_for('admin_all_orders') }}?{{ us.query }}" data-all-orders-link
+       class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:underline">All orders →</a>
+  </div>
+  {# One row that scrolls sideways on a phone, its bar hidden. #}
+  <nav class="no-scrollbar -mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1" aria-label="Channel" data-channel-switch>
+    {% for key, label in us.channels.items() %}
+    <a href="{{ request.url.include_query_params(channel=key) }}" {% if us.channel == key %}aria-current="true"{% endif %}
+       class="shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition
+              {{ 'bg-brand-600 text-white ring-brand-600' if us.channel == key else 'bg-white text-stone-700 ring-stone-200 hover:bg-stone-50' }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  {% if us.needs_range %}
+  <div class="rounded-2xl border border-stone-200/70 bg-white p-4 text-sm text-stone-600 shadow-card" data-us-needs-range>
+    Pick a date range above to see the whole business's orders for it.
+  </div>
+  {% else %}
+  {% if us.error %}
+  <div class="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-website-unavailable>
+    <div class="font-semibold">Website figures unavailable: only the WhatsApp bot's orders are below</div>
+    <div class="mt-1">{{ us.error }}</div>
+  </div>
+  {% endif %}
+  {% set t = us.combined.total %}
+  {% set split = us.combined.by_channel %}
+  {% set dates = '%s – %s, US Eastern' | format(us.first.strftime('%d %b'), us.last.strftime('%d %b %Y')) %}
+  {% set orders_url = url_for('admin_all_orders') ~ '?' ~ us.query %}
+  {% set bot = us.channel in ('all', 'smo') %}
+  {% set money = locale.money %}
+  {# The owner's performance layout (18 Dec 2026): KPI row, order status,
+     customer mix, cuisine, targets, day-wise, funnels (_us_overview.html). #}
+  {{ ov.overview(us, kpi, locale, ui, request, stats, ads, funnel_query, current_user) }}
+
+  <h3 class="{{ group_label }} mt-6" data-us-details>More detail</h3>
+  {# More figures for the same orders. #}
+  <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6" data-us-more>
+    {% if bot %}
+    {{ kpi('uploaded', 'Uploaded (not leads)', stats.uploaded, 'not counted', url_for('admin_customers') ~ '?' ~ us.uploaded_query,
+           [('Added from an uploaded list in these dates', stats.uploaded), ('Not counted in Leads, conversion or CPL', '')]) }}
+    {% endif %}
+    {{ kpi('average', 'Average order', money(t.average) if t.average is not none else '—', 'per order', orders_url ~ '&bucket=completed',
+           [('Revenue', money(t.revenue)), ('÷ completed orders', t.completed)]) }}
+    {{ kpi('discounts', 'Discounts', money(t.discount), 'on completed', orders_url ~ '&bucket=completed',
+           [('Discounts', money(t.discount)), ('Delivery fees charged', money(t.delivery_fees)), ('Tax', money(t.tax))]) }}
+    {{ kpi('repeat', 'Repeat customers', us.combined.repeat_customers | length, 'ordered 2+ times', orders_url ~ '&bucket=completed&customer=repeat',
+           [('Customers with a completed order here and 2+ in all (up to the end of these dates)', us.combined.repeat_customers | length),
+            ('Any channel, matched on the phone', '')]) }}
+    {{ kpi('dishes', 'Dishes sold', t.items, 'list price %s' | format(money(t.mrp)), orders_url ~ '&bucket=completed',
+           [('List price', money(t.mrp)), ('− Discounts', money(t.discount)), ('+ Delivery fees', money(t.delivery_fees)),
+            ('+ Tax', money(t.tax)), ('+ Tips', money(t.tips)), ('= Revenue', money(t.revenue))]
+           + ([('Orders whose own fields do not add up', ('+' if t.unexplained > 0 else '−') ~ money(t.unexplained | abs))] if t.unexplained | abs >= 0.01 else [])) }}
+    {{ kpi('payout', 'Kitchen payout', money(t.ppp), 'left %s' | format(money(t.after_kitchens)), orders_url ~ '&bucket=completed',
+           [('Revenue', money(t.revenue)), ('− Paid to kitchens', money(t.ppp)), ('= Left after kitchens', money(t.after_kitchens))]) }}
+  </div>
+
+  <div class="mt-3 grid gap-3">
+    {# Revenue by cuisine: every channel's kitchens under their cuisine. #}
+    <section class="min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-us-cuisines>
+      <header class="border-b border-stone-100 px-5 py-3">
+        <h2 class="text-sm font-semibold text-stone-900">Revenue by cuisine</h2>
+        <p class="mt-0.5 text-xs text-stone-500">Completed orders, every kitchen of a cuisine together; what the kitchens are paid, and what is left</p>
+      </header>
+      {# Its own sideways scroll on a phone, the bar hidden, never the page's. #}
+      <div class="overflow-x-auto no-scrollbar">
+      <table class="w-full text-sm">
+        <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+          <tr><th class="px-5 py-2 font-semibold">Cuisine</th><th class="px-3 py-2 text-right font-semibold">Orders</th>
+              <th class="px-3 py-2 text-right font-semibold">Revenue</th><th class="px-3 py-2 text-right font-semibold">Payout</th>
+              <th class="px-5 py-2 text-right font-semibold">Left</th></tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for row in us.combined.by_cuisine %}
+          <tr><td class="px-5 py-2 font-medium text-stone-800">{{ row.cuisine }}</td>
+              <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ row.orders }}</td>
+              <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.revenue) }}</td>
+              <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ locale.money(row.ppp) }}</td>
+              <td class="px-5 py-2 text-right tabular-nums text-stone-900">{{ locale.money(row.after_kitchens) }}</td></tr>
+          {% else %}
+          <tr><td class="px-5 py-3 text-xs text-stone-500">No completed orders in these dates.</td></tr>
+          {% endfor %}
+        </tbody>
+        {% if us.combined.by_cuisine %}
+        <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+          <td class="px-5 py-2">Total</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ t.completed }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.revenue) }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ locale.money(t.ppp) }}</td>
+          <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ locale.money(t.after_kitchens) }}</td></tr></tfoot>
+        {% endif %}
+      </table>
+      </div>
+    </section>
+
+  </div>
+
+  {% endif %}
+</section>
+<script>
+  (function () {
+    function close(except) {
+      document.querySelectorAll('[data-kpi-details][open]').forEach(function (d) { if (d !== except) d.open = false; });
+    }
+    document.addEventListener('click', function (e) {
+      const own = e.target.closest('[data-kpi-details]');
+      close(own);
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(null); });
+    // A panel that would run off the right edge moves left to stay on screen.
+    document.querySelectorAll('[data-kpi-details]').forEach(function (d) {
+      d.addEventListener('toggle', function () {
+        const panel = d.querySelector('[data-kpi-panel]');
+        if (!panel || !d.open) return;
+        panel.style.left = '0px';
+        const over = panel.getBoundingClientRect().right - (document.documentElement.clientWidth - 12);
+        if (over > 0) panel.style.left = (-over) + 'px';
+      });
+    });
+  })();
+</script>
+{% endmacro %}

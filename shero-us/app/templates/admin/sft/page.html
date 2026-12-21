@@ -1,0 +1,121 @@
+{% extends "admin/sft/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% import "admin/sft/_bits.html" as sft %}
+{% set intro = {
+  'overview': 'How the course\'s WhatsApp leads are doing, and who is waiting for the team.',
+  'leads': 'Everyone who started the SFT journey, and where each one is.',
+  'customers': 'Everyone who paid: revenue, each payment and receipt, course access, and who is still to pay.',
+  'nudges': 'The automated WhatsApp follow-ups: when they go, who is in which flow, what was sent.',
+  'offers': 'Codes and launch prices for the course. A lead pays the best offer that applies.',
+  'replies': 'Who SFT answers, what starts it, and everything the bot says.',
+  'chat': 'Try the journey as a lead would. Nothing is sent on WhatsApp.',
+  'settings': 'The course, the team\'s numbers and Zoho.',
+} %}
+{% block title %}{{ tabs[tab] }}{% endblock %}
+{% block heading %}{{ tabs[tab] }}{% endblock %}
+{% block subheading %}
+  <p class="text-xs text-stone-500">{{ intro[tab] }}</p>
+{% endblock %}
+{% block actions %}
+  {% if tab in ('leads', 'customers') %}
+  {% set export_q = {'what': tab} %}
+  {% for k in ('view', 'q', 'source', 'reached', 'access') if q.get(k) %}{% set _ = export_q.update({k: q.get(k)}) %}{% endfor %}
+  {% set _ = export_q.update(rng.query()) %}
+  {# The CSV lists what the screen lists: the same count, not the CSV's own default. #}
+  {% if tab in ('leads', 'customers') %}{% set _ = export_q.update({'by': by}) %}{% endif %}
+  <a href="{{ url_for('admin_sft_export') }}?{{ export_q | urlencode }}" data-sft-export
+     class="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+    Download CSV</a>
+  {% endif %}
+  {% if tab == 'leads' %}
+  {# Missing leads from a CSV (app/sft/imports.py): the same columns as Download CSV. #}
+  <details class="relative" data-sft-import>
+    <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">
+      <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M12 21V9m0 0l-4 4m4-4l4 4M4 7V5a2 2 0 012-2h12a2 2 0 012 2v2"/></svg>
+      Upload CSV</summary>
+    <form method="post" action="{{ url_for('admin_sft_import') }}" enctype="multipart/form-data"
+          class="absolute right-0 z-20 mt-2 grid w-80 gap-3 rounded-xl bg-white p-4 text-left text-xs shadow-lg ring-1 ring-stone-200"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Uploading…';">
+      <p class="text-stone-600">Columns: <b>WhatsApp</b> (needed), Name, Email, Goal, Source, Source detail (as in Download CSV), and <b>Lead date</b>: when they came in (without it, the upload day). Numbers already in SFT are left as they are.</p>
+      <input type="file" name="file" accept=".csv,text/csv" required
+             class="block w-full text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700">
+      <label class="flex items-center justify-between gap-2 text-stone-600">Country code for 10-digit numbers
+        <input name="country_code" value="1" inputmode="numeric" class="w-16 rounded-lg border border-stone-300 px-2 py-1 text-xs"></label>
+      <fieldset class="flex items-center justify-between gap-2 text-stone-600">
+        <legend class="sr-only">Lead dates are in</legend>Lead dates are in
+        <span class="flex gap-2">
+          <label class="flex items-center gap-1"><input type="radio" name="zone" value="America/New_York" checked> New York</label>
+          <label class="flex items-center gap-1"><input type="radio" name="zone" value="Asia/Kolkata"> India</label>
+        </span></fieldset>
+      <p class="rounded-lg bg-amber-50 px-2.5 py-2 text-amber-900">Each new lead gets the first follow-up template on WhatsApp within about 5 minutes, then the nudges.</p>
+      <button class="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Upload and start follow-ups</button>
+    </form>
+  </details>
+  {% endif %}
+  {% if cfg.mode == 'live' %}{{ ui.badge('SFT live', 'good') }}
+  {% elif cfg.mode == 'test' %}{{ ui.badge('SFT test mode', 'warn') }}
+  {% else %}{{ ui.badge('SFT off') }}{% endif %}
+{% endblock %}
+
+{% block content %}
+{# Ad clicks neither bot recognised (app/sft/ad_clicks.py): nobody who clicked an
+   ad is out of sight; the team says once whose the ad is. #}
+{% for ad in unknown_ads %}
+<div class="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-sft-unknown-ad>
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div class="min-w-0 flex-1">
+      <p class="font-semibold">{{ ad.people }} {{ 'person' if ad.people == 1 else 'people' }} clicked an ad the bot does not recognise. Is it an SFT ad?</p>
+      <p class="mt-1 text-xs text-amber-900/80"><b class="font-semibold">{{ ad.headline or 'No headline' }}</b>{% if ad.body %} · {{ ad.body | truncate(160) }}{% endif %}</p>
+      <p class="mt-0.5 text-[11px] text-amber-900/70">Ad id {{ ad.ad_id }}{% if ad.url %} · <a class="underline" href="{{ ad.url }}" target="_blank" rel="noopener">Open the ad</a>{% endif %} · They got the general welcome menu and are not in Leads yet.</p>
+    </div>
+    <form method="post" action="{{ url_for('admin_sft_ad') }}" class="flex shrink-0 flex-wrap gap-2">
+      <input type="hidden" name="ad_id" value="{{ ad.ad_id }}">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <button name="action" value="sft" title="List this ad and add everyone who clicked it as a lead"
+              class="whitespace-nowrap rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">Yes, add {{ 'them' if ad.people != 1 else 'this lead' }} to SFT</button>
+      <button name="action" value="other" title="The ordering bot keeps this ad's chats"
+              class="whitespace-nowrap rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-stone-300 hover:bg-stone-50">No, it is a food ad</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+{% set notices = tab in ('overview', 'settings', 'replies') and (cfg.mode == 'off' or missing) %}
+{% if notices %}<div class="mb-5 space-y-3">{% endif %}
+{% if cfg.mode == 'off' and tab in ('overview', 'settings', 'replies') %}
+<div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  SFT is <b>off</b>: it answers nobody, and the ordering bot works exactly as before. Walk the journey in
+  <a class="font-semibold underline" href="{{ url('chat') }}">Test chat</a>, then switch it to Test or Live in
+  <a class="font-semibold underline" href="{{ url('replies') }}">Bot replies</a>.
+</div>
+{% endif %}
+{% if missing and tab in ('overview', 'settings', 'replies') %}
+<div class="rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600">
+  Before going live: {{ missing | join('; ') }}.
+</div>
+{% endif %}
+{% if notices %}</div>{% endif %}
+
+{% if ranged and not (tab == 'nudges' and q.get('section', 'rules') in ('rules', 'templates')) %}
+  {{ sft.range_bar(rng, presets, tab, {'view': q.get('view', ''), 'q': q.get('q', ''), 'source': q.get('source', ''),
+                                         'layout': q.get('layout', ''), 'section': q.get('section', ''),
+                                         'flow': q.get('flow', ''), 'access': q.get('access', ''),
+                                         'reached': q.get('reached', '')},
+                    bases=bases, by=by, by_default=by_default,
+                    basis_links=basis_links) }}
+{% endif %}
+
+{% include "admin/sft/tabs/" ~ tab ~ ".html" %}
+{% endblock %}
+
+{% block scripts %}
+{% if tab == 'chat' %}
+<script>
+  // Newest message in view, as in WhatsApp.
+  (function () { var chat = document.querySelector('[data-sft-chat]'); if (chat) chat.scrollTop = chat.scrollHeight; })();
+  // Ready to type on a computer; on a phone, no jump to the bottom and no keyboard popping up.
+  (function () { var say = document.querySelector('[data-sft-say]');
+    if (say && window.matchMedia('(min-width: 1024px)').matches) say.focus({preventScroll: true}); })();
+</script>
+{% endif %}
+{% endblock %}

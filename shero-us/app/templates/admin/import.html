@@ -1,0 +1,352 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Import{% endblock %}
+{% block heading %}Import menu{% endblock %}
+{% block subheading %}
+  <p class="text-xs text-stone-500">Upload the ERP's item exports, pull from Google Sheets, or upload a CSV</p>
+{% endblock %}
+
+{% block content %}
+<div class="grid gap-5 lg:grid-cols-3">
+
+  <div class="space-y-5 lg:col-span-2">
+
+    {% if prices %}
+    {% call ui.card('Check: what this sheet changes', prices.summary()) %}
+      <div class="space-y-4 text-sm" data-price-check>
+        <p class="text-xs text-stone-500">
+          Read from: {{ prices.tabs_used | join(', ') or 'no tab' }}.
+          {% if prices.tabs_skipped %}Skipped: {{ prices.tabs_skipped | join(', ') }}.{% endif %}
+          Nothing has been changed yet.
+        </p>
+
+        {% if prices.changes %}
+        <div class="overflow-x-auto rounded-lg border border-stone-200">
+          <table class="w-full text-xs" data-price-changes>
+            <thead class="bg-stone-50 text-left text-stone-500">
+              <tr>
+                <th class="px-3 py-2 font-medium">Dish</th>
+                <th class="px-3 py-2 text-right font-medium">PPP now</th>
+                <th class="px-3 py-2 text-right font-medium">New PPP</th>
+                {% if prices.update_mrp %}
+                <th class="px-3 py-2 text-right font-medium">MRP now</th>
+                <th class="px-3 py-2 text-right font-medium">New MRP</th>
+                {% endif %}
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-stone-100">
+              {% for c in prices.changes[:shown] %}
+              <tr>
+                <td class="px-3 py-1.5"><span class="text-stone-400">{{ c.cuisine }} ·</span> {{ c.name }}</td>
+                <td class="px-3 py-1.5 text-right tabular-nums text-stone-500">
+                  {{ locale.money(c.old_ppp) if c.old_ppp is not none else '—' }}</td>
+                <td class="px-3 py-1.5 text-right tabular-nums {% if c.new_ppp != c.old_ppp %}font-semibold text-brand-700{% endif %}">
+                  {{ locale.money(c.new_ppp) if c.new_ppp is not none else '—' }}</td>
+                {% if prices.update_mrp %}
+                <td class="px-3 py-1.5 text-right tabular-nums text-stone-500">{{ locale.money(c.old_mrp) }}</td>
+                <td class="px-3 py-1.5 text-right tabular-nums {% if c.new_mrp != c.old_mrp %}font-semibold text-brand-700{% endif %}">
+                  {{ locale.money(c.new_mrp) }}</td>
+                {% endif %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if prices.changes | length > shown %}
+          <p class="text-xs text-stone-500">…and {{ prices.changes | length - shown }} more.</p>
+        {% endif %}
+        {% else %}
+          <p class="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            Every dish found is already at the sheet's prices: nothing to update.</p>
+        {% endif %}
+
+        {% if prices.near %}
+        <details class="rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-700" data-price-near>
+          <summary class="cursor-pointer font-medium">
+            {{ prices.near | length }} sheet dish(es) matched by a near name: look these over</summary>
+          <p class="mt-2">Same category, same size, the name differs only in its bracketed notes.</p>
+          <ul class="mt-2 list-disc space-y-0.5 pl-5">
+            {% for name in prices.near[:shown] %}<li>{{ name }}</li>{% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+
+        {% if prices.not_found %}
+        <details class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-price-missing>
+          <summary class="cursor-pointer font-medium">
+            {{ prices.not_found | length }} sheet dish(es) not found on the menu: left alone</summary>
+          <p class="mt-2">A different name or pack size on the sheet, or a dish this menu doesn't
+            have. Fix the sheet, or set the PPP on the Menu page.</p>
+          <ul class="mt-2 list-disc space-y-0.5 pl-5">
+            {% for name in prices.not_found[:shown] %}<li>{{ name }}</li>{% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+
+        {% if prices.conflicts %}
+        <details class="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <summary class="cursor-pointer font-medium">
+            {{ prices.conflicts | length }} dish(es) listed twice with different prices: left alone</summary>
+          <ul class="mt-2 list-disc space-y-0.5 pl-5">
+            {% for name in prices.conflicts[:shown] %}<li>{{ name }}</li>{% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+
+        {% if prices.warnings %}
+        <details class="rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-700">
+          <summary class="cursor-pointer font-medium">{{ prices.warnings | length }} note(s)</summary>
+          <ul class="mt-2 list-disc space-y-0.5 pl-5">
+            {% for w in prices.warnings[:shown] %}<li>{{ w }}</li>{% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('admin_import_prices_apply') }}"
+              class="flex flex-wrap items-center gap-3" data-price-apply>
+          <input type="hidden" name="payload" value="{{ payload }}">
+          {% if prices.update_mrp %}<input type="hidden" name="update_mrp" value="on">{% endif %}
+          <button {% if not prices.changes %}disabled{% endif %}
+                  class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white
+                         hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50">
+            Update {{ prices.changes | length }} dish{{ '' if prices.changes | length == 1 else 'es' }}
+          </button>
+          <a href="{{ url_for('admin_import') }}" class="text-sm text-stone-500 hover:underline">Cancel</a>
+        </form>
+      </div>
+    {% endcall %}
+    {% endif %}
+
+    {% call ui.card('Bulk price update: PPP and MRP',
+                    'Updates the dishes already on the menu. Never adds, renames or hides a dish') %}
+      <form method="post" action="{{ url_for('admin_import_prices') }}"
+            enctype="multipart/form-data" class="space-y-4" data-price-upload>
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-stone-700">Google Sheet link</label>
+          <input name="sheet_url" placeholder="https://docs.google.com/spreadsheets/d/..."
+                 class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none
+                        focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <p class="mt-1.5 text-xs text-stone-500">
+            Shared as <strong>Anyone with the link can view</strong>. Or choose a file instead:
+          </p>
+          <input type="file" name="file" accept=".xlsx,.csv"
+                 class="mt-1.5 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm
+                        file:mr-3 file:rounded file:border-0 file:bg-stone-100
+                        file:px-3 file:py-1.5 file:text-xs file:font-medium">
+        </div>
+        <p class="text-xs text-stone-500">
+          One tab per cuisine, with a header row naming <strong>PPP</strong> and <strong>MRP</strong>
+          (in any column order) above its dishes. Dishes are matched to the menu by name within
+          their cuisine. Tabs named "Before …" are old prices and skipped.
+        </p>
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="update_mrp"
+                 class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+          <span>
+            Also update the selling price (MRP)
+            <span class="block text-xs text-stone-500">
+              Off: only the PPP (partner purchase price) changes; customers' prices stay as they are.
+            </span>
+          </span>
+        </label>
+        <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+          Check the prices
+        </button>
+        <p class="text-xs text-stone-500">Next you see every change before anything is saved.</p>
+      </form>
+    {% endcall %}
+
+    {% call ui.card('Upload ERP item exports (Excel)', 'One file = one cuisine: "Shero Home Food - Andhra.xlsx" becomes Andhra') %}
+      <form method="post" action="{{ url_for('admin_import_erp') }}"
+            enctype="multipart/form-data" class="space-y-4" data-erp-import>
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-stone-700">Excel files from the ERP</label>
+          <input type="file" name="files" multiple required
+                 accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                 class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm
+                        file:mr-3 file:rounded file:border-0 file:bg-stone-100
+                        file:px-3 file:py-1.5 file:text-xs file:font-medium">
+          <p class="mt-1.5 text-xs text-stone-500">
+            The "Item Details" export: Item_code, Name, Category, Brand, Description, image, &hellip;,
+            Mrp. Choose several files at once. <strong>Mrp</strong> is the price customers pay
+            ({{ locale.symbol() }}); <strong>Pp_price</strong>, where the export has it, is kept as cost.
+            The same item code updates the same dish.
+          </p>
+        </div>
+
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-stone-700">
+            Cuisine name <span class="font-normal text-stone-400">(optional, one file only)</span>
+          </label>
+          <input name="cuisine" placeholder="Taken from the file name"
+                 class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none
+                        focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+        </div>
+
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="replace"
+                 class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+          <span>
+            Replace the whole menu with these files
+            <span class="block text-xs text-stone-500">
+              Every dish that is not in them is <strong>deleted</strong>, with any category or
+              cuisine left empty. Past orders keep their own copy and are not affected.
+              Leave it off to add and update only.
+            </span>
+          </span>
+        </label>
+
+        {% if photos_waiting %}
+        <p class="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
+          {{ photos_waiting }} photo{{ '' if photos_waiting == 1 else 's' }} still being copied
+          from the ERP to our server, a batch every few minutes. Until then they load from the ERP.
+        </p>
+        {% endif %}
+
+        <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+          Upload and import
+        </button>
+      </form>
+    {% endcall %}
+
+    {% call ui.card('From Google Sheets', 'Every tab is imported as one cuisine') %}
+      <form method="post" action="{{ url_for('admin_import_sheet') }}" class="space-y-4">
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-stone-700">Sheet URL</label>
+          <input name="sheet_url" required
+                 placeholder="https://docs.google.com/spreadsheets/d/..."
+                 class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none
+                        focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <p class="mt-1.5 text-xs text-stone-500">
+            The sheet must be shared as <strong>Anyone with the link can view</strong>.
+          </p>
+        </div>
+
+        <label class="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="deactivate_missing" checked
+                 class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+          <span>
+            Hide items that are no longer in the sheet
+            <span class="block text-xs text-stone-500">
+              They are hidden from customers, never deleted, so past orders stay readable.
+            </span>
+          </span>
+        </label>
+
+        <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+          Import from sheet
+        </button>
+      </form>
+    {% endcall %}
+
+    {% call ui.card('Upload a CSV', 'One file = one cuisine') %}
+      <form method="post" action="{{ url_for('admin_import_csv') }}"
+            enctype="multipart/form-data" class="space-y-4">
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-stone-700">CSV file</label>
+          <input type="file" name="file" accept=".csv,text/csv" required
+                 class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm
+                        file:mr-3 file:rounded file:border-0 file:bg-stone-100
+                        file:px-3 file:py-1.5 file:text-xs file:font-medium">
+        </div>
+
+        <div>
+          <label class="mb-1.5 block text-sm font-medium text-stone-700">
+            Cuisine name <span class="font-normal text-stone-400">(optional)</span>
+          </label>
+          <input name="cuisine" placeholder="Chettinad"
+                 class="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none
+                        focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <p class="mt-1.5 text-xs text-stone-500">
+            Only needed if the file has no title row like "Chettinad Cuisine - USA Menu".
+          </p>
+        </div>
+
+        <label class="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="deactivate_missing"
+                 class="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500">
+          Hide items missing from this file
+        </label>
+
+        <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold hover:bg-stone-50">
+          Upload and import
+        </button>
+      </form>
+    {% endcall %}
+  </div>
+
+  <div class="space-y-5">
+    {% call ui.card('Currently loaded') %}
+      {% if cuisines %}
+        <div class="space-y-3">
+          {% for c in cuisines %}
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-sm font-medium">{{ c.name }}</div>
+              <div class="text-xs text-stone-500">
+                {{ counts[c.slug].categories }} categories ·
+                {{ counts[c.slug]['items'] }} items
+              </div>
+            </div>
+            {% if c.is_active %}{{ ui.badge('live', 'good') }}{% else %}{{ ui.badge('hidden', 'warn') }}{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        {{ ui.empty('Nothing imported yet.') }}
+      {% endif %}
+    {% endcall %}
+
+    {% call ui.card('Expected layout') %}
+      <div class="space-y-3 text-xs text-stone-600">
+        <p>Each tab should look like your existing sheet:</p>
+        <pre class="overflow-x-auto rounded-lg bg-stone-900 p-3 text-[10px] leading-relaxed text-stone-100">
+      Chettinad Cuisine - USA Menu
+
+  1   Sambar      Description  IMAGE  PPP   MRP
+  1   Drumstick   16 oz pack…         10.78 16.53
+  2   Beans       16 oz pack…          7.36 11.28
+
+  2   Rasam       Description  IMAGE  PPP   MRP
+  1   Tomato      …                    6.20  9.50</pre>
+        <ul class="space-y-1.5">
+          <li>A row is a <strong>category</strong> when the 4th column reads
+              "Description".</li>
+          <li><strong>MRP</strong> is charged to the customer.</li>
+          <li><strong>PPP</strong> (partner purchase price) is what the kitchen partner is paid,
+              kept for margin and never shown to customers.</li>
+          <li>Re-importing <strong>updates</strong> existing rows rather than
+              duplicating them.</li>
+        </ul>
+      </div>
+    {% endcall %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Show a price check or update is running (a big sheet takes a moment).
+  document.querySelectorAll('form[data-price-upload], form[data-price-apply]').forEach(form => {
+    form.addEventListener('submit', () => {
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.textContent = form.hasAttribute('data-price-apply') ? 'Updating…' : 'Checking…';
+    });
+  });
+
+  // Confirm before a whole-menu replace, and show the import is running.
+  document.querySelectorAll('form[data-erp-import]').forEach(form => {
+    form.addEventListener('submit', event => {
+      const replace = form.querySelector('input[name="replace"]');
+      if (replace && replace.checked && !confirm('Delete every dish that is not in these files?')) {
+        event.preventDefault();
+        return;
+      }
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.textContent = 'Importing…';
+    });
+  });
+</script>
+{% endblock %}

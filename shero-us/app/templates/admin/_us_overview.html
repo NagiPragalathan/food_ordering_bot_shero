@@ -1,0 +1,691 @@
+{# The SMO US Dashboard's performance overview (owner, 18 Dec 2026): the
+   owner's layout, built from services/performance.py (`us.perf`, from
+   admin/routes/dashboard.py overview()). Order figures are the whole US
+   business's on the channel switch; leads, spend, CPL, ROAS and the funnels
+   are the WhatsApp bot's. Imported by _us_channels.html, which passes its kpi
+   macro so every card reads alike. #}
+
+{% macro pct(value) %}{% if value is none %}—{% else %}{{ '%g' | format(value | float) }}%{% endif %}{% endmacro %}
+
+{% macro head(title, sub=None, right=None) %}
+<header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-stone-100 px-5 py-3">
+  <div class="min-w-0">
+    <h2 class="text-sm font-semibold text-stone-900">{{ title }}</h2>
+    {% if sub %}<p class="mt-0.5 text-xs text-stone-500">{{ sub }}</p>{% endif %}
+  </div>
+  {% if right %}{{ right }}{% endif %}
+</header>
+{% endmacro %}
+
+{% macro steps(f, kind, funnel_query) %}
+{# One funnel: each step's bar against the first step, its count and share,
+   then where most people were lost. #}
+<ol class="space-y-2.5">
+  {% for s in f.steps %}
+  {% set cells %}
+    <span class="truncate font-medium text-stone-700 {{ 'group-hover:text-brand-700 group-hover:underline' if s.href }}" title="{{ s.meaning or s.stage }}">{{ s.stage }}</span>
+    <div class="h-3 overflow-hidden rounded-full bg-stone-100" aria-hidden="true">
+      <div class="h-full rounded-full bg-brand-500" style="width: {{ '%.1f' | format(s.bar) }}%"></div>
+    </div>
+    <span class="whitespace-nowrap text-right tabular-nums text-stone-900">{{ s.count }}{% if s.share is not none %} <span class="text-stone-500">({{ pct(s.share) }})</span>{% endif %}</span>
+  {% endset %}
+  {% set row = 'grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5.5rem] items-center gap-3 text-xs' %}
+  {% if s.href %}
+  {# The whole row opens the people this step counted (owner, 18 Dec 2026);
+     a reorder step still shows who is in it on hover. #}
+  {% set who = 'customer' if kind == 'reorder' else 'lead' %}
+  <li data-{{ kind }}-step="{{ s.stage }}">
+    <a href="{{ url_for('admin_customers') }}?{{ s.href }}" class="group {{ row }} -mx-2 rounded-lg px-2 py-0.5 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+       {% if kind != 'reorder' %}title="{{ s.stage }}: see these {{ s.count }} {{ who }}{{ 's' if s.count != 1 }}"{% endif %}
+       data-funnel-link="{{ kind }}">{{ cells }}</a>
+  {% else %}
+  <li class="{{ row }}" data-{{ kind }}-step="{{ s.stage }}" {% if kind == 'reorder' %}tabindex="0"{% endif %}>
+    {{ cells }}
+  {% endif %}
+    {% if kind == 'reorder' and s.people %}
+    <div class="rf-tip text-xs" role="tooltip" data-reorder-tip>
+      <p class="text-stone-700">{{ s.meaning }}</p>
+      <p class="mt-2 font-semibold text-stone-800">{{ s.count }} customer{{ 's' if s.count != 1 }}{% if not s.last and s.stopped_here %} · {{ s.stopped_here }} stopped here{% endif %}</p>
+      <ul class="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
+        {% for p in s.people %}
+        <li class="flex items-baseline justify-between gap-2">
+          <a href="{{ url_for('admin_customers') }}?customer={{ p.id }}" class="truncate text-stone-800 hover:text-brand-700 hover:underline">{{ p.name }}</a>
+          <span class="whitespace-nowrap text-stone-400">…{{ p.phone }}{% if not s.last and p.stopped == s.step %} · <span class="font-semibold text-amber-700">stopped here</span>{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="mt-2 text-[11px] text-stone-500">Click the step to see them all on Customers.</p>
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% if f.drop %}
+<p class="mt-4 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-largest-drop>
+  <svg class="mt-px h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+  <span><b>Largest drop:</b> {{ f.drop.lost }} from {{ f.drop.from }} to {{ f.drop.to }}</span>
+</p>
+{% endif %}
+{% endmacro %}
+
+{% macro overview(us, kpi, locale, ui, request, stats, ads, funnel_query, current_user) %}
+{% set p = us.perf %}
+{% set k = p.kpis %}
+{% set money = locale.money %}
+{% set orders_url = url_for('admin_all_orders') ~ '?' ~ us.query %}
+{% set box = 'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card' %}
+{% set bot_only = 'WhatsApp bot only' %}
+{% set no_meta = 'Meta not connected' if ads is none else ('Meta could not be read' if ads.error else '') %}
+
+{# 1. The KPI row: seven cards, every one the same height; each opens its list. #}
+{# Two rows at every width (owner, 18 Dec 2026): spend, leads and orders
+   first; new and repeat orders, revenue and ROAS under them. #}
+{% set cards = {} %}
+  {% set _ = cards.update({'ad-spend': kpi('ad-spend', 'Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—',
+         ('Meta ads' if k.ad_spend is not none else (no_meta or bot_only)) if p.bot else bot_only, '#meta-campaigns',
+         [('Meta ads, WhatsApp bot campaigns, in these dates', money(k.ad_spend) if k.ad_spend is not none else '—'),
+          ('The website and party orders have no ad spend here', '')])}) %}
+  {% if p.bot %}
+  {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
+  {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
+  {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
+  {% set _ = cards.update({'leads': kpi('leads', 'Total leads', k.leads,
+         ['SMO %d · Website —' | format(k.leads), lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
+         url_for('admin_customers') ~ '?' ~ us.leads_query,
+         [('WhatsApp bot (SMO)', k.leads), ('Website: not reported to the dashboard', '—')] + src
+         + ([("Campaign split unavailable: Meta's ad list could not be read; it is tried again every 10 minutes", '')]
+            if stats.meta_split_unknown else [('From our Meta campaigns', stats.meta_leads)])
+         + [('Uploaded people, not counted', stats.uploaded)], tone='accent')}) %}
+  {% else %}
+  {% set _ = cards.update({'leads': kpi('leads', 'Total leads', '—', bot_only, url_for('admin_customers') ~ '?' ~ us.leads_query,
+         [('Leads are the WhatsApp bot\'s; the website reports none to the dashboard', '')])}) %}
+  {% endif %}
+  {% set _ = cards.update({'cpl': kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ total leads' if p.bot else bot_only, '#meta-campaigns',
+         [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ total leads', k.leads if k.leads is not none else '—'),
+          ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')])}) %}
+  {% set _ = cards.update({'booked': kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
+         [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),
+          ('Completed on the delivery day; open and cancelled on the day placed (US Eastern)', '')])}) %}
+  {% set _ = cards.update({'delivered': kpi('delivered', 'Delivered Orders', k.delivered,
+         ('SMO %d · Web %d · Party %d' | format(us.combined.by_channel.smo.completed, us.combined.by_channel.website.completed, us.combined.by_channel.party.completed)) if us.channel == 'all' else 'paid and delivered',
+         orders_url ~ '&bucket=completed',
+         [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),
+          ('Party', us.combined.by_channel.party.completed), ('Counted on the delivery day, US Eastern', '')])}) %}
+  {% set t = us.combined.total %}
+  {# New and repeat orders (owner, 18 Dec 2026): delivered orders of a
+     customer's first order ever, or of one who had ordered before; any
+     channel, matched on the phone. #}
+  {% set _ = cards.update({'new-orders': kpi('new-orders', 'New Orders', t.new_customers,
+         ('%s · %s of delivered' | format(money(t.new_revenue), pct(p.mix.new.share))) if t.completed else 'first order ever',
+         orders_url ~ '&bucket=completed&customer=new',
+         [("Delivered orders that were the customer's first order ever", t.new_customers),
+          ('Their revenue', money(t.new_revenue)),
+          ('Repeat orders (ordered before)', t.existing_customers),
+          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent')}) %}
+  {% set _ = cards.update({'repeat-orders': kpi('repeat-orders', 'Repeat Orders', t.existing_customers,
+         ('%s · %s of delivered' | format(money(t.existing_revenue), pct(p.mix.existing.share))) if t.completed else 'ordered before',
+         orders_url ~ '&bucket=completed&customer=existing',
+         [('Delivered orders of customers who ordered before', t.existing_customers),
+          ('Their revenue', money(t.existing_revenue)),
+          ('First-ever orders (new customers)', t.new_customers),
+          ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent')}) %}
+  {% set _ = cards.update({'revenue': kpi('revenue', 'Revenue', money(k.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
+         [('What customers paid (delivered orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
+         + ([('WhatsApp (SMO)', money(us.combined.by_channel.smo.revenue)), ('Website', money(us.combined.by_channel.website.revenue)),
+             ('Party', money(us.combined.by_channel.party.revenue))] if us.channel == 'all' else []), tone='good')}) %}
+  {% set _ = cards.update({'roas': kpi('roas', 'ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—',
+         'revenue ÷ ad spend' if p.bot else bot_only, '#meta-campaigns',
+         [('Revenue (every channel shown)', money(k.revenue)), ('÷ Meta ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'),
+          ('Website and party revenue are counted against the bot\'s ads too', '')])}) %}
+  {# Cost per order (owner, 18 Dec 2026: the card from before, back): the
+     bot's ad spend over the bot's own delivered orders. #}
+  {% set bot_done = us.combined.by_channel.smo.completed %}
+  {% set _ = cards.update({'cost-per-order': kpi('cost-per-order', 'Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—',
+         ('ad spend ÷ %d WhatsApp delivered' | format(bot_done)) if p.bot else bot_only, '#meta-campaigns',
+         [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ WhatsApp bot (SMO) delivered orders', bot_done),
+          ('Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—'),
+          ('Website and party orders are left out: the ads are the bot\'s', '')])}) %}
+  {# Conversion (owner, 21 Dec 2026, every dashboard): total delivered orders
+     ÷ total leads. Leads are the bot's, so the bot's own rate is in Details. #}
+  {% set conversion = (100 * k.delivered / k.leads) if p.bot and k.leads else none %}
+  {% set bot_conversion = (100 * bot_done / k.leads) if p.bot and k.leads else none %}
+  {% set _ = cards.update({'conversion': kpi('conversion', 'Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—',
+         ('%d delivered ÷ %d leads' | format(k.delivered, k.leads or 0)) if p.bot else bot_only, orders_url ~ '&bucket=completed',
+         [('Delivered orders', k.delivered), ('÷ Total leads', k.leads if p.bot and k.leads is not none else '—'),
+          ('= Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—'),
+          ('WhatsApp bot (SMO) delivered only', bot_done),
+          ('= WhatsApp conversion', ('%.1f%%' | format(bot_conversion)) if bot_conversion is not none else '—'),
+          ('Leads are the WhatsApp bot\'s; website and party delivered orders are counted in the total too', '')], tone='good')}) %}
+{{ kpi_rows(cards, p.kpi_order, p.arrange_url) }}
+
+{{ modules(p, locale, ui, request, current_user) }}
+{% endmacro %}
+
+{# The KPI cards in two rows (5, then the rest), in the business's saved order
+   (owner, 18 Dec 2026: "let team arrange the KPI cards order drag and move";
+   one order per business, the whole team's). `cards` is {key: card}; an
+   admin gets "Arrange cards": drag a card, or move it with its arrows, then
+   Save order (admin/routes/dashboard.py kpi_order_save). #}
+{% macro kpi_rows(cards, order, arrange_url, extra_attr='', split=5) %}
+{# `split`: cards in the first row (5; SFT and Party without ad cards: 3 and 3). #}
+{% set cols = {3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6'} %}
+{% set order = order | select('in', cards) | list %}
+<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board {{ extra_attr }}
+     {% if arrange_url %}data-save-url="{{ arrange_url }}"{% endif %}>
+  {% if arrange_url %}
+  <div class="flex flex-wrap items-center justify-end gap-2 text-xs" data-kpi-tools>
+    <span class="mr-auto hidden text-stone-600" data-kpi-hint>Drag a card to its place, or use its arrows. Saved for everyone on this dashboard.</span>
+    <span class="hidden font-semibold" role="status" aria-live="polite" data-kpi-status></span>
+    <button type="button" data-kpi-arrange class="rounded-lg px-3 py-1.5 font-semibold text-brand-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Arrange cards</button>
+    <button type="button" data-kpi-reset class="hidden rounded-lg px-3 py-1.5 font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Reset to default</button>
+    <button type="button" data-kpi-cancel class="hidden rounded-lg px-3 py-1.5 font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+    <button type="button" data-kpi-save class="hidden rounded-lg bg-brand-600 px-3 py-1.5 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Save order</button>
+  </div>
+  {% endif %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[split] }}" data-kpi-row="1">
+    {% for key in order[:split] %}{{ cards[key] }}{% endfor %}
+  </div>
+  {% if order[split:] %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[[order[split:] | length, 3] | max] if order[split:] | length <= 6 else cols[5] }}" data-kpi-row="2">
+    {% for key in order[split:] %}{{ cards[key] }}{% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% if arrange_url %}
+<script>
+  (function () {
+    const board = document.currentScript.previousElementSibling;
+    if (!board || !board.hasAttribute('data-kpi-board')) return;
+    const rows = [board.querySelector('[data-kpi-row="1"]'), board.querySelector('[data-kpi-row="2"]')];
+    const $ = function (sel) { return board.querySelector(sel); };
+    const cards = function () { return Array.from(board.querySelectorAll('[data-kpi-row] > [data-us-card]')); };
+    const keys = function () { return cards().map(function (c) { return c.dataset.usCard; }); };
+    let editing = false, start = keys(), dragged = null;
+
+    // Five in the first row, the rest in the second, whatever the order.
+    function flow(list) {
+      list.forEach(function (card, i) { rows[i < 5 ? 0 : 1].appendChild(card); });
+    }
+    function move(card, by) {
+      const list = cards(), i = list.indexOf(card), j = i + by;
+      if (j < 0 || j >= list.length) return;
+      list.splice(i, 1);
+      list.splice(j, 0, card);
+      flow(list);
+      card.querySelector('[data-kpi-move="' + (by < 0 ? 'left' : 'right') + '"]').focus();
+    }
+    function say(text, bad) {
+      const s = $('[data-kpi-status]');
+      s.textContent = text;
+      s.className = 'font-semibold ' + (bad ? 'text-red-700' : 'text-emerald-700');
+    }
+    function tools(on) {
+      editing = on;
+      ['[data-kpi-reset]', '[data-kpi-cancel]', '[data-kpi-save]', '[data-kpi-hint]'].forEach(function (sel) {
+        $(sel).classList.toggle('hidden', !on);
+      });
+      $('[data-kpi-arrange]').classList.toggle('hidden', on);
+      cards().forEach(function (card) {
+        card.draggable = on;
+        card.classList.toggle('cursor-move', on);
+        card.querySelector('a').classList.toggle('ring-2', on);
+        card.querySelector('a').classList.toggle('ring-brand-300', on);
+        let bar = card.querySelector('[data-kpi-mover]');
+        if (on && !bar) {
+          const name = card.querySelector('a > div').textContent.trim();
+          bar = document.createElement('div');
+          bar.setAttribute('data-kpi-mover', '');
+          bar.className = 'absolute right-2 top-2 z-10 flex gap-1';
+          bar.innerHTML = '<button type="button" data-kpi-move="left" class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-stone-700 shadow ring-1 ring-stone-200 hover:bg-stone-50">&larr;</button>' +
+                          '<button type="button" data-kpi-move="right" class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-stone-700 shadow ring-1 ring-stone-200 hover:bg-stone-50">&rarr;</button>';
+          bar.children[0].setAttribute('aria-label', 'Move ' + name + ' earlier');
+          bar.children[1].setAttribute('aria-label', 'Move ' + name + ' later');
+          bar.children[0].addEventListener('click', function (e) { e.preventDefault(); move(card, -1); });
+          bar.children[1].addEventListener('click', function (e) { e.preventDefault(); move(card, 1); });
+          card.appendChild(bar);
+        }
+        if (bar) bar.classList.toggle('hidden', !on);
+      });
+    }
+    // While arranging, a card is not a link (a click would leave the page).
+    board.addEventListener('click', function (e) {
+      if (editing && e.target.closest('[data-us-card] a')) e.preventDefault();
+    }, true);
+    board.addEventListener('dragstart', function (e) {
+      const card = e.target.closest && e.target.closest('[data-us-card]');
+      if (!editing || !card) return;
+      dragged = card;
+      card.classList.add('opacity-50');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.usCard);
+    });
+    board.addEventListener('dragover', function (e) {
+      if (!editing || !dragged) return;
+      const over = e.target.closest('[data-us-card]');
+      e.preventDefault();
+      if (!over || over === dragged) return;
+      const list = cards(), r = over.getBoundingClientRect();
+      list.splice(list.indexOf(dragged), 1);
+      const at = list.indexOf(over) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+      list.splice(at, 0, dragged);
+      flow(list);
+    });
+    board.addEventListener('drop', function (e) { if (editing) e.preventDefault(); });
+    board.addEventListener('dragend', function () {
+      if (dragged) dragged.classList.remove('opacity-50');
+      dragged = null;
+    });
+    function post(body) {
+      return fetch(board.dataset.saveUrl, {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      }).then(function (r) { return r.json().then(function (d) { return {ok: r.ok && d.ok, data: d}; }); });
+    }
+    $('[data-kpi-arrange]').addEventListener('click', function () { start = keys(); say('', false); tools(true); });
+    $('[data-kpi-cancel]').addEventListener('click', function () {
+      const byKey = {};
+      cards().forEach(function (c) { byKey[c.dataset.usCard] = c; });
+      flow(start.map(function (k) { return byKey[k]; }));
+      tools(false);
+    });
+    $('[data-kpi-save]').addEventListener('click', function () {
+      const button = this;
+      button.disabled = true;
+      post({order: keys()}).then(function (res) {
+        button.disabled = false;
+        if (!res.ok) { say(res.data.error || 'Not saved. Try again.', true); return; }
+        start = keys();
+        tools(false);
+        say('Order saved for everyone.', false);
+      }).catch(function () { button.disabled = false; say('Not saved: the server could not be reached.', true); });
+    });
+    $('[data-kpi-reset]').addEventListener('click', function () {
+      post({reset: true}).then(function (res) {
+        if (!res.ok) { say(res.data.error || 'Not reset. Try again.', true); return; }
+        const byKey = {};
+        cards().forEach(function (c) { byKey[c.dataset.usCard] = c; });
+        flow(res.data.order.map(function (k) { return byKey[k]; }).filter(Boolean));
+        start = keys();
+        tools(false);
+        say('Default order back for everyone.', false);
+      }).catch(function () { say('Not reset: the server could not be reached.', true); });
+    });
+  })();
+</script>
+{% endif %}
+{% endmacro %}
+
+{# Everything below the KPI row, shared by SMO US and SMO India: it reads only
+   `p` (admin/routes/dashboard.py overview()), whose links and wording say
+   which business's rules its figures follow. #}
+{# Target vs achievement with run rate (owner, 21 Dec 2026), shared by SMO US,
+   SMO India and SFT. `goal` from services/targets.for_range; `label`/`word`
+   name the counted unit (Orders delivered / Enrolments). #}
+{% macro target_card(goal, money, month_query, settings_href, box, label='Orders delivered', word='orders', month_goal=none) %}
+  <section class="{{ box }}" data-target-achievement>
+    {{ head('Target vs. achievement', 'Monthly targets, for the dates picked') }}
+    {% if goal %}
+    {# From the 1st of a month the target is the whole month's, constant (owner,
+       19 Dec 2026); other dates get each month's share for their days. #}
+    {% set part = goal.month_view and not goal.whole_months %}
+    <div class="overflow-x-auto no-scrollbar">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <tr><th class="px-5 py-2 font-semibold">Metric</th>
+            <th class="whitespace-nowrap px-3 py-2 text-right font-semibold">{{ (goal.month.strftime('%b') ~ ' target') if goal.month_view else 'Target' }}</th>
+            <th class="px-3 py-2 text-right font-semibold">Actual</th><th class="px-3 py-2 text-right font-semibold">Achieved</th>
+            {% if goal.forecast_days %}<th class="whitespace-nowrap px-3 py-2 text-right font-semibold">Run rate</th>{% endif %}
+            <th class="px-5 py-2 text-right font-semibold">Gap</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for line in goal.lines %}
+        {% set is_money = line.metric == 'revenue' %}
+        <tr data-target-row="{{ line.metric }}">
+          <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ 'Revenue' if is_money else label }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(line.target) if is_money else line.target }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ money(line.actual) if is_money else line.actual | int }}</td>
+          <td class="px-3 py-2 text-right">
+            {% if line.achieved is not none %}
+            <span class="inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums {{ 'bg-emerald-50 text-emerald-700' if line.achieved >= 100 else 'bg-amber-50 text-amber-800' }}">{{ line.achieved }}%</span>
+            {% else %}—{% endif %}
+          </td>
+          {% if goal.forecast_days %}
+          {% set rr = line.run_rate_pct %}
+          <td class="whitespace-nowrap px-3 py-2 text-right" data-run-rate="{{ line.metric }}">
+            <div class="tabular-nums text-stone-900">{{ money(line.forecast) if is_money else line.forecast | int }}
+              {% if rr is not none %}<span class="ml-1 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold {{ 'bg-emerald-50 text-emerald-700' if rr >= 100 else ('bg-amber-50 text-amber-800' if rr >= 80 else 'bg-red-50 text-red-700') }}">{{ rr }}%</span>{% endif %}</div>
+            <div class="text-[11px] text-stone-500" data-run-rate-day>{{ money(line.per_day) if is_money else line.per_day }}/day{% if line.need_per_day is not none %}, need {{ money(line.need_per_day) if is_money else line.need_per_day }}{% endif %}</div>
+          </td>
+          {% endif %}
+          <td class="whitespace-nowrap px-5 py-2 text-right text-xs text-stone-600">
+            {% if line.gap > 0 %}{{ money(line.gap) if is_money else line.gap | int }} remaining
+            {% elif line.gap < 0 %}{{ money(-line.gap) if is_money else (-line.gap) | int }} above target
+            {% else %}on target{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="space-y-1 border-t border-stone-100 px-5 py-3 text-xs text-stone-500" data-target-note>
+      {% if goal.forecast_days %}
+      <p data-target-forecast>Run rate: where we end by {{ goal.forecast_to.strftime('%d %b') }} at the pace of the {{ goal.forecast_days[0] }} of {{ goal.forecast_days[1] }} days so far, and its share of the target{% for line in goal.lines if line.goal is not none and line.goal != line.target %} ({{ 'revenue ' ~ money(line.goal) if line.metric == 'revenue' else (line.goal | int) ~ ' ' ~ word }}){% endfor %}. Under it: the pace a day now, and what each day left needs to make the target.</p>
+      {% endif %}
+      <p>{% if goal.whole_months %}Targets for these months.{% elif part %}<span data-month-view>{{ goal.month.strftime('%B') }}'s targets for the whole month. Its share for these {{ goal.days }} of {{ goal.month_days }} days: {% for line in goal.lines %}{{ money(line.to_date) if line.metric == 'revenue' else (line.to_date | int) ~ ' ' ~ word }}{{ ', ' if not loop.last }}{% endfor %}.</span>{% else %}Each month's target spread over its days: {{ goal.days_with_target }} of these {{ goal.days }} days have one.{% endif %}
+        {% if month_query %}<a href="?{{ month_query }}" class="font-semibold text-brand-700 hover:text-brand-800">Select this month for a forecast</a>.{% endif %}
+        {% if settings_href %}<a href="{{ settings_href }}" class="font-semibold text-brand-700 hover:text-brand-800">Change targets</a>{% endif %}</p>
+    </div>
+    {% elif not month_goal %}
+    <div class="p-5 text-xs text-stone-500" data-target-unset>
+      No monthly target is set for these dates.
+      {% if settings_href %}<a href="{{ settings_href }}" class="font-semibold text-brand-700 hover:text-brand-800">Set monthly targets in Settings</a>{% endif %}
+    </div>
+    {% endif %}
+    {% if month_goal and month_goal.forecast_days %}
+    {# The dates picked give no run rate (All time, other months): this month's. #}
+    <div class="border-t border-stone-100" data-month-run-rate>
+      <p class="px-5 pt-3 text-[11px] font-semibold uppercase tracking-wide text-stone-500">{{ month_goal.month.strftime('%B') }} run rate · {{ month_goal.forecast_days[0] }} of {{ month_goal.forecast_days[1] }} days</p>
+      <div class="overflow-x-auto no-scrollbar">
+      <table class="w-full text-sm">
+        <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+          <tr><th class="px-5 py-2 font-semibold">Metric</th><th class="px-3 py-2 text-right font-semibold">Target</th>
+              <th class="whitespace-nowrap px-3 py-2 text-right font-semibold">So far</th><th class="whitespace-nowrap px-5 py-2 text-right font-semibold">Run rate</th></tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for line in month_goal.lines %}
+          {% set is_money = line.metric == 'revenue' %}
+          {% set rr = line.run_rate_pct %}
+          <tr data-month-run-rate-row="{{ line.metric }}">
+            <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ 'Revenue' if is_money else label }}</td>
+            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(line.goal) if is_money else line.goal | int }}</td>
+            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ money(line.actual) if is_money else line.actual | int }}</td>
+            <td class="whitespace-nowrap px-5 py-2 text-right">
+              <div class="tabular-nums text-stone-900">{{ money(line.forecast) if is_money else line.forecast | int }}
+                {% if rr is not none %}<span class="ml-1 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold {{ 'bg-emerald-50 text-emerald-700' if rr >= 100 else ('bg-amber-50 text-amber-800' if rr >= 80 else 'bg-red-50 text-red-700') }}">{{ rr }}%</span>{% endif %}</div>
+              <div class="text-[11px] text-stone-500">{{ money(line.per_day) if is_money else line.per_day }}/day{% if line.need_per_day is not none %}, need {{ money(line.need_per_day) if is_money else line.need_per_day }}{% endif %}</div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <p class="px-5 pb-3 text-xs text-stone-500">Where {{ month_goal.month.strftime('%B') }} ends at the pace of its days so far, and its share of the month's target.</p>
+    </div>
+    {% endif %}
+  </section>
+{% endmacro %}
+
+{% macro modules(p, locale, ui, request, current_user) %}
+{% set money = locale.money %}
+{% set box = 'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card' %}
+{% set w = p.words %}
+{# 2. Order status and customer mix. #}
+<div class="mt-3 grid gap-3 lg:grid-cols-5">
+  {% set st = p.status %}
+  <section class="{{ box }} lg:col-span-3" data-order-status>
+    {{ head('Order status', '%d booked in these dates' | format(st.booked)) }}
+    <div class="p-5">
+      {% if st.booked %}
+      {% set tones = {'delivered': 'bg-brand-600 text-white', 'open': 'bg-amber-100 text-amber-900', 'cancelled': 'bg-red-100 text-red-800'} %}
+      <div class="flex h-9 overflow-hidden rounded-lg text-xs font-semibold" role="img"
+           aria-label="{% for part in st.parts %}{{ part.label }} {{ part.count }} ({{ pct(part.share) }}){{ ', ' if not loop.last }}{% endfor %}">
+        {% for part in st.parts if part.count %}
+        <div class="flex min-w-0 items-center justify-center px-2 {{ tones[part.key] }}" style="width: {{ part.share }}%" title="{{ part.label }} {{ part.count }} ({{ pct(part.share) }})" data-status-part="{{ part.key }}">
+          {# A narrow segment keeps its colour only: the legend below has its numbers. #}
+          {% if part.share >= 12 %}<span class="truncate">{{ part.label }} {{ part.count }} ({{ pct(part.share) }})</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      <dl class="mt-3 grid grid-cols-3 gap-2 text-xs">
+        {% for part in st.parts %}
+        <div><dt class="text-stone-500">{{ part.label }}</dt><dd class="font-semibold tabular-nums text-stone-900">{{ part.count }} <span class="font-normal text-stone-500">· {{ pct(part.share) }}</span></dd></div>
+        {% endfor %}
+      </dl>
+      <div class="mt-3 flex flex-wrap gap-2 text-xs">
+        <a href="{{ p.links.open }}" class="rounded-lg bg-amber-50 px-3 py-1.5 text-amber-900 hover:bg-amber-100" data-status-open>
+          <b>Open:</b> {{ st.open_note }}</a>
+        <a href="{{ p.links.cancelled }}" class="rounded-lg bg-red-50 px-3 py-1.5 text-red-800 hover:bg-red-100" data-status-cancelled>
+          <b>Cancelled:</b> {{ st.cancelled_note }}</a>
+        {% for href, note in st.more_notes %}
+        {% if href %}<a href="{{ href }}" class="rounded-lg bg-stone-100 px-3 py-1.5 text-stone-700 hover:bg-stone-200" data-status-note>{{ note }}</a>
+        {% else %}<span class="rounded-lg bg-stone-100 px-3 py-1.5 text-stone-700" data-status-note>{{ note }}</span>{% endif %}
+        {% endfor %}
+        {% if p.bot and st.refunds %}
+        <span class="rounded-lg bg-stone-100 px-3 py-1.5 text-stone-700" data-status-refunds>{{ st.refunds }} WhatsApp refund{{ 's' if st.refunds != 1 }} {{ money(st.refunded) }}</span>
+        {% endif %}
+      </div>
+      {% else %}
+      <p class="text-xs text-stone-500">No orders in these dates.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% set mix = p.mix %}
+  <section class="{{ box }} lg:col-span-2" data-customer-mix>
+    {{ head('Customer mix', w.mix) }}
+    <div class="p-5">
+      {% if mix.total %}
+      <div class="flex h-9 overflow-hidden rounded-lg text-xs font-semibold" role="img"
+           aria-label="New customers {{ pct(mix.new.share) }}, existing customers {{ pct(mix.existing.share) }}">
+        {% if mix.new.orders %}<div class="flex min-w-0 items-center justify-center bg-brand-600 px-2 text-white" style="width: {{ mix.new.share }}%" title="New customers {{ pct(mix.new.share) }}">{% if mix.new.share >= 12 %}<span class="truncate">{{ pct(mix.new.share) }}</span>{% endif %}</div>{% endif %}
+        {% if mix.existing.orders %}<div class="flex min-w-0 items-center justify-center bg-brand-100 px-2 text-brand-900" style="width: {{ mix.existing.share }}%" title="Existing customers {{ pct(mix.existing.share) }}">{% if mix.existing.share >= 12 %}<span class="truncate">{{ pct(mix.existing.share) }}</span>{% endif %}</div>{% endif %}
+      </div>
+      <ul class="mt-4 space-y-2 text-xs">
+        <li class="flex items-center justify-between gap-3" data-mix="new">
+          <a href="{{ p.links.new }}" class="flex items-center gap-2 text-stone-700 hover:text-brand-700">
+            <span class="h-3 w-3 shrink-0 rounded-sm bg-brand-600" aria-hidden="true"></span>New customers: <b class="tabular-nums">{{ mix.new.orders }}</b> {{ w.order }}{{ 's' if mix.new.orders != 1 }}</a>
+          <span class="whitespace-nowrap tabular-nums text-stone-900">{{ money(mix.new.revenue) }}</span>
+        </li>
+        <li class="flex items-center justify-between gap-3" data-mix="existing">
+          <a href="{{ p.links.existing }}" class="flex items-center gap-2 text-stone-700 hover:text-brand-700">
+            <span class="h-3 w-3 shrink-0 rounded-sm bg-brand-100 ring-1 ring-inset ring-brand-200" aria-hidden="true"></span>Existing customers: <b class="tabular-nums">{{ mix.existing.orders }}</b> {{ w.order }}{{ 's' if mix.existing.orders != 1 }}</a>
+          <span class="whitespace-nowrap tabular-nums text-stone-900">{{ money(mix.existing.revenue) }}</span>
+        </li>
+      </ul>
+      {% else %}
+      <p class="text-xs text-stone-500">{{ w.none }}</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+{# 3. Cuisine contribution and target vs achievement. #}
+<div class="mt-3 grid gap-3 lg:grid-cols-2">
+  <section class="{{ box }}" data-cuisine-contribution>
+    {{ head('Cuisine contribution', w.cuisine) }}
+    <div class="overflow-x-auto no-scrollbar">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <tr><th class="px-5 py-2 font-semibold">Cuisine</th><th class="w-2/5 px-3 py-2 font-semibold"><span class="sr-only">Share of revenue</span></th>
+            <th class="px-3 py-2 text-right font-semibold">Revenue</th><th class="px-5 py-2 text-right font-semibold">Orders</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in p.cuisines %}
+        <tr data-cuisine-row="{{ row.cuisine }}">
+          <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ row.cuisine }}</td>
+          <td class="px-3 py-2"><div class="h-2.5 min-w-[4rem] overflow-hidden rounded-full bg-stone-100" title="{{ pct(row.share) }} of revenue"><div class="h-full rounded-full bg-brand-500" style="width: {{ '%.1f' | format(row.bar) }}%"></div></div></td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ money(row.revenue) }}</td>
+          <td class="px-5 py-2 text-right tabular-nums text-stone-600">{{ row.orders }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="px-5 py-3 text-xs text-stone-500">{{ w.none }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  {{ target_card(p.target, money, p.month_query, url_for('admin_settings') ~ '#targets' if current_user.is_admin else none, box, month_goal=p.month_goal) }}
+</div>
+
+{# 4. Day-wise performance: a table, or the same days as a chart. #}
+<section id="perf_page" class="{{ box }} mt-3 scroll-mt-20" data-day-wise>
+  {% set toggle %}
+  <div class="inline-flex rounded-lg bg-stone-100 p-0.5 text-xs font-semibold" role="group" aria-label="Show as">
+    <button type="button" data-day-view="chart" aria-pressed="false" class="rounded-md px-3 py-1 text-stone-600 aria-pressed:bg-white aria-pressed:text-stone-900 aria-pressed:shadow-sm">Chart</button>
+    <button type="button" data-day-view="table" aria-pressed="true" class="rounded-md px-3 py-1 text-stone-600 aria-pressed:bg-white aria-pressed:text-stone-900 aria-pressed:shadow-sm">Table</button>
+  </div>
+  {# Folds the card up to its title (owner, 18 Dec 2026), remembered for the next visit. #}
+  <button type="button" data-day-fold aria-expanded="true" aria-controls="day-wise-body"
+          class="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 ring-1 ring-stone-200 hover:bg-stone-50 hover:text-stone-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+    <span class="sr-only" data-day-fold-label>Hide day-wise performance</span>
+    <svg class="h-4 w-4 transition-transform" data-day-fold-icon fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>
+  </button>
+  {% endset %}
+  {% set timeline = ('Stages on the day a lead reached them (Count by: Converted)' if p.by_event
+                     else 'Stages: of each day\'s new leads, how many reached them (Count by: Lead came in)') %}
+  {{ head('Day-wise performance', w.days ~ '; leads on the day they came in; ' ~ timeline ~ '; spend on Meta\'s day. Days with nothing are left out.', toggle) }}
+  {% set dt = p.day_totals %}
+  <div id="day-wise-body" data-day-body>
+  <div data-day-panel="table">
+    <div class="overflow-x-auto no-scrollbar">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <tr><th class="px-5 py-2 font-semibold">Date</th><th class="px-3 py-2 text-right font-semibold">Ad spend</th>
+            <th class="px-3 py-2 text-right font-semibold">Leads</th>
+            {% for key, label in p.day_steps %}<th class="whitespace-nowrap px-3 py-2 text-right font-semibold" title="{{ key }}" data-step-col="{{ key }}">{{ label }}</th>{% endfor %}
+            <th class="px-3 py-2 text-right font-semibold">CPL</th>
+            <th class="px-3 py-2 text-right font-semibold">Booked</th><th class="px-3 py-2 text-right font-semibold">Delivered</th>
+            <th class="px-3 py-2 text-right font-semibold">Revenue</th><th class="px-5 py-2 text-right font-semibold">ROAS</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for d in p.days %}
+        <tr data-day-row="{{ d.day.isoformat() }}">
+          <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ d.day.strftime('%a %d %b') }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(d.spend) if d.spend is not none else '—' }}</td>
+          <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ d.leads if d.leads is not none else '—' }}</td>
+          {% for key, label in p.day_steps %}<td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ (d.steps or {}).get(key) or '—' }}</td>{% endfor %}
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(d.cpl) if d.cpl is not none else '—' }}</td>
+          <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ d.booked or '—' }}</td>
+          <td class="px-3 py-2 text-right tabular-nums text-stone-900">{{ d.delivered or '—' }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900"
+              {% if p.channel_names and d.channels %}title="{% for key, c in d.channels.items() %}{{ p.channel_names.get(key, key) }}: {{ c.orders }} · {{ money(c.revenue) }}{{ '&#10;' | safe if not loop.last }}{% endfor %}"{% endif %}>{{ money(d.revenue) if d.revenue else '—' }}</td>
+          <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums text-stone-600">{{ ('%.2f×' | format(d.roas | float)) if d.roas is not none else '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ 8 + p.day_steps | length }}" class="px-5 py-3 text-xs text-stone-500">Nothing in these dates.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if p.days %}
+      <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+        <td class="px-5 py-2">Total{% if p.days_page.pages > 1 %} (all days){% endif %}</td>
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(dt.spend) if dt.spend is not none else '—' }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ dt.leads if dt.leads is not none else '—' }}</td>
+        {% for key, label in p.day_steps %}<td class="px-3 py-2 text-right tabular-nums" data-step-total="{{ key }}">{{ (dt.steps or {}).get(key, 0) }}</td>{% endfor %}
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(dt.cpl) if dt.cpl is not none else '—' }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ dt.booked }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ dt.delivered }}</td>
+        <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ money(dt.revenue) }}</td>
+        <td class="whitespace-nowrap px-5 py-2 text-right tabular-nums">{{ ('%.2f×' | format(dt.roas | float)) if dt.roas is not none else '—' }}</td></tr></tfoot>
+      {% endif %}
+    </table>
+    </div>
+  </div>
+  <div class="hidden p-5" data-day-panel="chart">
+    {% set top = [1] %}{% for d in p.days %}{% set _ = top.append(d.revenue | float) %}{% if d.spend is not none %}{% set _ = top.append(d.spend | float) %}{% endif %}{% endfor %}
+    {% set peak = top | max %}
+    <div class="mb-3 flex flex-wrap gap-4 text-xs text-stone-600">
+      <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-brand-500" aria-hidden="true"></span>Revenue</span>
+      {% if p.has_spend %}<span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-sm bg-amber-400" aria-hidden="true"></span>Ad spend</span>{% endif %}
+      <span class="text-stone-400">Point at a day for its figures</span>
+    </div>
+    <div class="overflow-x-auto no-scrollbar">
+      <div class="flex h-48 min-w-full items-end gap-1.5 border-b border-stone-200" role="img" aria-label="Revenue{{ ' and ad spend' if p.has_spend }} per day">
+        {% for d in p.days %}
+        <div class="flex h-full min-w-[1.75rem] flex-1 flex-col justify-end" title="{{ d.day.strftime('%a %d %b') }}: revenue {{ money(d.revenue) }}, {{ d.delivered }} delivered{% if d.spend is not none %}, spend {{ money(d.spend) }}{% endif %}{% if d.leads is not none %}, {{ d.leads }} leads{% endif %}">
+          <div class="flex h-full items-end justify-center gap-0.5">
+            <div class="w-2.5 rounded-t bg-brand-500" style="height: {{ '%.1f' | format((d.revenue | float) / peak * 100) }}%"></div>
+            {% if p.has_spend %}<div class="w-2.5 rounded-t bg-amber-400" style="height: {{ '%.1f' | format(((d.spend or 0) | float) / peak * 100) }}%"></div>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="mt-1 flex min-w-full gap-1.5 text-center text-[10px] text-stone-500">
+        {% for d in p.days %}<div class="min-w-[1.75rem] flex-1">{{ d.day.strftime('%d') }}<br>{{ d.day.strftime('%b') }}</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+  {{ ui.pager(p.days_page, p.days_url) }}
+  </div>
+</section>
+
+{# 5. The WhatsApp bot's two funnels. #}
+{% if p.bot %}
+<style>
+  [data-reorder-step] { position: relative; outline: none; }
+  [data-reorder-step] .rf-tip { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 30;
+    margin-top: 4px; background: #fff; border-radius: 12px; padding: 10px 12px;
+    box-shadow: 0 10px 25px -5px rgb(0 0 0 / .15); border: 1px solid #e7e5e4; }
+  [data-reorder-step]:hover .rf-tip, [data-reorder-step]:focus-within .rf-tip { display: block; }
+  [data-reorder-step]:hover, [data-reorder-step]:focus-within { z-index: 31; }
+</style>
+<div class="mt-3 grid gap-3 lg:grid-cols-2">
+  <section class="{{ box }}" data-conversion-funnel>
+    {{ head('WhatsApp conversion funnel', ('Each step on the day it happened' if p.by_event else 'Leads who came in in these dates, by how far they got') ~ ' · share of the first step') }}
+    <div class="p-5">
+      {% if p.funnel.steps | selectattr('count') | list %}
+      {{ steps(p.funnel, 'conversion', None) }}
+      {% else %}
+      <p class="text-xs text-stone-500">No leads in these dates.</p>
+      {% endif %}
+    </div>
+  </section>
+  <section class="{{ box }}" data-reorder-funnel>
+    {{ head('Reorder funnel', 'Customers who paid before, ordering again · click a step to see them, point at it for a quick look') }}
+    <div class="p-5">
+      {% if p.reorder.steps and p.reorder.steps[0].count %}
+      {{ steps(p.reorder, 'reorder', None) }}
+      {% else %}
+      <p class="text-xs text-stone-500">No paid customer came back to order in these dates.</p>
+      {% endif %}
+    </div>
+  </section>
+  <section class="{{ box }}" data-uploaded-funnel>
+    {{ head('Uploaded leads funnel', 'People uploaded in these dates, by the stage each reached · not in the leads or the funnel above') }}
+    <div class="p-5">
+      {% if p.uploaded_funnel.steps and p.uploaded_funnel.steps[0].count %}
+      {{ steps(p.uploaded_funnel, 'uploaded', None) }}
+      {% else %}
+      <p class="text-xs text-stone-500">No one was uploaded in these dates.</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endif %}
+<script>
+  (function () {
+    // Day-wise: Table or Chart, remembered for the next visit.
+    const box = document.querySelector('[data-day-wise]');
+    if (!box) return;
+    function show(view) {
+      box.querySelectorAll('[data-day-view]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.dayView === view)); });
+      box.querySelectorAll('[data-day-panel]').forEach(function (p) { p.classList.toggle('hidden', p.dataset.dayPanel !== view); });
+      try { localStorage.setItem('shero.dayView', view); } catch (e) {}
+    }
+    box.querySelectorAll('[data-day-view]').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.dayView); }); });
+    let saved = null;
+    try { saved = localStorage.getItem('shero.dayView'); } catch (e) {}
+    if (saved === 'chart') show('chart');
+    // Fold: the card's body hides, its title stays; remembered for the next visit.
+    const fold = box.querySelector('[data-day-fold]'), body = box.querySelector('[data-day-body]');
+    function open(on) {
+      fold.setAttribute('aria-expanded', String(on));
+      body.classList.toggle('hidden', !on);
+      box.querySelector('[data-day-fold-icon] path').setAttribute('d', on ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6');
+      box.querySelector('[data-day-fold-label]').textContent = (on ? 'Hide' : 'Show') + ' day-wise performance';
+      box.querySelectorAll('[data-day-view]').forEach(function (b) { b.disabled = !on; b.classList.toggle('opacity-50', !on); });
+      try { localStorage.setItem('shero.dayOpen', on ? '1' : '0'); } catch (e) {}
+    }
+    function flip() { open(fold.getAttribute('aria-expanded') !== 'true'); }
+    fold.addEventListener('click', function (e) { e.stopPropagation(); flip(); });
+    // Anywhere on the card's title bar opens and closes it (owner, 18 Dec 2026),
+    // except the Chart / Table switch.
+    const bar = box.querySelector('header');
+    bar.classList.add('cursor-pointer', 'select-none');
+    bar.addEventListener('click', function (e) { if (!e.target.closest('[data-day-view]')) flip(); });
+    let was = null;
+    try { was = localStorage.getItem('shero.dayOpen'); } catch (e) {}
+    if (was === '0') open(false);
+  })();
+</script>
+{% endmacro %}

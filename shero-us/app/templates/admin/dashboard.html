@@ -1,0 +1,542 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% import "admin/_meta_campaigns.html" as meta %}
+{% import "admin/_us_channels.html" as usc with context %}
+{% import "admin/_business_cards.html" as bizc with context %}
+{% import "admin/_menu_overview.html" as menuc with context %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+
+{% block subheading %}
+{% if rng.key != 'all' %}
+<p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
+  Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key != 'custom' and rng.first %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
+  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (orders and revenue by ' ~ ('delivery day' if stats.order_basis == 'delivered' else 'payment date') ~ ')' }}</span>
+  <a href="{{ request.url.path }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>
+</p>
+{% endif %}
+{% endblock %}
+
+{# The date range for the whole page: a pill like the header's others, opening
+   a panel (as Upload CSV does) with the quick ranges and a From-To range. #}
+{% block header_filters %}
+{% set ranged = rng.key != 'all' %}
+{% if rng.key == 'custom' %}
+  {% set pill = (rng.first.strftime('%d %b') if rng.first else '…') ~ ' – ' ~ (rng.last.strftime('%d %b') if rng.last else '…') %}
+{% else %}{% set pill = rng.label %}{% endif %}
+<details class="group relative" data-dashboard-range>
+  <summary title="Date range for the dashboard's figures"
+           class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition
+                  {{ 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100' if ranged else 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50' }}">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
+    <span data-range-pill>{{ pill }}</span>
+    {% if by == 'lead' %}<span class="font-medium opacity-70">· Lead date</span>{% endif %}
+    <svg class="h-3 w-3 opacity-60 transition group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </summary>
+  {# Left-aligned on a phone (the pills wrap under the title), right-aligned from sm up. #}
+  <div class="absolute left-0 z-20 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200 sm:left-auto sm:right-0">
+    {# Count by: links, so switching keeps the range (and the range form keeps this). #}
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Count by</p>
+    <div class="grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1" role="group" aria-label="Count by" data-range-basis>
+      {% for key, label in bases.items() %}
+      <a href="{{ request.url.include_query_params(by=key) }}" {% if by == key %}aria-current="true"{% endif %}
+         class="rounded-md px-2 py-1.5 text-center font-semibold transition
+                {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if by == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    <p class="mt-1.5 px-1 text-[11px] leading-snug text-stone-500">
+      {% if by == 'converted' %}Each step on the day it happened: a lead from last month who pays today is today's conversion.
+      {% else %}Only customers who first messaged in the range, and how far they got.{% endif %}
+    </p>
+    <div class="my-3 border-t border-stone-100"></div>
+  <form method="get" action="{{ request.url.path }}">
+    <input type="hidden" name="by" value="{{ by }}">
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Quick ranges</p>
+    <div class="grid grid-cols-2 gap-1.5">
+      {% for key, label in presets.items() %}
+      <button name="range" value="{{ key }}" data-range-preset {% if rng.key == key %}aria-pressed="true"{% endif %}
+              class="rounded-lg px-2.5 py-1.5 text-left font-semibold transition
+                     {{ 'bg-brand-600 text-white shadow-sm' if rng.key == key else 'bg-stone-50 text-stone-700 hover:bg-stone-100' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <div class="my-3 border-t border-stone-100"></div>
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Custom range</p>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="grid gap-1 font-medium text-stone-600">From
+        <input type="date" name="from" value="{{ rng.first.isoformat() if rng.key == 'custom' and rng.first else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+      <label class="grid gap-1 font-medium text-stone-600">To
+        <input type="date" name="to" value="{{ rng.last.isoformat() if rng.key == 'custom' and rng.last else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+    </div>
+    <button name="range" value="custom"
+            class="mt-3 w-full rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply dates</button>
+    <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time{% if stats.order_basis == 'delivered' %} for leads; orders and revenue count on their delivery day in {{ stats.order_timezone.split('/')[-1] | replace('_', ' ') }} time{% endif %}.</p>
+  </form>
+  </div>
+</details>
+{% endblock %}
+
+{% block actions %}
+{# These figures, for these dates, as a spreadsheet with the orders, leads and
+   refunds behind them (services/report.py: the same calculation as this page). #}
+<a href="{{ url_for('admin_report') }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" data-report-download
+   title="The figures below for these dates, with every order, lead and refund behind them"
+   class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+  <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v12m0 0-4-4m4 4 4-4M4 20h16"/></svg>
+  Download report</a>
+{% endblock %}
+
+{% block content %}
+
+<!-- Welcome banner, in the sign-in page's teal. -->
+<section class="relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-500 via-brand-600 to-brand-800 p-6 text-white shadow-card sm:p-8">
+  <div class="dots pointer-events-none absolute inset-0 opacity-50 [mask-image:linear-gradient(120deg,#000,transparent_60%)]"></div>
+  <div class="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/10 blur-2xl"></div>
+  <div class="pointer-events-none absolute -bottom-24 right-24 h-56 w-56 rounded-full bg-accent-500/25 blur-3xl"></div>
+  <div class="relative flex flex-wrap items-end justify-between gap-5">
+    <div>
+      <p class="text-sm text-white/75" id="greeting">Welcome back</p>
+      <h2 class="mt-1 text-2xl font-semibold sm:text-3xl">{{ current_user.name or 'Shero team' }}</h2>
+      {# No summary sentence here (owner, 16 Dec 2026): the cards below say it. #}
+      <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm" data-channel>
+        {% if channel.number %}
+        <a href="{{ channel.chat_url }}" target="_blank" rel="noopener"
+           title="Open this number in WhatsApp"
+           class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 21l1.7-5A8.5 8.5 0 1112 20.5a8.4 8.4 0 01-4-1L3 21z"/><path d="M9 9.5c.3 1.6 1.9 3.3 3.5 3.9l1.2-1 2 1-.4 1.3c-2.6.4-6.6-3-6.9-6l1.3-.5.9 2-.6 1"/></svg>
+          <span class="text-white/70 font-normal">WhatsApp</span> {{ channel.number }}
+        </a>
+        {% else %}
+        <span class="inline-flex items-center gap-2 rounded-full bg-amber-400/25 px-3 py-1.5 font-semibold text-white ring-1 ring-amber-200/40">
+          WhatsApp number not set
+          <code class="font-mono text-xs font-normal text-white/75">{{ tenant.env_prefix }}WHATSAPP_BUSINESS_NUMBER</code>
+        </span>
+        {% endif %}
+        {% if channel.channel_id %}
+        <span class="text-xs text-white/65">Gallabox channel <code class="font-mono">{{ channel.channel_id }}</code></span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{{ url_for('admin_orders') }}" class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-brand-700 shadow-lg shadow-brand-900/20 transition hover:bg-brand-50">
+        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z"/></svg>
+        Order queue
+      </a>
+      <a href="{{ url_for('admin_customers') }}" class="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25">Customers</a>
+    </div>
+  </div>
+</section>
+
+{% if missing_credentials %}
+<div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-card">
+  <div class="flex items-start gap-3">
+    <svg class="mt-0.5 h-4 w-4 shrink-0 text-amber-700" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24">
+      <path d="M12 8v5m0 3h.01M10.3 3.9L2.5 17a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>
+    </svg>
+    <div class="min-w-0">
+      <div class="text-sm font-semibold text-amber-900">
+        {{ missing_credentials | length }} credential(s) still needed before go-live
+      </div>
+      <div class="mt-1 flex flex-wrap gap-1">
+        {% for key in missing_credentials %}
+          <code class="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900">{{ key }}</code>
+        {% endfor %}
+      </div>
+      <a href="{{ url_for('admin_settings') }}"
+         class="mt-2 inline-block text-xs font-semibold text-amber-900 underline">
+        Go to Settings
+      </a>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# Three groups, each row full: sales (5), customers & marketing (leads and
+   how many paid, the spend, what a lead and an order cost, repeat customers), menu (3). Ad spend and the cost tiles are for admins only
+   (ads is None for an executive, and where Meta ad spend is not set up). #}
+{% set ranged = rng.key != 'all' %}
+{% set people = 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8' %}
+{% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
+
+{# On delivery (SMO US): orders and revenue are completed orders, on their
+   delivery day in US Eastern time, as the shero.us website counts them;
+   paid-not-delivered and never-paid sit beside them, never in them. #}
+{% set delivered = stats.order_basis == 'delivered' %}
+{% set orders_word = 'Completed orders' if delivered else 'Paid orders' %}
+{% set counted = 'Counted on delivery day (ET)' if delivered else None %}
+{% if us %}{{ usc.block(us, ui, locale, request) }}{% endif %}
+{# SMO India: the same KPI row over its own orders (owner, 16 Dec 2026). #}
+{% if biz %}{{ bizc.block(biz, stats, ads, costs, ui, locale, rng, campaigns, request, current_user) }}{% endif %}
+{% if show_bot %}
+{# SMO US: no bot heading nor its Converted / Lead conversion / Refunded cards
+   (owner, 18 Dec 2026: removed with Leads by source, Cuisine chosen,
+   Needs attention and Recent orders; the Meta campaigns table, buyers by
+   when they came in and the menu tiles stay). #}
+{% if biz %}<h3 class="mb-3 mt-2 border-t border-stone-200 pt-5 text-sm font-semibold text-stone-900" data-bot-heading>Conversion, funnel and ads</h3>{% endif %}
+{% if us %}
+{% elif biz %}
+{# With the whole-business block above, this section keeps only what is
+   the bot's own (owner, 16 Dec 2026: "remove duplicate cards"): how its
+   leads convert, what was refunded and what winning orders cost. Orders,
+   revenue, leads, ad spend and CPL are the block's cards (WhatsApp channel). #}
+{% set full_ads = ads is not none and not ads.error %}
+<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5" data-bot-only-cards>
+  {{ ui.stat('Converted', stats.converted,
+             ('%d new + %d earlier lead(s)' | format(new_buyers, stats.converted - new_buyers)) if by_event
+             else 'of these leads have paid', icon='M5 13l4 4L19 7') }}
+  {{ ui.stat('Lead conversion', '%d%%' | format(stats.conversion_rate) if stats.conversion_rate is not none else '—',
+             ('%d of %d %s from these dates have paid so far' if ranged else '%d of %d %s have paid')
+             | format(stats.cohort_paid, stats.customers, 'lead(s)'), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  <div data-refunded>
+    {{ ui.stat('Refunded', locale.money(stats.refunded), '%d order(s)' | format(stats.refunded_orders) ~ (', ' ~ rng.label if ranged else ''), 'warn' if stats.refunded else 'default', icon='M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3') }}
+  </div>
+  {% if full_ads %}
+  <div data-marketing-total>
+    {{ ui.stat('Total marketing spend', locale.money(costs.marketing), 'ad spend + discount given', 'warn' if ads.settling else 'default', icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
+  </div>
+  {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d %s order(s)' | format(stats.paid_orders, 'WhatsApp completed' if us else 'paid'), icon='M3 3h2l2 12h11l2-8H6') }}
+  {% elif ads is not none and ads.error %}
+  <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-ad-spend-error>
+    <div class="font-semibold">Ad spend could not be read from Meta</div>
+    <div class="mt-1 break-words">{{ ads.error }}</div>
+  </div>
+  {% endif %}
+</div>
+{% else %}
+<h3 class="{{ group_label }}" data-tile-group="sales">Sales{% if delivered %} <span class="ml-1 font-medium normal-case tracking-normal text-stone-400" data-orders-basis>· orders and revenue counted on delivery day (US Eastern), as the shero.us website counts them</span>{% endif %}</h3>
+<div class="grid grid-cols-2 gap-3 sm:gap-4 {{ 'xl:grid-cols-3' if delivered else 'xl:grid-cols-5' }}">
+  <div data-completed-orders>
+  {{ ui.stat(orders_word, stats.paid_orders, counted or (rng.label if ranged else None), icon='M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z') }}
+  </div>
+  {{ ui.stat('Revenue', locale.money(stats.revenue), counted or (rng.label if ranged else 'all time'), 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
+  {% if ranged %}
+  {{ ui.stat('Average order', locale.money(stats.revenue / stats.paid_orders if stats.paid_orders else 0), rng.label, icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  {% else %}
+  {{ ui.stat('Last 30 days', locale.money(stats.revenue_30d), icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  {% endif %}
+  <div data-refunded>
+    {{ ui.stat('Refunded', locale.money(stats.refunded), '%d order(s)' | format(stats.refunded_orders) ~ (', ' ~ rng.label if ranged else ''), 'warn' if stats.refunded else 'default', icon='M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-3') }}
+  </div>
+  {% if delivered %}
+  <div data-awaiting-delivery>
+  {{ ui.stat('Paid, awaiting delivery', stats.awaiting_orders, locale.money(stats.awaiting_total) ~ ' · not in revenue yet', 'warn' if stats.awaiting_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+  </div>
+  <div data-unpaid-orders>
+  {{ ui.stat('Open / unpaid', stats.unpaid_orders, locale.money(stats.unpaid_total) ~ ' · placed, never paid', 'default', icon='M12 8v4l3 2M12 21a9 9 0 100-18 9 9 0 000 18z') }}
+  </div>
+  {% else %}
+  {# Fifth: on its own row below the widest screens, so full width there. #}
+  <div class="col-span-2 xl:col-span-1">
+  {{ ui.stat('In progress', active_orders | length, 'paid, not yet delivered', 'warn' if active_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+  </div>
+  {% endif %}
+</div>
+
+{% set full_ads = ads is not none and not ads.error %}
+<h3 class="mt-6 {{ group_label }}" data-tile-group="marketing">Customers &amp; marketing</h3>
+<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3" data-marketing-cards>
+  {# The food business's leads only: Shero Food Training enquiries on the
+     shared US number are on SFT's own dashboard. #}
+  {{ ui.stat('Leads', stats.leads, ('%d from Meta ads' | format(stats.meta_leads)) ~ ((' · %d uploaded, not counted' | format(stats.uploaded)) if stats.uploaded else ''),
+             'accent', icon=people) }}
+  {# By conversion date the buyers include leads from before these dates
+     (the "Came in" card below splits them); by lead date they are these leads. #}
+  {{ ui.stat('Converted', stats.converted,
+             ('%d new + %d earlier lead(s)' | format(new_buyers, stats.converted - new_buyers)) if by_event
+             else 'of these leads have paid', icon='M5 13l4 4L19 7') }}
+  {{ ui.stat('Lead conversion', '%d%%' | format(stats.conversion_rate) if stats.conversion_rate is not none else '—',
+             ('%d of %d %s from these dates have paid so far' if ranged else '%d of %d %s have paid')
+             | format(stats.cohort_paid, stats.customers, 'lead(s)'), 'good', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  {% if ads is not none and ads.error %}
+  <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 shadow-card" data-ad-spend-error>
+    <div class="font-semibold">Ad spend could not be read from Meta</div>
+    <div class="mt-1 break-words">{{ ads.error }}</div>
+    <a href="{{ url_for('admin_settings') }}" class="mt-1 inline-block font-semibold underline">Check Settings: Meta ad spend</a>
+  </div>
+  {% endif %}
+  {% if full_ads %}
+  {# "All time" is since the bot's first customer, not Meta's whole lifetime: say so. #}
+  {% set since = ('since %s, when the bot went live' | format(ads.since.strftime('%d %b %Y'))) if (not ranged and ads.since) else None %}
+  {% set settle = 'still settling: Meta revises the last 2 days' if ads.settling else (rng.label if ranged else 'all time') %}
+  {% set settle = (since ~ ' · ' ~ settle) if since else settle %}
+  <div title="{% for name, amount in ads.campaigns %}{{ name }}: {{ locale.money(amount) }}&#10;{% endfor %}{% if ads.other %}Other campaigns in the account, not counted: {{ locale.money(ads.other) }}{% endif %}" data-ad-spend>
+    {{ ui.stat('Ad spend', locale.money(ads.total), settle, 'warn' if ads.settling else 'default', icon='M3 3v18h18M7 14l4-4 3 3 5-6') }}
+  </div>
+  {% endif %}
+  {{ ui.stat('Discount given', locale.money(stats.discount), 'coupons and loyalty, ' ~ ('completed' if stats.order_basis == 'delivered' else 'paid') ~ ' orders', icon='M9 15l6-6M9.5 9.5h.01M14.5 14.5h.01M4 12l2-2V6h4l2-2 2 2h4v4l2 2-2 2v4h-4l-2 2-2-2H6v-4z') }}
+  {% if full_ads %}
+  <div data-marketing-total>
+    {{ ui.stat('Total marketing spend', locale.money(costs.marketing), 'ad spend + discount given', 'warn' if ads.settling else 'default', icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
+  </div>
+  {% endif %}
+  {% if full_ads %}
+  {{ ui.stat('Cost per lead', locale.money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'spend ÷ %d leads · per Meta ad lead %s' | format(stats.leads, locale.money(costs.per_lead) if costs.per_lead is not none else '—'), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+  {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d %s order(s)' | format(stats.paid_orders, 'completed' if stats.order_basis == 'delivered' else 'paid'), icon='M3 3h2l2 12h11l2-8H6') }}
+  {% endif %}
+  {# Last, and wide where it would sit alone: 5 tiles (no ad spend: wide on
+     desktop too), 9 (full ads: wide on phones), 6 (Meta error: never). #}
+  {# Opens the list behind it: SMO US's All orders (its completed orders by
+     these customers), SMO India's Customers page (repeat buyers). #}
+  {% set repeat_url = (url_for('admin_all_orders') ~ '?' ~ rng_query ~ '&channel=smo&bucket=completed&customer=repeat')
+                      if tenant is defined and tenant.key == 'us'
+                      else (url_for('admin_customers') ~ '?activity=repeat') %}
+  <a href="{{ repeat_url }}" class="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 {{ 'col-span-2 lg:col-span-2' if ads is none else 'col-span-1' if ads.error else 'col-span-2 lg:col-span-1' }}" data-repeat-customers>
+    {{ ui.stat('Repeat customers', stats.repeat, (('2+ completed orders, one in the range' if ranged else '2+ completed orders') if stats.order_basis == 'delivered' else ('2+ paid orders, paid in the range' if ranged else '2+ paid orders')), icon='M4 4v6h6M20 20v-6h-6M5 15a8 8 0 0013.5 3M19 9A8 8 0 005.5 6') }}
+  </a>
+</div>
+{% endif %}
+
+{% if campaigns %}
+{{ meta.table(campaigns, locale.money, refresh_url, 'Paid', campaigns_pager, ui) }}
+{% endif %}
+
+{% if came_in %}
+{# This range's buyers by the month they first messaged: December's sales
+   that November's leads made show here, not as December's leads. #}
+<section id="came-in" class="mt-3 scroll-mt-20 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-came-in>
+  <header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-stone-100 px-5 py-3">
+    <div>
+      <h2 class="text-sm font-semibold text-stone-900">Buyers in these dates, by when they came in</h2>
+      <p class="mt-0.5 text-xs text-stone-500">A lead from an earlier month who pays now is this period's sale and that month's lead.</p>
+    </div>
+    <a href="{{ request.url.include_query_params(by='lead') }}"
+       class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:underline">Follow these dates' leads instead</a>
+  </header>
+  <table class="w-full text-sm">
+    <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+      <tr><th class="px-5 py-2 font-semibold">Came in</th>
+          <th class="px-5 py-2 text-right font-semibold">Buyers</th>
+          <th class="px-5 py-2 text-right font-semibold">{{ 'Completed in these dates' if stats.order_basis == 'delivered' else 'Paid in these dates' }}</th></tr>
+    </thead>
+    <tbody class="divide-y divide-stone-100">
+      {% set cp = came_in_pager[0] %}
+      {% for row in came_in[cp.offset:cp.offset + cp.size] %}
+      <tr>
+        <td class="px-5 py-2 font-medium text-stone-800">{{ row.label }}{% if row.new %} <span class="text-xs font-normal text-stone-500">(new leads)</span>{% endif %}</td>
+        <td class="px-5 py-2 text-right tabular-nums text-stone-800">{{ row.buyers }}</td>
+        <td class="px-5 py-2 text-right tabular-nums text-stone-800">{{ locale.money(row.revenue) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr class="border-t-2 border-stone-200 bg-stone-50 font-semibold text-stone-900" data-total-row>
+      <td class="px-5 py-2">Total{% if cp.pages > 1 %} (all months){% endif %}</td>
+      <td class="px-5 py-2 text-right tabular-nums">{{ came_in | sum(attribute='buyers') }}</td>
+      <td class="px-5 py-2 text-right tabular-nums">{{ locale.money(came_in | sum(attribute='revenue')) }}</td></tr></tfoot>
+  </table>
+  {{ ui.pager(came_in_pager[0], came_in_pager[1]) }}
+</section>
+{% endif %}
+
+<h3 class="mt-6 {{ group_label }}" data-tile-group="menu">Menu</h3>
+{# As charts (owner, 18 Dec 2026): live dishes per cuisine, and each cuisine's
+   most ordered dishes in the dates (services/menu_overview.py). #}
+{{ menuc.block(menu, ui, rng, dish_view) }}
+
+{% if not us %}
+<div class="mt-6 grid gap-5 lg:grid-cols-5">
+
+  <div class="lg:col-span-2">
+    {# With the new layout (SMO US and SMO India) both funnels sit at the top (_us_overview.html). #}
+    {% if not us and not biz %}
+    {% call ui.card('Drop-off funnel', ('Each step on the day it happened: %s' | format(rng.label)) if by_event
+                    else ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
+                    else 'How far customers get before leaving') %}
+      {# Shown whenever any step has a count: by conversion date the first
+         step can be 0 (nobody new that day) while earlier leads still convert. #}
+      {% if funnel | selectattr('count') | list %}
+        <div class="space-y-3">
+          {% for row in funnel %}
+          {# A step opens the customers it counted (owner, 18 Dec 2026): by lead
+             date, those who came in in the dates and reached it; by conversion
+             date, those who reached it in the dates (admin/routes/dashboard.py funnel_link). #}
+          <a href="{{ url_for('admin_customers') }}?{{ funnel_link(row.stage) }}"
+             class="-mx-1 block rounded-lg px-1 py-0.5 hover:bg-stone-50" data-funnel-step>
+            <div class="mb-1 flex items-baseline justify-between text-xs">
+              <span class="font-medium text-stone-700">{{ row.stage }}</span>
+              <span class="tabular-nums text-stone-500">
+                {{ row.count }}{% if row.percent is not none %} <span class="text-stone-400">· {{ row.percent }}%</span>{% endif %}
+              </span>
+            </div>
+            <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+              <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
+                   style="width: {{ row.bar }}%"></div>
+            </div>
+          </a>
+          {% endfor %}
+        </div>
+        {% if by_event %}
+        <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-funnel-note>
+          Each step is counted on the day it happened, by any customer, so the steps are not one group of people.
+          Of the <b>{{ stats.customers }}</b> new lead(s) in these dates, <b>{{ stats.cohort_paid }}</b> have paid so far.
+          For how far that group got, switch to <b>Lead came in</b>.</p>
+        {% endif %}
+      {% else %}
+        {{ ui.empty('No customers yet. The funnel fills as people message the bot.') }}
+      {% endif %}
+    {% endcall %}
+
+    {# Customers who already paid, ordering again (services/reorder_funnel.py):
+       each step on the day it happened, for the same dates. #}
+    <div class="mt-5" data-reorder-funnel>
+    {% call ui.card('Reorder funnel', 'Customers who paid before, ordering again: %s' | format(rng.label) if rng.key != 'all'
+                    else 'Customers who paid before, ordering again') %}
+      {% if reorder_funnel and reorder_funnel[0].count %}
+        {# Point at (or tap) a step: what it means and the actual customers in
+           it, those who stopped there first (owner, 17 Dec 2026). #}
+        <style>
+          [data-reorder-step] { position: relative; outline: none; }
+          [data-reorder-step] .rf-tip { display: none; position: absolute; left: 0; right: 0; top: 100%; z-index: 30;
+            margin-top: 4px; background: #fff; border-radius: 12px; padding: 10px 12px;
+            box-shadow: 0 10px 25px -5px rgb(0 0 0 / .15); border: 1px solid #e7e5e4; }
+          [data-reorder-step]:hover .rf-tip, [data-reorder-step]:focus-within .rf-tip { display: block; }
+          [data-reorder-step]:hover, [data-reorder-step]:focus-within { z-index: 31; }
+        </style>
+        <div class="space-y-3">
+          {% for row in reorder_funnel %}
+          <div data-reorder-step="{{ row.stage }}" tabindex="0" class="cursor-help rounded-lg">
+            <div class="mb-1 flex items-baseline justify-between text-xs">
+              <span class="font-medium text-stone-700">{{ row.stage }} <span class="text-stone-400">ⓘ</span></span>
+              <span class="tabular-nums text-stone-500">
+                {{ row.count }}{% if row.percent is not none %} <span class="text-stone-400">· {{ row.percent }}%</span>{% endif %}
+              </span>
+            </div>
+            <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+              <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
+                   style="width: {{ row.bar }}%"></div>
+            </div>
+            <div class="rf-tip text-xs" role="tooltip" data-reorder-tip>
+              <p class="text-stone-700">{{ row.meaning }}</p>
+              {% if row.people %}
+              <p class="mt-2 font-semibold text-stone-800">{{ row.count }} customer{{ 's' if row.count != 1 }}{% if not row.last and row.stopped_here %} · {{ row.stopped_here }} stopped here{% endif %}</p>
+              <ul class="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
+                {% for p in row.people %}
+                <li class="flex items-baseline justify-between gap-2">
+                  <a href="{{ url_for('admin_customers') }}?customer={{ p.id }}" class="truncate text-stone-800 hover:text-brand-700 hover:underline">{{ p.name }}</a>
+                  <span class="whitespace-nowrap text-stone-400">…{{ p.phone }}{% if not row.last and p.stopped == row.step %} · <span class="font-semibold text-amber-700">stopped here</span>{% endif %}</span>
+                </li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="mt-4 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600" data-reorder-note>
+          Point at a step to see what it means and who is in it. A step counts when a customer who had already paid
+          reached it in these dates; <b>Paid again</b> is a paid order that is not their first. A customer who tried
+          twice counts at their latest try.</p>
+      {% else %}
+        {{ ui.empty('No paid customer came back to order in these dates.') }}
+      {% endif %}
+    {% endcall %}
+    </div>
+    {% endif %}
+
+    <div class="{{ 'mt-5' if not us and not biz }}" data-cuisines-chosen>
+    {% call ui.card('Cuisine chosen', ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
+                    else 'Last cuisine each customer picked') %}
+      {% if cuisines_chosen %}
+        <div class="space-y-3">
+          {% for row in cuisines_chosen %}
+          <div data-cuisine-row="{{ row.slug or '' }}">
+            <div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
+              <span class="truncate font-medium {{ 'text-stone-400' if not row.slug else 'text-stone-700' }}">{{ row.name }}</span>
+              <span class="shrink-0 whitespace-nowrap tabular-nums text-stone-500">
+                {{ row.count }} <span class="text-stone-400">· {{ row.paid }} paid</span>
+              </span>
+            </div>
+            {% if row.slug %}
+            <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+              <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600" style="width: {{ row.bar }}%"></div>
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        {{ ui.empty('No customers in these dates.' if rng.key != 'all' else 'No customers yet.') }}
+      {% endif %}
+    {% endcall %}
+    <span hidden data-cuisines-chosen-end></span>
+    </div>
+  </div>
+
+  <div class="lg:col-span-3 space-y-5">
+    {% call ui.card('Needs attention', 'Paid orders not yet delivered') %}
+      {% if active_orders %}
+        <div class="-m-2 divide-y divide-stone-100">
+          {% for order in active_orders %}
+          <div class="flex items-center justify-between gap-3 rounded-xl p-2 transition hover:bg-stone-50">
+            <div class="min-w-0">
+              <div class="truncate text-sm font-medium">{{ order.order_number }}</div>
+              <div class="truncate text-xs text-stone-500">
+                {{ order.slot_label or 'no slot' }} · {{ order.item_count }} item(s)
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-sm font-semibold tabular-nums">{{ locale.money(order.total) }}</span>
+              {{ ui.stage_badge(order.stage) }}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <a href="{{ url_for('admin_orders') }}"
+           class="mt-3 inline-block text-xs font-semibold text-brand-700 hover:underline">
+          Open the order queue &rarr;
+        </a>
+      {% else %}
+        {{ ui.empty('Nothing in progress.') }}
+      {% endif %}
+    {% endcall %}
+
+    {% call ui.card('Recent orders', 'Placed: %s' | format(rng.label) if rng.key != 'all' else None) %}
+      {% if recent_orders %}
+        <div class="-m-2 divide-y divide-stone-100">
+          {% for order in recent_orders %}
+          <div class="flex items-center justify-between gap-3 rounded-xl p-2 transition hover:bg-stone-50">
+            <div class="min-w-0">
+              <div class="truncate text-sm font-medium">{{ order.order_number }}</div>
+              <div class="text-xs text-stone-500">{{ order.created_at | local }}</div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-sm tabular-nums">{{ locale.money(order.total) }}</span>
+              {{ ui.payment_badge(order.payment_status) }}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        {{ ui.empty('No orders in this date range.' if rng.key != 'all' else 'No orders yet.') }}
+      {% endif %}
+    {% endcall %}
+  </div>
+</div>
+{% endif %}{# not us #}
+
+{% endif %}{# show_bot #}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // The viewer's own time of day; the server clock may be in another zone.
+  const h = new Date().getHours();
+  document.getElementById('greeting').textContent =
+    h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+
+  // Date range panel: a quick range drops the From-To from the link; a click
+  // outside or Escape closes the panel.
+  (function () {
+    const box = document.querySelector('[data-dashboard-range]');
+    if (!box) return;
+    box.querySelectorAll('[data-range-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        box.querySelectorAll('input[type=date]').forEach(function (i) { i.disabled = true; });
+      });
+    });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) box.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') box.open = false; });
+  })();
+</script>
+{% endblock %}

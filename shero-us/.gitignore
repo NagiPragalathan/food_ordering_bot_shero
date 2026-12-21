@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Databases hold customer details and must never reach the (public) repo.
+*.db
+*.db-journal
+# The clean starter database (menu + kitchens only, no customers or keys),
+# built by scripts/make_seed_db.py. The live database stays out of Git.
+!deploy/seed/shero.db
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+
+# Browser checks (Playwright MCP screenshots and logs)
+.playwright-mcp/
+
+# SSH keys (e.g. the AWS server key) must never be committed.
+*.pem
+
+# Tailwind build tools (tailwind/package.json); the built CSS in app/static/css is kept.
+node_modules/

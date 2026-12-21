@@ -1,0 +1,40 @@
+# HTTPS for the bot. Caddy obtains and renews the certificate for $DOMAIN
+# automatically; the domain's DNS must point at this server first.
+{$DOMAIN} {
+	encode gzip
+	# While the app restarts (about 20 seconds on a deploy) a request waits
+	# here instead of getting a 502: a burst of 113 Gallabox webhooks hit one
+	# restart on 17 Dec 2026. Only an upstream that cannot be reached is
+	# retried (POSTs too); a request the app already received is never sent
+	# twice (Caddy re-sends only GETs after a failed round-trip).
+	reverse_proxy api:8000 {
+		lb_try_duration 30s
+		lb_try_interval 500ms
+	}
+}
+
+# Shero-India (shero-india/deploy/INDIA.md): its own container on this server,
+# on the shared network as shero-india-api. Needs the DNS record
+# india.shero.in -> this server.
+india.shero.in {
+	encode gzip
+
+	# SMO India's address for the Shero POS (channel shero-smo). Until SMO
+	# India's ordering moves to Shero-India, Shero-US serves it under /dst, so
+	# these calls are passed to Shero-US unchanged: same path, method, body and
+	# headers. Not a redirect: the POS never sees smo.shero.us. At the move,
+	# delete this handle and Shero-India answers the same address.
+	handle /dst/pos/* {
+		reverse_proxy api:8000 {
+			lb_try_duration 30s
+			lb_try_interval 500ms
+		}
+	}
+
+	handle {
+		reverse_proxy shero-india-api:8000 {
+			lb_try_duration 30s
+			lb_try_interval 500ms
+		}
+	}
+}

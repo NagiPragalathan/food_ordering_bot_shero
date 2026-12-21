@@ -1,0 +1,285 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+
+{% block subheading %}
+{% if rng.key != 'all' %}
+<p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
+  Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key != 'custom' and rng.first %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
+  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (orders and revenue by payment date)' }}</span>
+  <a href="{{ request.url.path }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>
+</p>
+{% endif %}
+{% endblock %}
+
+{# The date range for the whole page: a pill like the header's others, opening
+   a panel (as Upload CSV does) with the quick ranges and a From-To range. #}
+{% block header_filters %}
+{% set ranged = rng.key != 'all' %}
+{% if rng.key == 'custom' %}
+  {% set pill = (rng.first.strftime('%d %b') if rng.first else '…') ~ ' – ' ~ (rng.last.strftime('%d %b') if rng.last else '…') %}
+{% else %}{% set pill = rng.label %}{% endif %}
+<details class="group relative" data-dashboard-range>
+  <summary title="Date range for the dashboard's figures"
+           class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition
+                  {{ 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100' if ranged else 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50' }}">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
+    <span data-range-pill>{{ pill }}</span>
+    {% if by == 'lead' %}<span class="font-medium opacity-70">· Lead date</span>{% endif %}
+    <svg class="h-3 w-3 opacity-60 transition group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </summary>
+  {# Left-aligned on a phone (the pills wrap under the title), right-aligned from sm up. #}
+  <div class="absolute left-0 z-20 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200 sm:left-auto sm:right-0">
+    {# Count by: links, so switching keeps the range (and the range form keeps this). #}
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Count by</p>
+    <div class="grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1" role="group" aria-label="Count by" data-range-basis>
+      {% for key, label in bases.items() %}
+      <a href="{{ request.url.include_query_params(by=key) }}" {% if by == key %}aria-current="true"{% endif %}
+         class="rounded-md px-2 py-1.5 text-center font-semibold transition
+                {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if by == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    <p class="mt-1.5 px-1 text-[11px] leading-snug text-stone-500">
+      {% if by == 'converted' %}Each step on the day it happened: a lead from last month who pays today is today's conversion.
+      {% else %}Only customers who first messaged in the range, and how far they got.{% endif %}
+    </p>
+    <div class="my-3 border-t border-stone-100"></div>
+  <form method="get" action="{{ request.url.path }}">
+    <input type="hidden" name="by" value="{{ by }}">
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Quick ranges</p>
+    <div class="grid grid-cols-2 gap-1.5">
+      {% for key, label in presets.items() %}
+      <button name="range" value="{{ key }}" data-range-preset {% if rng.key == key %}aria-pressed="true"{% endif %}
+              class="rounded-lg px-2.5 py-1.5 text-left font-semibold transition
+                     {{ 'bg-brand-600 text-white shadow-sm' if rng.key == key else 'bg-stone-50 text-stone-700 hover:bg-stone-100' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <div class="my-3 border-t border-stone-100"></div>
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Custom range</p>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="grid gap-1 font-medium text-stone-600">From
+        <input type="date" name="from" value="{{ rng.first.isoformat() if rng.key == 'custom' and rng.first else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+      <label class="grid gap-1 font-medium text-stone-600">To
+        <input type="date" name="to" value="{{ rng.last.isoformat() if rng.key == 'custom' and rng.last else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+    </div>
+    <button name="range" value="custom"
+            class="mt-3 w-full rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply dates</button>
+    <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time.</p>
+  </form>
+  </div>
+</details>
+{% endblock %}
+
+{% block content %}
+
+<!-- Welcome banner, in the sign-in page's teal. -->
+<section class="relative mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-brand-500 via-brand-600 to-brand-800 p-6 text-white shadow-card sm:p-8">
+  <div class="dots pointer-events-none absolute inset-0 opacity-50 [mask-image:linear-gradient(120deg,#000,transparent_60%)]"></div>
+  <div class="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-white/10 blur-2xl"></div>
+  <div class="pointer-events-none absolute -bottom-24 right-24 h-56 w-56 rounded-full bg-accent-500/25 blur-3xl"></div>
+  <div class="relative flex flex-wrap items-end justify-between gap-5">
+    <div>
+      <p class="text-sm text-white/75" id="greeting">Welcome back</p>
+      <h2 class="mt-1 text-2xl font-semibold sm:text-3xl">{{ current_user.name or 'Shero team' }}</h2>
+      <p class="mt-2 max-w-lg text-sm text-white/80">
+        {% if active_orders %}{{ active_orders | length }} paid order(s) waiting to be delivered.
+        {% else %}No paid orders waiting right now.{% endif %}
+        {% if rng.key != 'all' %}{{ stats.customers }} new customer(s) in these dates.
+        {% else %}{{ stats.customers }} customer(s) have messaged the bot.{% endif %}
+      </p>
+      <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm" data-channel>
+        {% if channel.number %}
+        <a href="{{ channel.chat_url }}" target="_blank" rel="noopener"
+           title="Open this number in WhatsApp"
+           class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 21l1.7-5A8.5 8.5 0 1112 20.5a8.4 8.4 0 01-4-1L3 21z"/><path d="M9 9.5c.3 1.6 1.9 3.3 3.5 3.9l1.2-1 2 1-.4 1.3c-2.6.4-6.6-3-6.9-6l1.3-.5.9 2-.6 1"/></svg>
+          <span class="text-white/70 font-normal">WhatsApp</span> {{ channel.number }}
+        </a>
+        {% else %}
+        <span class="inline-flex items-center gap-2 rounded-full bg-amber-400/25 px-3 py-1.5 font-semibold text-white ring-1 ring-amber-200/40">
+          WhatsApp number not set
+          <code class="font-mono text-xs font-normal text-white/75">{{ tenant.env_prefix }}WHATSAPP_BUSINESS_NUMBER</code>
+        </span>
+        {% endif %}
+        {# Party Orders runs on this number too: its name and whether it is on. #}
+        {% if party is defined %}
+        <a href="{{ url_for('admin_party') }}" title="Open Party orders" data-party-pill
+           class="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 21l2.5-11L17 15.5zM14 4l.7 1.6L16.3 6l-1.6.7L14 8.3l-.7-1.6L11.7 6l1.6-.4zM19 9l.5 1 1 .5-1 .5-.5 1-.5-1-1-.5 1-.5z"/></svg>
+          {{ party.name }}
+          <span class="text-white/70 font-normal">{{ {'live': 'Live', 'test': 'Test mode'}.get(party.mode, 'Off') }}</span>
+        </a>
+        {% endif %}
+        {% if channel.channel_id %}
+        <span class="text-xs text-white/65">Gallabox channel <code class="font-mono">{{ channel.channel_id }}</code></span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{{ url_for('admin_orders') }}" class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-brand-700 shadow-lg shadow-brand-900/20 transition hover:bg-brand-50">
+        <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z"/></svg>
+        Order queue
+      </a>
+      <a href="{{ url_for('admin_customers') }}" class="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/25 transition hover:bg-white/25">Customers</a>
+    </div>
+  </div>
+</section>
+
+{% if missing_credentials %}
+<div class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-card">
+  <div class="flex items-start gap-3">
+    <svg class="mt-0.5 h-4 w-4 shrink-0 text-amber-700" fill="none" stroke="currentColor"
+         stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24">
+      <path d="M12 8v5m0 3h.01M10.3 3.9L2.5 17a2 2 0 001.7 3h15.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/>
+    </svg>
+    <div class="min-w-0">
+      <div class="text-sm font-semibold text-amber-900">
+        {{ missing_credentials | length }} credential(s) still needed before go-live
+      </div>
+      <div class="mt-1 flex flex-wrap gap-1">
+        {% for key in missing_credentials %}
+          <code class="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900">{{ key }}</code>
+        {% endfor %}
+      </div>
+      <a href="{{ url_for('admin_settings') }}"
+         class="mt-2 inline-block text-xs font-semibold text-amber-900 underline">
+        Go to Settings
+      </a>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+  {% set ranged = rng.key != 'all' %}
+  {{ ui.stat('Paid orders', stats.paid_orders, rng.label if ranged else None, icon='M3 3h2l2 12h11l2-8H6M9 20a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z') }}
+  {{ ui.stat('Revenue', locale.money(stats.revenue), rng.label if ranged else 'all time', 'good', icon='M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.7c0 4.6 10 2.4 10 7.3 0 2.1-2.2 3.5-5 3.5s-5-1.3-5-3.3') }}
+  {% if ranged %}
+  {{ ui.stat('Average order', locale.money(stats.revenue / stats.paid_orders if stats.paid_orders else 0), rng.label, icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  {% else %}
+  {{ ui.stat('Last 30 days', locale.money(stats.revenue_30d), icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  {% endif %}
+  {% set people = 'M16 19v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9.5 10a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8' %}
+  {% if by_event %}
+  {{ ui.stat('Converted', stats.converted, '%d new lead(s) in the range' | format(stats.customers), 'accent', icon=people) }}
+  {% else %}
+  {{ ui.stat('New customers' if ranged else 'Customers', stats.customers, '%d converted' | format(stats.converted), 'accent', icon=people) }}
+  {% endif %}
+</div>
+
+<div class="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:gap-4 lg:grid-cols-4">
+  {{ ui.stat('Live menu items', stats.items_live, icon='M3 12h18M5 12a7 7 0 0014 0M12 5V3M8 21h8') }}
+  {{ ui.stat('Cuisines', stats.cuisines, icon='M12 21a9 9 0 100-18 9 9 0 000 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 010 18M12 3a14 14 0 000 18') }}
+  {{ ui.stat('Categories', stats.categories, icon='M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z') }}
+  {{ ui.stat('In progress', active_orders | length, 'paid, not yet delivered', 'warn' if active_orders else 'default', icon='M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z') }}
+</div>
+
+<div class="mt-6 grid gap-5 lg:grid-cols-5">
+
+  <div class="lg:col-span-2">
+    {% call ui.card('Drop-off funnel', ('Each step on the day it happened: %s' | format(rng.label)) if by_event
+                    else ('Customers who first messaged: %s' | format(rng.label)) if rng.key != 'all'
+                    else 'How far customers get before leaving') %}
+      {# Shown whenever any step has a count: by conversion date the first
+         step can be 0 (nobody new that day) while earlier leads still convert. #}
+      {% if funnel | selectattr('count') | list %}
+        <div class="space-y-3">
+          {% for row in funnel %}
+          <div>
+            <div class="mb-1 flex items-baseline justify-between text-xs">
+              <span class="font-medium text-stone-700">{{ row.stage }}</span>
+              <span class="tabular-nums text-stone-500">
+                {{ row.count }}{% if row.percent is not none %} <span class="text-stone-400">· {{ row.percent }}%</span>{% endif %}
+              </span>
+            </div>
+            <div class="h-2.5 overflow-hidden rounded-full bg-stone-100">
+              <div class="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600 transition-all"
+                   style="width: {{ row.bar }}%"></div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        {{ ui.empty('No customers yet. The funnel fills as people message the bot.') }}
+      {% endif %}
+    {% endcall %}
+  </div>
+
+  <div class="lg:col-span-3 space-y-5">
+    {% call ui.card('Needs attention', 'Paid orders not yet delivered') %}
+      {% if active_orders %}
+        <div class="-m-2 divide-y divide-stone-100">
+          {% for order in active_orders %}
+          <div class="flex items-center justify-between gap-3 rounded-xl p-2 transition hover:bg-stone-50">
+            <div class="min-w-0">
+              <div class="truncate text-sm font-medium">{{ order.order_number }}</div>
+              <div class="truncate text-xs text-stone-500">
+                {{ order.slot_label or 'no slot' }} · {{ order.item_count }} item(s)
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-sm font-semibold tabular-nums">{{ locale.money(order.total) }}</span>
+              {{ ui.stage_badge(order.stage) }}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <a href="{{ url_for('admin_orders') }}"
+           class="mt-3 inline-block text-xs font-semibold text-brand-700 hover:underline">
+          Open the order queue &rarr;
+        </a>
+      {% else %}
+        {{ ui.empty('Nothing in progress.') }}
+      {% endif %}
+    {% endcall %}
+
+    {% call ui.card('Recent orders', 'Placed: %s' | format(rng.label) if rng.key != 'all' else None) %}
+      {% if recent_orders %}
+        <div class="-m-2 divide-y divide-stone-100">
+          {% for order in recent_orders %}
+          <div class="flex items-center justify-between gap-3 rounded-xl p-2 transition hover:bg-stone-50">
+            <div class="min-w-0">
+              <div class="truncate text-sm font-medium">{{ order.order_number }}</div>
+              <div class="text-xs text-stone-500">{{ order.created_at.strftime('%d %b, %H:%M') }}</div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="text-sm tabular-nums">{{ locale.money(order.total) }}</span>
+              {{ ui.payment_badge(order.payment_status) }}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        {{ ui.empty('No orders in this date range.' if rng.key != 'all' else 'No orders yet.') }}
+      {% endif %}
+    {% endcall %}
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // The viewer's own time of day; the server clock may be in another zone.
+  const h = new Date().getHours();
+  document.getElementById('greeting').textContent =
+    h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+
+  // Date range panel: a quick range drops the From-To from the link; a click
+  // outside or Escape closes the panel.
+  (function () {
+    const box = document.querySelector('[data-dashboard-range]');
+    if (!box) return;
+    box.querySelectorAll('[data-range-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        box.querySelectorAll('input[type=date]').forEach(function (i) { i.disabled = true; });
+      });
+    });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) box.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') box.open = false; });
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,98 @@
+"""DASHBOARD_ONLY: one dashboard per country. With "dst" this server's
+dashboard is SMO India's alone - all of its pages (Party orders among them),
+no SMO US tab and no Shero Food Training tab - and the other business's
+addresses open SMO India's. Without the setting, nothing changes."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.core import tenants
+from app.core.config import settings_for
+from app.party import config
+from tests.party.test_admin import _settings_form
+
+PARTY = "/dst/admin/party"
+SITE = "http://testserver"
+EVERY_PAGE = ("/dst/admin/", "/dst/admin/menu", "/dst/admin/orders", "/dst/admin/party",
+              "/dst/admin/promotions", "/dst/admin/loyalty", "/dst/admin/nudges",
+              "/dst/admin/kitchens", "/dst/admin/payouts", "/dst/admin/deliveries",
+              "/dst/admin/customers", "/dst/admin/bot-replies", "/dst/admin/settings",
+              "/dst/admin/feedback")
+
+
+def _only(monkeypatch, key: str) -> None:
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "dashboard_only", key)
+
+
+@pytest.fixture
+def india_only(monkeypatch):
+    _only(monkeypatch, "dst")
+
+
+def _links(page: str, *paths: str) -> list[bool]:
+    return [f'href="{SITE}{path}"' in page for path in paths]
+
+
+def test_without_the_setting_every_business_has_its_tab(client):
+    page = client.get(PARTY).text
+    assert "data-business-tabs" in page
+    assert "SMO US" in page and "Shero Food Training" in page
+    assert all(_links(page, *EVERY_PAGE))
+    assert client.get("/admin/menu").status_code == 200
+
+
+def test_indias_dashboard_keeps_every_one_of_its_pages(client, india_only):
+    page = client.get(PARTY)
+    assert page.status_code == 200, page.text[:300]
+    assert all(_links(page.text, *EVERY_PAGE))
+
+
+def test_the_us_business_and_food_training_have_no_tab(client, india_only):
+    text = client.get(PARTY).text
+    assert "data-business-tabs" not in text
+    assert "Shero Food Training" not in text and "SMO US" not in text
+
+
+@pytest.mark.parametrize("address, opens", [
+    ("/admin/", "/dst/admin/"),
+    ("/admin/orders", "/dst/admin/orders"),
+    ("/admin/menu", "/dst/admin/menu"),
+    ("/admin/party", "/dst/admin/party"),
+    ("/admin/sft", "/dst/admin/"),
+    ("/dst/admin/sft", "/dst/admin/"),
+])
+def test_the_other_business_opens_indias_same_page(client, india_only, address, opens):
+    reply = client.get(address)
+    assert reply.status_code == 303, (address, reply.status_code)
+    assert reply.headers["location"] == opens
+
+
+@pytest.mark.parametrize("address", ["/dst/admin/", "/dst/admin/menu", "/dst/admin/orders",
+                                     "/dst/admin/kitchens", "/dst/admin/promotions",
+                                     "/dst/admin/customers", f"{PARTY}?tab=settings",
+                                     "/dst/admin/login", "/admin/login"])
+def test_indias_pages_and_signing_in_open_as_before(client, india_only, address):
+    assert client.get(address).status_code == 200, address
+
+
+async def test_a_form_still_saves_and_signing_out_still_signs_out(client, india_only, session, cfg):
+    """Only opening a page is redirected: what a page sends goes through."""
+    saved = client.post(f"{PARTY}/settings", data=_settings_form(cfg, ask_email="1"))
+    assert saved.status_code == 303
+    assert (await config.load(session, fresh=True)).ask_email is True
+    out = client.get("/dst/admin/logout")
+    assert out.status_code == 303 and "login" in out.headers["location"]
+
+
+def test_a_us_only_dashboard_keeps_food_training_and_drops_india(client, monkeypatch):
+    """The same setting the other way round, for the US server."""
+    _only(monkeypatch, "us")
+    with tenants.use(tenants.DEFAULT):
+        page = client.get("/admin/menu")
+    assert page.status_code == 200
+    assert "Shero Food Training" in page.text and "SMO India" not in page.text
+    moved = client.get("/dst/admin/orders")
+    assert moved.status_code == 303 and moved.headers["location"] == "/admin/orders"
+    assert client.get("/admin/sft").status_code == 200

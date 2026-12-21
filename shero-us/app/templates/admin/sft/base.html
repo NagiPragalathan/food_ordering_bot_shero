@@ -1,0 +1,229 @@
+<!doctype html>
+{# Shero Food Training's own layout: only the course's sections, none of the
+   ordering bot's (Menu, Orders, Kitchens…) and no Shero US / DST India tabs.
+   Same login and stylesheet as the dashboard. Pages set `tab` to the section
+   they belong to. #}
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}SFT{% endblock %} · Shero Food Training</title>
+  <link rel="stylesheet" href="{{ static_url('css/admin.css') }}">
+  {% include "_brand.html" %}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    [x-cloak]{display:none!important}
+    ::-webkit-scrollbar{width:10px;height:10px}
+    ::-webkit-scrollbar-thumb{background:#c2d4d3;border-radius:8px}
+    ::-webkit-scrollbar-track{background:transparent}
+    .dots{background-image:radial-gradient(rgba(255,255,255,.28) 1px,transparent 1.5px);background-size:22px 22px}
+    @keyframes rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+    .page-in{animation:rise .25s ease-out both}
+    /* The phone and tablet menu (base.html, sheroMenu): open, the sidebar
+       slides in over a dimmed page that stays still behind it. */
+    .menu-open [data-sidebar]{transform:none}
+    .menu-open [data-menu-backdrop]{display:block}
+    .menu-open body{overflow:hidden}
+    @media (min-width:1024px){.menu-open body{overflow:auto}}
+    @media (prefers-reduced-motion:reduce){.page-in{animation:none}[data-sidebar]{transition:none}}
+    /* A wide table scrolls inside its card instead of widening the page on a phone. */
+    main .grid > *{min-width:0}
+  </style>
+</head>
+<body class="h-full bg-stone-50 font-sans text-stone-800 antialiased">
+
+{% set home = url_for('admin_sft') %}
+{% set here = tab if tab is defined else 'overview' %}
+{% set sections = [
+  ('Leads & sales', [
+    ('overview', 'Overview', 'M3 3v18h18M7 15l4-4 3 3 5-6'),
+    ('leads', 'Leads', 'M17 20h5v-2a4 4 0 00-5-3.9M9 20H4v-2a4 4 0 015-3.9m8-6.1a4 4 0 11-8 0 4 4 0 018 0z'),
+    ('customers', 'Customers', 'M12 14l9-5-9-5-9 5 9 5zm0 0v6m-6-9v5c0 1 3 3 6 3s6-2 6-3v-5'),
+  ]),
+  ('Engage', [
+    ('nudges', 'Nudges', 'M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.7V5a2 2 0 10-4 0v.3A6 6 0 006 11v3.2a2 2 0 01-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9'),
+    ('offers', 'Offers', 'M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L3 13V3h10l7.6 7.6a2 2 0 010 2.8zM7.5 7.5h.01'),
+    ('replies', 'Bot replies', 'M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4'),
+  ]),
+  ('Set up', [
+    ('chat', 'Test chat', 'M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12z'),
+    ('settings', 'Settings', 'M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 00-2-1l-1-.1a2 2 0 01-1.7-2.9l.5-.9a2 2 0 000-2l-.5-.9A2 2 0 015.8 6.3l1-.1a2 2 0 002-1zM12 14a2 2 0 100-4 2 2 0 000 4z'),
+  ]),
+] %}
+{# The chosen dates go along to the other dated pages. #}
+{% set carry = keep if keep is defined else '' %}
+{% set dated = ('overview', 'leads', 'customers', 'nudges') %}
+{% set badges = {'overview': attention_count if attention_count is defined else 0} %}
+{% set mode = cfg.mode if cfg is defined else 'off' %}
+{# The WhatsApp number SFT runs on: its own channel, or SMO US's number. #}
+{% set own_channel = cfg.channel_id if cfg is defined and cfg.channel_id else '' %}
+{% set wa_number = settings.whatsapp_business_number if settings is defined else '' %}
+{% set wa_channel = own_channel or (settings.gallabox_channel_id if settings is defined else '') %}
+{% set sign_out = url_for('admin_logout') ~ '?next=' ~ (home.path | urlencode) %}
+
+{# The same layout as admin/base.html (16 Dec 2026): light, in Shero's
+   colours, one sidebar that slides in on a phone or tablet. #}
+<div class="flex min-h-full">
+
+  <div data-menu-backdrop class="fixed inset-0 z-30 hidden bg-ink-900/40 backdrop-blur-[1px] lg:hidden" onclick="sheroMenu(false)"></div>
+
+  <aside id="admin-sidebar" aria-label="Menu" data-sidebar
+         class="fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] -translate-x-full flex-col border-r border-stone-200
+                bg-white transition-transform duration-200 ease-out
+                lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-60 lg:max-w-none lg:translate-x-0" data-sft-sidebar>
+    <div class="flex items-center gap-2 px-3 pb-2 pt-3">
+      <a href="{{ home }}" class="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-stone-100">
+        <img src="/static/brand/shero-logo-192.png" alt="" width="36" height="36"
+             class="h-9 w-9 shrink-0 rounded-lg ring-1 ring-stone-200">
+        <span class="min-w-0">
+          <span class="block truncate text-sm font-semibold text-stone-900">Shero Food Training</span>
+          <span class="block truncate text-xs text-stone-500">SFT · course on WhatsApp</span>
+        </span>
+      </a>
+      <button type="button" onclick="sheroMenu(false)" aria-label="Close the menu"
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 lg:hidden">
+        <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <nav class="flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
+      {% for heading, items in sections %}
+        <div class="px-2.5 pb-1.5 {{ 'pt-5' if not loop.first else 'pt-3' }} text-xs font-medium text-stone-400">{{ heading }}</div>
+        {% for key, label, icon in items %}
+          {% set active = here == key %}
+          <a href="{{ home }}?tab={{ key }}{{ carry if key in dated else '' }}" {% if active %}aria-current="page"{% endif %}
+             class="group flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition
+                    {% if active %}bg-brand-50 font-semibold text-brand-700
+                    {% else %}font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900{% endif %}">
+            <svg class="h-[18px] w-[18px] shrink-0 {% if active %}text-brand-600{% else %}text-stone-400 group-hover:text-stone-600{% endif %}"
+                 fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="{{ icon }}"/></svg>
+            {{ label }}
+            {% if badges.get(key) %}
+              <span class="ml-auto rounded-full bg-accent-500 px-1.5 text-[10px] font-bold leading-4 text-white">{{ badges[key] }}</span>
+            {% elif active %}<span class="ml-auto h-1.5 w-1.5 rounded-full bg-accent-500"></span>{% endif %}
+          </a>
+        {% endfor %}
+      {% endfor %}
+    </nav>
+
+    {# Who SFT answers right now, one tap from changing it. #}
+    <a href="{{ home }}?tab=settings" class="mx-3 mb-2 flex items-start gap-2.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-xs transition hover:border-stone-300 hover:bg-white">
+      <span class="mt-1 h-2 w-2 shrink-0 rounded-full {{ 'bg-emerald-500' if mode == 'live' else ('bg-amber-500' if mode == 'test' else 'bg-stone-400') }}"></span>
+      <span class="min-w-0 flex-1">
+        <span class="block font-semibold text-stone-900">{{ {'live': 'Live', 'test': 'Test mode'}.get(mode, 'Off') }}</span>
+        <span class="block text-stone-500">{{ {'live': 'Answering every SFT lead', 'test': 'Answering the test numbers only'}.get(mode, 'Answering nobody yet') }}</span>
+        <span class="mt-1 block border-t border-stone-200 pt-1 text-stone-600" data-sft-number>
+          {% if own_channel %}On SFT's own number{% else %}On {{ ('+' ~ wa_number) if wa_number else "SMO US's number" }}{% endif %}
+          {% if wa_channel %}<span class="block truncate font-mono text-[10px] text-stone-400" title="Gallabox channel id">channel {{ wa_channel }}</span>{% endif %}
+        </span>
+      </span>
+    </a>
+
+    <div class="border-t border-stone-200 p-3">
+      <div class="flex items-center gap-2.5 rounded-lg px-2 py-1.5">
+        <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">
+          {{ (current_user.name or current_user.email)[:1] | upper }}
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="truncate text-sm font-medium text-stone-900">{{ current_user.name or 'Admin' }}</div>
+          <div class="truncate text-xs text-stone-500">{{ current_user.email }}</div>
+        </div>
+        <a href="{{ sign_out }}" title="Sign out" aria-label="Sign out"
+           class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+               stroke-linejoin="round" viewBox="0 0 24 24"><path d="M15 17l5-5-5-5M20 12H9M12 21H5a2 2 0 01-2-2V5a2 2 0 012-2h7"/></svg>
+        </a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="flex min-w-0 flex-1 flex-col">
+    <!-- Phone and tablet top bar: the menu button, the logo and the name. -->
+    <div class="sticky top-0 z-20 flex items-center gap-2 border-b border-stone-200 bg-white/95 px-3 py-2 backdrop-blur lg:hidden" data-phone-bar>
+      <button type="button" onclick="sheroMenu(true)" aria-label="Open the menu" aria-controls="admin-sidebar"
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100">
+        <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <a href="{{ home }}" class="flex min-w-0 items-center gap-2">
+        <img src="/static/brand/shero-logo-192.png" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-md ring-1 ring-stone-200">
+        <span class="truncate text-sm font-semibold text-stone-900">Shero Food Training</span>
+      </a>
+    </div>
+
+    {# The dashboard's tabs (admin/deps.py tenant_tabs), here on Shero Food Training. #}
+    {% if tenant_tabs is defined and tenant_tabs | length > 1 %}
+    <div class="border-b border-stone-200 bg-white px-3 sm:px-6 lg:px-8" data-business-tabs>
+      <nav class="no-scrollbar -mb-px flex gap-1 overflow-x-auto sm:gap-2" aria-label="Business">
+        {% for tab in tenant_tabs %}
+        <a href="{{ tab.url }}"
+           class="whitespace-nowrap border-b-2 px-3 py-3 text-sm font-medium transition
+                  {% if tab.active %}border-brand-600 font-semibold text-brand-700{% else %}border-transparent text-stone-500 hover:border-stone-300 hover:text-stone-800{% endif %}"
+           {% if tab.active %}aria-current="page"{% endif %}>{{ tab.name }}</a>
+        {% endfor %}
+      </nav>
+    </div>
+    {% endif %}
+
+    <header data-page-header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-stone-200 bg-white
+                   px-4 py-4 sm:px-6 lg:sticky lg:top-0 lg:z-10 lg:px-8 lg:py-5">
+      <div class="min-w-0">
+        <h1 class="text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">{% block heading %}Shero Food Training{% endblock %}</h1>
+        {% block subheading %}{% endblock %}
+      </div>
+      <div class="flex flex-wrap items-center gap-2">{% block actions %}{% endblock %}
+        {# Shero Food Training's own notifications (admin/_bell.html). #}
+        {% with area = 'sft' %}{% include "admin/_bell.html" %}{% endwith %}</div>
+    </header>
+
+    <main class="page-in flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
+      {% with messages = flash %}
+        {% if messages %}
+          {% for category, message in messages %}
+            <div role="status" class="mb-5 flex items-start gap-3 rounded-xl border px-4 py-3 text-sm
+              {% if category == 'error' %}border-red-200 bg-red-50 text-red-800
+              {% elif category == 'warning' %}border-amber-200 bg-amber-50 text-amber-900
+              {% else %}border-emerald-200 bg-emerald-50 text-emerald-800{% endif %}">
+              <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white
+                {% if category == 'error' %}text-red-600{% elif category == 'warning' %}text-amber-600{% else %}text-emerald-600{% endif %}">
+                <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2.4"
+                     stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+                  {% if category in ('error', 'warning') %}<path d="M12 8v5m0 3h.01"/>
+                  {% else %}<path d="M20 6L9 17l-5-5"/>{% endif %}
+                </svg>
+              </span>
+              <div class="whitespace-pre-line pt-0.5">{{ message }}</div>
+            </div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+
+<script>
+  /* The phone and tablet menu: the sidebar slides in over the page. */
+  function sheroMenu(open) {
+    document.documentElement.classList.toggle('menu-open', open);
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') sheroMenu(false); });
+  {% if tenant_tabs is defined and tenant_tabs | length > 1 %}
+  /* On a phone the business tabs scroll sideways: keep the open one in sight. */
+  function sheroShowTab() {
+    var nav = document.querySelector('nav[aria-label="Business"]');
+    var on = nav && nav.querySelector('[aria-current="page"]');
+    if (on && nav.scrollWidth > nav.clientWidth) {
+      nav.scrollLeft += on.getBoundingClientRect().left - nav.getBoundingClientRect().left
+                        - (nav.clientWidth - on.offsetWidth) / 2;
+    }
+  }
+  sheroShowTab();
+  window.addEventListener('load', sheroShowTab);  /* again once the font is in */
+  {% endif %}
+</script>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

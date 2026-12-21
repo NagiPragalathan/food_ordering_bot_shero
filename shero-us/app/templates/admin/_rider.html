@@ -1,0 +1,116 @@
+{# Mark ready and the rider it books - Shiprocket (services/shiprocket_booking.py)
+   or Shadowfax (services/shadowfax_booking.py), one button per connected
+   partner - for one order; without either, Food ready (services/order_updates.py).
+   Either tells the customer the food is ready. Used on the Delivery queue
+   and the Orders page.
+   `shiprocket` / `shadowfax`: that partner is connected; `back`: the page to come back to;
+   `has_pickup`: the order's kitchen has its Shiprocket pickup location set
+   (without one, the first Mark ready creates it from the kitchen's record). #}
+{% macro cancel_form(o, back, label) %}
+  <form method="post" action="{{ url_for('admin_order_rider_cancel', order_number=o.order_number) }}"
+        onsubmit="return confirm('Cancel the {{ partner_name(o) }} booking for {{ o.order_number }}? The rider is released; Mark ready can book again.');">
+    <input type="hidden" name="back" value="{{ back }}">
+    <button class="font-semibold text-red-700 underline">{{ label }}</button>
+  </form>
+{% endmacro %}
+
+{% macro partner_name(o) %}{{ 'Shadowfax' if (o.courier or {}).provider == 'shadowfax' else 'Shiprocket' }}{% endmacro %}
+
+{% macro ready_button(o, back, partner, label, title, error) %}
+    <form method="post" action="{{ url_for('admin_order_ready', order_number=o.order_number) }}" data-ready-partner="{{ partner }}"
+          onsubmit="this.querySelector('button').disabled = true; this.querySelector('button').textContent = 'Booking a rider…';">
+      <input type="hidden" name="back" value="{{ back }}">
+      <input type="hidden" name="partner" value="{{ partner }}">
+      <button class="w-full whitespace-nowrap rounded-lg {{ 'bg-emerald-600 hover:bg-emerald-700' if partner == 'shiprocket' else 'bg-sky-700 hover:bg-sky-800' }} px-3 py-1.5 text-xs font-semibold text-white shadow-sm"
+              title="{{ title }}" aria-label="{{ ('Try again: ' if error else '') ~ 'Mark ready: ' ~ label }}">{{ ('Try again: ' if error else '') ~ label }}</button>
+    </form>
+{% endmacro %}
+
+{# A rider the team booked outside the bot: by phone, a courier's own app, or
+   one of their own (services/outside_rider.py). #}
+{% macro outside_form(o, back) %}
+    <details class="mt-1.5 text-left text-[11px]" data-rider-outside-form>
+      <summary class="cursor-pointer font-semibold text-stone-600 hover:text-stone-900">Rider booked outside</summary>
+      <form method="post" action="{{ url_for('admin_order_rider_outside', order_number=o.order_number) }}" class="mt-1.5 grid gap-1.5">
+        <input type="hidden" name="back" value="{{ back }}">
+        <input name="name" maxlength="80" placeholder="Rider or courier name" aria-label="Rider or courier name"
+               class="w-44 rounded-md border border-stone-300 px-2 py-1 text-xs">
+        <input name="phone" maxlength="20" inputmode="tel" placeholder="Rider phone" aria-label="Rider phone"
+               class="w-44 rounded-md border border-stone-300 px-2 py-1 text-xs">
+        <button class="w-44 rounded-lg bg-stone-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-900">Save rider</button>
+      </form>
+    </details>
+{% endmacro %}
+
+{% macro rider(o, shiprocket, back, has_pickup=True, shadowfax=False) %}
+  {% set c = o.courier or {} %}
+  {% if c.assigned %}
+    <div class="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-left text-[11px] leading-snug text-emerald-900 ring-1 ring-inset ring-emerald-600/20" data-rider-partner="{{ c.provider or 'shiprocket' }}">
+      <div class="font-semibold">🛵 {{ partner_name(o) }} rider{% if c.status %} · {{ c.status }}{% endif %}</div>
+      {% if c.courier_name %}<div>{{ c.courier_name }}{% if c.awb %} · AWB {{ c.awb }}{% endif %}{% if c.fee %} · ₹{{ '%.0f' % c.fee }}{% endif %}</div>
+      {% elif c.awb %}<div>AWB {{ c.awb }}</div>{% endif %}
+      {# Booked without an AWB: Shiprocket is not looking for a rider (shiprocket_booking.NO_AWB_STATUS). #}
+      {% if c.awb_pending and not c.awb %}
+      <div class="mt-1 rounded bg-red-50 px-1.5 py-1 font-semibold text-red-800 ring-1 ring-inset ring-red-600/20" data-awb-missing>
+        No rider is being searched. Asked Shiprocket {{ c.awb_tries or 1 }} time(s); it cancels at 30 min.</div>
+      {% endif %}
+      {% if c.rider %}<div>Rider: {{ c.rider }}</div>{% endif %}
+      {% if c.location %}<div>At: {{ c.location }}</div>{% endif %}
+      {% if c.eta %}<div>Expected: {{ c.eta }}</div>{% endif %}
+      {# Track rider: the rider live, on its own page (services/rider_tracking.py). #}
+      <div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <a href="{{ url_for('admin_order_tracking', order_number=o.order_number) }}?back={{ back | urlencode }}"
+           class="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2 py-1 font-semibold text-white hover:bg-emerald-800" data-track-rider>
+          <span class="relative flex h-1.5 w-1.5"><span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75"></span><span class="relative inline-flex h-1.5 w-1.5 rounded-full bg-white"></span></span>
+          Track rider</a>
+        {% if o.stage != 'Delivered' %}{{ cancel_form(o, back, 'Cancel booking') }}{% endif %}
+      </div>
+    </div>
+  {% elif c.outside %}
+    <div class="mt-2 rounded-lg bg-stone-50 px-2.5 py-2 text-left text-[11px] leading-snug text-stone-800 ring-1 ring-inset ring-stone-300" data-rider-partner="outside">
+      <div class="font-semibold">🛵 Rider booked outside</div>
+      {% if c.rider_name %}<div>{{ c.rider_name }}</div>{% endif %}
+      {% if c.rider_phone %}<div><a href="tel:{{ c.rider_phone }}" class="underline">{{ c.rider_phone }}</a></div>{% endif %}
+      {% if o.stage != 'Delivered' %}
+      <form method="post" action="{{ url_for('admin_order_rider_outside', order_number=o.order_number) }}" class="mt-1">
+        <input type="hidden" name="back" value="{{ back }}">
+        <input type="hidden" name="remove" value="1">
+        <button class="font-semibold text-red-700 underline">Remove rider</button>
+      </form>
+      {% endif %}
+    </div>
+  {% elif (shiprocket or shadowfax) and o.payment_status == 'paid' and o.stage == 'Sent to Kitchen' %}
+    {% if c.error %}
+      <div class="mt-2 max-w-[14rem] text-left text-[11px] text-red-700" title="{{ c.error }}">{{ partner_name(o) }}: {{ c.error | truncate(110) }}</div>
+    {% elif c.cancelled %}
+      <div class="mt-2 text-left text-[11px] text-stone-500">Last {{ {'shadowfax': 'Shadowfax', 'outside': 'outside'}.get(c.cancelled[-1].provider, 'Shiprocket') }} booking cancelled</div>
+    {% endif %}
+    {# Narrow status column: one caption, then a short button per partner. #}
+    <div class="mt-2 inline-flex flex-col items-stretch gap-1.5" data-mark-ready>
+    <div class="text-right text-[11px] font-semibold text-stone-500">{{ 'Book a rider' if o.ready_at else 'Mark ready' }}</div>
+    {% if shiprocket %}
+      {# A kitchen without a pickup location gets one from its own record (ensure_pickup). #}
+      {{ ready_button(o, back, 'shiprocket', 'Shiprocket',
+                      'The food is prepared: book a Shiprocket rider to collect it' ~ ('' if has_pickup else '. The first booking adds this kitchen to Shiprocket as its pickup.'),
+                      c.error and c.provider != 'shadowfax') }}
+    {% endif %}
+    {% if shadowfax %}
+      {{ ready_button(o, back, 'shadowfax', 'Shadowfax',
+                      'The food is prepared: book Shadowfax to collect it from the kitchen',
+                      c.error and c.provider == 'shadowfax') }}
+    {% endif %}
+    </div>
+    {{ outside_form(o, back) }}
+    {% if c.order_id %}<div class="mt-1 text-[11px]">{{ cancel_form(o, back, 'Cancel Shiprocket order') }}</div>{% endif %}
+  {% elif not shiprocket and not shadowfax and o.payment_status == 'paid' and o.stage == 'Sent to Kitchen' and not o.ready_at %}
+    {# Without Shiprocket: the food is prepared, and the customer hears (Food Ready). #}
+    <form method="post" class="mt-2" action="{{ url_for('admin_order_ready', order_number=o.order_number) }}" data-food-ready>
+      <input type="hidden" name="back" value="{{ back }}">
+      <button class="whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
+              title="The food is prepared: tell the customer it is ready">Food ready</button>
+    </form>
+  {% endif %}
+  {% if o.ready_at and o.stage == 'Sent to Kitchen' and not c.assigned %}
+    <div class="mt-1 text-left text-[11px] text-emerald-700">Food ready {{ o.ready_at | local('%H:%M') }}</div>
+  {% endif %}
+{% endmacro %}
