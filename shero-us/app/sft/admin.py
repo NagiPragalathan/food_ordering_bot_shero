@@ -268,7 +268,7 @@ async def _targets(session, rng: periods.Range, report) -> tuple:
     # up to today; All time from the first day with figures.
     since = rng.first or (report.daily[0][0] if report.daily else None)
     upto = min(rng.last or today, today)
-    pace = targets.pace(since, upto, report.paid, report.revenue_amount, months) \
+    pace = targets.pace(since, upto, report.paid, report.revenue_amount, months, today=today) \
         if since is not None and upto >= since else None
     return goal, month_goal, month_query, pace
 

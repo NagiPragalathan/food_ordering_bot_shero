@@ -290,7 +290,7 @@ async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone:
             count, what, _num(o.dish_total), _num(o.delivery_fee), _num(o.tax),
             _num(o.discount), o.promo_code or "", _num(o.total), _num(refund) if refund else None,
             _num(kept), o.stage,
-            _local((o.slot_starts_at or o.delivered_at) if metrics.on_delivery()
+            _local((o.delivered_at or o.slot_starts_at) if metrics.on_delivery()
                    else (o.paid_at or o.created_at), count_zone),
         ])
         totals["discount"] += Decimal(o.discount or 0)

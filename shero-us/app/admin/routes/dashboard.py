@@ -310,7 +310,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     # The Run rate card (owner, 21 Dec 2026: "(Revenue / No of days) * no of
     # days in a month", "filter wise"): the dates picked, up to today.
     upto = min(last, today) if last else today
-    pace = targets.pace(first, upto, combined.total.completed, combined.total.revenue) \
+    pace = targets.pace(first, upto, combined.total.completed, combined.total.revenue, today=today) \
         if first is not None and upto >= first else None
     month_query = None
     if goal is None or not goal.forecast_days:

@@ -109,7 +109,9 @@ async def orders_index(
                              "delivery")
     came_in = (select(Customer.created_at).where(Customer.id == Order.customer_id)
                .correlate(Order).scalar_subquery())
-    delivery_day = {"delivery": func.coalesce(Order.slot_starts_at, Order.created_at),
+    # Delivery day: when it was delivered (owner, 21 Dec 2026: "based on the
+    # delivered date"); one not delivered yet on its slot, else the day placed.
+    delivery_day = {"delivery": func.coalesce(Order.delivered_at, Order.slot_starts_at, Order.created_at),
                     "ordered": Order.created_at, "paid": Order.paid_at,
                     "delivered": Order.delivered_at,
                     "lead": came_in}[date_by]

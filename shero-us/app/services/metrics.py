@@ -96,10 +96,11 @@ def on_delivery() -> bool:
 
 
 def delivery_day():
-    """The day a delivered order counts on: its delivery slot (the day the
-    website counts it on); with no slot, when it was marked delivered. Never
-    the day paid."""
-    return func.coalesce(Order.slot_starts_at, Order.delivered_at)
+    """The day a delivered order counts on: the day it was delivered (owner,
+    21 Dec 2026: "date function should be based on the delivered date"; a
+    20 Nov slot marked delivered on 5 Dec counts on 5 Dec); with no delivered
+    time, its slot. Never the day paid."""
+    return func.coalesce(Order.delivered_at, Order.slot_starts_at)
 
 
 def order_day():

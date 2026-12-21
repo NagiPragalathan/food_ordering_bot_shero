@@ -53,7 +53,7 @@ def test_this_month_shows_enrolments_against_the_target_with_run_rate(admin, pai
     run = card.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
     assert f"{want.run_rate_pct}%" in run and f"{want.per_day}/day" in run
     assert "enrolments" in card and "orders" not in card.replace('data-target-row="orders"', "") \
-        .replace('data-run-rate="orders"', "")
+        .replace('data-run-rate="orders"', "").replace('data-days-ahead="orders"', "")
 
 
 def test_the_run_rate_kpi_card_on_any_dates(admin, paid, sft_targets):  # noqa: F811

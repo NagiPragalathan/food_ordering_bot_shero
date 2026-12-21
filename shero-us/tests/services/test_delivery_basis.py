@@ -71,6 +71,11 @@ WEBSITE_BY_DAY = {  # the website's smo channel, 1-15 Dec (US Eastern)
     "2026-12-06": (1, "74.33"), "2026-12-07": (1, "30.57"), "2026-12-08": (1, "66.17"),
     "2026-12-09": (2, "88.09"),
 }
+# Ours (owner, 21 Dec 2026: "date function should be based on the delivered
+# date"): the website's days, but the two orders of a 9 Dec slot delivered on
+# 15 Dec count on 15 Dec.
+OURS_BY_DAY = {**{d: v for d, v in WEBSITE_BY_DAY.items() if d != "2026-12-09"},
+               "2026-12-15": (2, "88.09")}
 
 
 @pytest.fixture
@@ -112,7 +117,7 @@ async def test_the_day_by_day_list_matches_the_website_day_for_day(session, dece
     days = await metrics.daily(session, dec_1_to_15())
     got = {d["day"].isoformat(): (d["completed_orders"], str(d["revenue"])) for d in days
            if d["completed_orders"]}
-    assert got == WEBSITE_BY_DAY
+    assert got == OURS_BY_DAY
     # The day paid stays in the list too (Pacific), for readers who count bookings.
     assert sum(d["paid_orders"] for d in days) == 7
     assert sum(d["paid_revenue"] for d in days) == Decimal("352.54")
@@ -193,7 +198,7 @@ async def test_the_dashboard_report_and_api_say_the_same(session, december, monk
     assert data["awaiting_delivery"] == {"orders": 1, "total": "38.67"}
     assert data["unpaid"] == {"orders": 2, "total": "124.33"}
     assert {d["day"]: (d["completed_orders"], d["revenue"]) for d in data["daily"]
-            if d["completed_orders"]} == WEBSITE_BY_DAY
+            if d["completed_orders"]} == OURS_BY_DAY
     assert sum(d["paid_orders"] for d in data["daily"]) == 7
 
 
@@ -202,3 +207,29 @@ def test_smo_india_keeps_the_paid_basis():
     from app.core.config import settings_for
     india = settings_for(tenants.DST)
     assert india.order_basis == "paid" and india.order_timezone == india.report_timezone
+
+
+async def test_an_order_marked_delivered_weeks_late_counts_on_that_day(session, outlet):
+    """Owner, 21 Dec 2026 ("date function should be based on the delivered
+    date"): SHO-261119-3N46A was due 20 Nov and marked delivered 5 Dec; it
+    counts on 5 Dec on the Dashboard, its list and the report alike, and is
+    never lost because it was placed long before the dates picked."""
+    from datetime import date
+
+    from app.services import all_orders
+    person = Customer(whatsapp_number="13015559999", name="Late", created_at=utc("2026-11-01T12:00:00"))
+    session.add(person)
+    await session.flush()
+    session.add(Order(order_number="SHO-261119-LATE1", customer_id=person.id, outlet_id=outlet.id,
+                      items=[], item_count=1, dish_total=Decimal("62.44"), total=Decimal("62.44"),
+                      payment_status=PAID, stage=D, paid_at=utc("2026-11-19T21:52:00"),
+                      created_at=utc("2026-11-19T21:52:00"), slot_starts_at=utc("2026-11-20T22:00:00"),
+                      delivered_at=utc("2026-12-05T13:18:00")))
+    await session.flush()
+    rows = await all_orders.our_rows(session, date(2026, 12, 5), date(2026, 12, 5))
+    late = [r for r in rows if r.id == "SHO-261119-LATE1"]
+    assert late and late[0].bucket == "completed" and late[0].counted_on == date(2026, 12, 5)
+    assert not [r for r in await all_orders.our_rows(session, date(2026, 11, 20), date(2026, 11, 20))
+                if r.id == "SHO-261119-LATE1"]
+    dec_5 = periods.resolve("custom", "2026-12-05", "2026-12-05", tz=settings.report_timezone)
+    assert (await metrics.summary(session, dec_5, periods.CONVERTED)).stats["paid_orders"] == 1

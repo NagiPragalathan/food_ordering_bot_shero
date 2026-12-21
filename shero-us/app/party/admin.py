@@ -476,15 +476,31 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         # Run rate (owner, 21 Dec 2026, every dashboard, "filter wise"): revenue
         # in the dates / their days (to today) * days in the month they end in;
         # All time from the first paid order.
+        # All time starts at the first paid order's day, on the dates' basis
+        # (event day by default, else paid or lead-in day).
         since = first
         if since is None:
-            earliest = await session.scalar(select(func.min(PartyOrder.paid_at)).where(*real))
-            if earliest is not None:
+            column = {"paid": PartyOrder.paid_at, "lead": PartyOrder.created_at}.get(by)
+            earliest = await session.scalar(select(func.min(column if column is not None
+                                                            else PartyOrder.event_date)).where(*real))
+            if isinstance(earliest, datetime):
                 aware = earliest if earliest.tzinfo else earliest.replace(tzinfo=timezone.utc)
-                since = aware.astimezone(cfg.tz).date()
+                earliest = aware.astimezone(cfg.tz).date()
+            elif isinstance(earliest, str):
+                earliest = date.fromisoformat(earliest[:10])
+            since = earliest
         upto = min(last or today, today)
-        context["run_pace"] = targets.pace(since, upto, context["kpis"]["confirmed"], Decimal(revenue), {}) \
-            if since is not None and upto >= since else None
+        run_pace = None
+        if since is not None and upto >= since:
+            # Only what falls up to today: parties of days still to come are
+            # not counted against the days gone.
+            so_far = [PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False),
+                      *_between(first, upto, by, cfg.tz)]
+            n, kept = (await session.execute(
+                select(func.count(), func.coalesce(func.sum(PartyOrder.amount_paid), 0))
+                .where(*so_far))).one()
+            run_pace = targets.pace(since, upto, n, Decimal(kept or 0), {}, today=today)
+        context["run_pace"] = run_pace
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
                                              lead_flow=lead_flow, page=page,

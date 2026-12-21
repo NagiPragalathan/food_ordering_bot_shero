@@ -160,8 +160,11 @@ async def our_rows(session, first: date, last: date) -> list[Row]:
             select(Order, Customer, Outlet.name)
             .join(Customer, Customer.id == Order.customer_id)
             .outerjoin(Outlet, Outlet.id == Order.outlet_id)
+            # delivered_at too: a delivered order counts on the day it was
+            # delivered, which can be weeks after it was placed or due.
             .where(or_(Order.created_at.between(start, end), Order.paid_at.between(start, end),
-                       Order.slot_starts_at.between(start, end))))).all()
+                       Order.slot_starts_at.between(start, end),
+                       Order.delivered_at.between(start, end))))).all()
     skus = {str(line.get("retailer_id")) for o, _, _ in found for line in (o.items or [])
             if isinstance(line, dict) and line.get("retailer_id")}
     cost = dict((await session.execute(
@@ -172,7 +175,8 @@ async def our_rows(session, first: date, last: date) -> list[Row]:
         if o.marked_test or payments.is_test_payment(o):
             continue
         bucket = bucket_of_ours(o)
-        day = _eastern(o.slot_starts_at or o.delivered_at) if bucket == "completed" \
+        # Delivered: the day it was delivered (owner, 21 Dec 2026), else its slot.
+        day = _eastern(o.delivered_at or o.slot_starts_at) if bucket == "completed" \
             else _eastern(o.created_at)
         if day is None or not first <= day <= last:
             continue
@@ -313,7 +317,7 @@ async def _our_buyers_before(session, first: date) -> set[str]:
             select(Order.contact_number, Customer.whatsapp_number)
             .join(Customer, Customer.id == Order.customer_id)
             .where(*metrics.real_paid(), Order.stage == str(OrderStage.DELIVERED),
-                   func.coalesce(Order.slot_starts_at, Order.delivered_at) < start))).all()
+                   func.coalesce(Order.delivered_at, Order.slot_starts_at) < start))).all()
     return {p for contact, wa in found if (p := phone10(contact or wa or ""))}
 
 

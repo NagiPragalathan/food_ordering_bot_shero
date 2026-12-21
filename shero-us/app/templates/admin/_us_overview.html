@@ -105,12 +105,12 @@
           ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')])}) %}
   {% set _ = cards.update({'booked': kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
          [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),
-          ('Completed on the delivery day; open and cancelled on the day placed (US Eastern)', '')])}) %}
+          ('Completed on the day delivered; open and cancelled on the day placed (US Eastern)', '')])}) %}
   {% set _ = cards.update({'delivered': kpi('delivered', 'Delivered Orders', k.delivered,
          ('SMO %d · Web %d · Party %d' | format(us.combined.by_channel.smo.completed, us.combined.by_channel.website.completed, us.combined.by_channel.party.completed)) if us.channel == 'all' else 'paid and delivered',
          orders_url ~ '&bucket=completed',
          [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),
-          ('Party', us.combined.by_channel.party.completed), ('Counted on the delivery day, US Eastern', '')])}) %}
+          ('Party', us.combined.by_channel.party.completed), ('Counted on the day delivered, US Eastern', '')])}) %}
   {% set t = us.combined.total %}
   {# New and repeat orders (owner, 18 Dec 2026): delivered orders of a
      customer's first order ever, or of one who had ordered before; any
@@ -330,7 +330,7 @@
 {% set pct = pace.revenue_pct %}
 {% set short %}{{ money(pace.revenue) }} ÷ {{ pace.days_gone }} days × {{ pace.days_in_month }}
 {% if pct is not none %}{{ pct }}% of {{ money(pace.revenue_target) }} target{% else %}{{ pace.orders_rate }} {{ word }} at this pace{% endif %}{% endset %}
-{% set details = [('Revenue in these dates', money(pace.revenue)), ('÷ days in these dates (to today)', pace.days_gone),
+{% set details = [('Revenue in these dates', money(pace.revenue)), ('÷ finished days in these dates (today is still going)', pace.days_gone),
                   ('× days in ' ~ m, pace.days_in_month), ('= Revenue run rate', money(pace.revenue_rate))]
    + ([('Revenue target', money(pace.revenue_target)), ('Run rate of the target', pct ~ '%')] if pct is not none else [])
    + [(label ~ ' so far', pace.orders | int), ('= ' ~ label ~ ' run rate', pace.orders_rate)]
@@ -339,6 +339,35 @@
        tone='good' if pct is none or pct >= 100 else 'warn') }}
 {% else %}
 {{ kpi('run-rate', 'Run rate', '—', 'no days to count in these dates', '#target-achievement', [('The dates picked have not started yet', '')]) }}
+{% endif %}
+{% endmacro %}
+
+{# A number's hover: how it was worked out (owner, 21 Dec 2026). #}
+{% macro tip(text) %} title="{{ text }}" data-tip{% endmacro %}
+
+{# Days ahead or behind the target (owner, 21 Dec 2026). #}
+{% macro ahead_line(line, money, word) %}
+{% set ahead = line.days_ahead %}
+{% if ahead is not none %}
+{% set is_money = line.metric == 'revenue' %}
+{% set daily = line.goal / line.days_total %}
+<div class="text-[11px] font-semibold {{ 'text-emerald-700' if ahead >= 0 else 'text-red-700' }}" data-days-ahead="{{ line.metric }}">
+  <span class="cursor-help underline decoration-dotted"{{ tip('%s ÷ %s a day (target %s ÷ %d days) = %.1f days of target, in %d days: %s' | format(money(line.actual) if is_money else line.actual | int, money(daily) if is_money else '%.2f' | format(daily), money(line.goal) if is_money else line.goal | int, line.days_total, (line.actual / daily) | float, line.days_gone, ('%.1f days ahead' | format(ahead | float)) if ahead >= 0 else ('%.1f days behind' | format(-ahead | float)))) }}>{{ ('%.1f days ahead' | format(ahead | float)) if ahead >= 0 else ('%.1f days behind' | format(-ahead | float)) }}</span>
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Actual (solid) and run rate (pale) against the target, as a bar (owner, 21 Dec 2026: "with graph"). #}
+{% macro target_bar(actual, forecast, target) %}
+{% if target %}
+{% set done = [100 * actual / target, 100] | min %}
+{% set pace = [100 * forecast / target, 100] | min if forecast is not none else none %}
+{% set fill = 'bg-emerald-500' if actual >= target else 'bg-amber-400' %}
+<div class="relative ml-auto mt-1 h-2 w-28 overflow-hidden rounded-full bg-stone-100" role="img"
+     aria-label="{{ done | round | int }}% of target{{ ', run rate ' ~ (pace | round | int) ~ '%' if pace is not none else '' }}" data-target-bar>
+  {% if pace is not none %}<div class="absolute inset-y-0 left-0 {{ 'bg-emerald-500' if forecast >= target else 'bg-amber-400' }}" style="width: {{ '%.1f' | format(pace) }}%; opacity: .35"></div>{% endif %}
+  <div class="absolute inset-y-0 left-0 {{ fill }}" style="width: {{ '%.1f' | format(done) }}%"></div>
+</div>
 {% endif %}
 {% endmacro %}
 
@@ -364,25 +393,32 @@
       <tbody class="divide-y divide-stone-100">
         {% for line in goal.lines %}
         {% set is_money = line.metric == 'revenue' %}
+        {% set unit = word if not is_money else '' %}
+        {% set t_how %}{% if line.target is none %}No target set for this.{% elif goal.month_view %}{{ goal.month.strftime('%B') }}'s whole-month target, as entered in Settings.{% else %}Each month's target × its days in these dates ÷ the days it has: {% for m, t, n, size in line.parts %}{{ m.strftime('%b %Y') }} {{ money(t) if is_money else t | int }} × {{ n }}/{{ size }}{{ ' + ' if not loop.last }}{% endfor %} = {{ money(line.target) if is_money else line.target }}.{% endif %}{% endset %}
+        {% set a_how %}{% if is_money %}Revenue in these dates, as the Revenue card counts it.{% else %}{{ line.actual | int }} {{ word }} in these dates, as the {{ label }} card counts them.{% endif %}{% endset %}
         <tr data-target-row="{{ line.metric }}">
           <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ 'Revenue' if is_money else label }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(line.target) if is_money else line.target }}</td>
-          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ money(line.actual) if is_money else line.actual | int }}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{% if line.target is none %}<span class="text-xs text-stone-400" data-target-not-set>Not set</span>{% else %}<span class="cursor-help underline decoration-dotted"{{ tip(t_how) }}>{{ money(line.target) if is_money else line.target }}</span>{% endif %}</td>
+          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900"><span class="cursor-help underline decoration-dotted"{{ tip(a_how) }}>{{ money(line.actual) if is_money else line.actual | int }}</span></td>
           <td class="px-3 py-2 text-right">
             {% if line.achieved is not none %}
-            <span class="inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums {{ 'bg-emerald-50 text-emerald-700' if line.achieved >= 100 else 'bg-amber-50 text-amber-800' }}">{{ line.achieved }}%</span>
+            <span class="inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums {{ 'bg-emerald-50 text-emerald-700' if line.achieved >= 100 else 'bg-amber-50 text-amber-800' }}"><span class="cursor-help underline decoration-dotted"{{ tip('%s ÷ %s = %d%%' | format(money(line.actual) if is_money else line.actual | int, money(line.target) if is_money else line.target, line.achieved)) }}>{{ line.achieved }}%</span></span>
+            {{ target_bar(line.actual, line.forecast, line.goal if line.goal is not none else line.target) }}
             {% else %}—{% endif %}
           </td>
           {% if goal.forecast_days %}
           {% set rr = line.run_rate_pct %}
           <td class="whitespace-nowrap px-3 py-2 text-right" data-run-rate="{{ line.metric }}">
-            <div class="tabular-nums text-stone-900">{{ money(line.forecast) if is_money else line.forecast | int }}
+            {% set so_far = money(line.actual) if is_money else line.actual | int %}
+            <div class="tabular-nums text-stone-900"><span class="cursor-help underline decoration-dotted"{{ tip('%s so far ÷ %d days × %d days = %s' | format(so_far, goal.forecast_days[0], goal.forecast_days[1], money(line.forecast) if is_money else line.forecast | int)) }}>{{ money(line.forecast) if is_money else line.forecast | int }}</span>
               {% if rr is not none %}<span class="ml-1 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold {{ 'bg-emerald-50 text-emerald-700' if rr >= 100 else ('bg-amber-50 text-amber-800' if rr >= 80 else 'bg-red-50 text-red-700') }}">{{ rr }}%</span>{% endif %}</div>
-            <div class="text-[11px] text-stone-500" data-run-rate-day>{{ money(line.per_day) if is_money else line.per_day }}/day{% if line.need_per_day is not none %}, need {{ money(line.need_per_day) if is_money else line.need_per_day }}{% endif %}</div>
+            <div class="text-[11px] text-stone-500" data-run-rate-day><span class="cursor-help underline decoration-dotted"{{ tip('%s ÷ %d days = %s a day' | format(so_far, goal.forecast_days[0], money(line.per_day) if is_money else line.per_day)) }}>{{ money(line.per_day) if is_money else line.per_day }}/day</span>{% if line.need_per_day is not none %}, <span class="cursor-help underline decoration-dotted"{{ tip('(%s target − %s so far) ÷ %d days left = %s a day' | format(money(line.goal) if is_money else line.goal | int, so_far, line.days_left, money(line.need_per_day) if is_money else line.need_per_day)) }}>need {{ money(line.need_per_day) if is_money else line.need_per_day }}</span>{% endif %}</div>
+            {{ ahead_line(line, money, word) }}
           </td>
           {% endif %}
           <td class="whitespace-nowrap px-5 py-2 text-right text-xs text-stone-600">
-            {% if line.gap > 0 %}{{ money(line.gap) if is_money else line.gap | int }} remaining
+            {% if line.gap is none %}{% if settings_href %}<a href="{{ settings_href }}" class="font-semibold text-brand-700 hover:text-brand-800">Set a target</a>{% else %}—{% endif %}
+            {% elif line.gap > 0 %}<span class="cursor-help underline decoration-dotted"{{ tip('%s target − %s actual' | format(money(line.target) if is_money else line.target, money(line.actual) if is_money else line.actual | int)) }}>{{ money(line.gap) if is_money else line.gap | int }} remaining</span>
             {% elif line.gap < 0 %}{{ money(-line.gap) if is_money else (-line.gap) | int }} above target
             {% else %}on target{% endif %}
           </td>
@@ -395,7 +431,7 @@
       {% if goal.forecast_days %}
       <p data-target-forecast>Run rate: where we end by {{ goal.forecast_to.strftime('%d %b') }} at the pace of the {{ goal.forecast_days[0] }} of {{ goal.forecast_days[1] }} days so far, and its share of the target{% for line in goal.lines if line.goal is not none and line.goal != line.target %} ({{ 'revenue ' ~ money(line.goal) if line.metric == 'revenue' else (line.goal | int) ~ ' ' ~ word }}){% endfor %}. Under it: the pace a day now, and what each day left needs to make the target.</p>
       {% endif %}
-      <p>{% if goal.whole_months %}Targets for these months.{% elif part %}<span data-month-view>{{ goal.month.strftime('%B') }}'s targets for the whole month. Its share for these {{ goal.days }} of {{ goal.month_days }} days: {% for line in goal.lines %}{{ money(line.to_date) if line.metric == 'revenue' else (line.to_date | int) ~ ' ' ~ word }}{{ ', ' if not loop.last }}{% endfor %}.</span>{% else %}Each month's target spread over its days: {{ goal.days_with_target }} of these {{ goal.days }} days have one.{% endif %}
+      <p>{% if goal.whole_months %}Targets for these months.{% elif part %}<span data-month-view>{{ goal.month.strftime('%B') }}'s targets for the whole month. Its share for these {{ goal.days }} of {{ goal.month_days }} days: {% for line in goal.lines if line.to_date is not none %}{{ money(line.to_date) if line.metric == 'revenue' else (line.to_date | int) ~ ' ' ~ word }}{{ ', ' if not loop.last }}{% endfor %}.</span>{% else %}Each month's target spread over its days: {{ goal.days_with_target }} of these {{ goal.days }} days have one.{% endif %}
         {% if month_query %}<a href="?{{ month_query }}" class="font-semibold text-brand-700 hover:text-brand-800">Select this month for a forecast</a>.{% endif %}
         {% if settings_href %}<a href="{{ settings_href }}" class="font-semibold text-brand-700 hover:text-brand-800">Change targets</a>{% endif %}</p>
     </div>
@@ -421,12 +457,16 @@
           {% set rr = line.run_rate_pct %}
           <tr data-month-run-rate-row="{{ line.metric }}">
             <td class="whitespace-nowrap px-5 py-2 font-medium text-stone-800">{{ 'Revenue' if is_money else label }}</td>
-            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{{ money(line.goal) if is_money else line.goal | int }}</td>
-            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900">{{ money(line.actual) if is_money else line.actual | int }}</td>
+            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-600">{% if line.goal is none %}<span class="text-xs text-stone-400">Not set</span>{% else %}{{ money(line.goal) if is_money else line.goal | int }}{% endif %}</td>
+            {% set so_far = money(line.actual) if is_money else line.actual | int %}
+            {% set gone, total = month_goal.forecast_days %}
+            <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-stone-900"><span class="cursor-help underline decoration-dotted"{{ tip('%s from %s 1 to today' | format(so_far, month_goal.month.strftime('%b'))) }}>{{ so_far }}</span>
+              {{ target_bar(line.actual, line.forecast, line.goal) }}</td>
             <td class="whitespace-nowrap px-5 py-2 text-right">
-              <div class="tabular-nums text-stone-900">{{ money(line.forecast) if is_money else line.forecast | int }}
+              <div class="tabular-nums text-stone-900"><span class="cursor-help underline decoration-dotted"{{ tip('%s so far ÷ %d days × %d days = %s' | format(so_far, gone, total, money(line.forecast) if is_money else line.forecast | int)) }}>{{ money(line.forecast) if is_money else line.forecast | int }}</span>
                 {% if rr is not none %}<span class="ml-1 inline-block rounded-md px-1.5 py-0.5 text-xs font-semibold {{ 'bg-emerald-50 text-emerald-700' if rr >= 100 else ('bg-amber-50 text-amber-800' if rr >= 80 else 'bg-red-50 text-red-700') }}">{{ rr }}%</span>{% endif %}</div>
-              <div class="text-[11px] text-stone-500">{{ money(line.per_day) if is_money else line.per_day }}/day{% if line.need_per_day is not none %}, need {{ money(line.need_per_day) if is_money else line.need_per_day }}{% endif %}</div>
+              <div class="text-[11px] text-stone-500"><span class="cursor-help underline decoration-dotted"{{ tip('%s ÷ %d days = %s a day' | format(so_far, gone, money(line.per_day) if is_money else line.per_day)) }}>{{ money(line.per_day) if is_money else line.per_day }}/day</span>{% if line.need_per_day is not none %}, <span class="cursor-help underline decoration-dotted"{{ tip('(%s target − %s so far) ÷ %d days left = %s a day' | format(money(line.goal) if is_money else line.goal | int, so_far, total - gone, money(line.need_per_day) if is_money else line.need_per_day)) }}>need {{ money(line.need_per_day) if is_money else line.need_per_day }}</span>{% endif %}</div>
+              {{ ahead_line(line, money, word) }}
             </td>
           </tr>
           {% endfor %}

@@ -93,9 +93,10 @@ def test_a_month_running_to_today_gets_a_forecast():
     r = targets.for_range(date(2026, 12, 1), date(2026, 12, 31), 40, Decimal("2000"),
                           today=date(2026, 12, 10), months=months)
     orders, revenue = r.lines
-    assert r.whole_months and r.forecast_days == (10, 31)
-    assert (orders.target, orders.actual, orders.achieved, orders.forecast) == (100, 40, 40, 124)
-    assert (revenue.target, revenue.gap, revenue.forecast) == (Decimal("5000.00"), Decimal("3000.00"), Decimal("6200.00"))
+    # Finished days only (owner, 21 Dec 2026: "(1526/20)*31" on 21 Dec): 9 on 10 Dec.
+    assert r.whole_months and r.forecast_days == (9, 31)
+    assert (orders.target, orders.actual, orders.achieved, orders.forecast) == (100, 40, 40, 138)
+    assert (revenue.target, revenue.gap, revenue.forecast) == (Decimal("5000.00"), Decimal("3000.00"), Decimal("6888.89"))
     # Two months: each its own share; no forecast across months.
     months["2027-01"] = {"orders": 62}
     r = targets.for_range(date(2026, 12, 17), date(2027, 1, 2), 0, Decimal(0), today=date(2026, 12, 20), months=months)
@@ -114,8 +115,8 @@ def test_this_month_shows_the_month_target_and_forecasts_to_its_end():
     assert r.month_view and (revenue.target, revenue.to_date) == (Decimal("5000.00"), Decimal("3064.52"))
     assert (orders.target, orders.to_date, orders.achieved, orders.gap) == (100, 61, 21, 79)
     # The pace runs to 31 Dec, not to today (it only repeated the actual figures).
-    assert r.forecast_days == (19, 31) and r.forecast_to == date(2026, 12, 31) and r.month_days == 31
-    assert (orders.forecast, revenue.forecast) == (34, Decimal("2216.21"))
+    assert r.forecast_days == (18, 31) and r.forecast_to == date(2026, 12, 31) and r.month_days == 31
+    assert (orders.forecast, revenue.forecast) == (36, Decimal("2339.33"))
     # Dates not from the 1st: the forecast stays on the dates; two months: no month target.
     mid = targets.for_range(date(2026, 12, 10), date(2026, 12, 20), 5, Decimal(100),
                             today=date(2026, 12, 15), months=months)
@@ -134,15 +135,16 @@ def test_run_rate_holds_the_pace_against_the_month_target():
     months = {"2026-12": {"orders": 100, "revenue": Decimal("5000")}}
     orders, revenue = targets.for_range(date(2026, 12, 1), date(2026, 12, 19), 21, Decimal("1358.32"),
                                         today=date(2026, 12, 19), months=months).lines
-    # The pace ends at 34 orders = 34% of 100; 1.1 a day now, 79 more over 12 days = 6.6.
+    # 18 finished days: the pace ends at 36 orders = 36% of 100; 1.2 a day now,
+    # 79 more over the 13 days left (today included) = 6.1.
     assert (orders.goal, orders.run_rate_pct, orders.per_day, orders.need_per_day) == \
-        (100, 34, Decimal("1.1"), Decimal("6.6"))
+        (100, 36, Decimal("1.2"), Decimal("6.1"))
     assert (revenue.goal, revenue.run_rate_pct, revenue.per_day, revenue.need_per_day) == \
-        (Decimal("5000.00"), 44, Decimal("71.49"), Decimal("303.47"))
+        (Decimal("5000.00"), 47, Decimal("75.46"), Decimal("280.13"))
     # Made already: nothing more needed; no forecast (dates before today): no run rate.
     done = targets.for_range(date(2026, 12, 1), date(2026, 12, 31), 120, Decimal("6000"),
                              today=date(2026, 12, 19), months=months).lines[0]
-    assert done.run_rate_pct == 196 and done.need_per_day is None
+    assert done.run_rate_pct == 207 and done.need_per_day is None      # 120 / 18 * 31
     past = targets.for_range(date(2026, 12, 1), date(2026, 12, 15), 5, Decimal(5),
                              today=date(2026, 12, 21), months=months).lines[0]
     assert past.run_rate_pct is None and past.per_day is None
@@ -155,21 +157,21 @@ async def test_the_card_shows_the_run_rate_for_this_month(session, everything, m
     goal = _page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
     orders = goal.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
     revenue = goal.split('data-run-rate="revenue"', 1)[1].split("</td>", 1)[0]
-    # 19 delivered in 15 days -> 39 by 31 Dec = 126% of 31; 1.3 a day, 12 more over 16 days
-    # = 0.75 (under 1 a day: two decimals).
-    assert "39" in orders and "126%" in orders and "1.3/day, need 0.75" in orders
-    # $1295.82 in 15 days -> $2678.03 = 86% of $3100; need ($3100 - $1295.82) / 16.
-    assert "$2678.03" in revenue and "86%" in revenue and "$86.39/day" in revenue and "need $112.76" in revenue
+    # 19 delivered in 14 finished days -> 42 by 31 Dec = 135% of 31; 1.4 a day, 12 more
+    # over 17 days left = 0.71 (under 1 a day: two decimals).
+    assert "42" in orders and "135%" in orders and "1.4/day</span>" in orders and "need 0.71" in orders
+    # $1295.82 in 14 days -> $2869.32 = 93% of $3100; need ($3100 - $1295.82) / 17.
+    assert "$2869.32" in revenue and "93%" in revenue and "$92.56/day" in revenue and "need $106.13" in revenue
     assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
 
 
 def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
     """Owner, 21 Dec 2026: "(Revenue / No of days) * no of days in a month,
     like (1526/20)*31"."""
-    pace = targets.month_pace(date(2026, 12, 20), 4, Decimal("1526"), {})
+    pace = targets.month_pace(date(2026, 12, 21), 4, Decimal("1526"), {})     # 20 finished days
     assert pace.revenue_rate == Decimal("2365.30") and pace.days_gone == 20 and pace.days_in_month == 31
     assert pace.orders_rate == Decimal("6.2") and pace.revenue_pct is None
-    with_target = targets.month_pace(date(2026, 12, 20), 4, Decimal("1526"), {"2026-12": {"revenue": "3000"}})
+    with_target = targets.month_pace(date(2026, 12, 21), 4, Decimal("1526"), {"2026-12": {"revenue": "3000"}})
     assert with_target.revenue_pct == 79      # 2365.30 / 3000
 
 
@@ -515,3 +517,40 @@ async def test_most_ordered_dishes_page_through_every_dish_and_pick_a_cuisine(se
     assert ">21</span>" in third                                     # ranks carry on across pages
     andhra = client.get(f"/admin/?{QUERY}&dish_cuisine=andhra").text.split('id="dishes"', 1)[1]
     assert re.findall(r'data-dish-row="([^"]+)"', andhra) == ["Pulihora"] and 'aria-current="true"' in andhra
+
+
+def test_a_metric_without_a_target_keeps_its_row():
+    """Owner, 21 Dec 2026: SMO India had a revenue target only and its orders
+    delivered were nowhere on the card. The row shows actual and run rate."""
+    got = targets.for_range(date(2026, 12, 1), date(2026, 12, 21), 3, Decimal("1913.64"), date(2026, 12, 21),
+                            {"2026-12": {"revenue": "375000"}})
+    orders = next(line for line in got.lines if line.metric == "orders")
+    assert orders.target is None and orders.gap is None and orders.achieved is None
+    assert orders.forecast == Decimal("5") and orders.run_rate_pct is None     # 3 / 20 * 31
+    revenue = next(line for line in got.lines if line.metric == "revenue")
+    assert revenue.parts == [(date(2026, 12, 1), Decimal("375000"), 21, 31)] and revenue.days_left == 11
+    # The owners' sheet logic: 1913.64 / (375000 / 31) = 0.2 days of target, in
+    # 20 finished days: 19.8 behind.
+    assert revenue.days_ahead == Decimal("-19.8") and orders.days_ahead is None
+    us = targets.for_range(date(2026, 12, 1), date(2026, 12, 21), 24, Decimal("1591.66"), date(2026, 12, 21),
+                           {"2026-12": {"orders": 100, "revenue": "5000"}})
+    # SMO US: $1591.66 / $161.29 = 9.9 days of target in 20: 10.1 behind (as the sheet).
+    assert [line.days_ahead for line in us.lines] == [Decimal("-12.6"), Decimal("-10.1")]
+
+
+async def test_the_card_explains_its_numbers_on_hover(session, everything, monkeypatch):
+    """Owner, 21 Dec 2026: "hover on numbers to get indepth detail why that
+    number shows"."""
+    import html
+    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3100"}}')
+    real = targets.for_range
+    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
+    card = html.unescape(_page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0])
+    assert "data-target-not-set" in card                                  # orders: no target, still a row
+    assert 'title="December\'s whole-month target, as entered in Settings."' in card
+    assert 'title="$1295.82 ÷ $3100.00 = 42%"' in card
+    assert 'title="$1295.82 so far ÷ 14 days × 31 days = $2869.32"' in card
+    assert 'title="19 so far ÷ 14 days × 31 days = 42"' in card           # orders run rate, no target
+    assert "($3100.00 target − $1295.82 so far) ÷ 17 days left = $106.13 a day" in card
+    # $1295.82 / $100 a day = 13.0 days of target in 14 finished days: 1.0 behind.
+    assert "1.0 days behind" in card and 'data-days-ahead="revenue"' in card

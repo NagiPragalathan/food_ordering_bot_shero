@@ -91,7 +91,12 @@ async def everything(api, session, december):  # noqa: F811
             c.whatsapp_number = phone
     await session.flush()
     ours = await all_orders.our_rows(session, FIRST, LAST)
-    smo_copy = [web(r.id, "smo", r.bucket, r.counted_on.isoformat(), float(r.total),
+    # The website's copy counts a delivered order on its slot (its own rule);
+    # ours on the day delivered (owner, 21 Dec 2026), which may differ.
+    from app.services import website_orders
+    smo_copy = [web(r.id, "smo", r.bucket,
+                    (website_orders.eastern_day(r.slot) if r.bucket == "completed" and r.slot
+                     else r.counted_on).isoformat(), float(r.total),
                     phone=r.phone, payment=r.payment_status) for r in ours]
 
     def answer(path, params):
@@ -149,8 +154,12 @@ async def test_kitchens_days_and_repeat_customers(session, everything):
     day_7 = next(d for d in c.by_day if d["day"] == date(2026, 12, 7))
     assert (day_7["cancelled"], day_7["cancelled_total"]) == (1, Decimal("124.48"))
     assert sum(r["ppp"] for r in c.by_cuisine) == c.total.ppp
+    # Two bot orders of a 9 Dec slot were delivered on 15 Dec: they count on 15 Dec
+    # (owner, 21 Dec 2026: "based on the delivered date").
     day_9 = next(d for d in c.by_day if d["day"] == date(2026, 12, 9))
-    assert day_9["channels"]["smo"]["orders"] == 2 and day_9["channels"]["website"]["orders"] == 3
+    assert "smo" not in day_9["channels"] and day_9["channels"]["website"]["orders"] == 3
+    day_15 = next(d for d in c.by_day if d["day"] == date(2026, 12, 15))
+    assert day_15["channels"]["smo"]["orders"] == 2
     assert sum(d["orders"] for d in c.by_day) == 19
     # Bhaskar (two bot orders) and Asra (one bot, one website: same last 10 digits).
     repeat = {tuple(sorted(r["channels"])) for r in c.repeat_customers}

@@ -188,14 +188,16 @@ def test_party_figures_never_divide_by_nothing():
 
 async def test_the_run_rate_card_follows_the_dates(session, cfg, party_orders, client):
     """Owner, 21 Dec 2026: Run rate on the Party dashboard too: revenue in the
-    dates / their days (to today) * days in the month. All time starts at the
-    first paid order (today here): 2000 of real payments in 1 day."""
+    dates / their days (to today) * days in the month. By paid day, All time
+    starts at the first paid order (today here): 2000 of real payments in 1 day."""
     from app.services import targets
     login(client, "executive")
     today = datetime.now(cfg.tz).date()
     pace = targets.pace(today, today, 2, Decimal("2000"), {})
-    page = client.get(PAGE).text
+    page = client.get(f"{PAGE}?by=paid").text
     assert _card(page, "Run rate") == rules.show(pace.revenue_rate)
     assert f"÷ 1 days × {pace.days_in_month}" in page.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    # Dates that have not started yet: nothing to count, never a made-up pace.
+    # By event day (the default) these parties are in 2031: no day of them has
+    # come, so nothing to count, never a made-up pace.
+    assert _card(client.get(PAGE).text, "Run rate") == "—"
     assert _card(client.get(f"{PAGE}?{DAYS}").text, "Run rate") == "—"
