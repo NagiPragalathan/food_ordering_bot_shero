@@ -97,11 +97,14 @@ async def orders_index(
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid kitchen partner")
     kitchens = list((await session.execute(select(Outlet).order_by(Outlet.name))).scalars())
-    # The date filter (?from=&to=), in the kitchens' timezone, on the day
-    # ?date= names: delivery (an order without a slot counts on the day it
-    # was placed), ordered, or paid (an unpaid order has no paid day).
-    days = listing.day_range(request, kitchens[0].timezone if kitchens
-                             else settings.default_timezone)
+    # The date filter (?from=&to=), in the business's own order days (US
+    # Eastern for SMO US, IST for SMO India), on the day ?date= names: delivery
+    # (an order without a slot counts on the day it was placed), ordered, or
+    # paid (an unpaid order has no paid day). Never a kitchen's zone: the first
+    # by name on SMO US is a test kitchen in Asia/Kolkata, so "1 Dec" meant
+    # 1 Dec in India (owner, 21 Dec 2026: S8D5M paid 30 Nov 16:42 EST listed as
+    # paid 1 Dec; delivered 1 Dec 17:25 EST missing from Delivered 1 Dec).
+    days = listing.day_range(request, settings.order_timezone)
     date_by = listing.choice(request.query_params.get("date"), listing.ORDER_DATE_BASES,
                              "delivery")
     came_in = (select(Customer.created_at).where(Customer.id == Order.customer_id)

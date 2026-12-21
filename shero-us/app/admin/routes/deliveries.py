@@ -44,7 +44,8 @@ async def queue_page(
     current_user: AdminUser = Depends(require_admin),
 ):
     kitchens = await kitchen_service.active_kitchens(session)
-    tz = _tz(kitchens[0].timezone if kitchens else None)
+    # The business's own days, never the first kitchen's zone (see orders.py).
+    tz = _tz(settings.order_timezone)
     now = datetime.now(timezone.utc)
     status = listing.choice(status, set(dispatch.STATUSES) | set(dispatch.OWN_STATUSES), "")
     when = listing.choice(when, dispatch.WHEN, "")

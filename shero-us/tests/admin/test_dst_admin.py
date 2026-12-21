@@ -201,6 +201,30 @@ async def test_orders_filter_by_the_day_ordered_or_paid(admin, session, customer
     assert admin.get("/admin/orders?date=junk").status_code == 200       # falls back to delivery
 
 
+async def test_smo_us_days_are_eastern_whatever_the_first_kitchen(admin, session, customer, outlet):
+    """Owner, 21 Dec 2026 ("date function filters not working properly"):
+    SHO-261130-S8D5M, paid 30 Nov 16:42 EST and delivered 1 Dec 17:25 EST, was
+    listed under Paid 1 Dec and missing from Delivered 1 Dec, because the days
+    were cut in the first kitchen's zone by name: a test kitchen in IST."""
+    from app.db.models import Outlet
+    session.add(Outlet(code="ATEST", name="A Test Kitchen", address_line1="1 Anna Salai", city="Chennai",
+                       state="TN", postal_code="600002", country="IN", latitude=13.06, longitude=80.25,
+                       delivery_radius_km=5.0, cuisines=["andhra"], timezone="Asia/Kolkata"))
+    order = await _dated_order(session, customer, outlet, "SHO-S8D5M-1",
+                               datetime(2026, 12, 1, 22, tzinfo=timezone.utc))
+    # Naive UTC, as SQLite gives them back.
+    order.created_at = datetime(2026, 11, 30, 21, 37)
+    order.paid_at = datetime(2026, 11, 30, 21, 42)
+    order.delivered_at = datetime(2026, 12, 1, 22, 25)
+    await session.flush()
+
+    def listed(by, day):
+        return "SHO-S8D5M-1" in admin.get(f"/admin/orders?date={by}&from={day}&to={day}").text
+    assert listed("paid", "2026-11-30") and not listed("paid", "2026-12-01")
+    assert listed("delivered", "2026-12-01") and not listed("delivered", "2026-12-02")
+    assert listed("ordered", "2026-11-30") and listed("delivery", "2026-12-01")
+
+
 async def test_orders_filter_by_the_day_the_lead_came_in(admin, session, customer, outlet):
     """Owner, 16 Dec 2026: every dated page offers Lead came in."""
     later = datetime.now(timezone.utc) + timedelta(days=7)
