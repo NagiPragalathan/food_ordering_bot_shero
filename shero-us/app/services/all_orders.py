@@ -149,6 +149,13 @@ def bucket_of_ours(order: Order) -> str:
     return "open"
 
 
+def _paid_by(o) -> str:
+    """The payment link, and how it was paid once known ("WhatsApp payment link · Card")."""
+    from app.services import payment_methods
+    how = payment_methods.label(getattr(o, "payment_method", None))
+    return "WhatsApp payment link" + (f" · {how}" if how else "")
+
+
 async def our_rows(session, first: date, last: date) -> list[Row]:
     """Our SMO US orders counted on [first, last] (US Eastern), test ones out."""
     start = datetime.combine(first - timedelta(days=MARGIN_DAYS), datetime.min.time(),
@@ -196,7 +203,7 @@ async def our_rows(session, first: date, last: date) -> list[Row]:
             mrp=Decimal(o.dish_total or 0), discount=Decimal(o.discount or 0),
             delivery_fee=Decimal(o.delivery_fee or 0) + Decimal(o.extra_fees or 0),
             tax=Decimal(o.tax or 0), tip=ZERO, total=Decimal(o.total or 0), ppp=ppp, payment_status=str(o.payment_status or ""),
-            payment_method="WhatsApp payment link", status=str(o.stage),
+            payment_method=_paid_by(o), status=str(o.stage),
             address=" ".join(x for x in (o.delivery_address, o.apartment_unit) if x),
             refunded=Decimal(o.refund_amount or 0), slot=o.slot_starts_at,
             customer_id=str(c.id),

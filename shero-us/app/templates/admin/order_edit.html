@@ -352,7 +352,7 @@
         <tr class="font-semibold"><td class="py-0.5 text-stone-900">Kept after refunds</td>
             <td class="py-0.5 text-right tabular-nums text-stone-900" data-bill="kept">{{ m((order.total or 0) - refunded) }}</td></tr>{% endif %}
       </table>
-      <p class="mt-2 text-xs text-stone-500" data-bill-paid>{% if order.paid_at %}Paid{% else %}Not paid yet: {{ order.payment_status }}{% endif %}</p>
+      <p class="mt-2 text-xs text-stone-500" data-bill-paid>{% if order.paid_at %}Paid{% if order.payment_method %} by <b data-bill-method>{{ order.payment_method | paid_by }}</b>{% endif %}{% else %}Not paid yet: {{ order.payment_status }}{% endif %}</p>
     </div>
     <div class="mt-4 grid gap-3 sm:grid-cols-[1fr_6rem]">
       <label class="{{ label }}">Add a dish

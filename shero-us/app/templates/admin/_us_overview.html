@@ -105,7 +105,8 @@
           ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')])}) %}
   {% set _ = cards.update({'booked': kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
          [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),
-          ('Completed on the day delivered; open and cancelled on the day placed (US Eastern)', '')])}) %}
+          ('Completed on the day delivered; open and cancelled on the day placed (US Eastern)', '')]
+         + ([('Paid by (WhatsApp orders paid in these dates)', '')] + p.paid_by if p.paid_by else []))}) %}
   {% set _ = cards.update({'delivered': kpi('delivered', 'Delivered Orders', k.delivered,
          ('SMO %d · Web %d · Party %d' | format(us.combined.by_channel.smo.completed, us.combined.by_channel.website.completed, us.combined.by_channel.party.completed)) if us.channel == 'all' else 'paid and delivered',
          orders_url ~ '&bucket=completed',

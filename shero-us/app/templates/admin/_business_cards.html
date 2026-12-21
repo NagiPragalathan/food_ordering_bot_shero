@@ -92,7 +92,8 @@
             ('Cost per Meta ad lead (÷ %d)' | format(stats.meta_leads), money(costs.per_lead) if has_ads and costs and costs.per_lead is not none else '—')])}) %}
     {% set where = [] %}{% for key, label, _ in biz.now_at %}{% set _ = where.append((label, f.now_at[key])) %}{% endfor %}
     {% set _ = cards.update({'booked': usc.kpi('booked', 'Booked Orders', f.booked, 'paid in these dates', orders_url,
-           where + [('Counted on the day paid; test payments left out', '')])}) %}
+           where + [('Counted on the day paid; test payments left out', '')]
+           + ([('Paid by', '')] + biz.perf.paid_by if biz.perf.paid_by else []))}) %}
     {% set _ = cards.update({'delivered': usc.kpi('delivered', 'Delivered Orders', f.delivered,
            ('of %d booked' | format(f.booked)) if f.booked else 'none booked', orders_url ~ '&stage=Delivered',
            [('Delivered', f.delivered), ('Still to deliver', f.not_delivered), ('Cancelled or refunded after paying', f.now_at.cancelled),

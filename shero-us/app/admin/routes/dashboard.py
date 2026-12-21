@@ -301,6 +301,11 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     # Run rate whatever the dates (owner, 21 Dec 2026: "Run Rate in SMO India?" -
     # the Dashboard opens on All time, which never gets one): this month so far
     # against this month's target, read apart by `month_totals(first, today)`.
+    # How the WhatsApp orders of these dates were paid (owner, 21 Dec 2026:
+    # "how many orders paid via QR Code").
+    from app.services import payment_methods
+    paid_by = await payment_methods.paid_by(session, first, last, extra["today_tz"]) \
+        if bot and first is not None and last is not None else []
     month_goal = None
     if (goal is None or not goal.forecast_days) and month_totals is not None:
         start = today.replace(day=1)
@@ -339,7 +344,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "status": status,
         "mix": performance.customer_mix(combined),
         "cuisines": performance.cuisines(combined),
-        "target": goal, "month_query": month_query, "month_goal": month_goal, "pace": pace,
+        "target": goal, "month_query": month_query, "month_goal": month_goal, "pace": pace, "paid_by": paid_by,
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
         "days_page": page, "days_url": days_url,
         "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,

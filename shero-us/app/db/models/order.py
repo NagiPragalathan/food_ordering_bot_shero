@@ -119,6 +119,9 @@ class Order(Base, UUIDPrimaryKey, Timestamps):
     )
     stage_timestamps: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How the customer paid ("upi:qr", "upi:intent", "card", "apple_pay"...),
+    # saved when the payment is confirmed (services/payment_methods.py).
+    payment_method: Mapped[str | None] = mapped_column(String(40))
     sent_to_kitchen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     out_for_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

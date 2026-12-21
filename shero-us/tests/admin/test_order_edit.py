@@ -760,8 +760,10 @@ async def test_the_dishes_tab_shows_the_bill_summary(admin, session, customer, o
     order = await _order(session, customer, outlet)
     order.discount, order.promo_code, order.total = Decimal("4.00"), "SAVE4", order.total - Decimal("4.00")
     order.refund_amount = Decimal("9.50")
+    order.payment_method = "apple_pay"
     await session.flush()
     page = admin.get(f"/admin/orders/{NUMBER}/edit?tab=dishes").text
+    assert "Paid by <b data-bill-method>Apple Pay</b>" in page
     bill = page.split("data-bill-summary", 1)[1].split("</table>", 1)[0]
     got = dict(re.findall(r'data-bill="([a-z]+)">([^<]+)<', bill))
     assert got["dishes"].endswith("34.50") and got["delivery"].endswith("5.00")

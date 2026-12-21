@@ -36,7 +36,7 @@ from app.db.session import get_session
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
 from app.services import orders as order_service
-from app.services import payments
+from app.services import payment_methods, payments
 
 log = get_logger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -90,7 +90,7 @@ async def razorpay_webhook(
         paid = await payments.handle_payment_success(
             session, order, customer, payment_intent_id=payment.get("id") or None,
             amount=Decimal(str(amount)) / 100 if isinstance(amount, int) else None,
-            currency=payment.get("currency"))
+            currency=payment.get("currency"), method=payment_methods.from_razorpay(payment))
         return {"status": "ok", "type": kind, "paid": paid}
 
     # Expired or cancelled at Razorpay. The link is closed for good, but ask

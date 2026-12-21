@@ -37,6 +37,15 @@ templates.env.globals["tenant_settings"] = settings
 templates.env.globals["static_url"] = static_url
 
 
+def paid_by(code: str | None) -> str:
+    """{{ order.payment_method | paid_by }}: "UPI QR", "Card"... ("" unknown)."""
+    from app.services import payment_methods
+    return payment_methods.label(code)
+
+
+templates.env.filters["paid_by"] = paid_by
+
+
 
 def whatsapp(text: str | None):
     """A WhatsApp message as the admin pages show it: *bold* and _italic_ as

@@ -184,3 +184,19 @@ def test_smo_us_order_times_say_they_are_eastern(admin, december):  # noqa: F811
     assert re.search(r"Delivered</span>\s*<span[^>]*>\s*06 Dec 01:00 EST", line), line   # 06:00 UTC
     dst = admin.get("/dst/admin/orders?q=DST-DONE-1").text
     assert "06 Dec 11:30 IST" in dst.split("data-order-timeline", 1)[1].split("</ol>", 1)[0]
+
+
+async def test_india_booked_card_says_how_orders_were_paid(admin, december, session):  # noqa: F811
+    """Owner, 21 Dec 2026: "how many orders paid via QR Code" - recorded on
+    each order, split in the Booked Orders card's Details."""
+    from sqlalchemy import select
+
+    from app.core import tenants
+    from app.db.models import Order
+    with tenants.use(tenants.DST):
+        done = await session.scalar(select(Order).where(Order.order_number == "DST-DONE-1"))
+        done.payment_method = "upi:qr"            # paid 6 Dec, in the dates
+        await session.flush()
+    card = _block(admin.get(PAGE).text).split('data-us-card="booked"', 1)[1].split("</details>", 1)[0]
+    rows = dict(re.findall(r'<td class="[^"]*">([^<]+)</td><td class="[^"]*">([^<]*)</td>', card))
+    assert "Paid by" in rows and rows["UPI QR"] == "1" and rows["Not recorded"] == "1"

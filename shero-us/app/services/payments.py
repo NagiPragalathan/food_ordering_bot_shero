@@ -302,7 +302,8 @@ async def handle_payment_success(session: AsyncSession, order: Order,
                                  customer: Customer,
                                  payment_intent_id: str | None = None, *,
                                  amount: Decimal | None = None,
-                                 currency: str | None = None) -> bool:
+                                 currency: str | None = None,
+                                 method: str | None = None) -> bool:
     """Payment confirmed: book the slot, convert the lead, tell everyone.
 
     Idempotent - a duplicate `checkout.session.completed` returns False without
@@ -322,6 +323,9 @@ async def handle_payment_success(session: AsyncSession, order: Order,
 
     if payment_intent_id:
         order.stripe_payment_intent_id = payment_intent_id
+    # How they paid (UPI QR, UPI app, card...): best effort, never blocks.
+    from app.services import payment_methods
+    await payment_methods.record(order, method)
     await loyalty.paid(session, order)
     order.paid_at = datetime.now(timezone.utc)
 
