@@ -157,7 +157,6 @@
           ('WhatsApp bot (SMO) delivered only', bot_done),
           ('= WhatsApp conversion', ('%.1f%%' | format(bot_conversion)) if bot_conversion is not none else '—'),
           ('Leads are the WhatsApp bot\'s; website and party delivered orders are counted in the total too', '')], tone='good')}) %}
-  {% set _ = cards.update({'run-rate': run_rate_kpi(kpi, p.pace, money, href='#rnr')}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
@@ -325,7 +324,7 @@
    (revenue in the dates picked / their days, to today) * days in the month
    they end in (owner's formula, 21 Dec 2026, "filter wise"), with its share
    of that month's revenue target when one is set. `pace`: targets.pace. #}
-{% macro run_rate_kpi(kpi, pace, money, label='Orders delivered', word='orders', href='#target-achievement') %}
+{% macro run_rate_kpi(kpi, pace, money, label='Orders delivered', word='orders') %}
 {% if pace %}
 {% set m = pace.month.strftime('%b') %}
 {% set pct = pace.revenue_pct %}
@@ -336,10 +335,10 @@
    + ([('Revenue target', money(pace.revenue_target)), ('Run rate of the target', pct ~ '%')] if pct is not none else [])
    + [(label ~ ' so far', pace.orders | int), ('= ' ~ label ~ ' run rate', pace.orders_rate)]
    + ([(label ~ ' target', pace.orders_target | int), ('Run rate of the target', pace.orders_pct ~ '%')] if pace.orders_pct is not none else []) %}
-{{ kpi('run-rate', 'Run rate', money(pace.revenue_rate), short | trim, href, details,
+{{ kpi('run-rate', 'Run rate', money(pace.revenue_rate), short | trim, '#target-achievement', details,
        tone='good' if pct is none or pct >= 100 else 'warn') }}
 {% else %}
-{{ kpi('run-rate', 'Run rate', '—', 'no days to count in these dates', href, [('The dates picked have not started yet', '')]) }}
+{{ kpi('run-rate', 'Run rate', '—', 'no days to count in these dates', '#target-achievement', [('The dates picked have not started yet', '')]) }}
 {% endif %}
 {% endmacro %}
 

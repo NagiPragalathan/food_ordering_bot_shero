@@ -29,12 +29,14 @@ def test_india_has_the_us_layout(admin, december):  # noqa: F811
     block = _block(html)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion", "run-rate"]
+         "conversion"]
     for module in ("data-order-status", "data-customer-mix", "data-cuisine-contribution",
                    "data-rnr>", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
         assert module in block, module
     # The RNR card has the targets (22 Dec 2026): Target vs achievement is SFT's only.
-    assert "data-target-achievement" not in html and 'href="#rnr"' in block and 'id="rnr"' in block
+    assert "data-target-achievement" not in html and 'id="rnr"' in block
+    # Off since 22 Dec 2026: the small Run rate card and Buyers by month.
+    assert 'data-us-card="run-rate"' not in html and "data-came-in" not in html
     check_funnels(block)
     # The rest of India's cards are below, once each; the old funnels are not repeated.
     more = html.split("data-biz-details", 1)[1]
@@ -80,10 +82,10 @@ async def test_india_conversion_is_delivered_orders_over_leads(admin, december, 
     assert number("conversion") == "%.1f%%" % (100 * delivered / leads)
     short = re.search(r"data-kpi-short>([^<]*)<", block.split('data-us-card="conversion"', 1)[1]).group(1)
     assert short == f"{delivered} delivered ÷ {leads} leads", short
-    # Two rows: five, then six.
+    # Two rows: six, then five (the small Run rate card is off, 22 Dec 2026).
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    assert "lg:grid-cols-6" in block.split('data-kpi-row="2"', 1)[0][-200:]
-    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 6
+    assert "lg:grid-cols-5" in block.split('data-kpi-row="2"', 1)[0][-200:]
+    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 5
 
 
 async def test_india_uploaded_leads_have_their_own_funnel(admin, december, session):  # noqa: F811

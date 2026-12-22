@@ -136,7 +136,6 @@
             ('= Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—'),
             ('Orders paid in these dates and delivered, over leads who first messaged in them; a buyer can be an earlier lead', '')],
            tone='good')}) %}
-    {% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, biz.perf.pace, money, href='#rnr')}) %}
   {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis', split=6) }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}

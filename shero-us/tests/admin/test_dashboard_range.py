@@ -431,8 +431,11 @@ async def test_refunded_counts_money_given_back_and_revenue_is_what_was_kept(adm
 
 async def test_this_period_s_buyers_split_by_when_they_came_in(admin, session, outlet):
     """A lead from two months ago who pays today is today's sale and that
-    month's lead: the Converted card and the Came in card say so."""
+    month's lead: the Converted card and the report's Came in sheet say so."""
+    import io
     from zoneinfo import ZoneInfo
+
+    from openpyxl import load_workbook
 
     from app.core.config import settings
 
@@ -449,14 +452,18 @@ async def test_this_period_s_buyers_split_by_when_they_came_in(admin, session, o
     page = admin.get("/admin/?range=7").text
     assert stat(page, "Converted") == "2" and "1 new + 1 earlier lead(s)" in page
     assert stat(page, "Lead conversion") == "50%"                 # 1 of the 2 new leads
-    card = page.split("data-came-in", 1)[1].split("</section>", 1)[0]
-    rows = re.findall(r"<td[^>]*>\s*([^<]+?)\s*(?:<span[^>]*>[^<]*</span>)?\s*</td>\s*"
-                      r"<td[^>]*>\s*(\d+)\s*</td>\s*<td[^>]*>\s*([^<]+?)\s*</td>", card)
+    assert "by=lead" in page                                      # the cohort view, one click away
+    # The table by month is off the page (22 Dec 2026) and stays in the
+    # Download report's Came in sheet.
+    assert "data-came-in" not in page
+
+    def book(query):
+        return load_workbook(io.BytesIO(admin.get(f"/admin/report.xlsx{query}").content))
+    rows = [r[:3] for r in book("?range=7")["Came in"].iter_rows(values_only=True)][1:]
     month = OLD.astimezone(ZoneInfo(settings.report_timezone)).strftime("%b %Y")
-    # The table ends with its total (18 Dec 2026), the rows above it as before.
-    assert rows == [("These dates", "1", "$10.00"), (month, "1", "$30.00"), ("Total", "2", "$40.00")]
-    assert "by=lead" in card                                      # the cohort view, one click away
-    assert "data-came-in" not in admin.get("/admin/").text         # all time: nothing to split
+    assert rows == [("These dates", 1, 10), (month, 1, 30)]
+    assert sum(r[1] for r in rows) == 2 and sum(r[2] for r in rows) == 40
+    assert "Came in" not in book("").sheetnames                   # all time: nothing to split
 
 
 @pytest.fixture(autouse=True)

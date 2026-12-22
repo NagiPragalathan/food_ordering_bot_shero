@@ -32,7 +32,7 @@ CENT = Decimal("0.01")
 # The KPI cards, in the owner's order: the default before the team arranges them.
 # "conversion": delivered orders ÷ leads (owner, 21 Dec 2026). A dashboard shows the ones it fills.
 KPI_KEYS = ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders",
-            "revenue", "roas", "cost-per-order", "conversion", "run-rate"]
+            "revenue", "roas", "cost-per-order", "conversion"]
 
 
 def kpi_order(saved: str | None) -> list[str]:

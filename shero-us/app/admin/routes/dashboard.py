@@ -88,7 +88,6 @@ async def dashboard(
         "campaigns": s.campaigns,
         # Each long list on the page has its own pager (own_pager).
         "campaigns_pager": own_pager(request, "meta", 25, len(s.campaigns.rows), anchor="meta-campaigns") if s.campaigns else None,
-        "came_in_pager": own_pager(request, "came", 25, len(s.came_in or []), anchor="came-in"),
         "refresh_url": str(request.url.include_query_params(refresh="1")),
         "rng_query": urlencode({**rng.query(), "by": by}),
         # A funnel step opens the Customers who reached it: the same dates, by
@@ -100,7 +99,6 @@ async def dashboard(
         "funnel": s.funnel,
         # How far customers who already paid get with their next order.
         "reorder_funnel": reorder,
-        "came_in": s.came_in,
         "new_buyers": s.new_buyers,
         "cuisines_chosen": s.cuisines_chosen,
         # The Menu section as charts (services/menu_overview.py).
@@ -302,11 +300,6 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     from app.services import payment_methods
     paid_by = await payment_methods.paid_by(session, first, last, extra["today_tz"]) \
         if bot and first is not None and last is not None else []
-    # The Run rate card (owner, 21 Dec 2026: "(Revenue / No of days) * no of
-    # days in a month", "filter wise"): the dates picked, up to today.
-    upto = min(last, today) if last else today
-    pace = targets.pace(first, upto, combined.total.completed, combined.total.revenue, today=today) \
-        if first is not None and upto >= first else None
     # The RNR card (22 Dec 2026): the dates picked when they are in one month,
     # because its target is a month's; else this month, so there is always a run
     # rate (owner, 21 Dec 2026: "Run Rate in SMO India?"). The month so far is read
@@ -345,7 +338,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "status": status,
         "mix": performance.customer_mix(combined),
         "cuisines": performance.cuisines(combined),
-        "pace": pace, "paid_by": paid_by,
+        "paid_by": paid_by,
         "rnr": month_rnr,
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
         "days_page": page, "days_url": days_url,

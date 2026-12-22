@@ -358,7 +358,7 @@ async def test_the_kpi_cards_come_in_the_owner_s_order_and_open_their_lists(sess
     order = re.findall(r'data-us-card="([a-z-]+)"', block)
     # The owner's row (18 Dec 2026): every card always there, "—" where Meta is not set up.
     assert order == ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-                     "conversion", "run-rate"]
+                     "conversion"]
     assert "bucket=completed&amp;customer=new" in block or "bucket=completed&customer=new" in block
     listing = _client(session).get(f"/admin/all-orders?{QUERY}&bucket=completed&customer=existing").text
     assert listing.count("data-order-row data-detail") == 2
@@ -470,9 +470,11 @@ def stat_of(html: str, label: str) -> str:
 
 async def test_revenue_is_by_cuisine_not_by_kitchen(session, everything):
     """Owner, 16 Dec 2026: "Not revenue as a Kitchen, should be Cuisine". One
-    table, by cuisine; it adds up to the completed revenue, on the page and
-    in the report."""
+    table, by cuisine; it adds up to the completed revenue, on the page
+    (Cuisine contribution; the Revenue by cuisine table is off since 22 Dec
+    2026) and in the report."""
     import io
+    import re
 
     from openpyxl import load_workbook
 
@@ -480,7 +482,10 @@ async def test_revenue_is_by_cuisine_not_by_kitchen(session, everything):
     c = all_orders.combine(loaded.rows, "all", FIRST, LAST, loaded.prior)
     assert sum(r["revenue"] for r in c.by_cuisine) == c.total.revenue
     page = _client(session).get(f"/admin/?{QUERY}").text
-    assert ">Revenue by cuisine<" in page and ">Revenue by kitchen<" not in page
+    assert ">Revenue by cuisine<" not in page and ">Revenue by kitchen<" not in page
+    shown = page.split("data-cuisine-contribution", 1)[1].split("</section>", 1)[0]
+    money = [Decimal(m) for m in re.findall(r"text-stone-900\">\$([\d.]+)</td>", shown)]
+    assert len(money) == len(c.by_cuisine) and sum(money) == c.total.revenue
     wb = load_workbook(io.BytesIO(_client(session).get(f"/admin/report.xlsx?{QUERY}").content))
     assert "By kitchen" not in wb.sheetnames
     rows = [r for r in wb["By cuisine"].iter_rows(values_only=True)][1:]
@@ -493,7 +498,7 @@ async def test_every_table_ends_with_its_total(session, everything):
 
     client = _client(session)
     page = client.get(f"/admin/?{QUERY}").text
-    assert page.count("data-total-row") >= 2            # cuisine, day-wise (+ lead sources when there are leads)
+    assert page.count("data-total-row") >= 1            # day-wise (Revenue by cuisine is off since 22 Dec 2026)
     day_total = page.split("data-day-wise", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
     assert ">26<" in day_total and ">19<" in day_total and "$1295.82" in day_total
     listing = client.get(f"/admin/all-orders?{QUERY}").text
@@ -561,7 +566,10 @@ async def test_smo_us_has_no_removed_sections(session, everything):
                  ">Needs attention<", "data-us-attention", ">Recent orders<", 'id="alerts_page"',
                  ">Completed orders<", ">Paid, awaiting delivery<"):
         assert gone not in page, gone
-    assert 'data-tile-group="menu"' in page and ">Revenue by cuisine<" in page
+    assert 'data-tile-group="menu"' in page
+    # Off since 22 Dec 2026: Revenue by cuisine, the small Run rate card, Buyers by month.
+    for gone in ("data-us-cuisines", ">Revenue by cuisine<", 'data-us-card="run-rate"', "data-came-in"):
+        assert gone not in page, gone
     # SMO India keeps its own Stuck orders and Leads by source.
     india = _client(session).get("/dst/admin/?range=30").text
     assert "data-biz-attention" in india and "data-bot-only-cards" in india
@@ -607,10 +615,11 @@ async def test_the_leads_card_writes_its_split_under_the_number(session, everyth
 
 async def test_nothing_widens_the_dashboard_on_a_phone(session, everything):
     """17 Dec: at 390 px the page scrolled sideways: the closed Details panels
-    were still laid out, and Revenue by cuisine had no scroll box of its own."""
+    were still laid out, and the cuisine table had no scroll box of its own
+    (Cuisine contribution is the one table by cuisine since 22 Dec 2026)."""
     import re
     page = _client(session).get(f"/admin/?{QUERY}").text
     panels = re.findall(r'<div class="([^"]*)"[^>]*data-kpi-panel', page)
     assert panels and all("hidden" in c.split() and "group-open:block" in c.split() for c in panels)
-    cuisines = page.split("data-us-cuisines", 1)[1].split("</section>", 1)[0]
+    cuisines = page.split("data-cuisine-contribution", 1)[1].split("</section>", 1)[0]
     assert re.search(r'class="overflow-x-auto[^"]*">\s*<table', cuisines)

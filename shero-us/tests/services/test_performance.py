@@ -27,7 +27,7 @@ async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion", "run-rate"]
+         "conversion"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
@@ -180,21 +180,25 @@ def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
     assert with_target.revenue_pct == 79      # 2365.30 / 3000
 
 
-async def test_the_run_rate_kpi_card(session, everything, monkeypatch):
-    """The Run rate card follows the dates picked (owner, 21 Dec 2026:
-    "filter wise"): revenue in them / their days * days in the month."""
-    monkeypatch.setattr(settings, "dashboard_targets", "")
-    block = _page(session)                       # 1-15 Dec: $1295.82 in 15 days
-    assert stat(block, "Run rate") == "$2678.03"  # 1295.82 / 15 * 31
-    card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "$1295.82 ÷ 15 days × 31" in card and 'href="#rnr"' in card
-    assert 'id="rnr"' in block
-    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3000"}}')
-    card = _page(session).split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "89% of $3000.00 target" in card
+async def test_the_small_run_rate_card_is_gone_and_its_figures_hold(session, everything):
+    """The small Run rate card is off SMO US (22 Dec 2026: the RNR card shows
+    it). Its formula stays, for SFT and Party Orders, and follows the dates
+    picked (owner, 21 Dec 2026: "filter wise"): revenue in them / their days *
+    days in the month."""
+    block = _page(session)
+    assert 'data-us-card="run-rate"' not in block and 'href="#rnr"' not in block and 'id="rnr"' in block
+
+    async def pace(first, last, months):
+        loaded = await all_orders.load(session, first, last)
+        t = all_orders.combine(loaded.rows, "all", first, last, loaded.prior).total
+        return targets.pace(first, last, t.completed, t.revenue, months, today=date(2026, 12, 31))
+    whole = await pace(FIRST, LAST, {})              # 1-15 Dec: $1295.82 in 15 days
+    assert (whole.revenue, whole.days_gone, whole.days_in_month) == (Decimal("1295.82"), 15, 31)
+    assert whole.revenue_rate == Decimal("2678.03")  # 1295.82 / 15 * 31
+    assert (await pace(FIRST, LAST, {"2026-12": {"revenue": "3000"}})).revenue_pct == 89
     # Other dates, other figures: 1-5 Dec has its own revenue and 5 days.
-    five = _page(session, "range=custom&from=2026-12-01&to=2026-12-05")
-    assert "÷ 5 days × 31" in five.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+    five = await pace(date(2026, 12, 1), date(2026, 12, 5), {})
+    assert five.days_gone == 5 and five.revenue != whole.revenue
 
 
 def test_the_targets_setting_reads_and_writes_safely():
@@ -390,10 +394,11 @@ async def test_new_orders_card_and_two_rows(session, everything):
     assert rows == ["1", "2"]
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    # Six and six since the Run rate card (owner, 21 Dec 2026).
+    # Six and five: the small Run rate card is off (22 Dec 2026), the five fill the row.
+    assert "lg:grid-cols-5" in re.search(r'<div class="([^"]*)" data-kpi-row="2"', block).group(1)
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders"]
     assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["repeat-orders", "revenue", "roas", "cost-per-order",
-                                                                "conversion", "run-rate"]
+                                                                "conversion"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
 
@@ -419,6 +424,8 @@ def test_the_kpi_order_keeps_known_cards_once_and_adds_new_ones_last():
     assert performance.kpi_order("") == performance.KPI_KEYS
     assert performance.kpi_order("roas, revenue,roas,unknown")[:2] == ["roas", "revenue"]
     assert sorted(performance.kpi_order("roas,revenue")) == sorted(performance.KPI_KEYS)
+    # An order saved while the small Run rate card was there still works (22 Dec 2026).
+    assert performance.kpi_order("run-rate,roas")[0] == "roas" and "run-rate" not in performance.kpi_order("run-rate,roas")
 
 
 async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
@@ -440,7 +447,7 @@ async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:6]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion", "run-rate"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion"]
     assert "data-kpi-arrange" in block and "/admin/kpi-order" in block
     # Only this dashboard's cards, each once; reset brings the default back.
     bad = client.post("/admin/kpi-order", json={"order": order[:-1] + ["revenue"]})
