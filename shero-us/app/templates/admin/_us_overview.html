@@ -553,6 +553,12 @@
   </section>
 </div>
 
+{# Orders and revenue against the month's target, with charts (22 Dec 2026). #}
+{% if p.rnr %}
+{% import "admin/_rnr.html" as rc %}
+{{ rc.rnr_card(p.rnr, locale.symbol(), url_for('admin_settings') ~ '#targets' if current_user.is_admin else none, box) }}
+{% endif %}
+
 {# 3. Cuisine contribution. #}
 <div class="mt-3">
   <section class="{{ box }}" data-cuisine-contribution>
@@ -579,12 +585,6 @@
     </div>
   </section>
 </div>
-
-{# Orders and revenue against the month's target, with charts (22 Dec 2026). #}
-{% if p.rnr %}
-{% import "admin/_rnr.html" as rc %}
-{{ rc.rnr_card(p.rnr, locale.symbol(), url_for('admin_settings') ~ '#targets' if current_user.is_admin else none, box) }}
-{% endif %}
 
 {# 4. Day-wise performance: a table, or the same days as a chart. #}
 <section id="perf_page" class="{{ box }} mt-3 scroll-mt-20" data-day-wise>

@@ -167,7 +167,7 @@ async def test_the_card_shows_the_run_rate_for_this_month(session, everything, m
     # $1295.82 in 14 days -> $2869.32 = 93% of $3100; need ($3100 - $1295.82) / 17.
     assert _cell(card, "per-day", "revenue") == "$92.56 / day" and _cell(card, "projected", "revenue") == "$2,869.32"
     assert _cell(card, "need", "revenue") == "$106.13 / day" and "92.6%" in _cell(card, "projected-pct", "revenue")
-    assert "December Run Rate" in card and "14 of 31 Days Complete" in card
+    assert ">Run Rate</h2>" in card and "December 2026" in card and "14 of 31 Days Complete" in card
 
 
 def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
@@ -288,6 +288,11 @@ async def test_the_website_channel_has_no_bot_figures(session, everything):
 async def test_the_three_funnels_share_a_row(session, everything):
     from tests.admin.test_india_overview import check_funnels
     check_funnels(_page(session))
+
+
+async def test_run_rate_comes_before_cuisine_contribution(session, everything):
+    from tests.admin.test_india_overview import check_run_rate_place
+    check_run_rate_place(_page(session))
 
 
 async def test_every_conversion_step_opens_its_leads(session, everything):

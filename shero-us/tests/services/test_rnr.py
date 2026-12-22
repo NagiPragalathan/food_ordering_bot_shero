@@ -225,7 +225,7 @@ def check(page: str, today: date, currency: str):
 def check_last_month(page: str, today: date):
     """The whole of last month: its result, no projection, its target not set."""
     card, last = card_of(page), today.replace(day=1) - timedelta(days=1)
-    assert f"{last:%B} Result" in card and f"All {last.day} Days Complete" in card
+    assert ">Run Rate</h2>" in card and f"What {last:%B} came to" in card and f"All {last.day} Days Complete" in card
     assert _cell(card, "target", "orders") == "Not set"
     assert 'data-rnr-row="projected"' not in card and 'data-rnr-row="need"' not in card
     assert "data-rnr-projection" not in card and "not within one month" not in card

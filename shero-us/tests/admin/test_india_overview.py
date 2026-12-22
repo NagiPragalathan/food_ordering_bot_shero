@@ -24,6 +24,15 @@ def check_funnels(block: str):
     assert "WhatsApp conversion funnel" not in block and "xl:grid-cols-3" in block
 
 
+def check_run_rate_place(block: str):
+    """Run Rate comes right after Customer mix, before Cuisine contribution
+    (22 Dec 2026), titled "Run Rate"."""
+    places = [block.index(k) for k in ("data-order-status", "data-customer-mix", "data-rnr>",
+                                       "data-cuisine-contribution", "data-day-wise")]
+    assert places == sorted(places)
+    assert re.search(r"<h2[^>]*>([^<]+)</h2>", block.split("data-rnr>", 1)[1]).group(1) == "Run Rate"
+
+
 def test_india_has_the_us_layout(admin, december):  # noqa: F811
     html = admin.get(PAGE).text
     block = _block(html)
@@ -38,6 +47,7 @@ def test_india_has_the_us_layout(admin, december):  # noqa: F811
     # Off since 22 Dec 2026: the small Run rate card and Buyers by month.
     assert 'data-us-card="run-rate"' not in html and "data-came-in" not in html
     check_funnels(block)
+    check_run_rate_place(block)
     # The rest of India's cards are below, once each; the old funnels are not repeated.
     more = html.split("data-biz-details", 1)[1]
     for key in ("lead-to-order", "unpaid", "kitchen", "to-deliver", "cancelled", "discounts", "dishes", "repeat"):
@@ -55,12 +65,12 @@ def test_india_modules_add_up_to_its_kpis(admin, december):  # noqa: F811
     status = block.split("data-order-status", 1)[1].split("data-customer-mix", 1)[0]
     assert "0 waiting for the kitchen · 1 at the kitchen · 0 out for delivery" in status
     assert "Not paid: 1 placed, never paid (₹183.00)" in status
-    mix = block.split("data-customer-mix", 1)[1].split("data-cuisine-contribution", 1)[0]
+    mix = block.split("data-customer-mix", 1)[1].split("data-rnr>", 1)[0]
     assert sum(int(n) for n in re.findall(r'<b class="tabular-nums">(\d+)</b>', mix)) == 2
     assert "booked order" in mix
     total = block.split("data-day-wise", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
     assert ">2<" in total and ">1<" in total and "₹502.00" in total       # booked, delivered, 240 + 262
-    cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-rnr>", 1)[0]
+    cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-day-wise", 1)[0]
     assert "₹502.00" in cuisines
 
 
@@ -178,7 +188,7 @@ def test_india_customer_mix_shares_are_of_booked_orders(admin, december):  # noq
     """Seen locally 18 Dec 2026: 7 new of 11 booked read as 175% (divided by
     the 4 delivered). The two shares are of the booked orders and add up to 100%."""
     block = _block(admin.get(PAGE).text)
-    mix = block.split("data-customer-mix", 1)[1].split("data-cuisine-contribution", 1)[0]
+    mix = block.split("data-customer-mix", 1)[1].split("data-rnr>", 1)[0]
     shares = [float(x) for x in re.search(
         r'aria-label="New customers ([\d.]+)%, existing customers ([\d.]+)%"', mix).groups()]
     assert shares and abs(sum(shares) - 100) < 0.2 and all(x <= 100 for x in shares), shares

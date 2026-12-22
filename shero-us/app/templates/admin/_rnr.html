@@ -21,7 +21,7 @@
 <section class="mt-6 scroll-mt-24" id="rnr" data-rnr>
   <header class="px-1">
     <p class="text-xs font-medium uppercase tracking-wide text-stone-500">RNR: Orders &amp; Revenue &bull; {{ month }} {{ rnr.month.year }}{% if part %} &bull; {{ rnr.dates }}{% endif %}</p>
-    <h2 class="mt-1 text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">{% if rnr.final %}{{ month }} Result: Orders &amp; Revenue vs. Target{% elif part %}{{ rnr.dates }} Run Rate: Orders &amp; Revenue Forecast{% else %}{{ month }} Run Rate: Orders &amp; Revenue Forecast{% endif %}</h2>
+    <h2 class="mt-1 text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">Run Rate</h2>
     <p class="mt-1 text-sm text-stone-600" data-rnr-says>{% if rnr.note %}{{ rnr.note }}, so this shows {{ month }} so far.{% elif rnr.final %}What {{ month }} came to against its target.{% elif part %}What {{ rnr.dates }} did, and what all of {{ month }} comes to at that pace.{% else %}{{ month }} so far vs. month-end projection at current pace.{% endif %}</p>
   </header>
   {% if rnr.error %}<p class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800" data-rnr-partial>These figures are not complete: {{ rnr.error }}</p>{% endif %}
