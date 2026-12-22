@@ -15,6 +15,9 @@ flipped from, behind each business's shared `X-Ops-Key` header:
     POST /ops/orders/{n}/refund                   refund after delivery, all or part
     PUT  /ops/kitchens/{code}/active              a kitchen on or off
     PUT  /ops/menu/{sku}                          a dish on or off, its price
+    PUT  /ops/kitchens/{code}/menu/{sku}          a dish on or off at one kitchen only (US)
+    PUT  /ops/kitchens/{code}/menu                the same for up to 200 dishes (US)
+    GET  /ops/kitchens/{code}/menu                every dish as that kitchen offers it (US)
 
 Each stage change notifies the customer on the matching approved template,
 mirrors the stage into Zoho and goes out on the status webhook
@@ -36,7 +39,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core import guards
+from app.core import guards, tenants
 from app.core.security import same_secret
 from app.core.config import settings
 from app.core.exceptions import PaymentError
@@ -45,8 +48,8 @@ from app.db.models import Category, Customer, MenuItem, Order, OrderStage, Outle
 from app.db.session import get_session
 from app.integrations.gallabox import templates as tpl
 from app.integrations.gallabox.client import gallabox
-from app.services import (crm_sync, dispatch, kitchen_admin, kitchen_alerts, menu_admin,
-                          loyalty, ops_webhooks, order_updates, shadowfax_booking,
+from app.services import (crm_sync, dispatch, kitchen_admin, kitchen_alerts, kitchen_dishes,
+                          loyalty, menu_admin, ops_webhooks, order_updates, shadowfax_booking,
                           shiprocket_booking, slots)
 from app.integrations import payment_gateway
 from app.services import kitchen as kitchen_service
@@ -129,6 +132,29 @@ class DishUpdate(BaseModel):
     def _something(self) -> "DishUpdate":
         if self.is_available is None and self.price is None:
             raise ValueError("send is_available, price, or both")
+        return self
+
+
+class KitchenDish(BaseModel):
+    is_available: bool = Field(description="false: this kitchen does not offer the dish; "
+                                           "true: it offers it again (its own OFF is removed).")
+
+
+class KitchenDishItem(KitchenDish):
+    sku: str = Field(min_length=1, max_length=120)
+
+
+class KitchenMenu(BaseModel):
+    items: list[KitchenDishItem] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _once_each(self) -> "KitchenMenu":
+        seen: set[str] = set()
+        for entry in self.items:
+            key = entry.sku.strip().lower()
+            if key in seen:
+                raise ValueError(f"sku {entry.sku} is listed twice")
+            seen.add(key)
         return self
 
 
@@ -497,6 +523,67 @@ async def update_dish(sku: str, body: DishUpdate,
             "changed": changed}
 
 
+# --- one dish at one kitchen (Shero USA, 22 Dec 2026; services/kitchen_dishes) ---------------
+@router.put("/kitchens/{code}/menu/{sku}", dependencies=[Depends(require_ops_key)])
+async def set_kitchen_dish(code: str, sku: str, body: KitchenDish,
+                           session: AsyncSession = Depends(get_session)) -> dict:
+    """Switch one dish off at one kitchen only, or on again there. The dish's
+    own switch (PUT /ops/menu/{sku}) still decides first: an ON here never
+    overrides its OFF. Orders already placed are not changed."""
+    _us_only()
+    _not_pos_mode()
+    kitchen = await _kitchen(session, code)
+    item = await _dish(session, sku)
+    changed = await kitchen_dishes.set_available(session, kitchen, item, body.is_available)
+    now = await kitchen_dishes.state(session, kitchen, item)
+    log.info("ops_kitchen_dish", outlet=kitchen.code, sku=item.retailer_id,
+             available=body.is_available, changed=changed)
+    return {"kitchen": kitchen.code, "sku": item.retailer_id, "name": item.name,
+            "is_available": body.is_available, "global_available": now.global_available,
+            "effective": now.effective, "changed": changed}
+
+
+@router.put("/kitchens/{code}/menu", dependencies=[Depends(require_ops_key)])
+async def set_kitchen_menu(code: str, body: KitchenMenu,
+                           session: AsyncSession = Depends(get_session)) -> dict:
+    """The same for up to 200 dishes at once. All or nothing: one unknown sku
+    and nothing is changed (404, listing them)."""
+    _us_only()
+    _not_pos_mode()
+    kitchen = await _kitchen(session, code)
+    keys = [entry.sku.strip().lower() for entry in body.items]
+    items = {i.retailer_id.lower(): i for i in (await session.execute(
+        select(MenuItem).where(func.lower(MenuItem.retailer_id).in_(keys)))).scalars()}
+    unknown = [entry.sku for entry, key in zip(body.items, keys) if key not in items]
+    if unknown:
+        raise HTTPException(status.HTTP_404_NOT_FOUND,
+                            "No dish with these skus (nothing was changed): "
+                            + ", ".join(unknown[:50]))
+    results = []
+    for entry, key in zip(body.items, keys):
+        item = items[key]
+        changed = await kitchen_dishes.set_available(session, kitchen, item, entry.is_available)
+        now = await kitchen_dishes.state(session, kitchen, item)
+        results.append({"sku": item.retailer_id, "name": item.name,
+                        "is_available": entry.is_available,
+                        "global_available": now.global_available,
+                        "effective": now.effective, "changed": changed})
+    count = sum(1 for r in results if r["changed"])
+    log.info("ops_kitchen_menu", outlet=kitchen.code, items=len(results), changed=count)
+    return {"kitchen": kitchen.code, "items": results, "changed": count}
+
+
+@router.get("/kitchens/{code}/menu", dependencies=[Depends(require_ops_key)])
+async def kitchen_menu(code: str, session: AsyncSession = Depends(get_session)) -> dict:
+    """Every dish as this kitchen offers it. kitchen_available is false when
+    the kitchen has switched the dish off, null when it follows the dish's own
+    switch; effective is whether a customer can order it there."""
+    _us_only()
+    kitchen = await _kitchen(session, code)
+    return {"kitchen": kitchen.code, "name": kitchen.name, "is_active": kitchen.is_active,
+            "items": [d.as_json() for d in await kitchen_dishes.menu_of(session, kitchen)]}
+
+
 # --- internals ---------------------------------------------------------------
 async def _transition(session: AsyncSession, order_number: str,
                       stage: OrderStage) -> dict:
@@ -557,6 +644,21 @@ async def _kitchen(session: AsyncSession, code: str) -> Outlet:
     if kitchen is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No kitchen with that code.")
     return kitchen
+
+
+async def _dish(session: AsyncSession, sku: str) -> MenuItem:
+    item = (await session.execute(select(MenuItem).where(
+        func.lower(MenuItem.retailer_id) == sku.strip().lower()))).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No dish with that sku.")
+    return item
+
+
+def _us_only() -> None:
+    """The per-kitchen dish switch is Shero USA's (SMO US); SMO India's
+    kitchens take their dishes from the Shero POS."""
+    if not tenants.current().is_default:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not available for this business.")
 
 
 def _not_pos_mode() -> None:

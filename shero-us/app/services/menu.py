@@ -82,11 +82,17 @@ def on_sale(outlet_ids=None):
     In Shero POS mode (SMO India, Settings page) the POS decides instead: a
     dish is on sale when an open store has it in stock (app/pos/live.py);
     with `outlet_ids` (the kitchens that deliver to the customer), only one of
-    those. Our own menu has no per-kitchen dishes, so off it changes nothing."""
+    those.
+
+    Off POS mode, `outlet_ids` leaves out a dish switched off at every one of
+    those kitchens (Shero USA's per-kitchen switch, services/kitchen_dishes)."""
     from app.pos import live as pos_live
     if pos_live.enabled():
         return pos_live.on_sale_clause(outlet_ids)
     available = MenuItem.is_available.is_(True)
+    if outlet_ids:
+        from app.services import kitchen_dishes
+        available = available & kitchen_dishes.offered_by_any(outlet_ids)
     return available & (MenuItem.price > 0) if settings.price_required else available
 
 async def list_cuisines(session: AsyncSession, *, outlet_ids=None) -> list[CuisineOption]:
@@ -171,16 +177,17 @@ async def get_by_retailer_ids(session: AsyncSession, retailer_ids: list[str], *,
                               outlet=None) -> dict[str, ItemOption]:
     """Look up cart lines. Unavailable items are deliberately excluded.
 
-    `outlet`: the kitchen the order goes to. Only Shero POS mode uses it: its
-    prices, and only what it sells now."""
+    `outlet`: the kitchen the order goes to. In Shero POS mode its prices, and
+    only what it sells now; otherwise only what it has not switched off
+    (services/kitchen_dishes)."""
     if not retailer_ids:
         return {}
-    rows = await session.execute(
-        select(MenuItem).where(
-            MenuItem.retailer_id.in_(retailer_ids),
-            on_sale(),
-        )
-    )
+    from app.pos import live as pos_live
+    from app.services import kitchen_dishes
+    query = select(MenuItem).where(MenuItem.retailer_id.in_(retailer_ids), on_sale())
+    if outlet is not None and not pos_live.enabled():
+        query = query.where(kitchen_dishes.offered_at(outlet.id))
+    rows = await session.execute(query)
     options = await _options(session, list(rows.scalars()), outlet=outlet)
     return {option.retailer_id: option for option in options}
 

@@ -140,8 +140,14 @@ async def show_slots(ctx: FlowContext) -> None:
         latitude=ctx.customer.latitude, longitude=ctx.customer.longitude)
     if point is not None:
         ctx.customer.latitude, ctx.customer.longitude = point.latitude, point.longitude
+    # The cart's dishes: only a kitchen that has switched none of them off
+    # takes the order (services/kitchen_dishes). Shero POS mode as before.
+    from app.pos import live as pos_live
+    dishes = None if pos_live.enabled() else [
+        str(line.get("retailer_id")) for line in ctx.get("cart") or [] if line.get("retailer_id")]
     check = await kitchen_service.check_service(
-        ctx.session, point, postal_code=ctx.customer.postal_code, require_capacity=True)
+        ctx.session, point, postal_code=ctx.customer.postal_code, require_capacity=True,
+        dishes=dishes)
     outlet = check.kitchen
     if outlet is not None:
         ctx.customer.preferred_outlet_id = outlet.id

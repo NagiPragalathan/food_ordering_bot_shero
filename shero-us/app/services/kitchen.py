@@ -103,6 +103,15 @@ async def kitchen_for(session: AsyncSession, customer: Customer,
     return await get_kitchen(session)
 
 
+async def kitchens_for(session: AsyncSession, point: GeoPoint,
+                       postal_code: str | None = None) -> list[Outlet]:
+    """The kitchens taking orders that deliver to this place, measured as
+    checkout measures it (coverage)."""
+    zip_code = postal_code or point.postal_code or ""
+    return [c.kitchen for c in coverage(await taking_kitchens(session), point, zip_code)
+            if c.is_serviceable]
+
+
 async def _pos_allows(session: AsyncSession, outlet: Outlet) -> bool:
     """With "Use POS kitchens only" on, a kitchen the POS has sent and not closed."""
     from app.pos import stores as pos_stores
@@ -153,7 +162,8 @@ async def check_service(session: AsyncSession, point: GeoPoint | None, *,
 
     In Shero POS mode (SMO India) the kitchens are the POS's open stores, and
     with `dishes` (the cart's retailer ids) only one that has every dish in
-    stock can take the order (app/pos/live.py).
+    stock can take the order (app/pos/live.py). Otherwise, with `dishes`, only
+    a kitchen that has switched none of them off (services/kitchen_dishes).
     """
     from app.pos import live as pos_live
     pos_mode = pos_live.enabled()
@@ -179,6 +189,15 @@ async def check_service(session: AsyncSession, point: GeoPoint | None, *,
             # Not an area problem: no kitchen name, so no out-of-area message.
             return ServiceCheck(False, None, await pos_live.missing_message(session, wanted, stocked))
         serving = full
+    elif wanted and serving:
+        from app.services import kitchen_dishes
+        off = await kitchen_dishes.off_by_kitchen(session, [c.kitchen.id for c in serving], wanted)
+        if off:
+            full = [c for c in serving if not off.get(c.kitchen.id)]
+            if not full:
+                return ServiceCheck(False, None, await kitchen_dishes.missing_message(
+                    session, wanted, off, len(serving)))
+            serving = full
     # Nearest first; a kitchen with no distance (ZIP-only match) goes last.
     # sorted() is stable, so equal distances keep the primary kitchen first.
     if require_capacity and serving:

@@ -192,12 +192,17 @@ async def _menu_area(session: AsyncSession, customer: Customer, address_id: str 
     their default saved address, else where they shared their location),
     measured as checkout measures it. A closed kitchen's dishes never show.
 
-    (None, None) off POS mode: the whole menu, as always. A place that cannot
-    be found shows every open kitchen's dishes (None, with `area.known`
-    False): checkout still checks the address and the dishes."""
+    (None, None) off POS mode: the whole menu, as always - unless a kitchen
+    has switched a dish off (Shero USA's per-kitchen switch,
+    services/kitchen_dishes): then the kitchens that deliver there, so a dish
+    off at all of them is not shown; no `area` bar. A place that cannot be
+    found shows every open kitchen's dishes (None, with `area.known` False):
+    checkout still checks the address and the dishes."""
     from app.pos import live as pos_live
+    from app.services import kitchen_dishes
 
-    if not pos_live.enabled():
+    pos_mode = pos_live.enabled()
+    if not pos_mode and not await kitchen_dishes.any_off(session):
         return None, None
     where = None
     if address_id:
@@ -232,7 +237,10 @@ async def _menu_area(session: AsyncSession, customer: Customer, address_id: str 
         "kitchens": 0,
     }
     if point is None:
-        return None, area
+        return None, (area if pos_mode else None)
+    if not pos_mode:
+        kitchens = await kitchen_service.kitchens_for(session, point, postal)
+        return ([k.id for k in kitchens] or None), None
     kitchens = await pos_live.kitchens_for(session, point, postal)
     area["kitchens"] = len(kitchens)
     return [k.id for k in kitchens], area

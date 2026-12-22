@@ -18,6 +18,7 @@ from app.db.models.enums import (
     PaymentStatus,
     SlotHoldStatus,
 )
+from app.db.models.kitchen_dish import KitchenDishOff
 from app.db.models.menu import Category, Cuisine, MenuItem
 from app.db.models.loyalty import LoyaltyAccount, LoyaltyEntry
 from app.db.models.notification import Notification
@@ -52,6 +53,7 @@ __all__ = [
     "DeliverySlot",
     "DiscountType",
     "InboundMessage",
+    "KitchenDishOff",
     "LeadStage",
     "MenuItem",
     "LoyaltyAccount",
