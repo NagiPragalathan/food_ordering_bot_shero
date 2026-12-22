@@ -39,53 +39,61 @@ def sft_targets(monkeypatch):
 
 
 def _card(page: str) -> str:
-    return page.split("data-sft-targets", 1)[1].split("data-sft-modules", 1)[0]
+    return page.split("data-sft-run-rate", 1)[1].split("data-sft-modules", 1)[0]
+
+
+def _row(card: str, key: str) -> str:
+    return card.split(f'data-rnr-row="{key}"', 1)[1].split("</tr>", 1)[0]
 
 
 def test_this_month_shows_enrolments_against_the_target_with_run_rate(admin, paid, sft_targets):  # noqa: F811
-    card = _card(admin.get("/admin/sft?tab=overview&range=month").text)
-    enrolments = card.split('data-target-row="orders"', 1)[1].split("</tr>", 1)[0]
-    revenue = card.split('data-target-row="revenue"', 1)[1].split("</tr>", 1)[0]
-    assert ">Enrolments<" in enrolments and ">10<" in enrolments and ">1<" in enrolments   # the test payment is out
-    assert "$499<" in revenue and "$4,990<" in revenue and "$4,491 remaining" in revenue
-    want = targets.for_range(TODAY.replace(day=1), TODAY, 1, Decimal("499"), TODAY,
-                             targets.parse(settings.sft_targets)).lines[0]
-    run = card.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
-    assert f"{want.run_rate_pct}%" in run and f"{want.per_day}/day" in run
-    assert "enrolments" in card and "orders" not in card.replace('data-target-row="orders"', "") \
-        .replace('data-run-rate="orders"', "").replace('data-days-ahead="orders"', "")
-
-
-def test_the_run_rate_kpi_card_on_any_dates(admin, paid, sft_targets):  # noqa: F811
-    """Owner, 21 Dec 2026: a Run rate card in the KPI row, "filter wise":
-    revenue in the dates picked / their days * days in the month."""
-    months = targets.parse(settings.sft_targets)
-    # This month: the 1st to today. All time: from the first day with figures
-    # (the only payment is today's).
-    for rng, pace in (("month", targets.month_pace(TODAY, 1, Decimal("499"), months)),
-                      ("all", targets.pace(TODAY, TODAY, 1, Decimal("499"), months))):
-        page = admin.get(f"/admin/sft?tab=overview&range={rng}").text
-        card = page.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-        # The test payment is out.
-        assert f"{pace.revenue_pct}% of " in card and f"÷ {pace.days_gone} days × {pace.days_in_month}" in card, rng
-    # Lead to enrolment, then Run rate, then the team's two.
-    keys = page.split("data-sft-cards", 1)[1].split("data-sft-targets", 1)[0]
+    """The Run Rate card in place of Target vs achievement and the small Run
+    rate card, as on SMO US (22 Dec 2026)."""
+    page = admin.get("/admin/sft?tab=overview&range=month").text
+    card = _card(page)
+    assert ">Run Rate</h2>" in card and ">Enrolments</th>" in card and TODAY.strftime("%B %Y") in card
+    assert ">10</td>" in _row(card, "target")
+    assert "$4,990.00" in _row(card, "target")
+    # One real enrolment: the test payment is out.
+    assert ">1</b>" in _row(card, "actual") and "$499.00" in _row(card, "actual") and "10.0% of target" in _row(card, "actual")
+    pace = targets.month_pace(TODAY, 1, Decimal("499"), targets.parse(settings.sft_targets))
+    assert f"${pace.revenue_rate:,.2f}" in _row(card, "projected")
+    left = pace.days_in_month - max(TODAY.day - 1, 1)
+    assert f"{Decimal(9) / left:.2f} / day" in _row(card, "need") and f"${Decimal(4491) / left:,.2f} / day" in _row(card, "need")
+    # It says enrolments, never orders.
     import re
-    assert re.findall(r'data-us-card="([a-z-]+)"', keys)[-4:] == ["conversion", "run-rate", "needs-team", "with-team"]
+    assert "orders" not in re.sub(r"<[^>]*>|<script>.*?</script>", "", card.split("<script>", 1)[0]).lower()
+    # The cards it took the place of are off, and the KPI row closes up.
+    assert "data-sft-targets" not in page and 'data-us-card="run-rate"' not in page
+    keys = re.findall(r'data-us-card="([a-z-]+)"', page.split("data-sft-cards", 1)[1].split("data-sft-run-rate", 1)[0])
+    assert keys == ["leads", "enrolled", "revenue"]            # no ad spend set up here
 
 
 def test_all_time_still_shows_this_month_s_run_rate(admin, paid, sft_targets):  # noqa: F811
     card = _card(admin.get("/admin/sft?tab=overview&range=all").text)
-    row = card.split('data-month-run-rate-row="orders"', 1)[1].split("</tr>", 1)[0]
-    assert ">Enrolments<" in row and ">1<" in row and ">10<" in row
-    # No "no target for these dates" above it: this month has one.
-    assert "data-target-unset" not in card
+    assert "not within one month" in card and TODAY.strftime("%B %Y") in card
+    assert ">1</b>" in _row(card, "actual") and "$4,990.00" in _row(card, "target")
+
+
+async def test_a_finished_month_shows_its_own_enrolments_by_pacific_day(admin, session, paid, sft_targets):  # noqa: F811
+    """Paid at 11.30pm Pacific on the last day of last month: last month's,
+    though it is already this month in UTC."""
+    pacific = ZoneInfo(settings.sft_timezone)
+    last = TODAY.replace(day=1) - timedelta(days=1)
+    at = datetime(last.year, last.month, last.day, 23, 30, tzinfo=pacific).astimezone(timezone.utc)
+    session.add(SftLead(whatsapp_number="15550007009", name="Payer 9", source="WhatsApp", stage=c.ENROLLED,
+                        created_at=at, paid_at=at, amount_paid=Decimal("99"), pay_token="tgt00009",
+                        stage_times={c.NEW: at.isoformat(), c.ENROLLED: at.isoformat()}))
+    await session.flush()
+    card = _card(admin.get("/admin/sft?tab=overview&range=last_month").text)
+    assert last.strftime("%B %Y") in card and ">1</b>" in _row(card, "actual") and "$99.00" in _row(card, "actual")
+    assert "$499.00" in _row(_card(admin.get("/admin/sft?tab=overview&range=month").text), "actual")
 
 
 def test_no_target_says_where_to_set_it(admin, monkeypatch):  # noqa: F811
     monkeypatch.setattr(settings, "sft_targets", "")
     card = _card(admin.get("/admin/sft?tab=overview&range=month").text)
-    assert "data-target-unset" in card and "tab=settings#targets" in card.replace("&amp;", "&")
+    assert "Not set" in _row(card, "target") and "tab=settings#targets" in card.replace("&amp;", "&")
 
 
 def test_sft_targets_save_apart_from_smo_us(admin, session, monkeypatch):  # noqa: F811

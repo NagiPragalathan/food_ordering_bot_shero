@@ -1,7 +1,9 @@
 {# RNR: a month's orders and revenue against the month's target, and where
    they end at this pace: the team's worked example, in the team's layout
    (22 Dec 2026). `rnr` from services/rnr.period, on the dates picked. Shared by SMO US and SMO India. #}
-{% macro rnr_card(rnr, symbol, settings_href, box) %}
+{% macro rnr_card(rnr, symbol, settings_href, box, label='Orders') %}
+{# `label`: what is counted; SFT counts Enrolments. #}
+{% set word = label | lower %}
 {% set month = rnr.month.strftime('%B') %}
 {% set mon = rnr.month.strftime('%b') %}
 {% macro amount(line, value, places=2) %}{{ rnr.cash(value, symbol, places) if line.metric == 'revenue' else '{:,}'.format(value | round(0, 'common') | int) }}{% endmacro %}
@@ -20,7 +22,7 @@
 {% set unset %}<span class="text-xs text-stone-500">Not set</span>{% endset %}
 <section class="mt-6 scroll-mt-24" id="rnr" data-rnr>
   <header class="px-1">
-    <p class="text-xs font-medium uppercase tracking-wide text-stone-500">RNR: Orders &amp; Revenue &bull; {{ month }} {{ rnr.month.year }}{% if part %} &bull; {{ rnr.dates }}{% endif %}</p>
+    <p class="text-xs font-medium uppercase tracking-wide text-stone-500">RNR: {{ label }} &amp; Revenue &bull; {{ month }} {{ rnr.month.year }}{% if part %} &bull; {{ rnr.dates }}{% endif %}</p>
     <h2 class="mt-1 text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">Run Rate</h2>
     <p class="mt-1 text-sm text-stone-600" data-rnr-says>{% if rnr.note %}{{ rnr.note }}, so this shows {{ month }} so far.{% elif rnr.final %}What {{ month }} came to against its target.{% elif part %}What {{ rnr.dates }} did, and what all of {{ month }} comes to at that pace.{% else %}{{ month }} so far vs. month-end projection at current pace.{% endif %}</p>
   </header>
@@ -32,7 +34,7 @@
         <colgroup><col class="w-[36%]"><col class="w-[29%]"><col></colgroup>
         <thead class="bg-stone-50 text-[11px] uppercase tracking-wide text-stone-500">
           <tr><th class="py-2.5 pl-3 pr-2 text-left font-semibold">Metric</th>
-              <th class="py-2.5 pl-2 pr-3 text-left font-semibold">Orders</th><th class="py-2.5 pl-2 pr-3 text-left font-semibold">Revenue</th></tr>
+              <th class="py-2.5 pl-2 pr-3 text-left font-semibold">{{ label }}</th><th class="py-2.5 pl-2 pr-3 text-left font-semibold">Revenue</th></tr>
         </thead>
         <tbody class="divide-y divide-stone-100 border-t border-stone-200">
           {% call(line) row('target', 'Monthly Target') %}{{ amount(line, line.target) if line.target is not none else unset }}{% endcall %}
@@ -43,15 +45,15 @@
           {% if not rnr.final %}{% call(line) row('projected', 'Projected for ' ~ month, rnr.days_total ~ ' days', True) %}<b class="text-base font-bold text-brand-800 sm:text-xl">{{ amount(line, line.projected) }}</b>{% endcall %}{% endif %}
           {% if not rnr.over %}{% call(line) row('need', 'Needed Per Day to Hit Target', rnr.days_left ~ (' day' if rnr.days_left == 1 else ' days') ~ ' remaining' ~ (', all of ' ~ month ~ ' so far counted' if part else '')) %}{% if line.target is none %}—{% elif line.need_per_day is none %}Target reached{% else %}{{ rate(line, line.need_per_day) }}{% endif %}{% endcall %}{% endif %}
           {% call(line) row('projected-pct', 'Achievement' if rnr.final else 'Projected Achievement') %}{% if line.projected_pct is not none %}<span class="inline-block max-w-full rounded-xl px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs {{ 'bg-emerald-100 text-emerald-800' if line.shortfall <= 0 else 'bg-amber-100 text-amber-900' }}"><b class="font-semibold">{{ line.share(line.projected) }}%</b> <span class="sm:whitespace-nowrap">({{ brief(line, line.projected) }} vs {{ brief(line, line.target) }})</span></span>{% else %}—{% endif %}{% endcall %}
-          {% call(line) row('shortfall', rnr.outlook) %}{% if line.shortfall is none %}—{% else %}{% set gap = line.shortfall | abs %}{% set none_left = gap < (0.5 if line.metric == 'orders' else 0.005) %}<span class="font-medium {{ 'text-emerald-700' if line.shortfall <= 0 or none_left else 'text-amber-800' }}">{% if none_left %}On target{% elif line.metric == 'orders' %}{{ '+' if line.shortfall < 0 }}{{ amount(line, gap) }} {{ 'order' if gap | round | int == 1 else 'orders' }} {{ 'ahead' if line.shortfall < 0 else 'short' }}{% else %}{{ '+' if line.shortfall < 0 }}{{ amount(line, gap) }} {{ 'above' if line.shortfall < 0 else 'below' }} target{% endif %}</span>{% endif %}{% endcall %}
+          {% call(line) row('shortfall', rnr.outlook) %}{% if line.shortfall is none %}—{% else %}{% set gap = line.shortfall | abs %}{% set none_left = gap < (0.5 if line.metric == 'orders' else 0.005) %}<span class="font-medium {{ 'text-emerald-700' if line.shortfall <= 0 or none_left else 'text-amber-800' }}">{% if none_left %}On target{% elif line.metric == 'orders' %}{{ '+' if line.shortfall < 0 }}{{ amount(line, gap) }} {{ word[:-1] if gap | round | int == 1 else word }} {{ 'ahead' if line.shortfall < 0 else 'short' }}{% else %}{{ '+' if line.shortfall < 0 }}{{ amount(line, gap) }} {{ 'above' if line.shortfall < 0 else 'below' }} target{% endif %}</span>{% endif %}{% endcall %}
         </tbody>
       </table>
       {% if settings_href %}<p class="border-t border-stone-100 px-3 pt-3 text-xs"><a href="{{ settings_href }}" class="font-semibold text-brand-700 hover:text-brand-800">{{ 'Change targets' if rnr.lines | rejectattr('target', 'none') | list | length == 2 else 'Set monthly targets in Settings' }}</a></p>{% endif %}
     </div>
     {% for line in rnr.lines %}
     {% set c = line.chart %}
-    {% set name = 'Revenue' if line.metric == 'revenue' else 'Orders' %}
-    {% set unit = '' if line.metric == 'revenue' else ' orders' %}
+    {% set name = 'Revenue' if line.metric == 'revenue' else label %}
+    {% set unit = '' if line.metric == 'revenue' else ' ' ~ word %}
     <figure class="{{ box }} flex flex-col p-4" data-rnr-chart="{{ line.metric }}" data-symbol="{{ symbol if line.metric == 'revenue' else '' }}"
             data-month="{{ mon }}" data-projected="{{ line.projected }}" data-target="{{ line.target if line.target is not none else '' }}" data-so-far="{{ c.so_far | tojson | forceescape }}" data-first="{{ c.first }}" data-days="{{ c.days }}" data-top="{{ c.top }}">
       <figcaption class="text-base font-semibold leading-snug text-stone-900">{{ name }} Trend{% if not rnr.final %} &amp; Forecast{% endif %} <span class="whitespace-nowrap">({{ rnr.dates if part else month }})</span></figcaption>

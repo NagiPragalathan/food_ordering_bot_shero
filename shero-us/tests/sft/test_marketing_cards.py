@@ -80,10 +80,10 @@ def test_admin_sees_spend_and_costs(session, enrolments, meta):
     page = client(session, "admin").get("/admin/sft?tab=overview").text
     assert stat(page, "Enrolled") == "2"                      # the test payment is not counted
     assert stat(page, "Ad spend") == "$60"                    # SMO US's 1000 is not SFT's
-    # Over every lead, as SMO's dashboards count it (owner, 17 Dec 2026):
-    # 60 / the three who came in. None came from an ad, so no per-ad-lead cost.
-    assert stat(page, "Cost per lead") == "$20" and "spend ÷ 3 lead(s)" in page
-    assert "per Meta-ad lead" not in page
+    # Over the leads from Meta ads only (the ads team, 22 Dec 2026): the three
+    # who came in wrote by themselves, so there is nothing to divide by.
+    assert stat(page, "Leads") == "3" and "Meta ads 0\nWhatsApp 3\nUploaded 0" in page
+    assert stat(page, "Cost per lead") == "—" and "spend ÷ 0 Meta lead(s)" in page
     assert stat(page, "Cost per enrolment") == "$30"          # 60 / 2 real enrolments
     assert "still settling" in page                           # the range reaches today
     account, params = meta[0]
@@ -170,14 +170,38 @@ async def test_an_uploaded_blast_list_is_not_leads_nor_ad_leads(session, enrolme
     await session.flush()
     page = client(session, "admin").get("/admin/sft?tab=overview").text
     assert stat(page, "Leads") == "4"                         # 3 who wrote + 1 lead form
-    assert "4 uploaded, not counted" in page
-    assert stat(page, "Cost per lead") == "$15"               # 60 / 4
-    assert "$60 per Meta-ad lead" in page                      # the one lead-form lead
+    assert "Meta ads 0\nWhatsApp 3\nUploaded 1" in page
+    assert re.search(r"Uploaded lists, not counted</td><td[^>]*>4<", page)
+    assert stat(page, "Cost per lead") == "$60"               # 60 / the one lead-form lead
 
 
-async def test_the_team_cards_follow_the_dates(session, enrolments, meta):
-    """Owner, 17 Dec 2026: the big number is the leads of these dates; how many
-    are open now, whatever the dates, is underneath."""
+async def test_uploaded_people_have_a_funnel_of_their_own(session, enrolments, meta):
+    """22 Dec 2026: the uploaded lists by the stage each person reached, apart
+    from the leads' funnel; an ad's lead form stays a lead."""
+    from app.sft import content as c
+    for n, reached in enumerate(((), (c.CONTACTED,), (c.CONTACTED, c.BROCHURE_SENT), (c.PAYMENT_PENDING,))):
+        person = await leads.create(session, f"1555199900{n}", source="Upload: list" if n else "Upload")
+        person.stage_times = {**person.stage_times, **{s: person.stage_times[c.NEW] for s in reached}}
+    await leads.create(session, "15551999100", source="Upload: Facebook ad")
+    old = await leads.create(session, "15551999200", source="Upload")
+    from datetime import timedelta
+    old.created_at = leads.now() - timedelta(days=60)
+    await session.flush()
+    for who in ("admin", "executive"):
+        page = client(session, who).get("/admin/sft?tab=overview&range=7").text
+        block = page.split("data-sft-uploaded-funnel", 1)[1].split("For the team now", 1)[0]
+        # Gone past a step counts at it: 4 uploaded, 3 answered, 2 got the brochure, 1 the link.
+        assert re.findall(r'tabular-nums">(\d+)', block) == ["4", "3", "2", "2", "1", "1", "0"], who
+        assert "3 · 75%" in block
+        assert 'tabular-nums">4<' in page.split("data-sft-funnel", 1)[1].split("</a>", 1)[0]   # 3 who wrote + the form
+    none = client(session, "admin").get("/admin/sft?tab=overview&range=custom&from=2020-01-01&to=2020-01-31").text
+    assert "No one was uploaded in these dates." in none and "data-sft-uploaded-funnel" not in none
+
+
+async def test_the_team_figures_follow_the_dates_and_the_queue_does_not(session, cfg, enrolments, meta):
+    """Owner, 17 Dec 2026: the report counts the leads of these dates; the
+    queue is everyone waiting now, whatever the dates. The two team cards came
+    off the top row on 22 Dec 2026: the queue is still on the page."""
     from datetime import datetime, timedelta, timezone
     old = await leads.create(session, "15551888000")
     old.created_at = datetime.now(timezone.utc) - timedelta(days=60)
@@ -187,28 +211,33 @@ async def test_the_team_cards_follow_the_dates(session, enrolments, meta):
     from app.db.models import SftLead
     open_now = await session.scalar(select(func.count()).select_from(SftLead).where(
         SftLead.needs_attention.is_(True)))
-    page = client(session, "admin").get("/admin/sft?tab=overview&range=7").text
+    from app.sft import periods
+    from app.sft import analytics
+    rng = periods.resolve("7", tz=settings.sft_timezone)
     # The 60-day-old one is open now but not of these dates.
-    assert stat(page, "Needs the team") == str(open_now - 1)
-    assert f"{open_now} open now, all dates" in page
+    report = await analytics.report(session, rng, money=cfg.money)
+    assert report.needs_attention == open_now - 1
+    page = client(session, "admin").get("/admin/sft?tab=overview&range=7").text
+    assert 'data-us-card="needs-team"' not in page and 'data-us-card="with-team"' not in page
+    assert f"/admin/sft/leads/{old.id}" in page.split(">For the team now<", 1)[1].split("data-sft-daily", 1)[0]
 
 
 def test_the_overview_is_laid_out_as_smo_us(session, enrolments, meta):
-    """Owner, 18 Dec 2026: every dashboard arranged like SMO US's: two rows of
-    five cards for an admin (spend, leads, costs, enrolled, revenue, ROAS, the
-    team), three and three for an executive, who never sees spend."""
+    """Owner, 18 Dec 2026: every dashboard arranged like SMO US's. The ads team,
+    22 Dec 2026: seven cards for an admin (spend, leads, costs, enrolled,
+    revenue, ROAS); three for an executive, who never sees spend."""
     def rows(page):
         return [re.findall(r'data-us-card="([a-z-]+)"', part.split('data-kpi-row="2"', 1)[0])
                 for part in page.split('data-kpi-row="')[1:]]
 
     admin = client(session, "admin").get("/admin/sft?tab=overview").text
-    assert rows(admin) == [["ad-spend", "leads", "cpl", "enrolled", "revenue"],
-                           ["cost-per-enrolment", "roas", "conversion", "run-rate", "needs-team", "with-team"]]
+    assert rows(admin) == [["ad-spend", "leads", "cpl", "enrolled"], ["revenue", "cost-per-enrolment", "roas"]]
     assert stat(admin, "ROAS") == "3.30×"                     # $198 of 2 real enrolments ÷ $60
-    assert stat(admin, "Lead to enrolment") == "67%"           # 2 of the 3 leads paid for real
+    # The conversion is in Key numbers: 2 of the 3 leads paid for real.
+    assert "67%" in admin.split(">Overall conversion<", 1)[1][:200]
     for module in ("data-sft-funnel", "data-sft-daily", "data-sft-details"):
         assert module in admin
     assert admin.index("data-sft-funnel") < admin.index("data-sft-daily") < admin.index("data-sft-details")
     executive = client(session, "executive").get("/admin/sft?tab=overview").text
-    assert rows(executive) == [["leads", "enrolled", "revenue"], ["conversion", "run-rate", "needs-team", "with-team"]]
+    assert rows(executive) == [["leads", "enrolled", "revenue"]]
     assert ">ROAS<" not in executive

@@ -94,6 +94,8 @@ class Report:
     needs_attention: int = 0
     # Added from an uploaded list in these dates (uploaded_list): not leads.
     uploaded: int = 0
+    # How far those got: the funnel's stages, whenever each was reached.
+    uploaded_funnel: list[tuple[str, int]] = field(default_factory=list)
     paid: int = 0
     # (day, leads who came in, enrollments paid) for the chart.
     daily: list[tuple[date, int, int]] = field(default_factory=list)
@@ -115,6 +117,9 @@ async def report(session: AsyncSession, rng: Range, money=None, by: str = LEAD) 
     rows = [r for r in everyone if not uploaded_list(r)]
     out = Report(leads=len(rows), uploaded=len(everyone) - len(rows))
     out.ad_leads = sum(1 for r in rows if from_ad(r))
+    listed = [r for r in everyone if uploaded_list(r)]
+    out.uploaded_funnel = [(c.STAGES[s], sum(1 for r in listed if reached_at(r, s)))
+                           for s in c.FUNNEL]
     paid_query = select(SftLead).where(SftLead.source != TEST_SOURCE,
                                        SftLead.paid_at.is_not(None), *rng.where(SftLead.paid_at))
     paid_in_range = (await session.execute(paid_query)).scalars().all()

@@ -6,15 +6,12 @@
 {% import "admin/_us_overview.html" as ov with context %}
 {# Laid out as SMO US's Dashboard (owner, 18 Dec 2026: "the dashboard UI for all
    the dashboard should be arranged like the SMO US"): the KPI cards in two
-   rows of five, each opening its list, "Details" with the split; then the
-   funnel and the team's queue; then the days; then More detail. Ad spend and
+   rows (22 Dec 2026: seven, spend to ROAS), each opening its list, "Details"
+   with the split; then the run rate, the funnels and the team's queue; then the days; then More detail. Ad spend and
    what it cost are admins only (`ads` is None for an executive), and only
    once SFT's own campaigns are named; without them the cards are not shown. #}
 {% set has_ads = ads is not none and not ads.error and costs is not none %}
 {% set settle = 'still settling: Meta revises the last 2 days' if has_ads and ads.settling else rng.label | lower %}
-{# Conversion as the Key numbers count it (of the leads who came in, how many
-   paid): enrolments paid today from last month's leads never make it 300%. #}
-{% set conv = (r.rates | selectattr('label', 'equalto', 'Overall conversion') | list | first) if r.rates else none %}
 {% set cards = {} %}
 {% if has_ads %}
   {% set spent = [] %}{% for name, amount in ads.campaigns %}{% set _ = spent.append(('Campaign: ' ~ name, money(amount))) %}{% endfor %}
@@ -22,10 +19,10 @@
          spent + [('Total', money(ads.total))] + ([('Other campaigns in the account, not counted', money(ads.other))] if ads.other else []),
          tone='warn' if ads.settling else 'default') }}</div>{% endset %}
   {% set _ = cards.update({'ad-spend': c1}) %}
-  {% set _ = cards.update({'cpl': usc.kpi('cpl', 'Cost per lead', money(costs.per_lead) if costs.per_lead is not none else '—',
-         'spend ÷ %d lead(s)' | format(r.leads) ~ (' · %s per Meta-ad lead' | format(money(costs.per_ad_lead)) if costs.per_ad_lead is not none else ''), '#meta-campaigns',
-         [('Ad spend', money(ads.total)), ('÷ leads', r.leads), ('Cost per lead', money(costs.per_lead) if costs.per_lead is not none else '—'),
-          ('Per lead from a Meta ad (÷ %d)' | format(r.ad_leads), money(costs.per_ad_lead) if costs.per_ad_lead is not none else '—')])}) %}
+  {% set _ = cards.update({'cpl': usc.kpi('cpl', 'Cost per lead', money(costs.per_ad_lead) if costs.per_ad_lead is not none else '—',
+         'spend ÷ %d Meta lead(s)' | format(r.ad_leads), '#meta-campaigns',
+         [('Ad spend', money(ads.total)), ('÷ leads from Meta ads (clicked or a lead form)', r.ad_leads), ('Cost per lead', money(costs.per_ad_lead) if costs.per_ad_lead is not none else '—'),
+          ('All leads, not divided by', r.leads)])}) %}
   {% set _ = cards.update({'cost-per-enrolment': usc.kpi('cost-per-enrolment', 'Cost per enrolment', money(costs.per_enrolment) if costs.per_enrolment is not none else '—',
          'spend ÷ %d enrolment(s)' | format(r.paid), '#meta-campaigns',
          [('Ad spend', money(ads.total)), ('÷ enrolments (real payments)', r.paid), ('Cost per enrolment', money(costs.per_enrolment) if costs.per_enrolment is not none else '—')])}) %}
@@ -35,29 +32,23 @@
           ('Above 1× the ads paid for themselves', '')],
          tone='good' if costs.roas is not none and costs.roas >= 1 else ('warn' if costs.roas is not none else 'default'))}) %}
 {% endif %}
+{# Where they came from: the three add up to the card's number. #}
+{% set from = namespace(meta=0, uploaded=0) %}
+{% for s in r.sources %}
+  {% if s.source == 'Meta Ad' %}{% set from.meta = from.meta + s.leads %}{% elif s.source.startswith('Upload') %}{% set from.uploaded = from.uploaded + s.leads %}{% endif %}
+{% endfor %}
 {% set _ = cards.update({'leads': usc.kpi('leads', 'Leads', r.leads,
-       'came in · ' ~ rng.label | lower ~ (' · %d uploaded, not counted' | format(r.uploaded) if r.uploaded else ''), drill('leads'),
-       [('Leads who came in', r.leads), ('From a Meta ad (clicked or a lead form)', r.ad_leads)]
+       'Meta ads %d\nWhatsApp %d\nUploaded %d' | format(from.meta, r.leads - from.meta - from.uploaded, from.uploaded), drill('leads'),
+       [('Meta ads (clicked)', from.meta), ('WhatsApp (wrote in, not from an ad)', r.leads - from.meta - from.uploaded),
+        ("Uploaded from an ad's lead form", from.uploaded), ('Leads who came in', r.leads)]
        + ([('Uploaded lists, not counted', r.uploaded)] if r.uploaded else []), tone='accent')}) %}
 {% set _ = cards.update({'enrolled': usc.kpi('enrolled', 'Enrolled', r.paid, 'paid · ' ~ rng.label | lower, drill('customers'),
        [('Real payments in these dates', r.paid), ('With an offer', r.offers_used), ('Test payments are in no figure', '')], tone='good')}) %}
 {% set c2 %}<div class="h-full" data-sft-revenue>{{ usc.kpi('revenue', 'Revenue', r.revenue, 'paid by %d enrolment(s)' | format(r.paid), drill('customers'),
        [('Paid by real enrolments', r.revenue), ('Enrolments', r.paid)], tone='good') }}</div>{% endset %}
 {% set _ = cards.update({'revenue': c2}) %}
-{% set _ = cards.update({'conversion': usc.kpi('conversion', 'Lead to enrolment', conv.percent if conv else '—',
-       ('%s of %s leads paid' | format(conv.part, conv.whole)) if conv else 'no leads in these dates', drill('leads', reached=c.ENROLLED),
-       [('Leads who came in during these dates', conv.whole if conv else 0), ('Of them, paid', conv.part if conv else 0),
-        ('Overall conversion', conv.percent if conv else '—')])}) %}
-{% set _ = cards.update({'needs-team': usc.kpi('needs-team', 'Needs the team', r.needs_attention,
-       'from these dates · %d open now, all dates' | format(attention_count), url('leads', view='attention'),
-       [('Leads of these dates waiting for the team', r.needs_attention), ('Open now, all dates', attention_count)],
-       tone='warn' if r.needs_attention else 'default')}) %}
-{% set _ = cards.update({'with-team': usc.kpi('with-team', 'With the team', r.with_team,
-       'from these dates · %d with the team now, all dates' | format(team_count), url('leads', view='team'),
-       [('Leads of these dates the team has taken', r.with_team), ('With the team now, all dates', team_count)])}) %}
-{% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, pace, money, 'Enrolments', 'enrolments')}) %}
-{% set order = ['ad-spend', 'leads', 'cpl', 'enrolled', 'revenue', 'cost-per-enrolment', 'roas', 'conversion', 'run-rate', 'needs-team', 'with-team'] %}
-{{ ov.kpi_rows(cards, order, none, 'data-sft-cards' ~ (' data-marketing-cards' if has_ads else ''), 5 if has_ads else 3) }}
+{% set order = ['ad-spend', 'leads', 'cpl', 'enrolled', 'revenue', 'cost-per-enrolment', 'roas'] %}
+{{ ov.kpi_rows(cards, order, none, 'data-sft-cards' ~ (' data-marketing-cards' if has_ads else ''), 4 if has_ads else 3) }}
 
 {# The ad cards cannot be worked out: say why (admins only). #}
 {% if ads_unset %}
@@ -74,15 +65,15 @@
 </div>
 {% endif %}
 
-{# Target vs achievement with run rate, as SMO US and SMO India show it. #}
-<div class="mt-3" data-sft-targets>
-  {{ ov.target_card(goal, money, month_query, targets_href if current_user.is_admin else none,
-                    'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card',
-                    'Enrolments', 'enrolments', month_goal) }}
+{# Run Rate, as SMO US and SMO India show it (22 Dec 2026). #}
+{% import "admin/_rnr.html" as rc %}
+<div data-sft-run-rate>
+{{ rc.rnr_card(rnr, '$', targets_href if current_user.is_admin else none,
+               'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card', 'Enrolments') }}
 </div>
 
-<div class="mt-3 grid gap-3 lg:grid-cols-5" data-sft-modules>
-  <div class="min-w-0 lg:col-span-3">
+<div class="mt-3 grid gap-3 lg:grid-cols-2 xl:grid-cols-3" data-sft-modules>
+  <div class="min-w-0">
     {% set by_event = by == 'converted' and rng.key != 'all' %}
     {% call ui.card('Funnel', ('Each stage counted on the day it was reached' if by_event else 'How many of these leads reached each stage') ~ ' (or went past it, e.g. paid without asking a question) · click a stage to see them') %}
       {% set top = (r.funnel[0][1] if r.funnel else 0) or 1 %}
@@ -102,7 +93,24 @@
       </div>
     {% endcall %}
   </div>
-  <div class="min-w-0 lg:col-span-2">
+  <div class="min-w-0" data-sft-uploaded>
+    {% call ui.card('Uploaded Leads Funnel', 'People added from an uploaded list in these dates, by the stage each reached · not counted as leads') %}
+      {% if r.uploaded %}
+      <div class="space-y-2" data-sft-uploaded-funnel>
+        {% for name, reached in r.uploaded_funnel %}
+        <div class="px-1 py-0.5" data-uploaded-step="{{ name }}">
+          <div class="flex justify-between text-xs text-stone-600"><span>{{ name }}</span>
+            <span class="tabular-nums">{{ reached }}{% if loop.index0 %} · {{ ((100 * reached / r.uploaded) | round | int) }}%{% endif %}</span></div>
+          <div class="mt-1 h-2 rounded-full bg-stone-100"><div class="h-2 rounded-full bg-brand-500" style="width: {{ (100 * reached / r.uploaded) | round(1) }}%"></div></div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="text-sm text-stone-500">No one was uploaded in these dates.</p>
+      {% endif %}
+    {% endcall %}
+  </div>
+  <div class="min-w-0 lg:col-span-2 xl:col-span-1">
     {% call ui.card('For the team now', 'Questions, drop-offs and payment help') %}
       {% if queue %}
       <ul class="-my-2 divide-y divide-stone-100">

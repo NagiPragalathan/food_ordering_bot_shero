@@ -23,8 +23,10 @@ from __future__ import annotations
 import io
 from functools import partial
 import uuid
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -45,7 +47,7 @@ from app.db.models import AdminUser, SftEvent, SftLead, SftOffer
 from app.db.session import get_session
 from app.integrations.gallabox.client import use_channel
 from app.integrations.gallabox.sender import use_sender
-from app.services import ad_report, ad_spend, settings_store, targets
+from app.services import ad_report, ad_spend, rnr, settings_store, targets
 from app.schemas.inbound import InboundEvent, InboundKind
 from app.sft import ad_clicks, analytics, brochure, config, content as c, crm, flow, imports, leads, nudges, offers
 from app.sft import nudge_report, payments, platform, receipt
@@ -189,12 +191,10 @@ async def _ad_cards(request, session, current_user: AdminUser, rng: periods.Rang
     ads = await ad_spend.spend(rng.first, rng.last, rules=rules, fresh=fresh)
     costs = campaigns = None
     if ads is not None and ads.error is None:
-        # Cost per lead over the leads an ad brought (clicked or a lead form),
-        # as SMO's dashboards count it: the spend did not buy the others.
-        # Cost per lead over every lead, as SMO's dashboards count it (owner,
-        # 17 Dec 2026); what one from a Meta ad cost is shown beside it.
-        costs = {"per_lead": ads.total / report.leads if report.leads else None,
-                 "per_ad_lead": ads.total / report.ad_leads if report.ad_leads else None,
+        # Cost per lead over the leads an ad brought (clicked or a lead form):
+        # the spend did not buy the others (the ads team, 22 Dec 2026; SMO's
+        # dashboards divide by every lead).
+        costs = {"per_ad_lead": ads.total / report.ad_leads if report.ad_leads else None,
                  "per_enrolment": ads.total / report.paid if report.paid else None,
                  # What each dollar of ads brought back (owner, 18 Dec 2026: SFT laid out as SMO US).
                  "roas": report.revenue_amount / ads.total if ads.total else None}
@@ -225,52 +225,42 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
         select(SftLead).where(or_(SftLead.needs_attention.is_(True), SftLead.with_team.is_(True)))
         .order_by(SftLead.attention_priority.desc(), SftLead.attention_since)
         .limit(25))).scalars().all()
-    goal, month_goal, month_query, pace = await _targets(session, rng, report)
     top = max([max(n, p) for _, n, p in report.daily] or [0]) or 1
     # The chart draws the last CHART_DAYS of a longer range: say so.
     cut = len(report.daily) >= periods.CHART_DAYS and (
         rng.first is None or report.daily[0][0] > rng.first)
     return {"report": report, "queue": queue, "chart_top": top, "chart_cut": cut,
-            "goal": goal, "month_goal": month_goal, "month_query": month_query, "pace": pace,
+            "rnr": await _run_rate(session, rng),
             "targets_href": _url(request, "settings") + "#targets"}
 
 
-async def _enrolled(session, rng: periods.Range) -> tuple[int, Decimal]:
-    """Real enrolments paid in the range and what they paid (the Overview's
-    Enrolled and Revenue cards: no test chat, no test payment)."""
+async def _enrolled(session, first: date, last: date) -> list[dict]:
+    """Real enrolments and what they paid, per day paid, on SFT's days (the
+    Overview's Enrolled and Revenue cards: no test chat, no test payment)."""
+    rng = periods.resolve("custom", first.isoformat(), last.isoformat(), tz=settings.sft_timezone)
     rows = (await session.execute(
-        select(SftLead.amount_paid).where(
+        select(SftLead.paid_at, SftLead.amount_paid).where(
             SftLead.source != TEST_SOURCE, SftLead.paid_at.is_not(None),
-            SftLead.test_payment.is_not(True), *rng.where(SftLead.paid_at)))).scalars().all()
-    return len(rows), sum((Decimal(a or 0) for a in rows), Decimal(0))
+            SftLead.test_payment.is_not(True), *rng.where(SftLead.paid_at)))).all()
+    days = defaultdict(list)
+    for paid_at, amount in rows:
+        days[rng.day_of(paid_at)].append(Decimal(amount or 0))
+    return [{"day": day, "figures": SimpleNamespace(completed=len(paid), revenue=sum(paid))}
+            for day, paid in sorted(days.items())]
 
 
-async def _targets(session, rng: periods.Range, report) -> tuple:
-    """SFT's Target vs achievement (owner, 21 Dec 2026: "build SFT targets with
-    run rate"): its own monthly targets (SFT_TARGETS: enrolments and revenue),
-    on SFT's days. Dates with no pace of their own (All time, other months)
-    still get this month's run rate under it."""
-    months = targets.parse(settings.sft_targets)
+async def _run_rate(session, rng: periods.Range) -> rnr.Rnr:
+    """SFT's Run Rate card, as SMO US and SMO India show it (22 Dec 2026; it
+    took the place of Target vs achievement and the small Run rate card): its
+    own monthly targets (SFT_TARGETS: enrolments and revenue), on SFT's days.
+    Dates not within one month show this month."""
     today = datetime.now(ZoneInfo(settings.sft_timezone)).date()
-    first, last = rng.first, rng.last or today
-    goal = None
-    if first is not None and months:
-        goal = targets.for_range(first, last, report.paid, report.revenue_amount, today, months)
-    month_goal = month_query = None
-    if goal is None or not goal.forecast_days:
-        month_query = urlencode({"tab": "overview", "range": "month"})
-        start = today.replace(day=1)
-        if months.get(start.strftime("%Y-%m")):
-            this = periods.resolve("custom", start.isoformat(), today.isoformat(), tz=settings.sft_timezone)
-            done, paid = await _enrolled(session, this)
-            month_goal = targets.for_range(start, today, done, paid, today, months)
-    # The Run rate card (owner, 21 Dec 2026: "filter wise"): the dates picked,
-    # up to today; All time from the first day with figures.
-    since = rng.first or (report.daily[0][0] if report.daily else None)
-    upto = min(rng.last or today, today)
-    pace = targets.pace(since, upto, report.paid, report.revenue_amount, months, today=today) \
-        if since is not None and upto >= since else None
-    return goal, month_goal, month_query, pace
+    picked = rng.first is not None
+    first, last, note = rnr.span(rng.first, (rng.last or today) if picked else None, today)
+    # From the 1st at the latest: what is needed a day counts the whole month.
+    by_day = await _enrolled(session, min(first, today.replace(day=1)), today)
+    return rnr.period(by_day, first, last, today, targets.parse(settings.sft_targets),
+                      month_by_day=by_day, note=note)
 
 
 # --- Leads -------------------------------------------------------------------------
