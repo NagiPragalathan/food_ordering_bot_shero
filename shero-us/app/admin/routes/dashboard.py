@@ -202,8 +202,10 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     perf = await overview(request, session, first, last, combined, all_orders.pick(rows, channel),
                           channel, s, reorder or [], by_event, link=funnel_link(rng, by_event),
                           reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}),
-                          extra=us_words(request, query, combined, all_orders.pick(rows, channel)),
-                          month_totals=lambda f, t: _us_month(session, channel, f, t))
+                          extra={**us_words(request, query, combined, all_orders.pick(rows, channel)),
+                                 "unread": loaded.website_error},
+                          month_days=lambda f, t: _us_month_days(session, channel, f, t),
+                          picked=rng.first is not None)
     return {**base, "needs_range": False, "first": first, "last": last, "combined": combined,
             "perf": perf,
             "day_rows": day_rows[days_page.offset:days_page.offset + days_page.size],
@@ -213,18 +215,16 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
             "attention": attention, "error": loaded.website_error, "day_channels": day_channels}
 
 
-async def _us_month(session, channel: str, first, today):
-    """SMO US this month so far on the channel shown: delivered orders, revenue."""
-    loaded = await all_orders.load(session, first, today)
-    total = all_orders.combine(loaded.rows, channel, first, today, loaded.prior).total
-    return total.completed, total.revenue
+async def _us_month_days(session, channel: str, first, today):
+    """SMO US this month so far day by day, for the RNR card, and what could not be read."""
+    loaded = await all_orders.load(session, first, today, with_check=False)
+    return all_orders.combine(loaded.rows, channel, first, today, loaded.prior).by_day, loaded.website_error
 
 
-async def _india_month(session, first, today):
-    """SMO India this month so far (paid days): delivered orders, revenue."""
+async def _india_month_days(session, first, today):
+    """SMO India this month so far day by day (paid days), for the RNR card."""
     rng = periods.resolve("custom", first.isoformat(), today.isoformat(), tz=settings.report_timezone)
-    total = business_orders.combined(await business_orders.load(session, rng), first, today).total
-    return total.completed, total.revenue
+    return business_orders.combined(await business_orders.load(session, rng), first, today).by_day, None
 
 
 def funnel_link(rng: periods.Range, by_event: bool):
@@ -268,15 +268,15 @@ def us_words(request: Request, query: str, combined, rows: list) -> dict:
 
 async def overview(request: Request, session: AsyncSession, first, last, combined,
                    rows: list, channel: str, s, reorder: list, by_event: bool, *, link=None,
-                   reorder_link=None, extra: dict, month_totals=None) -> dict:
+                   reorder_link=None, extra: dict, month_days=None, picked: bool = True) -> dict:
     """The performance overview on the Dashboard (services/performance.py): the
     figures above, laid out as the owner's modules, with day-wise leads and
     Meta spend and the monthly targets. `extra` is the business's own links
-    and wording (us_words, india_words)."""
+    and wording (us_words, india_words). `picked`: False on All time."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from app.services import ad_spend, performance, targets
+    from app.services import ad_spend, performance, rnr, targets
 
     bot = channel in ("all", "smo", "india")    # India: the bot is its only channel
     stats = s.stats if s is not None else {}
@@ -297,30 +297,31 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day, steps_by_day)
     page, days_url = own_pager(request, "perf", 25, len(day_rows), anchor="perf_page")
     today = datetime.now(ZoneInfo(extra["today_tz"])).date()
-    goal = targets.for_range(first, last, combined.total.completed, combined.total.revenue, today)
-    # Run rate whatever the dates (owner, 21 Dec 2026: "Run Rate in SMO India?" -
-    # the Dashboard opens on All time, which never gets one): this month so far
-    # against this month's target, read apart by `month_totals(first, today)`.
     # How the WhatsApp orders of these dates were paid (owner, 21 Dec 2026:
     # "how many orders paid via QR Code").
     from app.services import payment_methods
     paid_by = await payment_methods.paid_by(session, first, last, extra["today_tz"]) \
         if bot and first is not None and last is not None else []
-    month_goal = None
-    if (goal is None or not goal.forecast_days) and month_totals is not None:
-        start = today.replace(day=1)
-        if targets.parse().get(start.strftime("%Y-%m")):
-            done, kept = await month_totals(start, today)
-            month_goal = targets.for_range(start, today, done, kept, today)
     # The Run rate card (owner, 21 Dec 2026: "(Revenue / No of days) * no of
     # days in a month", "filter wise"): the dates picked, up to today.
     upto = min(last, today) if last else today
     pace = targets.pace(first, upto, combined.total.completed, combined.total.revenue, today=today) \
         if first is not None and upto >= first else None
-    month_query = None
-    if goal is None or not goal.forecast_days:
-        # "Select month for forecast": this month's dates, kept on this channel.
-        month_query = urlencode({"range": "month", **({"channel": channel} if channel != "india" else {})})
+    # The RNR card (22 Dec 2026): the dates picked when they are in one month,
+    # because its target is a month's; else this month, so there is always a run
+    # rate (owner, 21 Dec 2026: "Run Rate in SMO India?"). The month so far is read
+    # apart only when the dates do not hold it and a figure needs it.
+    start, month_rnr = today.replace(day=1), None
+    if month_days is not None:
+        since, until, note = rnr.span(*((first, last) if picked else (None, None)), today)
+        by_day, unread, so_far = combined.by_day, extra.get("unread"), None
+        if not (first <= start and last >= today):
+            if note:
+                by_day, unread = await month_days(start, today)
+            elif until >= start and targets.parse().get(start.strftime("%Y-%m")):
+                so_far, missed = await month_days(start, today)
+                unread = unread or missed
+        month_rnr = rnr.period(by_day, since, until, today, month_by_day=so_far, error=unread, note=note)
     # Uploaded people (Customers > Upload CSV) by the real stage each reached,
     # apart from the leads' funnel (owner, 21 Dec 2026: "separate funnel to the
     # uploaded leads actual stage"); a step opens them on Customers' Uploaded tab.
@@ -344,7 +345,8 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "status": status,
         "mix": performance.customer_mix(combined),
         "cuisines": performance.cuisines(combined),
-        "target": goal, "month_query": month_query, "month_goal": month_goal, "pace": pace, "paid_by": paid_by,
+        "pace": pace, "paid_by": paid_by,
+        "rnr": month_rnr,
         "days": day_rows[page.offset:page.offset + page.size], "day_totals": day_totals,
         "days_page": page, "days_url": days_url,
         "has_spend": spend_by_day is not None, "has_leads": leads_by_day is not None,
@@ -388,7 +390,8 @@ async def business_block(request: Request, session: AsyncSession, rng: periods.R
                           reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}),
                           extra=india_words(request, urlencode(days), urlencode({**days, "date": "ordered"}),
                                             booked.figures),
-                          month_totals=lambda f, t: _india_month(session, f, t))
+                          month_days=lambda f, t: _india_month_days(session, f, t),
+                          picked=rng.first is not None)
     return {"figures": booked.figures, "orders": booked.orders, "now_at": business_orders.NOW_AT,
             "perf": perf, "combined": combined,
             "orders_query": urlencode(days),

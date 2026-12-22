@@ -115,7 +115,7 @@
 {# SFT's own monthly targets (enrolments and revenue) for the Overview's
    Target vs achievement, apart from SMO US's (owner, 21 Dec 2026). #}
 <div class="mt-5">
-{% with targets_action=url_for('admin_sft_targets'), targets_unit='Enrolments' %}{% include "admin/_targets.html" %}{% endwith %}
+{% with targets_action=url_for('admin_sft_targets'), targets_unit='Enrolments', targets_shown_in='Target vs achievement' %}{% include "admin/_targets.html" %}{% endwith %}
 </div>
 <div class="mt-5 flex flex-wrap gap-3">
   <form method="post" action="{{ url_for('admin_sft_zoho') }}"><input type="hidden" name="action" value="prepare">

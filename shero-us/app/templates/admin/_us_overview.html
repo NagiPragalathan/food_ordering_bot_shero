@@ -29,7 +29,7 @@
     </div>
     <span class="whitespace-nowrap text-right tabular-nums text-stone-900">{{ s.count }}{% if s.share is not none %} <span class="text-stone-500">({{ pct(s.share) }})</span>{% endif %}</span>
   {% endset %}
-  {% set row = 'grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5.5rem] items-center gap-3 text-xs' %}
+  {% set row = 'grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5.5rem] items-center gap-3 text-xs xl:grid-cols-[minmax(0,9.25rem)_minmax(0,1fr)_5.25rem] xl:gap-2' %}
   {% if s.href %}
   {# The whole row opens the people this step counted (owner, 18 Dec 2026);
      a reorder step still shows who is in it on hover. #}
@@ -157,7 +157,7 @@
           ('WhatsApp bot (SMO) delivered only', bot_done),
           ('= WhatsApp conversion', ('%.1f%%' | format(bot_conversion)) if bot_conversion is not none else '—'),
           ('Leads are the WhatsApp bot\'s; website and party delivered orders are counted in the total too', '')], tone='good')}) %}
-  {% set _ = cards.update({'run-rate': run_rate_kpi(kpi, p.pace, money)}) %}
+  {% set _ = cards.update({'run-rate': run_rate_kpi(kpi, p.pace, money, href='#rnr')}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
@@ -325,7 +325,7 @@
    (revenue in the dates picked / their days, to today) * days in the month
    they end in (owner's formula, 21 Dec 2026, "filter wise"), with its share
    of that month's revenue target when one is set. `pace`: targets.pace. #}
-{% macro run_rate_kpi(kpi, pace, money, label='Orders delivered', word='orders') %}
+{% macro run_rate_kpi(kpi, pace, money, label='Orders delivered', word='orders', href='#target-achievement') %}
 {% if pace %}
 {% set m = pace.month.strftime('%b') %}
 {% set pct = pace.revenue_pct %}
@@ -336,10 +336,10 @@
    + ([('Revenue target', money(pace.revenue_target)), ('Run rate of the target', pct ~ '%')] if pct is not none else [])
    + [(label ~ ' so far', pace.orders | int), ('= ' ~ label ~ ' run rate', pace.orders_rate)]
    + ([(label ~ ' target', pace.orders_target | int), ('Run rate of the target', pace.orders_pct ~ '%')] if pace.orders_pct is not none else []) %}
-{{ kpi('run-rate', 'Run rate', money(pace.revenue_rate), short | trim, '#target-achievement', details,
+{{ kpi('run-rate', 'Run rate', money(pace.revenue_rate), short | trim, href, details,
        tone='good' if pct is none or pct >= 100 else 'warn') }}
 {% else %}
-{{ kpi('run-rate', 'Run rate', '—', 'no days to count in these dates', '#target-achievement', [('The dates picked have not started yet', '')]) }}
+{{ kpi('run-rate', 'Run rate', '—', 'no days to count in these dates', href, [('The dates picked have not started yet', '')]) }}
 {% endif %}
 {% endmacro %}
 
@@ -372,8 +372,8 @@
 {% endif %}
 {% endmacro %}
 
-{# Target vs achievement with run rate (owner, 21 Dec 2026), shared by SMO US,
-   SMO India and SFT. `goal` from services/targets.for_range; `label`/`word`
+{# Target vs achievement with run rate (owner, 21 Dec 2026), on SFT. SMO US and
+   SMO India show the RNR card instead (22 Dec 2026). `goal` from services/targets.for_range; `label`/`word`
    name the counted unit (Orders delivered / Enrolments). #}
 {% macro target_card(goal, money, month_query, settings_href, box, label='Orders delivered', word='orders', month_goal=none) %}
   <section class="{{ box }}" id="target-achievement" data-target-achievement>
@@ -554,8 +554,8 @@
   </section>
 </div>
 
-{# 3. Cuisine contribution and target vs achievement. #}
-<div class="mt-3 grid gap-3 lg:grid-cols-2">
+{# 3. Cuisine contribution. #}
+<div class="mt-3">
   <section class="{{ box }}" data-cuisine-contribution>
     {{ head('Cuisine contribution', w.cuisine) }}
     <div class="overflow-x-auto no-scrollbar">
@@ -579,9 +579,13 @@
     </table>
     </div>
   </section>
-
-  {{ target_card(p.target, money, p.month_query, url_for('admin_settings') ~ '#targets' if current_user.is_admin else none, box, month_goal=p.month_goal) }}
 </div>
+
+{# Orders and revenue against the month's target, with charts (22 Dec 2026). #}
+{% if p.rnr %}
+{% import "admin/_rnr.html" as rc %}
+{{ rc.rnr_card(p.rnr, locale.symbol(), url_for('admin_settings') ~ '#targets' if current_user.is_admin else none, box) }}
+{% endif %}
 
 {# 4. Day-wise performance: a table, or the same days as a chart. #}
 <section id="perf_page" class="{{ box }} mt-3 scroll-mt-20" data-day-wise>
@@ -674,7 +678,7 @@
   </div>
 </section>
 
-{# 5. The WhatsApp bot's two funnels. #}
+{# 5. The WhatsApp bot's three funnels, in one row (22 Dec 2026). #}
 {% if p.bot %}
 <style>
   [data-reorder-step] { position: relative; outline: none; }
@@ -683,11 +687,12 @@
     box-shadow: 0 10px 25px -5px rgb(0 0 0 / .15); border: 1px solid #e7e5e4; }
   [data-reorder-step]:hover .rf-tip, [data-reorder-step]:focus-within .rf-tip { display: block; }
   [data-reorder-step]:hover, [data-reorder-step]:focus-within { z-index: 31; }
+  @media (min-width: 1280px) { [data-funnels] header { padding-left: 1rem; padding-right: 1rem; } }
 </style>
-<div class="mt-3 grid gap-3 lg:grid-cols-2">
+<div class="mt-3 grid gap-3 xl:grid-cols-3" data-funnels>
   <section class="{{ box }}" data-conversion-funnel>
-    {{ head('WhatsApp conversion funnel', ('Each step on the day it happened' if p.by_event else 'Leads who came in in these dates, by how far they got') ~ ' · share of the first step') }}
-    <div class="p-5">
+    {{ head('New Enquiries Funnel', 'WhatsApp leads, ' ~ ('each step on the day it happened' if p.by_event else 'by how far those who came in in these dates got')) }}
+    <div class="p-5 xl:p-4">
       {% if p.funnel.steps | selectattr('count') | list %}
       {{ steps(p.funnel, 'conversion', None) }}
       {% else %}
@@ -696,8 +701,8 @@
     </div>
   </section>
   <section class="{{ box }}" data-reorder-funnel>
-    {{ head('Reorder funnel', 'Customers who paid before, ordering again · click a step to see them, point at it for a quick look') }}
-    <div class="p-5">
+    {{ head('Reorder Funnel', 'Customers who paid before, ordering again') }}
+    <div class="p-5 xl:p-4">
       {% if p.reorder.steps and p.reorder.steps[0].count %}
       {{ steps(p.reorder, 'reorder', None) }}
       {% else %}
@@ -706,8 +711,8 @@
     </div>
   </section>
   <section class="{{ box }}" data-uploaded-funnel>
-    {{ head('Uploaded leads funnel', 'People uploaded in these dates, by the stage each reached · not in the leads or the funnel above') }}
-    <div class="p-5">
+    {{ head('Uploaded Leads Funnel', 'By the stage each reached · not counted in New Enquiries') }}
+    <div class="p-5 xl:p-4">
       {% if p.uploaded_funnel.steps and p.uploaded_funnel.steps[0].count %}
       {{ steps(p.uploaded_funnel, 'uploaded', None) }}
       {% else %}

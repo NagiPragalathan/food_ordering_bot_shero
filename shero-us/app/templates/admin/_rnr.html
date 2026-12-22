@@ -1,0 +1,147 @@
+{# RNR: a month's orders and revenue against the month's target, and where
+   they end at this pace: the team's worked example, in the team's layout
+   (22 Dec 2026). `rnr` from services/rnr.period, on the dates picked. Shared by SMO US and SMO India. #}
+{% macro rnr_card(rnr, symbol, settings_href, box) %}
+{% set month = rnr.month.strftime('%B') %}
+{% set mon = rnr.month.strftime('%b') %}
+{% macro amount(line, value, places=2) %}{{ rnr.cash(value, symbol, places) if line.metric == 'revenue' else '{:,}'.format(value | round(0, 'common') | int) }}{% endmacro %}
+{% macro rate(line, value) %}{{ rnr.cash(value, symbol) if line.metric == 'revenue' else '{:,.2f}'.format(value) }} / day{% endmacro %}
+{% macro brief(line, value) %}{{ symbol ~ rnr.short(value) if line.metric == 'revenue' else amount(line, value) }}{% endmacro %}
+{% macro row(key, label, how=None, strong=False) %}
+<tr data-rnr-row="{{ key }}"{% if strong %} class="bg-brand-50/60"{% endif %}>
+  <th scope="row" class="py-3 pl-3 pr-2 text-left align-middle {{ 'font-semibold text-stone-900' if strong else 'font-medium text-stone-800' }}">{{ label }}{% if how %}<span class="block text-xs font-normal text-stone-500">{{ how }}</span>{% endif %}</th>
+  {% for line in rnr.lines %}
+  <td class="py-3 pl-2 pr-1 align-middle sm:pr-3 tabular-nums text-stone-900" data-rnr-cell="{{ line.metric }}">{{ caller(line) }}</td>
+  {% endfor %}
+</tr>
+{% endmacro %}
+{% set today_too = ', today included' if rnr.last == rnr.today else '' %}
+{% set part = not (rnr.so_far or rnr.final) %}
+{% set unset %}<span class="text-xs text-stone-500">Not set</span>{% endset %}
+<section class="mt-6 scroll-mt-24" id="rnr" data-rnr>
+  <header class="px-1">
+    <p class="text-xs font-medium uppercase tracking-wide text-stone-500">RNR: Orders &amp; Revenue &bull; {{ month }} {{ rnr.month.year }}{% if part %} &bull; {{ rnr.dates }}{% endif %}</p>
+    <h2 class="mt-1 text-xl font-bold tracking-tight text-stone-900 sm:text-2xl">{% if rnr.final %}{{ month }} Result: Orders &amp; Revenue vs. Target{% elif part %}{{ rnr.dates }} Run Rate: Orders &amp; Revenue Forecast{% else %}{{ month }} Run Rate: Orders &amp; Revenue Forecast{% endif %}</h2>
+    <p class="mt-1 text-sm text-stone-600" data-rnr-says>{% if rnr.note %}{{ rnr.note }}, so this shows {{ month }} so far.{% elif rnr.final %}What {{ month }} came to against its target.{% elif part %}What {{ rnr.dates }} did, and what all of {{ month }} comes to at that pace.{% else %}{{ month }} so far vs. month-end projection at current pace.{% endif %}</p>
+  </header>
+  {% if rnr.error %}<p class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800" data-rnr-partial>These figures are not complete: {{ rnr.error }}</p>{% endif %}
+  <div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div class="{{ box }} p-3 sm:col-span-2 sm:p-4">
+      <p class="inline-block rounded-md bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-800">{% if rnr.final %}All {{ rnr.days_total }} Days Complete{% else %}{% if part %}{{ rnr.dates }}: {{ rnr.days_gone }} {{ 'Day' if rnr.days_gone == 1 else 'Days' }} Counted{% else %}{{ rnr.days_gone }} of {{ rnr.days_total }} Days Complete{% endif %} &bull; {% if rnr.over %}{{ month }} Is Over{% else %}{{ rnr.days_left }} {{ 'Day' if rnr.days_left == 1 else 'Days' }} Remaining{% endif %}{% endif %}</p>
+      <table class="mt-3 w-full table-fixed text-sm">
+        <colgroup><col class="w-[36%]"><col class="w-[29%]"><col></colgroup>
+        <thead class="bg-stone-50 text-[11px] uppercase tracking-wide text-stone-500">
+          <tr><th class="py-2.5 pl-3 pr-2 text-left font-semibold">Metric</th>
+              <th class="py-2.5 pl-2 pr-3 text-left font-semibold">Orders</th><th class="py-2.5 pl-2 pr-3 text-left font-semibold">Revenue</th></tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100 border-t border-stone-200">
+          {% call(line) row('target', 'Monthly Target') %}{{ amount(line, line.target) if line.target is not none else unset }}{% endcall %}
+          {% call(line) row('actual', 'Achieved So Far' if rnr.so_far else 'Achieved', rnr.dates ~ today_too) %}<b class="font-semibold">{{ amount(line, line.actual) }}</b>{% if line.achieved_pct is not none %}
+            <span class="block text-xs text-stone-500" data-rnr-achieved>{{ line.share(line.actual) }}% of target</span>
+            <span class="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-stone-200" aria-hidden="true"><span class="block h-full rounded-full bg-emerald-500" style="width: {{ [line.achieved_pct | float, 100] | min }}%"></span></span>{% endif %}{% endcall %}
+          {% call(line) row('per-day', 'Daily Run Rate') %}{{ rate(line, line.per_day) }}{% endcall %}
+          {% if not rnr.final %}{% call(line) row('projected', 'Projected for ' ~ month, rnr.days_total ~ ' days', True) %}<b class="text-base font-bold text-brand-800 sm:text-xl">{{ amount(line, line.projected) }}</b>{% endcall %}{% endif %}
+          {% if not rnr.over %}{% call(line) row('need', 'Needed Per Day to Hit Target', rnr.days_left ~ (' day' if rnr.days_left == 1 else ' days') ~ ' remaining' ~ (', all of ' ~ month ~ ' so far counted' if part else '')) %}{% if line.target is none %}—{% elif line.need_per_day is none %}Target reached{% else %}{{ rate(line, line.need_per_day) }}{% endif %}{% endcall %}{% endif %}
+          {% call(line) row('projected-pct', 'Achievement' if rnr.final else 'Projected Achievement') %}{% if line.projected_pct is not none %}<span class="inline-block max-w-full rounded-xl px-2 py-1 text-[11px] sm:px-2.5 sm:text-xs {{ 'bg-emerald-100 text-emerald-800' if line.shortfall <= 0 else 'bg-amber-100 text-amber-900' }}"><b class="font-semibold">{{ line.share(line.projected) }}%</b> <span class="sm:whitespace-nowrap">({{ brief(line, line.projected) }} vs {{ brief(line, line.target) }})</span></span>{% else %}—{% endif %}{% endcall %}
+          {% call(line) row('shortfall', rnr.outlook) %}{% if line.shortfall is none %}—{% else %}{% set gap = line.shortfall | abs %}{% set none_left = gap < (0.5 if line.metric == 'orders' else 0.005) %}<span class="font-medium {{ 'text-emerald-700' if line.shortfall <= 0 or none_left else 'text-amber-800' }}">{% if none_left %}On target{% elif line.metric == 'orders' %}{{ '+' if line.shortfall < 0 }}{{ amount(line, gap) }} {{ 'order' if gap | round | int == 1 else 'orders' }} {{ 'ahead' if line.shortfall < 0 else 'short' }}{% else %}{{ '+' if line.shortfall < 0 }}{{ amount(line, gap) }} {{ 'above' if line.shortfall < 0 else 'below' }} target{% endif %}</span>{% endif %}{% endcall %}
+        </tbody>
+      </table>
+      {% if settings_href %}<p class="border-t border-stone-100 px-3 pt-3 text-xs"><a href="{{ settings_href }}" class="font-semibold text-brand-700 hover:text-brand-800">{{ 'Change targets' if rnr.lines | rejectattr('target', 'none') | list | length == 2 else 'Set monthly targets in Settings' }}</a></p>{% endif %}
+    </div>
+    {% for line in rnr.lines %}
+    {% set c = line.chart %}
+    {% set name = 'Revenue' if line.metric == 'revenue' else 'Orders' %}
+    {% set unit = '' if line.metric == 'revenue' else ' orders' %}
+    <figure class="{{ box }} flex flex-col p-4" data-rnr-chart="{{ line.metric }}" data-symbol="{{ symbol if line.metric == 'revenue' else '' }}"
+            data-month="{{ mon }}" data-projected="{{ line.projected }}" data-target="{{ line.target if line.target is not none else '' }}" data-so-far="{{ c.so_far | tojson | forceescape }}" data-first="{{ c.first }}" data-days="{{ c.days }}" data-top="{{ c.top }}">
+      <figcaption class="text-base font-semibold leading-snug text-stone-900">{{ name }} Trend{% if not rnr.final %} &amp; Forecast{% endif %} <span class="whitespace-nowrap">({{ rnr.dates if part else month }})</span></figcaption>
+      <div class="mt-12 flex min-h-[17rem] grow">
+        <div class="relative w-11 shrink-0 text-[11px] tabular-nums text-stone-500" aria-hidden="true">
+          {% for t in c.ticks if t.text %}<span class="absolute right-2 -translate-y-1/2" style="top: {{ t.y }}%">{{ (symbol if line.metric == 'revenue' else '') ~ t.text }}</span>{% endfor %}
+          {% if c.target_y is not none %}<b class="absolute right-2 -translate-y-1/2 font-bold text-stone-900" style="top: {{ c.target_y }}%">{{ (symbol if line.metric == 'revenue' else '') ~ c.target_text }}</b>{% endif %}
+        </div>
+        <div class="relative min-w-0 flex-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" tabindex="0" role="img" data-rnr-plot
+             aria-label="{{ name }}, {{ rnr.dates }}: {{ amount(line, line.actual) }}{% if not rnr.final %}, {{ amount(line, line.projected) }} for all of {{ month }} at this pace{% endif %}{% if line.target is not none %}, target {{ amount(line, line.target) }}{% endif %}. Left and right arrows read each day.">
+          <svg class="absolute inset-0 h-full w-full overflow-visible text-brand-600" viewBox="0 0 100 100" preserveAspectRatio="none" fill="none" aria-hidden="true">
+            <defs><linearGradient id="rnr-{{ line.metric }}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
+            {% for t in c.ticks %}<path d="M0 {{ t.y }}H100" class="stroke-stone-200" stroke-width="1" vector-effect="non-scaling-stroke"/>{% endfor %}
+            <polygon points="{{ c.area }}" fill="url(#rnr-{{ line.metric }})" data-rnr-area/>
+            {% if c.target_y is not none %}<path d="M0 {{ c.target_y }}H100" class="stroke-stone-900" stroke-width="1.5" vector-effect="non-scaling-stroke" data-rnr-target/>{% endif %}
+            {% if c.end %}<path d="M{{ c.pace_from[0] }} {{ c.pace_from[1] }}L{{ c.end[0] }} {{ c.end[1] }}" class="stroke-brand-600" stroke-width="2" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" data-rnr-projection/>{% endif %}
+            <polyline points="{{ c.line }}" class="stroke-brand-600" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+          </svg>
+          <div class="text-xs leading-tight text-stone-600" aria-hidden="true">
+            {% if c.target_y is not none %}<span class="absolute left-0 whitespace-nowrap font-semibold text-stone-900 {{ 'mt-1' if c.target_below else '-mt-1 -translate-y-full' }}" style="top: {{ c.target_y }}%" data-rnr-target-label>Target: {{ amount(line, line.target, 0) }}{{ unit }}</span>{% endif %}
+            {% if c.now_label %}<span class="absolute whitespace-nowrap rounded bg-white/80 {{ '-mt-2 -translate-x-full -translate-y-full text-right' if c.now_label == 'left' else 'ml-2 mt-2' }}" style="left: {{ c.now[0] }}%; top: {{ c.now[1] }}%" data-rnr-now-label><b class="font-semibold text-stone-900">{{ amount(line, line.actual, 0) }}{{ unit }}</b><br>({{ rnr.last.day }} {{ mon }}{{ ', today' if rnr.last == rnr.today }})</span>{% endif %}
+            {% if c.end %}<span class="absolute right-0 -mt-2 -translate-y-full whitespace-nowrap rounded bg-white/80 text-right" style="top: {{ c.end[1] }}%" data-rnr-end-label><b class="font-semibold text-stone-900">{{ amount(line, line.projected, 0) }} projected</b>{% if line.target is not none %}<br>(target: {{ amount(line, line.target, 0) }}){% endif %}</span>{% endif %}
+          </div>
+          <span class="absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-600 ring-2 ring-white" style="left: {{ c.now[0] }}%; top: {{ c.now[1] }}%" aria-hidden="true"></span>
+          {% if c.end %}<span class="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand-500 ring-2 ring-white" style="left: 100%; top: {{ c.end[1] }}%" aria-hidden="true"></span>{% endif %}
+          <span class="pointer-events-none absolute inset-y-0 hidden w-px bg-stone-400" data-rnr-hair aria-hidden="true"></span>
+          <div class="pointer-events-none absolute top-0 z-10 hidden whitespace-nowrap rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs text-stone-600 shadow-lg" data-rnr-tip role="status"></div>
+        </div>
+      </div>
+      <div class="relative ml-11 mt-2 h-8 text-center text-[11px] leading-tight text-stone-500" aria-hidden="true">
+        {% for t in c.dates %}<span class="absolute whitespace-nowrap {{ 'left-0' if loop.first else ('right-0' if loop.last else '-translate-x-1/2') }}"{% if not (loop.first or loop.last) %} style="left: {{ t.x }}%"{% endif %}>{{ t.day }}{% if not (loop.last and c.days - c.dates[-2].day in range(1, 13)) %} {{ mon }}{% endif %}{% if t.day == rnr.today.day and not rnr.over %}<br>(Today){% endif %}</span>{% endfor %}
+      </div>
+      <div class="mt-3 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-stone-600">
+        <span class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-brand-600" aria-hidden="true"></span>{{ 'Achieved so far' if rnr.so_far else ('Achieved' if rnr.final else rnr.dates) }}</span>
+        {% if c.end %}<span class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-dashed border-brand-600" aria-hidden="true"></span>{{ 'All of ' ~ mon ~ ' at this pace' if c.first > 1 else 'At this pace' }}</span>{% endif %}
+        {% if line.target is not none %}<span class="flex items-center gap-1.5"><span class="w-4 border-t-2 border-stone-900" aria-hidden="true"></span>Target</span>{% endif %}
+      </div>
+    </figure>
+    {% endfor %}
+  </div>
+</section>
+<script>
+  (function () {
+    // Point at a day (or use the arrow keys) for its running total.
+    document.querySelectorAll('[data-rnr-chart]').forEach(function (box) {
+      const plot = box.querySelector('[data-rnr-plot]'), hair = box.querySelector('[data-rnr-hair]'), tip = box.querySelector('[data-rnr-tip]');
+      const d = box.dataset, soFar = JSON.parse(d.soFar), days = Number(d.days), first = Number(d.first), end = first + soFar.length - 1;
+      let at = end;
+      function text(n) {
+        return d.symbol + Number(n).toLocaleString(d.symbol === '₹' ? 'en-IN' : 'en-US', d.symbol ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 });
+      }
+      function show(day) {
+        at = Math.min(Math.max(day, 1), days);
+        const last = soFar[soFar.length - 1], projected = Number(d.projected), rows = [];
+        if (at >= first && at <= end) rows.push([first > 1 ? 'since ' + first + ' ' + d.month : 'so far', soFar[at - first]]);
+        // As drawn: on from the total, or the whole month at this pace.
+        if (first > 1) rows.push(['at this pace', projected * at / days]);
+        else if (at > end) rows.push(['at this pace', last + (projected - last) * (at - end) / (days - end)]);
+        if (d.target !== '') rows.push(['target', d.target]);
+        tip.replaceChildren();
+        const title = document.createElement('div');
+        title.textContent = at + ' ' + d.month;
+        tip.append(title);
+        rows.forEach(function (r) {
+          const line = document.createElement('div'), strong = document.createElement('b');
+          strong.className = 'font-semibold text-stone-900';
+          strong.textContent = text(r[1]);
+          line.append(strong, ' ' + r[0]);
+          tip.append(line);
+        });
+        const x = at / days * 100;
+        hair.style.left = x + '%';
+        hair.classList.remove('hidden');
+        tip.classList.remove('hidden');
+        // Beside the line, on the side with room; never off the plot.
+        const px = x / 100 * plot.clientWidth, w = tip.offsetWidth;
+        tip.style.left = Math.max(0, Math.min(px + (px > plot.clientWidth / 2 ? -w - 8 : 8), plot.clientWidth - w)) + 'px';
+      }
+      function hide() { hair.classList.add('hidden'); tip.classList.add('hidden'); }
+      function point(e) { const r = plot.getBoundingClientRect(); show(Math.round((e.clientX - r.left) / r.width * days)); }
+      plot.addEventListener('pointermove', point);
+      plot.addEventListener('pointerdown', point);
+      plot.addEventListener('pointerleave', hide);
+      plot.addEventListener('focus', function () { show(at); });
+      plot.addEventListener('blur', hide);
+      plot.addEventListener('keydown', function (e) {
+        const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        if (step) { e.preventDefault(); show(at + step); }
+      });
+    });
+  })();
+</script>
+{% endmacro %}

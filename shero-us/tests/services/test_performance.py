@@ -10,9 +10,10 @@ from datetime import date
 from decimal import Decimal
 
 from app.core.config import settings
-from app.services import all_orders, performance, targets
+from app.services import all_orders, performance, rnr, targets
 from tests.services.test_all_orders import FIRST, LAST, _client, everything, legend, mix  # noqa: F401
 from tests.services.test_delivery_basis import QUERY, december  # noqa: F401
+from tests.services.test_rnr import _cell, card_of
 from tests.services.test_website_orders import api  # noqa: F401
 from tests.admin.test_dashboard_range import stat
 
@@ -69,23 +70,26 @@ async def test_cuisine_contribution_is_largest_first_and_adds_up(session, everyt
 async def test_from_the_1st_the_target_is_the_whole_month(session, everything, monkeypatch):
     # Owner, 19 Dec 2026: "That Target should be constant because we show overall
     # month". December: 31 orders and $3,100.00; 1-15 Dec is measured against them,
-    # and the 15 days' share (15 orders, $1,500.00) is said underneath.
+    # on the RNR card (22 Dec 2026).
     monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
     block = _page(session)
-    goal = block.split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
-    orders = goal.split('data-target-row="orders"', 1)[1].split("</tr>", 1)[0]
-    revenue = goal.split('data-target-row="revenue"', 1)[1].split("</tr>", 1)[0]
-    assert "Dec target" in goal
-    assert ">31<" in orders and ">19<" in orders and "61%" in orders and "12 remaining" in orders
-    assert "$3100.00" in revenue and "$1295.82" in revenue and "42%" in revenue and "$1804.18 remaining" in revenue
-    assert "for the whole month" in goal and "15 of 31 days: 15 orders, $1500.00" in goal
-    assert "range=month" in goal
+    assert "data-target-achievement" not in block        # SFT's only now
+    card = card_of(block)
+    assert _cell(card, "target", "orders") == "31" and _cell(card, "target", "revenue") == "$3,100.00"
+    assert _cell(card, "actual", "orders") == "19 61.3% of target"
+    assert _cell(card, "actual", "revenue") == "$1,295.82 41.8% of target"
+    # The calculation behind SFT's card: what is left, and the 15 days' share.
+    lines = targets.for_range(FIRST, LAST, 19, Decimal("1295.82"), date(2026, 12, 21)).lines
+    assert [(line.achieved, line.gap, line.to_date) for line in lines] == \
+        [(61, 12, 15), (42, Decimal("1804.18"), Decimal("1500.00"))]
 
 
 async def test_no_target_says_where_to_set_one(session, everything, monkeypatch):
     monkeypatch.setattr(settings, "dashboard_targets", "")
     block = _page(session)
-    assert "data-target-unset" in block and "#targets" in block
+    card = card_of(block)
+    assert _cell(card, "target", "orders") == _cell(card, "target", "revenue") == "Not set"
+    assert "Set monthly targets in Settings" in card and "#targets" in card
 
 
 def test_a_month_running_to_today_gets_a_forecast():
@@ -152,17 +156,18 @@ def test_run_rate_holds_the_pace_against_the_month_target():
 
 async def test_the_card_shows_the_run_rate_for_this_month(session, everything, monkeypatch):
     monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
-    real = targets.for_range
-    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
-    goal = _page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
-    orders = goal.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
-    revenue = goal.split('data-run-rate="revenue"', 1)[1].split("</td>", 1)[0]
-    # 19 delivered in 14 finished days -> 42 by 31 Dec = 135% of 31; 1.4 a day, 12 more
-    # over 17 days left = 0.71 (under 1 a day: two decimals).
-    assert "42" in orders and "135%" in orders and "1.4/day</span>" in orders and "need 0.71" in orders
+    real = rnr.period
+    monkeypatch.setattr(rnr, "period", lambda rows, first, last, today, **k: real(
+        rows, first, last, date(2026, 12, 15), **k))
+    card = card_of(_page(session))
+    # 19 delivered in 14 finished days -> 42 by 31 Dec = 135.8% of 31; 12 more
+    # over 17 days left = 0.71.
+    assert _cell(card, "per-day", "orders") == "1.36 / day" and _cell(card, "projected", "orders") == "42"
+    assert _cell(card, "need", "orders") == "0.71 / day" and "135.8%" in _cell(card, "projected-pct", "orders")
     # $1295.82 in 14 days -> $2869.32 = 93% of $3100; need ($3100 - $1295.82) / 17.
-    assert "$2869.32" in revenue and "93%" in revenue and "$92.56/day" in revenue and "need $106.13" in revenue
-    assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
+    assert _cell(card, "per-day", "revenue") == "$92.56 / day" and _cell(card, "projected", "revenue") == "$2,869.32"
+    assert _cell(card, "need", "revenue") == "$106.13 / day" and "92.6%" in _cell(card, "projected-pct", "revenue")
+    assert "December Run Rate" in card and "14 of 31 Days Complete" in card
 
 
 def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
@@ -182,8 +187,8 @@ async def test_the_run_rate_kpi_card(session, everything, monkeypatch):
     block = _page(session)                       # 1-15 Dec: $1295.82 in 15 days
     assert stat(block, "Run rate") == "$2678.03"  # 1295.82 / 15 * 31
     card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "$1295.82 ÷ 15 days × 31" in card and 'href="#target-achievement"' in card
-    assert 'id="target-achievement"' in block
+    assert "$1295.82 ÷ 15 days × 31" in card and 'href="#rnr"' in card
+    assert 'id="rnr"' in block
     monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3000"}}')
     card = _page(session).split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
     assert "89% of $3000.00 target" in card
@@ -274,6 +279,11 @@ async def test_the_website_channel_has_no_bot_figures(session, everything):
     block = _page(session, f"{QUERY}&channel=website")
     assert stat(block, "Delivered Orders") == "8" and stat(block, "Total leads") == "—"
     assert "data-conversion-funnel" not in block and "data-reorder-funnel" not in block
+
+
+async def test_the_three_funnels_share_a_row(session, everything):
+    from tests.admin.test_india_overview import check_funnels
+    check_funnels(_page(session))
 
 
 async def test_every_conversion_step_opens_its_leads(session, everything):
@@ -538,14 +548,17 @@ def test_a_metric_without_a_target_keeps_its_row():
     assert [line.days_ahead for line in us.lines] == [Decimal("-12.6"), Decimal("-10.1")]
 
 
-async def test_the_card_explains_its_numbers_on_hover(session, everything, monkeypatch):
+def test_the_card_explains_its_numbers_on_hover():
     """Owner, 21 Dec 2026: "hover on numbers to get indepth detail why that
-    number shows"."""
+    number shows": Target vs achievement, which SFT shows (SMO US and SMO India
+    have the RNR card), on SMO US's 1-15 Dec."""
     import html
-    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3100"}}')
-    real = targets.for_range
-    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
-    card = html.unescape(_page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0])
+
+    from app.templating import templates
+    goal = targets.for_range(FIRST, LAST, 19, Decimal("1295.82"), date(2026, 12, 15),
+                             {"2026-12": {"revenue": "3100"}})
+    macros = templates.env.get_template("admin/_us_overview.html").module
+    card = html.unescape(str(macros.target_card(goal, lambda v: f"${v:.2f}", None, None, "")))
     assert "data-target-not-set" in card                                  # orders: no target, still a row
     assert 'title="December\'s whole-month target, as entered in Settings."' in card
     assert 'title="$1295.82 ÷ $3100.00 = 42%"' in card

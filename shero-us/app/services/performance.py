@@ -7,7 +7,7 @@ modules at the top of the page, in the owner's layout.
   Cuisine          revenue and orders per cuisine
   Target           monthly targets (services/targets.py) against what was done
   Day-wise         ad spend, leads, CPL, booked, delivered, revenue, ROAS per day
-  Funnels          the WhatsApp conversion funnel and the reorder funnel, with the largest drop
+  Funnels          the new enquiries (WhatsApp), reorder and uploaded leads funnels, with the largest drop
 
 Every order figure is the whole US business's (services/all_orders.py:
 WhatsApp bot + shero.us website + party, delivery day, US Eastern), filtered
