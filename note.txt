@@ -1,0 +1,35 @@
+need to add the day filters for the all of the dahbaod for to see drop-off, cost per lead, surce liek metaa google  like thsoe
+need to craete the mcp
+
+
+please impliment what they ask us to iplimen t like thsoe what ever you have impliented liek give me the toogle button on and offf if im on that POS measn in the global settings the all of thsoe shdou be sync with the POS if it;s off then it shdu be use our local db on the serevr only eplase impliment if we need to pull and push measn please do thsoe and share it with them mention we hav ded that and there i the thing like tsho epleas ame that fdoc clearlt..
+
+
+mid banner in 50%
+Shop by Occasion - the collection banner 
+fairy-saree-fest -  tag thry will add need to 
+
+
+
+---
+
+build Sweet & Snacks India exactly based on the gven flow if you need somthing get on the webpge like how others please do that for that otrher things you can use the same code for that like nudges, loyality, coupens, customersa dn it;s deete oiptionfor testing so tht bot will forget him then we ca n chat with as new lead... and kitchens
+the ui i need is like a seperate dahsbord with a speerate options in sde bar dont integrate it with exsiting for india you ned to create i for now please 
+SMO US
+SMO India
+Shero Food Training
+Party Orders
+
+make sure you are craeting for india so you eed to code on C:\Users\Admin\Documents\work\xtracut-works\food_ordering_bot_shero\shero-india here 
+also make sure you are analising each andd everything form taht the gven image alsp pease amke sure build it perfectly please
+
+
+that one for india.. tat image maay meniton like usa but yuo need to keep it for the india o pelse tart build on this now and plese keep everythig needed on admin too pelase use liek eact features and ui whc is ised for others to
+---
+
+so for the also https://smo.shero.us/admin/party?tab=kitchens please amke it aslo that option like edit and ui style and options floww look like based on that following tabs
+SMO US
+SMO India
+Shero Food Training
+
+lie that i need that menu also but like thosestructure for that party order you can keep but like thaat features and flow and ui like  tshoe things i need please improve it
