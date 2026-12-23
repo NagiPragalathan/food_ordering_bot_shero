@@ -88,7 +88,7 @@ def names(outlet: Outlet, code: str) -> bool:
 # --- POS kitchens only --------------------------------------------------------------------
 def pos_only() -> bool:
     """SMO India matches customers only to the kitchens the POS has sent."""
-    return tenants.current() == tenants.DST and settings.pos_kitchens_only_on
+    return tenants.current().uses_pos and settings.pos_kitchens_only_on
 
 
 def sent_clause():

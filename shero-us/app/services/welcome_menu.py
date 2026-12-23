@@ -62,6 +62,9 @@ log = get_logger(__name__)
 
 GALLABOX = "gallabox"
 SFT = "sft"
+# Another business on this number takes the chat over (S&S India on SMO
+# India's): "tenant:sns". Offered only where such a business is set up.
+TENANT = "tenant:"
 # Where a button goes: this bot (with which welcome messages), Gallabox, or
 # the Shero Food Training journey (Shero US only: see goes_to_options()).
 GOES_TO = {rt.BOTH: "Ordering bot: both messages",
@@ -98,7 +101,14 @@ class MenuButton:
 
     @property
     def to_gallabox(self) -> bool:
-        return self.goes_to == GALLABOX
+        """Another bot has the chat after this pick: a Gallabox flow, or a
+        business on this number (to_tenant), so this bot keeps out of it."""
+        return self.goes_to == GALLABOX or bool(self.to_tenant)
+
+    @property
+    def to_tenant(self) -> str:
+        """The key of the business on this number this button hands over to."""
+        return self.goes_to[len(TENANT):] if self.goes_to.startswith(TENANT) else ""
 
     @property
     def to_sft(self) -> bool:
@@ -204,17 +214,24 @@ def clean_label(raw: str) -> str:
 
 
 def goes_to_options() -> dict[str, str]:
-    """Where a button may go for this business: SFT is Shero US's alone."""
-    if tenants.current().is_default:
+    """Where a button may go for this business: SFT is Shero US's alone; a
+    business on this number (S&S India on SMO India's), when it is set up."""
+    here = tenants.current()
+    if here.is_default:
         return dict(GOES_TO)
-    return {k: v for k, v in GOES_TO.items() if k != SFT}
+    options = {k: v for k, v in GOES_TO.items() if k != SFT}
+    for other in tenants.enabled():
+        if other.channel_of == here.key:
+            options[TENANT + other.key] = f"{other.name} (its own bot)"
+    return options
 
 
 def default() -> Menu:
     """What nothing saved means: Shero US's menu, off; for DST India its
     Gallabox flow's Welcome Menu, recognised (the flow sends it)."""
-    if tenants.current().is_default:
-        return Menu()
+    here = tenants.current()
+    if here.is_default or here.channel_of:
+        return Menu()       # S&S India: SMO India's menu hands chats to it
     return Menu(enabled=True, text=DST_TEXT, buttons=DST_BUTTONS, sent_by=GALLABOX_SENDS)
 
 
@@ -446,12 +463,33 @@ async def send(session: AsyncSession, number: str, now: datetime | None = None) 
 
 
 async def left_to_gallabox(session: AsyncSession, number: str, label: str,
-                           now: datetime | None = None) -> None:
-    """They picked a Gallabox flow: keep out of the chat while it runs."""
+                           now: datetime | None = None, *, owner: str = "") -> None:
+    """They picked a Gallabox flow, or a business on this number (`owner`, its
+    key): keep out of the chat while it has it."""
     row = await _chat(session, number)
-    row.gallabox_flow, row.gallabox_at = label[:40], now or datetime.now(timezone.utc)
+    flow = f"{OWNED}{owner}:{label}" if owner else label
+    row.gallabox_flow, row.gallabox_at = flow[:40], now or datetime.now(timezone.utc)
     await session.flush()
-    log.info("welcome_menu_gallabox", number_tail=number[-4:], flow=label)
+    log.info("welcome_menu_gallabox", number_tail=number[-4:], flow=label, owner=owner or None)
+
+
+# A chat handed to a business on this number is noted "@sns:<label>".
+OWNED = "@"
+
+
+def owner_of(menu: Menu | None, label: str) -> str:
+    """The business a pick hands the chat to ("" for a Gallabox flow)."""
+    button = menu.button(label) if menu else None
+    return button.to_tenant if button else ""
+
+
+async def chat_owner(session: AsyncSession, number: str, now: datetime) -> str:
+    """The business on this number that has the chat lately, if any."""
+    row = await session.get(WelcomeMenuChat, number)
+    if row is None or not _recent(row.gallabox_at, now):
+        return ""
+    flow = row.gallabox_flow or ""
+    return flow[len(OWNED):].split(":", 1)[0] if flow.startswith(OWNED) else ""
 
 
 async def back_to_bot(session: AsyncSession, number: str) -> None:

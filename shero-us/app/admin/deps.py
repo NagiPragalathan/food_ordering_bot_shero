@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import templating
-from app.admin.auth import SESSION_COOKIE, get_user, read_session
+from app.admin.auth import get_user, own_cookie, read_session, session_cookie
 from app.core import locale, tenants
 from app.core.config import settings
 from app.db.models import AdminUser
@@ -37,7 +37,7 @@ async def require_admin(
 
     One login for both businesses: the users are in Shero US's database,
     whichever business's pages are open."""
-    payload = read_session(request.cookies.get(SESSION_COOKIE))
+    payload = read_session(request.cookies.get(session_cookie()))
     if not payload:
         raise NotAuthenticated
 
@@ -73,8 +73,8 @@ def render(request: Request, template: str, context: dict[str, Any] | None = Non
         request=request, name=template, context=payload, status_code=status_code
     )
     # A flash is shown once.
-    if request.cookies.get(FLASH_COOKIE):
-        response.delete_cookie(FLASH_COOKIE)
+    if request.cookies.get(own_cookie(FLASH_COOKIE)):
+        response.delete_cookie(own_cookie(FLASH_COOKIE))
     return response
 
 
@@ -121,12 +121,30 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     for tenant in tenants.enabled():
         tabs.append({"key": tenant.key, "name": tenant.name,
                      "active": tenant == here and not on_sft and not on_party,
-                     "url": f"{outer}{tenant.url_prefix}{inner}"})
+                     "url": f"{_site(request, tenant, here)}{outer}{tenant.url_prefix}{inner}"})
+    main = _site(request, tenants.DEFAULT, here)
     tabs.append({"key": "sft", "name": "Shero Food Training", "active": on_sft,
-                 "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
+                 "url": f"{main}{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
     tabs.append({"key": "party", "name": "Party Orders", "active": on_party,
-                 "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/party"})
+                 "url": f"{main}{outer}{tenants.DEFAULT.url_prefix}/admin/party"})
     return tabs
+
+
+def _site(request: Request, tenant: tenants.Tenant, here: tenants.Tenant) -> str:
+    """"" for a tab on this site; otherwise the site it lives on. S&S India's
+    dashboard is on india.shero.in (its SNS_PUBLIC_BASE_URL), the others on
+    Shero US's own site: between those, a tab must name the other site, or it
+    would open Shero-India's own pages under the same path."""
+    if not (here.channel_of or tenant.channel_of):
+        return ""
+    from app.core.config import settings_for
+
+    owner = tenant if tenant.channel_of else tenants.DEFAULT
+    scheme, _, rest = settings_for(owner).public_base_url.partition("://")
+    host = rest.split("/", 1)[0]
+    if not host or host == request.url.netloc:
+        return ""
+    return f"{scheme}://{host}"
 
 
 def whatsapp_channel() -> dict:
@@ -146,7 +164,7 @@ def redirect(url: str, *, flash: tuple[str, str] | None = None) -> RedirectRespo
     if flash:
         category, message = flash
         response.set_cookie(
-            FLASH_COOKIE,
+            own_cookie(FLASH_COOKIE),
             json.dumps([[category, message]]),
             max_age=30,
             httponly=True,
@@ -157,7 +175,7 @@ def redirect(url: str, *, flash: tuple[str, str] | None = None) -> RedirectRespo
 
 
 def _read_flash(request: Request) -> list[tuple[str, str]]:
-    raw = request.cookies.get(FLASH_COOKIE)
+    raw = request.cookies.get(own_cookie(FLASH_COOKIE))
     if not raw:
         return []
     try:

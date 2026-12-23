@@ -36,6 +36,10 @@ def start_scheduler() -> AsyncIOScheduler:
         return _scheduler
 
     scheduler = AsyncIOScheduler(timezone="UTC")
+    # Jobs for some businesses only (tenants.Tenant flags).
+    INDIA = {t.key for t in tenants.ALL if t.india}         # noqa: N806
+    POS = {t.key for t in tenants.ALL if t.uses_pos}        # noqa: N806
+    CRM = {t.key for t in tenants.ALL if t.own_crm}         # noqa: N806
 
     def add(job, trigger, *, id: str, only: set[str] | None = None, **options) -> None:
         """One scheduler job per business. Shero US keeps the job's own id,
@@ -109,14 +113,14 @@ def start_scheduler() -> AsyncIOScheduler:
     # DST India only: Shero US's CRM is Zoho, and its jobs stay as they were.
     add(
         jobs.send_crm_events, IntervalTrigger(minutes=1),
-        id="crm_outbox", only={"dst"}, max_instances=1, coalesce=True,
+        id="crm_outbox", only=CRM, max_instances=1, coalesce=True,
         misfire_grace_time=120,
     )
     # SMO India's Shero POS: paid orders and their later steps, sent in order
     # (app/pos/outbound.py). Often, as the kitchen waits for the order.
     add(
         jobs.send_pos_calls, IntervalTrigger(seconds=20),
-        id="pos_outbox", only={"dst"}, max_instances=1, coalesce=True,
+        id="pos_outbox", only=POS, max_instances=1, coalesce=True,
         misfire_grace_time=60,
     )
     # The status webhook (services/ops_webhooks.py): each business its own
@@ -137,7 +141,7 @@ def start_scheduler() -> AsyncIOScheduler:
     # to Delivered without anyone opening Track rider (jobs.track_rider_partners).
     add(
         jobs.track_rider_partners, IntervalTrigger(minutes=5),
-        id="rider_partner_tracking", only={"dst"}, max_instances=1, coalesce=True,
+        id="rider_partner_tracking", only=INDIA, max_instances=1, coalesce=True,
         misfire_grace_time=300,
     )
     # Shero Food Training (app/sft/): its follow-ups and team tasks, and its

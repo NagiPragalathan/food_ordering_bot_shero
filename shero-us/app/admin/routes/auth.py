@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
-from app.admin.auth import SESSION_COOKIE, authenticate, issue_session
+from app.admin.auth import authenticate, issue_session, session_cookie
 from app.admin.deps import redirect, render
 from app.core import guards
 from app.core.config import settings
@@ -84,13 +84,13 @@ async def login(
 @router.get("/logout", name="admin_logout")
 async def logout(request: Request, next: str = ""):
     response = redirect(login_url(request, next), flash=("success", "Signed out."))
-    response.delete_cookie(SESSION_COOKIE)
+    response.delete_cookie(session_cookie())
     return response
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie(),
         token,
         max_age=settings.admin_session_hours * 3600,
         httponly=True,          # not readable from JavaScript

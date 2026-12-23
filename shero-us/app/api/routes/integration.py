@@ -51,7 +51,7 @@ MAX_LIMIT = 500
 # The businesses whose key is held by their own CRM (SMO India's DST CRM):
 # it also reads the dishes' PPP, and the customers, retargeting, offers and
 # payouts (integration_crm.py). SMO US's key is with Shero USA.
-CRM_BUSINESSES = frozenset({tenants.DST.key})
+CRM_BUSINESSES = frozenset(t.key for t in tenants.ALL if t.own_crm)
 
 
 def for_own_crm() -> bool:

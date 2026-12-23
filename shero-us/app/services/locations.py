@@ -91,4 +91,4 @@ def state_of(postal_code: str | None, country_code: str) -> str | None:
 
 def country_code() -> str:
     """This business's country: "91" for SMO India, "1" for the US businesses."""
-    return "91" if tenants.current().key == tenants.DST.key else "1"
+    return "91" if tenants.current().india else "1"

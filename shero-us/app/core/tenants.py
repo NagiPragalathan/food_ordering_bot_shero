@@ -41,6 +41,18 @@ class Tenant:
     name: str           # what the admin tabs say
     url_prefix: str     # "" or "/dst": where its pages and webhooks live
     env_prefix: str     # "" or "DST_": its own variables in .env
+    # What kind of business it is, so code asks "an Indian business?" rather
+    # than naming one: S&S India does everything SMO India does unless a flag
+    # says otherwise.
+    india: bool = False         # INR, Razorpay, Indian riders and numbers
+    uses_pos: bool = False      # sells through the Shero POS (SMO India only)
+    own_crm: bool = False       # pushes to the DST CRM and its status webhook
+    # Replies on another business's WhatsApp number (its key): S&S India
+    # shares SMO India's, and SMO India hands it the chats that pick it.
+    channel_of: str | None = None
+    # Set up only when its own variable says so (SNS_ENABLED or
+    # SNS_DATABASE_URL), not just because a SQLite file could be made.
+    opt_in: bool = False
 
     @property
     def is_default(self) -> bool:
@@ -54,9 +66,12 @@ class Tenant:
 # The names are the dashboard's own (tabs, titles); what customers read is
 # each business's settings.business_name.
 US = Tenant(key="us", name="SMO US", url_prefix="", env_prefix="")
-DST = Tenant(key="dst", name="SMO India", url_prefix="/dst", env_prefix="DST_")
+DST = Tenant(key="dst", name="SMO India", url_prefix="/dst", env_prefix="DST_",
+             india=True, uses_pos=True, own_crm=True)
+SNS = Tenant(key="sns", name="S&S India", url_prefix="/sns", env_prefix="SNS_",
+             india=True, channel_of="dst", opt_in=True)
 
-ALL: tuple[Tenant, ...] = (US, DST)
+ALL: tuple[Tenant, ...] = (US, DST, SNS)
 DEFAULT = US
 BY_KEY: dict[str, Tenant] = {t.key: t for t in ALL}
 
@@ -127,9 +142,12 @@ def enabled() -> list[Tenant]:
             get_logger(__name__).error("business_settings_invalid", business=tenant.key,
                                        problem=_broken[tenant.key])
             continue
+        if tenant.opt_in and not getattr(own, "enabled", False):
+            continue    # config.build_settings: <PREFIX>ENABLED or its own database URL
         if own.database_url.strip():
             found.append(tenant)
     return found
+
 
 
 def _why(exc: Exception, env_prefix: str = "") -> str:

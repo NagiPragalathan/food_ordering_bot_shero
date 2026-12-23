@@ -47,7 +47,7 @@ def _now() -> datetime:
 
 
 def default_country_code() -> str:
-    return "91" if tenants.current().key == tenants.DST.key else "1"
+    return "91" if tenants.current().india else "1"
 
 
 async def first_message_on(session: AsyncSession) -> tuple[bool, int]:

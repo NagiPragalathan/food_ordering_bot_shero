@@ -1,0 +1,78 @@
+Written for: the team that runs this server and the engineers who change it.
+
+# Sweet & Snacks India: SMO India's flow with its own menu
+
+Sweet & Snacks India (S&S India, `tenants.SNS`) is a third business on this
+server. It runs **SMO India's ordering bot exactly** (the same WhatsApp
+steps, order page, cart, kitchens, slots, Razorpay payment, riders, nudges,
+loyalty, offers and admin pages), with **its own menu, kitchens, orders and
+customers**. It replaces the old Sweet & Snacks subscription on
+india.shero.in, which stays switched off.
+
+|  | SMO India | S&S India |
+|---|---|---|
+| Admin pages | `/dst/admin/` | `/sns/admin/`, the **S&S India** tab; on `https://india.shero.in/sns/admin/` |
+| Database | `data/shero_dst.db` | `data/shero_sns.db` (its own) |
+| Menu and kitchens | its own | **its own, empty at first**: the team adds them on its Menu and Kitchens pages |
+| WhatsApp number | the DST INDIA channel | **the same number**: SMO India hands it the chats that pick it |
+| Payments, riders | Razorpay, Shiprocket, Shadowfax | **SMO India's accounts**, unless `SNS_` variables name its own |
+| WhatsApp templates | `dst_…` | SMO India's `dst_…` until `SNS_TEMPLATE_PREFIX=sns_` (its own, once approved) |
+| Order numbers | `DST-261223-K4T9P` | `SNS-261223-K4T9P` |
+| Shero POS, DST CRM | yes | **no** (`Tenant.uses_pos`, `Tenant.own_crm`) |
+| Admin sign-in | `shero_admin` cookie | `shero_admin_sns` (india.shero.in also runs Shero-India's own dashboard) |
+
+Every SMO India page is there with the same name, except **Shero POS**.
+
+## How a customer gets to it
+
+S&S India answers no WhatsApp message by itself: it shares SMO India's number,
+and only SMO India's webhook hears it. SMO India hands chats over:
+
+1. On **SMO India → Bot replies → Welcome menu**, a button's destination can
+   be **S&S India (its own bot)** (`tenant:sns`; offered only while S&S India
+   is set up). Point the "Sweets & Snacks" button there.
+2. A customer who taps it, or types its words ("sweets and snacks"), is handed
+   over as a fresh start: S&S India's bot greets them and goes on exactly as
+   SMO India's would, with S&S India's menu, kitchens and order page.
+3. Every later message goes to S&S India for 24 hours (welcome menu
+   `QUIET_HOURS`), until a trigger ("Hungry Now? Order Food") or another menu
+   pick brings the customer back to SMO India.
+
+S&S India's **Bot replies** page decides whom it answers, as SMO India's does:
+it starts in test mode (`allowlist`), answering only the listed numbers.
+
+Until step 1 is done nothing reaches it, so it can be set up, filled and
+tested without touching SMO India's customers.
+
+The code: `app/api/routes/webhooks_gallabox.py` (`_hand_over`),
+`app/services/welcome_menu.py` (`MenuButton.to_tenant`, `chat_owner`).
+
+## Shared webhooks
+
+One Razorpay account and one Shadowfax account have one webhook address each,
+SMO India's. When SMO India's webhook finds no order or booking of its own,
+it looks in S&S India's database (only when S&S India uses the same account).
+Delivery and read receipts for messages S&S India sent are found the same
+way. Shiprocket has no webhook: its tracking job runs for both.
+
+## Setting it up
+
+1. `.env` on the server (see `.env.example`, Sweet & Snacks India section):
+
+       SNS_ENABLED=true
+       SNS_PUBLIC_BASE_URL=https://india.shero.in/sns
+       SNS_PAY_REDIRECT_BASE_URL=https://india.shero.in/sns
+
+   Never leave `SNS_ENABLED` or `SNS_TEMPLATE_PREFIX` as a blank line.
+2. Deploy. The container migrates `data/shero_sns.db` at start-up
+   (`alembic -x tenant=sns upgrade head`), and Caddy's `india.shero.in`
+   block passes `/sns/*` to this app (`deploy/Caddyfile`; recreate Caddy
+   once for the new route).
+3. On `https://india.shero.in/sns/admin/`: add the menu, the kitchens, and
+   the test numbers on Bot replies.
+4. Test with a listed number. Then, on SMO India's Welcome menu, point the
+   Sweets & Snacks button to **S&S India (its own bot)**, and turn S&S India's
+   Bot replies to everyone.
+
+To switch it off: point the button back to its Gallabox flow (customers stop
+reaching it at once), or set `SNS_ENABLED=false` and restart.

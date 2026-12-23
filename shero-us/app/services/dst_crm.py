@@ -167,8 +167,8 @@ PERMANENT = {400, 413, 422}
 
 
 def in_use() -> bool:
-    """The DST CRM is DST India's: only while serving it."""
-    return tenants.current() == tenants.DST
+    """The DST CRM is SMO India's: only while serving it (Tenant.own_crm)."""
+    return tenants.current().own_crm
 
 
 def connected() -> bool:

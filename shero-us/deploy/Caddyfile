@@ -31,6 +31,15 @@ india.shero.in {
 		}
 	}
 
+	# Sweet & Snacks India (tenants.SNS): SMO India's flow with its own menu
+	# and kitchens, served by Shero-US under /sns like SMO India under /dst.
+	handle /sns/* {
+		reverse_proxy api:8000 {
+			lb_try_duration 30s
+			lb_try_interval 500ms
+		}
+	}
+
 	handle {
 		reverse_proxy shero-india-api:8000 {
 			lb_try_duration 30s

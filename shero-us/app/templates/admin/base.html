@@ -52,7 +52,7 @@
    (the owner's ask, 16 Dec 2026): the top row's Party Orders tab, with its own
    sidebar (`side_nav`, app/party/admin.py), and no item in SMO US's. #}
 {# SMO India's kitchen system (app/pos/): its own page, for that business only. #}
-{% if tenant is defined and tenant.key == 'dst' %}
+{% if tenant is defined and tenant.uses_pos %}
   {% set nav = nav + [('admin_pos', 'Shero POS', 'M4 5h16v11H4zM8 20h8M12 16v4')] %}
 {% endif %}
 {# SMO US: every channel's orders in one list (WhatsApp, website, party). #}

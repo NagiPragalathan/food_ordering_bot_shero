@@ -36,7 +36,7 @@ class ShadowfaxError(IntegrationError):
 
 def configured() -> bool:
     """SMO India has a Shadowfax token (Shadowfax does not serve the US)."""
-    return tenants.current().key == tenants.DST.key and bool(settings.shadowfax_token.strip())
+    return tenants.current().india and bool(settings.shadowfax_token.strip())
 
 
 def staging() -> bool:

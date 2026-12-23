@@ -37,6 +37,7 @@ from app.services.shiprocket_booking import (
 )
 
 log = get_logger(__name__)
+NO_BOOKING = "no matching booking"
 
 PROVIDER = "shadowfax"
 # Shadowfax's status ids (order lifecycle) in the words the pages show.
@@ -373,7 +374,7 @@ async def apply_push(session: AsyncSession, payload: dict) -> str:
     awb, ref = field("awb_number", "awb"), field("client_order_id", "order_id")
     order = await order_service.get_by_number(session, order_number_of(ref)) if ref else None
     if order is None or not owns(order) or (awb and details(order).get("awb") != awb):
-        return "no matching booking"
+        return NO_BOOKING
     current = _apply(order, status_id=field("status_id"), status=field("status"),
                      location=field("current_location", "location"), remarks=field("remarks"),
                      rider=field("rider_name"), rider_contact=field("rider_contact"))

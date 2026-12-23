@@ -114,7 +114,7 @@ async def kitchens_page(
 async def _pos_kitchens(session: AsyncSession, kitchens: list[Outlet]) -> dict | None:
     """SMO India's "Use POS kitchens only" switch: which kitchens the Shero POS
     has sent, and which of them it closed (app/pos/stores.py)."""
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return None
     at_pos = await pos_stores.by_kitchen(session)
     sent = set(at_pos)
@@ -130,7 +130,7 @@ async def pos_only_switch(request: Request, session: AsyncSession = Depends(get_
                           current_user: AdminUser = Depends(require_admin)):
     """Use POS kitchens only, or every kitchen (SMO India)."""
     url = str(request.url_for("admin_kitchens"))
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(url, flash=("error", "POS kitchens are SMO India's only."))
     on = (await request.form()).get("on") == "1"
     await save_many(session, {"POS_KITCHENS_ONLY": "on" if on else "off"},
@@ -196,7 +196,7 @@ async def edit_kitchen(
     if kitchen is None:
         return redirect(_back(request, back), flash=("error", "That kitchen no longer exists."))
     # SMO India: a kitchen that is a Shero POS store may be using the POS's hours.
-    store = await pos_live.store_of(session, kitchen.id) if tenants.current() == tenants.DST else None
+    store = await pos_live.store_of(session, kitchen.id) if tenants.current().uses_pos else None
     return _form(request, current_user, kitchen, pos_store=store, back=safe_next(back),
                  pos_hours_in_use=bool(store and store.operating_hours is not None
                                        and pos_live.uses_pos_hours()))

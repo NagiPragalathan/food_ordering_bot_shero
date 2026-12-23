@@ -68,7 +68,7 @@ STAGE_CHANGED, REFUNDED, KITCHEN_CHANGED, FEEDBACK, PING = (
 CUSTOMER_EVENTS = frozenset({CUSTOMER_CREATED, CUSTOMER_STAGE_CHANGED, CUSTOMER_NAME_CAPTURED,
                              MESSAGE_RECEIVED, NUDGE_SENT, OFFER_REDEEMED})
 # The businesses whose webhook gets customer events: SMO India, for its CRM.
-CUSTOMER_EVENTS_FOR = frozenset({tenants.DST.key})
+CUSTOMER_EVENTS_FOR = frozenset(t.key for t in tenants.ALL if t.own_crm)
 # A customer's events share an outbox key, so they go in order like an order's.
 CUSTOMER_KEY = "cus_"
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)

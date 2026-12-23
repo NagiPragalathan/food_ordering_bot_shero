@@ -154,7 +154,10 @@ DST_TRIGGERS = (Trigger("Hungry Now? Order Food", EXACT, WHATSAPP),
 
 
 def _shares_number_with_gallabox_flow() -> bool:
-    return not tenants.current().is_default
+    """SMO India's number runs a Gallabox flow too. S&S India, on that number,
+    only ever gets the chats SMO India hands it, and answers all of them."""
+    here = tenants.current()
+    return not here.is_default and not here.channel_of
 
 
 def triggers() -> list[Trigger]:

@@ -25,6 +25,20 @@ from app.db.models import AdminUser
 log = get_logger(__name__)
 
 SESSION_COOKIE = "shero_admin"
+
+
+def own_cookie(name: str) -> str:
+    """A cookie's name for the business being served. S&S India's dashboard is
+    on india.shero.in beside Shero-India's own (same cookie names): its own
+    names keep one sign-in from overwriting the other's."""
+    from app.core import tenants
+
+    here = tenants.current()
+    return f"{name}_{here.key}" if here.channel_of else name
+
+
+def session_cookie() -> str:
+    return own_cookie(SESSION_COOKIE)
 SALT = "shero-admin-session"
 
 _hasher = PasswordHasher()

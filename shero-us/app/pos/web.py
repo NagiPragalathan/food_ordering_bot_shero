@@ -86,7 +86,7 @@ async def _record(session: AsyncSession, endpoint: str, answer: Answer) -> None:
 
 
 async def _serve(request: Request, session: AsyncSession, endpoint: str, work) -> JSONResponse:
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return JSONResponse({"success": False, "message": "Not found"}, status_code=404)
     state = await keys.load(session)
     if not state.on:

@@ -94,7 +94,7 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         # The status webhook for the Ops API's users (services/ops_webhooks.py).
         "ops_webhook": await ops_webhook_card(session),
         # SMO India's Shero POS switch and connection (app/pos/).
-        "pos": await pos_card(session) if tenants.current() == tenants.DST else None,
+        "pos": await pos_card(session) if tenants.current().uses_pos else None,
         # Delivery partners (owner, 19 Dec 2026: "the toggle ... to turn off the
         # delivery partners in settings"): the same switches as the Orders page.
         "riders": riders_card(),
@@ -154,7 +154,7 @@ async def pos_switch(request: Request, session: AsyncSession = Depends(get_sessi
     """Turn POS mode on or off. On: the dishes the POS sells that we do not
     have are added to our menu straight away (hidden while it is off)."""
     url = str(request.url_for("admin_settings")) + "#shero-pos"
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(url, flash=("error", "The Shero POS is SMO India's only."))
     from app.pos import live as pos_live
 
@@ -182,7 +182,7 @@ async def pos_kitchen_sync(request: Request, session: AsyncSession = Depends(get
     """Kitchens open and close with their POS store, or not (app/pos/stores.py).
     On: each kitchen takes the last state its store sent, straight away."""
     url = str(request.url_for("admin_settings")) + "#shero-pos"
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(url, flash=("error", "The Shero POS is SMO India's only."))
     from app.pos import stores as pos_stores
 
@@ -204,7 +204,7 @@ async def pos_settings(request: Request, session: AsyncSession = Depends(get_ses
                        current_user: AdminUser = Depends(require_admin)):
     """The POS's address and token, and what we send it."""
     url = str(request.url_for("admin_settings")) + "#shero-pos"
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(url, flash=("error", "The Shero POS is SMO India's only."))
     form = await request.form()
     address = str(form.get("base_url") or "").strip().rstrip("/")

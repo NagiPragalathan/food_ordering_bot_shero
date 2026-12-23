@@ -38,7 +38,8 @@ _cache: tenants.PerTenant[dict] = tenants.PerTenant(lambda: {"at": None, "trigge
 
 def url() -> str:
     """Where this business's party keywords are: SMO India only."""
-    return "" if tenants.current().is_default else URL
+    here = tenants.current()
+    return "" if here.is_default or here.channel_of else URL
 
 
 async def _fetch(address: str) -> list[rt.Trigger]:

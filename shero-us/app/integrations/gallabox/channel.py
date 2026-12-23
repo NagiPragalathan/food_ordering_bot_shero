@@ -60,8 +60,8 @@ def tenant_for(event: InboundEvent) -> tenants.Tenant | None:
     """
     here = tenants.current()
     for tenant in tenants.enabled():
-        if tenant == here:
-            continue
+        if tenant == here or tenant.channel_of:
+            continue    # on another business's number: it gets chats handed over
         own = settings_for(tenant)
         own_id = "" if is_unset(own.gallabox_channel_id) else own.gallabox_channel_id.strip()
         own_number = _digits(own.whatsapp_business_number)

@@ -43,7 +43,7 @@ def _here(request: Request) -> str:
 @router.get("", name="admin_pos")
 async def pos_page(request: Request, session: AsyncSession = Depends(get_session),
                    current_user: AdminUser = Depends(require_admin)):
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(str(request.url_for("admin_dashboard")))
     return await _page(request, session, current_user)
 
@@ -51,7 +51,7 @@ async def pos_page(request: Request, session: AsyncSession = Depends(get_session
 @router.post("/key/{action}", name="admin_pos_key")
 async def pos_key(request: Request, action: str, session: AsyncSession = Depends(get_session),
                   current_user: AdminUser = Depends(require_admin)):
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(str(request.url_for("admin_dashboard")))
     if action == "off":
         await keys.switch_off(session, current_user.email)
@@ -70,7 +70,7 @@ async def pos_outbox(request: Request, action: str, session: AsyncSession = Depe
                      current_user: AdminUser = Depends(require_admin)):
     """Send what is waiting now, or put the refused calls back in the queue."""
     url = _here(request) + "#pos-outbox"
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(str(request.url_for("admin_dashboard")))
     if action == "retry":
         count = await pos_outbound.retry_failed(session)
@@ -171,7 +171,7 @@ async def store_page(request: Request, store_id: uuid.UUID, show: str = "",
     """One store as the POS set it up: open or closed there and here, its hours,
     prep time, GST and packaging, and every dish with its price and stock. The
     page reads itself again every few seconds, so a toggle on the POS shows."""
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return redirect(str(request.url_for("admin_dashboard")))
     store = await session.get(PosStore, store_id)
     if store is None:

@@ -53,7 +53,7 @@ WELCOME_ASK_NAME_INDIA = (
 
 def welcome_ask_name() -> str:
     """The welcome with the name question, in the business's own words."""
-    return WELCOME_ASK_NAME_INDIA if tenants.current() is tenants.DST else WELCOME_ASK_NAME
+    return WELCOME_ASK_NAME_INDIA if tenants.current().india else WELCOME_ASK_NAME
 
 
 NAME_REASK = "Sorry, I did not catch that. Please type your full name."

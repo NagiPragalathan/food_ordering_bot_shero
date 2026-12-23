@@ -249,6 +249,8 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     # Message.WA.Status.* events), not a message from the customer.
     if delivery.is_status_event(event_name, body):
         updated = await delivery.record(session, body)
+        if not updated:
+            updated = await _receipt_for_guests(body)
         return {"status": "ok" if updated else "ignored", "reason": "delivery status"}
 
     # Any message after a party-order invitation is its answer: no reminder
@@ -308,8 +310,22 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
         sent = await welcome_menu.send(session, number)
         return {"status": "ok" if sent else "ignored", "reason": "welcome menu"}
     if decision.action == welcome_menu.LEFT_TO_GALLABOX:
-        await welcome_menu.left_to_gallabox(session, number, decision.label)
+        # A business on this number (S&S India on SMO India's) takes the chat
+        # from here; a Gallabox flow starts on the button's words by itself.
+        owner = _set_up(welcome_menu.owner_of(welcome_menu.load(), decision.label))
+        await welcome_menu.left_to_gallabox(session, number, decision.label,
+                                            owner=owner.key if owner else "")
+        if owner is not None:
+            return await _hand_over(owner, event, fresh_start=True)
         return {"status": "ignored", "reason": "Gallabox flow"}
+    if not decision.answer and event.is_actionable:
+        # A chat such a business has: every message is its own, until a
+        # trigger or a menu pick brings the customer back here.
+        from datetime import datetime, timezone
+
+        owner = _set_up(await welcome_menu.chat_owner(session, number, datetime.now(timezone.utc)))
+        if owner is not None:
+            return await _hand_over(owner, event, fresh_start=False)
     if not decision.answer:
         log.info("message_without_trigger", message_id=event.message_id,
                  number_tail=number[-4:], reason=decision.reason)
@@ -348,6 +364,56 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
     handled = await handle_event(session, event, fresh_start=decision.fresh_start,
                                  reply=decision.reply, claimed=claimed)
     return {"status": "ok" if handled else "ignored"}
+
+
+async def _receipt_for_guests(body: dict) -> bool:
+    """A receipt on this number for a message a business sharing it sent
+    (S&S India on SMO India's): looked for in that business's database."""
+    here = tenants.current()
+    for guest in tenants.enabled():
+        if guest.channel_of != here.key:
+            continue
+        try:
+            with tenants.use(guest):
+                async with session_scope() as own:
+                    if await delivery.record(own, body):
+                        return True
+        except OperationalError as exc:
+            if "locked" not in str(exc.orig).lower():
+                raise
+            log.warning("receipt_not_saved_db_busy", business=guest.key,
+                        error=str(exc.orig)[:80])
+    return False
+
+
+def _set_up(key: str) -> tenants.Tenant | None:
+    """The business `key` names, if it is set up on this server."""
+    tenant = tenants.by_key(key) if key else None
+    return tenant if tenant is not None and tenant in tenants.enabled() else None
+
+
+async def _hand_over(owner: tenants.Tenant, event, *, fresh_start: bool) -> dict:
+    """A message on this number for the business that has the chat (S&S India
+    on SMO India's number): answered by its bot, with its own settings, menu,
+    kitchens and database, exactly as this one answers its own. Its Bot
+    replies page decides whom it answers (test numbers first)."""
+    number = event.whatsapp_number
+    with tenants.use(owner):
+        async with session_scope() as own:
+            if number and not allowlist.permits(number):
+                log.info("handed_over_not_allowlisted", business=owner.key,
+                         number_tail=number[-4:])
+                return {"status": "ignored", "reason": "sender not whitelisted",
+                        "business": owner.key}
+            claimed = bool(event.is_actionable and event.message_id)
+            if claimed and not await claim_message(own, event):
+                return {"status": "ignored", "reason": "duplicate", "business": owner.key}
+            log.info("gallabox_webhook_handed_over", business=owner.key,
+                     message_id=event.message_id, fresh_start=fresh_start)
+            handled = await handle_event(own, event, fresh_start=fresh_start,
+                                         reply=reply_triggers.WHATSAPP if fresh_start else "",
+                                         claimed=claimed)
+            return {"status": "ok" if handled else "ignored", "business": owner.key}
 
 
 @router.get("/gallabox", include_in_schema=False)

@@ -29,10 +29,12 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenants
+from app.core.config import settings
 from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import Customer, Order, PaymentStatus
-from app.db.session import get_session
+from app.db.session import get_session, session_scope
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
 from app.services import orders as order_service
@@ -70,6 +72,34 @@ async def razorpay_webhook(
         return {"status": "ignored", "type": kind}
 
     body = event.get("payload") or {}
+    result = await _apply(session, kind, body)
+    if result.get("reason") == "order not found":
+        # One Razorpay account, one webhook URL: a business on this one's
+        # WhatsApp number with the same account (S&S India on SMO India's)
+        # has its orders in its own database.
+        for guest in _guests_on_this_account():
+            with tenants.use(guest):
+                async with session_scope() as own:
+                    found = await _apply(own, kind, body)
+            if found.get("reason") != "order not found":
+                return {**found, "business": guest.key}
+    return result
+
+
+def _guests_on_this_account() -> list:
+    here_key = settings.razorpay_key_id
+    found = []
+    for guest in tenants.enabled():
+        if guest.channel_of != tenants.current().key:
+            continue
+        with tenants.use(guest):
+            if settings.razorpay_key_id == here_key:
+                found.append(guest)
+    return found
+
+
+async def _apply(session: AsyncSession, kind: str, body: dict) -> dict:
+    """The event, for an order in this business's database."""
     if kind in REFUND_EVENTS:
         return await _refund(session, (body.get("refund") or {}).get("entity") or {})
     link = (body.get("payment_link") or {}).get("entity") or {}

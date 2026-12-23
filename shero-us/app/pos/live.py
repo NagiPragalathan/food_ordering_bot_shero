@@ -54,7 +54,7 @@ _from_pos: ContextVar[bool] = ContextVar("pos_from_pos", default=False)
 
 def enabled() -> bool:
     """POS mode: SMO India, with the Settings page's Shero POS switch on."""
-    return tenants.current() == tenants.DST and settings.pos_sync_on
+    return tenants.current().uses_pos and settings.pos_sync_on
 
 
 @contextmanager
@@ -188,7 +188,7 @@ async def missing_message(session: AsyncSession, dishes: list[str],
 def uses_pos_hours() -> bool:
     """The POS's hours stand in for a kitchen's own: SMO India, in POS mode or
     with kitchens following their store (Settings page)."""
-    return tenants.current() == tenants.DST and (settings.pos_sync_on
+    return tenants.current().uses_pos and (settings.pos_sync_on
                                                  or settings.pos_kitchen_sync_on)
 
 
@@ -199,7 +199,7 @@ async def hours_for(session: AsyncSession, outlet: Outlet) -> dict | None:
     kitchen's own. Its own are given too, not None, so that the times made
     under the POS's hours stop being offered as soon as that is switched off.
     None for a kitchen the POS never named: its own hours, as always."""
-    if tenants.current() != tenants.DST:
+    if not tenants.current().uses_pos:
         return None
     store = await store_of(session, outlet.id)
     if store is None:

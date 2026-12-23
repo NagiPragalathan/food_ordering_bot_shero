@@ -581,21 +581,30 @@ class _OwnDotEnv(DotEnvSettingsSource):
         return EnvSettingsSource.__call__(self)
 
 
-class DstSettings(Settings):
-    """DST India's settings: every DST_ variable in .env, India's defaults
-    below, and - for what both businesses share - Shero US's values.
+# Set only on a business's own admin pages: <PREFIX>ADMIN_PAGE_ONLY_<NAME> in
+# .env, so a plain BOT_REPLY_MODE line never reaches them. Name -> default.
+ADMIN_PAGE_ONLY: dict[str, str] = {
+    # The bot answers nobody on an Indian number until it is switched on from
+    # its Bot replies page: the number already runs a Gallabox bot flow, and
+    # two bots answering one customer is worse than one.
+    "bot_reply_mode": "allowlist", "bot_allowed_numbers": "", "bot_reply_trigger": "",
+    "bot_trigger_keywords": "", "bot_welcome_menu": "", "ask_customer_email": "",
+    "test_payments": "", "order_alert_numbers": "",
+    "pos_sync": "", "pos_test_orders": "", "pos_kitchen_sync": "", "pos_kitchens_only": "",
+}
+
+
+class IndiaSettings(Settings):
+    """An Indian business's settings (SMO India, S&S India): its own prefixed
+    variables in .env, India's defaults below, and - for what the businesses
+    share - Shero US's values.
 
     Its own (never taken from Shero US): the database, the WhatsApp channel and
     number, payments, delivery, Zoho, templates, money and address terms,
-    business rules and everything set on its admin pages. Shared unless a DST_
+    business rules and everything set on its admin pages. Shared unless its own
     variable says otherwise: SHARED_FIELDS - the Gallabox account, admin
     sign-in, hosting and Google Maps.
     """
-
-    model_config = SettingsConfigDict(
-        env_prefix="DST_", env_file=".env", env_file_encoding="utf-8",
-        extra="ignore", case_sensitive=False,
-    )
 
     business_name: str = "DST India"
     currency: str = "INR"
@@ -630,35 +639,43 @@ class DstSettings(Settings):
     send_preparing_message: bool = True
     # GST on restaurant food; confirm with the client.
     tax_percent: float = Field(default=5.0, ge=0, le=100)
-    # The bot answers nobody on the DST number until it is switched on from
-    # DST India > Bot replies: the number already runs a Gallabox bot flow,
-    # and two bots answering one customer is worse than one.
-    bot_reply_mode: str = Field(default="allowlist",
-                                validation_alias="DST_ADMIN_PAGE_ONLY_BOT_REPLY_MODE")
-    bot_allowed_numbers: str = Field(default="",
-                                     validation_alias="DST_ADMIN_PAGE_ONLY_BOT_ALLOWED_NUMBERS")
-    bot_reply_trigger: str = Field(default="",
-                                   validation_alias="DST_ADMIN_PAGE_ONLY_BOT_REPLY_TRIGGER")
-    bot_trigger_keywords: str = Field(default="",
-                                      validation_alias="DST_ADMIN_PAGE_ONLY_BOT_TRIGGER_KEYWORDS")
-    bot_welcome_menu: str = Field(default="",
-                                  validation_alias="DST_ADMIN_PAGE_ONLY_BOT_WELCOME_MENU")
-    ask_customer_email: str = Field(default="",
-                                    validation_alias="DST_ADMIN_PAGE_ONLY_ASK_CUSTOMER_EMAIL")
-    test_payments: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_TEST_PAYMENTS")
-    order_alert_numbers: str = Field(default="",
-                                     validation_alias="DST_ADMIN_PAGE_ONLY_ORDER_ALERT_NUMBERS")
-    pos_sync: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SYNC")
-    pos_test_orders: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
-    pos_kitchen_sync: str = Field(default="",
-                                  validation_alias="DST_ADMIN_PAGE_ONLY_POS_KITCHEN_SYNC")
-    pos_kitchens_only: str = Field(default="",
-                                   validation_alias="DST_ADMIN_PAGE_ONLY_POS_KITCHENS_ONLY")
+    # An opt-in business (tenants.Tenant.opt_in) runs only with this on, or
+    # its own database URL set.
+    enabled: bool = False
 
     @classmethod
     def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
                                    dotenv_settings, file_secret_settings):
         return (init_settings, env_settings, _OwnDotEnv(settings_cls), file_secret_settings)
+
+
+def india_settings(name: str, prefix: str, **defaults) -> type[IndiaSettings]:
+    """IndiaSettings for one business: its .env prefix ("DST_"), its own
+    ADMIN_PAGE_ONLY fields under that prefix, and any defaults of its own."""
+    namespace: dict = {
+        "__module__": __name__,
+        "__doc__": f"{name}: every {prefix} variable in .env, on IndiaSettings.",
+        "model_config": SettingsConfigDict(env_prefix=prefix, env_file=".env",
+                                           env_file_encoding="utf-8", extra="ignore",
+                                           case_sensitive=False),
+        "__annotations__": {field: str for field in ADMIN_PAGE_ONLY},
+    }
+    for field, default in ADMIN_PAGE_ONLY.items():
+        namespace[field] = Field(default=default,
+                                 validation_alias=f"{prefix}ADMIN_PAGE_ONLY_{field.upper()}")
+    for field, default in defaults.items():
+        namespace["__annotations__"][field] = IndiaSettings.model_fields[field].annotation
+        namespace[field] = default
+    return type(name, (IndiaSettings,), namespace)
+
+
+DstSettings = india_settings("DstSettings", "DST_")
+# Sweet & Snacks India: SMO India's flow with its own menu, kitchens, orders
+# and customers, on SMO India's WhatsApp number (tenants.SNS). It sends SMO
+# India's approved templates (dst_...) until SNS_TEMPLATE_PREFIX=sns_ names
+# its own, once Meta has approved them on that number.
+SnsSettings = india_settings("SnsSettings", "SNS_", business_name="Shero Sweet & Snacks",
+                             order_number_prefix="SNS")
 
 
 # What a second business takes from Shero US unless its own DST_ variable is
@@ -678,7 +695,17 @@ SHARED_FIELDS: tuple[str, ...] = (
     "feedback_delay_minutes",
 )
 
-SETTINGS_CLASSES: dict[str, type[Settings]] = {"us": Settings, "dst": DstSettings}
+# What a business on another's WhatsApp number takes from that business
+# unless set for itself: the channel, and the payment and rider accounts.
+HOST_FIELDS: tuple[str, ...] = (
+    "gallabox_channel_id", "whatsapp_business_number",
+    "razorpay_key_id", "razorpay_key_secret", "razorpay_webhook_secret", "razorpay_base_url",
+    "shiprocket_email", "shiprocket_password", "shiprocket_base_url",
+    "shadowfax_token", "shadowfax_base_url", "shadowfax_webhook_token", "shadowfax_order_type",
+)
+
+SETTINGS_CLASSES: dict[str, type[Settings]] = {"us": Settings, "dst": DstSettings,
+                                                 "sns": SnsSettings}
 
 
 def tenant_database_url(shared_url: str, key: str) -> str:
@@ -719,10 +746,24 @@ def build_settings(tenant) -> Settings:
     for name in ("public_base_url", "pay_redirect_base_url"):
         if name not in own.model_fields_set:
             setattr(own, name, under_prefix(getattr(shared, name), tenant.url_prefix))
+    # An opt-in business (tenants.Tenant.opt_in) is on with <PREFIX>ENABLED or
+    # its own database URL. Decided here, from .env alone: the automatic file
+    # below is assigned like any setting and must not count as "set".
+    if tenant.opt_in and own.database_url.strip() and "database_url" in own.model_fields_set:
+        own.enabled = True
     # Unset or a blank line (DST_DATABASE_URL= as .env.example has it): the
     # automatic file beside Shero US's SQLite database.
     if "database_url" not in own.model_fields_set or not own.database_url.strip():
         own.database_url = tenant_database_url(shared.database_url, tenant.key)
+    # A business on another's WhatsApp number (S&S India on SMO India's) uses
+    # that business's channel and accounts unless its own variables name them.
+    if tenant.channel_of:
+        from app.core import tenants
+
+        host = settings_for(tenants.by_key(tenant.channel_of))
+        for name in HOST_FIELDS:
+            if name not in own.model_fields_set:
+                setattr(own, name, getattr(host, name))
     return own
 
 

@@ -21,9 +21,10 @@ import hmac
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenants
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.db.session import get_session
+from app.db.session import get_session, session_scope
 from app.services import shadowfax_booking
 
 log = get_logger(__name__)
@@ -56,6 +57,21 @@ async def shadowfax_webhook(request: Request,
     if not isinstance(payload, dict):
         return {"status": "ignored", "reason": "not an object"}
     outcome = await shadowfax_booking.apply_push(session, payload)
+    if outcome == shadowfax_booking.NO_BOOKING:
+        # One Shadowfax account, one webhook URL: a business on this one's
+        # WhatsApp number with the same token (S&S India on SMO India's) has
+        # its bookings in its own database.
+        here = tenants.current()
+        for guest in tenants.enabled():
+            if guest.channel_of != here.key:
+                continue
+            with tenants.use(guest):
+                if settings.shadowfax_webhook_token.strip() != expected:
+                    continue
+                async with session_scope() as own:
+                    outcome = await shadowfax_booking.apply_push(own, payload)
+            if outcome != shadowfax_booking.NO_BOOKING:
+                break
     log.info("shadowfax_webhook_received", outcome=outcome,
              awb=str(payload.get("awb_number") or ""), status_id=str(payload.get("status_id") or ""))
     return {"status": outcome}
