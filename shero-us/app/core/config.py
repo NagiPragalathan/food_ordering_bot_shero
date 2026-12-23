@@ -396,8 +396,6 @@ class Settings(BaseSettings):
     # we make to it. .env or the Settings page.
     pos_base_url: str = ""
     pos_api_token: str = ""
-    # "on": the kitchen app gets the customer's own number; otherwise ours.
-    pos_share_phone: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_SHARE_PHONE")
     # "on": orders paid with a test payment are sent to the POS too, marked TEST.
     pos_test_orders: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
     # "on": a store opened or closed on the POS switches its kitchen on or off
@@ -506,10 +504,6 @@ class Settings(BaseSettings):
     def pos_sync_on(self) -> bool:
         """The Shero POS runs SMO India's menu, stores and orders (Settings page)."""
         return self.pos_sync.strip().lower() == "on"
-
-    @property
-    def pos_share_phone_on(self) -> bool:
-        return self.pos_share_phone.strip().lower() == "on"
 
     @property
     def pos_test_orders_on(self) -> bool:
@@ -655,7 +649,6 @@ class DstSettings(Settings):
     order_alert_numbers: str = Field(default="",
                                      validation_alias="DST_ADMIN_PAGE_ONLY_ORDER_ALERT_NUMBERS")
     pos_sync: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SYNC")
-    pos_share_phone: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_SHARE_PHONE")
     pos_test_orders: str = Field(default="", validation_alias="DST_ADMIN_PAGE_ONLY_POS_TEST_ORDERS")
     pos_kitchen_sync: str = Field(default="",
                                   validation_alias="DST_ADMIN_PAGE_ONLY_POS_KITCHEN_SYNC")

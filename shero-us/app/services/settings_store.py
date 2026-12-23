@@ -146,7 +146,6 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("POS_SYNC", "Shero POS runs the menu, stores and orders (on / off)", False),
     ("POS_BASE_URL", "Shero POS address ({pos})", False),
     ("POS_API_TOKEN", "Shero POS x-api-token", True),
-    ("POS_SHARE_PHONE", "Send the customer's own number to the kitchen app (on / off)", False),
     ("POS_TEST_ORDERS", "Send test-payment orders to the POS (on / off)", False),
     ("POS_KITCHEN_SYNC", "Kitchens open and close with their Shero POS store (on / off)", False),
     # The Kitchens page's "Use POS kitchens only" switch (SMO India).

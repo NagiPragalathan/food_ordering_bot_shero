@@ -260,7 +260,7 @@ async def test_a_paid_order_is_queued_for_its_store(session, customer, outlet, m
             info["totalTaxes"], info["total"]) == (300.0, 10.0, 40.0, 16.8, 366.8)
     assert info["asap"] is True and info["deliveryWindow"]["from"] < info["deliveryWindow"]["to"]
     assert body["payment"] == {"mode": "online", "provider": "razorpay", "reference": "pay_123"}
-    assert body["customer"]["phoneNumber"] == "9876543210"        # ours, not the customer's
+    assert body["customer"]["phoneNumber"] == "7325550142"        # the customer's, never the bot's
     assert body["customer"]["firstName"] == "Asha" and body["customer"]["lastName"] == "Menon"
     assert body["customer"]["location"]["address"] == "12 Anna Nagar 2nd Avenue, Flat 4"
     assert body["items"] == [{"itemId": "CHETTINAD-SAMBAR-DRUMSTICK-SAMBAR", "name": "Drumstick Sambar",
@@ -270,14 +270,13 @@ async def test_a_paid_order_is_queued_for_its_store(session, customer, outlet, m
         assert await outbound.order_paid(session, order, customer) is None   # once
 
 
-async def test_the_customers_number_only_when_allowed(session, customer, outlet, menu, pos_mode,
-                                                      monkeypatch):
-    monkeypatch.setattr(DST, "pos_share_phone", "on")
+async def test_the_number_given_for_the_delivery_comes_first(session, customer, outlet, menu,
+                                                             pos_mode):
     await _store(session, outlet, menu)
-    order = await _paid_order(session, customer, outlet)
+    order = await _paid_order(session, customer, outlet, contact_number="+91 98400 12345")
     with tenants.use(tenants.DST):
         row = await outbound.order_paid(session, order, customer)
-    assert row.payload["customer"]["phoneNumber"] == "7325550142"
+    assert row.payload["customer"]["phoneNumber"] == "9840012345"
 
 
 async def test_off_or_a_test_payment_sends_nothing(session, customer, outlet, menu, monkeypatch):
@@ -316,6 +315,19 @@ async def test_the_later_steps_follow_the_order(session, customer, outlet):
         ("B2B2B", "rider-status", "OUT_FOR_DELIVERY"), ("B2B2B", "rider-status", "DELIVERED"),
         ("B2B2B", "rider-status", "RIDER_ASSIGNED")]
     assert rows[-1].payload["riderDetails"] == {"name": "Ravi K", "phone": "9000000002"}
+
+
+async def test_a_cancelled_order_marked_delivered_later_is_not_sent(session, customer, outlet):
+    # DST-261218-WZR09: the kitchen cancelled it on the POS, our team marked it
+    # Delivered days later. The POS must not hear of a delivery.
+    order = await _paid_order(session, customer, outlet, pos_store_code="EDISON")
+    with live.from_pos():
+        order_service.set_stage(order, OrderStage.CANCELLED)      # the kitchen's own cancel
+    order_service.set_stage(order, OrderStage.REFUNDED)
+    order_service.set_stage(order, OrderStage.OUT_FOR_DELIVERY)
+    order_service.set_stage(order, OrderStage.DELIVERED)
+    await session.flush()
+    assert (await session.execute(select(PosOutbox))).scalars().all() == []
 
 
 @pytest.fixture
@@ -399,8 +411,8 @@ async def test_the_switch_is_on_smo_indias_settings_page(admin, session, outlet,
     assert DST.pos_sync_on
     assert "Turn POS mode off" in admin.get("/dst/admin/settings").text
 
-    admin.post("/dst/admin/settings/pos", data={"base_url": "https://pos.test/", "share_phone": "1"})
-    assert DST.pos_base_url == "https://pos.test" and DST.pos_share_phone_on and not DST.pos_test_orders_on
+    admin.post("/dst/admin/settings/pos", data={"base_url": "https://pos.test/"})
+    assert DST.pos_base_url == "https://pos.test" and not DST.pos_test_orders_on
     refused = admin.post("/dst/admin/settings/pos", data={"base_url": "http://pos.test"})
     assert "must start with https" in refused.headers.get("location", "") or refused.status_code == 303
 

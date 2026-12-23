@@ -14,7 +14,8 @@ again after 1, 2, 5, 10, 30, 60, 120 and 240 minutes, then every 6 hours, for
 
 An order goes only while POS mode is on, to the store it was placed with, and
 a test-payment order only when the Settings page says so (marked TEST). Its
-later steps follow it whatever the switch says: the POS has the order.
+later steps follow it whatever the switch says: the POS has the order. Once an
+order is cancelled (either side), nothing after the cancellation is sent.
 """
 
 from __future__ import annotations
@@ -154,7 +155,9 @@ async def order_payload(session: AsyncSession, order: Order, customer: Customer,
 
     outlet = await session.get(Outlet, order.outlet_id) if order.outlet_id else None
     first, _, last = (customer.name or customer.whatsapp_profile_name or "Customer").strip().partition(" ")
-    phone = customer.whatsapp_number if settings.pos_share_phone_on else settings.whatsapp_business_number
+    # The customer's own number, never the bot's: the number they gave for this
+    # delivery, else their WhatsApp number.
+    phone = order.contact_number or customer.whatsapp_number
     asap = bool(order.slot_label) and f", next {settings.instant_lead_minutes} min" in order.slot_label
     info = {
         "orderId": order.order_number,
@@ -216,6 +219,10 @@ def stage_changed(order: Order, stage: OrderStage, previous: str | None) -> None
         _queue(session, order, "order-status", "CANCELLED",
                {"orderId": order.order_number, "status": "CANCELLED",
                 "reason": "Cancelled by SMO India"})
+    elif order.cancelled_at is not None:
+        # Already cancelled (by us or by the kitchen): a later stage set on our
+        # dashboard, e.g. Delivered to tidy up, is not a delivery the POS should hear of.
+        log.info("pos_step_after_cancel_not_sent", order_number=order.order_number, stage=str(stage))
     elif stage == OrderStage.OUT_FOR_DELIVERY:
         _rider(session, order, "OUT_FOR_DELIVERY")
     elif stage == OrderStage.DELIVERED:

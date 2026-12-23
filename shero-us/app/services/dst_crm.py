@@ -276,7 +276,8 @@ def order_fields(order: Order, *, kitchen: str | None = None) -> dict:
         "items": items,
         "subtotal": _amount(order.dish_total),
         "delivery_charge": _amount(Decimal(str(order.delivery_fee or 0)) + Decimal(str(order.extra_fees or 0))),
-        "discount": _amount(Decimal(str(order.discount or 0)) + Decimal(str(order.loyalty_discount or 0))),
+        # Coupon and loyalty together: order.discount already holds both.
+        "discount": _amount(order.discount),
         "discount_code": order.promo_code,
         "tax": _amount(order.tax),
         "total": _amount(order.total),
