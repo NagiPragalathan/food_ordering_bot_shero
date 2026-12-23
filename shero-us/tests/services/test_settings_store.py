@@ -225,7 +225,7 @@ def test_every_grouped_field_is_editable():
                       "INTEGRATION_API_KEY",             # the Integration API card
                       "SFT_PLATFORM_WEBHOOK_SECRET",     # SFT Settings' course platform card
                       # SMO India Settings' Shero POS card
-                      "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN", "POS_SHARE_PHONE",
+                      "POS_SYNC", "POS_BASE_URL", "POS_API_TOKEN",
                       "POS_TEST_ORDERS", "POS_KITCHEN_SYNC",
                       "POS_KITCHENS_ONLY",               # SMO India Kitchens page's switch
                       # the Status webhook card

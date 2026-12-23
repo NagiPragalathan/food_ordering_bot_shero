@@ -246,8 +246,6 @@
                  placeholder="{{ 'saved - leave blank to keep it' if pos.token_set else 'paste the token the POS team gave us' }}"
                  class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs"></label>
       </div>
-      <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="share_phone" value="1" {{ 'checked' if pos.share_phone }} class="mt-0.5">
-        <span>Send the customer's own phone number to the kitchen app. Unticked, the kitchen gets SMO India's number instead (our riders deliver).</span></label>
       <label class="flex items-start gap-2 text-xs"><input type="checkbox" name="test_orders" value="1" {{ 'checked' if pos.test_orders }} class="mt-0.5">
         <span>Send orders paid with a test payment too, marked TEST ORDER (for the POS team's tests). Unticked, test orders stay here.</span></label>
       <div class="flex flex-wrap items-center justify-between gap-2">

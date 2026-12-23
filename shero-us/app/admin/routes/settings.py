@@ -116,7 +116,6 @@ async def pos_card(session: AsyncSession) -> dict:
         "stores": stores, "open": open_now, "dishes": dishes,
         "base_url": "" if is_unset(settings.pos_base_url) else settings.pos_base_url,
         "token_set": not is_unset(settings.pos_api_token),
-        "share_phone": settings.pos_share_phone_on,
         "test_orders": settings.pos_test_orders_on,
         "kitchen_sync": settings.pos_kitchen_sync_on,
         "reported": int(await session.scalar(select(func.count()).select_from(PosStore)
@@ -190,14 +189,13 @@ async def pos_settings(request: Request, session: AsyncSession = Depends(get_ses
     if address and not address.startswith("https://"):
         return redirect(url, flash=("error", "The POS address must start with https://."))
     values = {"POS_BASE_URL": address,
-              "POS_SHARE_PHONE": "on" if form.get("share_phone") else "off",
               "POS_TEST_ORDERS": "on" if form.get("test_orders") else "off"}
     token = str(form.get("api_token") or "").strip()
     if token:   # blank: keep the one saved
         values["POS_API_TOKEN"] = token
     try:
         await save_many(session, values, updated_by=current_user.email,
-                        allow_blank={"POS_BASE_URL", "POS_SHARE_PHONE", "POS_TEST_ORDERS"})
+                        allow_blank={"POS_BASE_URL", "POS_TEST_ORDERS"})
     except SecretsUnavailable:
         return redirect(url, flash=("error", "SETTINGS_ENCRYPTION_KEY is not set, so the token "
                                              "can't be stored safely."))

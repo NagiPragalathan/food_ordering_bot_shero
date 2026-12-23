@@ -64,7 +64,7 @@ async def paid_order(session, indian) -> Order:
         items=[{"retailer_id": "ERP-101", "name": "Tomato Rasam", "quantity": 2, "unit_price": "120.00"},
                {"retailer_id": "ERP-202", "name": "Carrot Beans Poriyal", "quantity": 1, "unit_price": "160"}],
         dish_total=Decimal("400.00"), delivery_fee=Decimal("40.00"), tax=Decimal("20.00"),
-        discount=Decimal("10.00"), loyalty_discount=Decimal("5.00"), promo_code="WELCOME10",
+        discount=Decimal("15.00"), loyalty_discount=Decimal("5.00"), promo_code="WELCOME10",  # 10 coupon + 5 loyalty
         total=Decimal("445.00"), currency="INR",
         delivery_address="12 Gandhi Street, T. Nagar", apartment_unit="Flat 3B", postal_code="600017",
         delivery_latitude=Decimal("13.041000"), delivery_longitude=Decimal("80.233000"),
