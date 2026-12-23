@@ -178,12 +178,12 @@ def chart(so_far: list[Decimal], projected: Decimal, target: Decimal | None, day
     ticks = [{"y": y(t), "text": short(t) if target_y is None or abs(y(t) - target_y) >= 7 else ""}
              for t in steps]
     pace_from = now if first == 1 else (0.0, 100.0)
-    now_label = _now_label(now, end, pace_from)
+    now_label, label_y, target_below = _labels(line, now, end, pace_from, target_y)
     return {"line": points, "area": f"{points} {now[0]},100 {line[0][0]},100", "now": now, "end": end,
             "pace_from": pace_from,
             "target_y": target_y, "target_text": short(target) if target is not None else None,
-            "target_below": target_y is not None and _target_below(target_y, line, now, now_label),
-            "now_label": now_label, "ticks": ticks, "dates": [{"day": d, "x": x(d)} for d in _dates(first, last, days)],
+            "target_below": target_below,
+            "now_label": now_label, "now_label_y": label_y, "ticks": ticks, "dates": [{"day": d, "x": x(d)} for d in _dates(first, last, days)],
             "so_far": [float(v) for v in so_far], "days": days, "first": first, "top": top}
 
 
@@ -204,12 +204,35 @@ def _now_label(now: tuple, end: tuple | None, pace_from: tuple) -> str | None:
     return "left" if end is None or now[1] - end[1] >= LABEL_TALL else None
 
 
-def _target_below(target_y: float, line: list[tuple], now: tuple, now_label: str | None) -> bool:
-    """The target's label goes above its line, or under it when that is taken."""
-    def taken(high: float, low: float) -> bool:
-        return any(a <= TARGET_WIDE and high <= b <= low for a, b in line) or \
-            (now_label == "left" and high <= now[1] and low >= now[1] - LABEL_TALL - 2)
-    return taken(target_y - 8, target_y) and not taken(target_y, target_y + 8)
+def _labels(line: list[tuple], now: tuple, end: tuple | None, pace_from: tuple,
+            target_y: float | None) -> tuple[str | None, float, bool]:
+    """Where the last day's total is written (its side, and the height it is
+    written from) and whether the target's label goes under its line, so that
+    neither sits on the other or on the target's line."""
+    side, tall = _now_label(now, end, pace_from), LABEL_TALL + 2
+    if target_y is None:
+        return side, now[1], False
+
+    def on_line(high: float, low: float) -> bool:
+        return any(a <= TARGET_WIDE and high <= b <= low for a, b in line)
+    above, below = on_line(target_y - 8, target_y), on_line(target_y, target_y + 8)
+    if side == "left" and now[1] - tall < target_y < now[1]:
+        # The target's line runs through it: write it over that line instead,
+        # the target's label under the line.
+        if not below and pace_from == now and (end is None or target_y - end[1] >= LABEL_TALL):
+            return side, target_y, True
+        side = None
+    if side is not None:
+        high, low = (now[1] - tall, now[1]) if side == "left" else (now[1], now[1] + tall)
+        if side == "right" and high < target_y < low:
+            side = None
+        else:
+            over = above or (target_y - 8 < low and target_y > high)
+            under = below or (target_y < low and target_y + 8 > high)
+            if not (over and under):
+                return side, now[1], over
+            side = None                             # no room for both: the table has the figure
+    return side, now[1], above and not below
 
 
 def _dates(first: int, last: int, days: int) -> list[int]:

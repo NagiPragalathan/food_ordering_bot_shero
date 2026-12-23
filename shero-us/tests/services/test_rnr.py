@@ -127,6 +127,37 @@ def test_the_chart_s_labels_never_sit_on_each_other():
     assert [d["day"] for d in chart(3, 550)["dates"]] == [1, 10, 20, 31]
 
 
+def test_a_total_close_to_the_target_keeps_both_labels_readable():
+    """23 Dec 2026: "$11,336 (23 Dec, today)" sat on "Target: $12,000"."""
+    c = rnr.month(_days((1, 1, "1500"), (12, 1, "5000"), (20, 1, "4836")), date(2026, 12, 23),
+                  {"2026-12": {"revenue": Decimal("12000")}}).lines[1].chart
+    # The total over the target's line, the target's label under it.
+    assert c["now_label"] == "left" and c["now_label_y"] == c["target_y"] < c["now"][1] and c["target_below"]
+    assert c["now_label_y"] - c["end"][1] >= rnr.LABEL_TALL        # clear of the projection's label
+
+
+def test_no_two_labels_meet_whatever_the_figures():
+    shown = 0
+    for last in range(1, 32):
+        for target in range(100, 2001, 50):
+            for first_day in (100, 450, 850):                       # early jump, then flat, or steady
+                steady = [(1000 - first_day) / max(last - 1, 1)] * (last - 1)
+                total, so_far = 0, []
+                for n in [first_day, *steady]:
+                    total += n
+                    so_far.append(Decimal(str(round(total, 2))))
+                c = rnr.chart(so_far, so_far[-1] * 31 / max(last - 1, 1), Decimal(target), 31)
+                if not c["now_label"]:
+                    continue
+                shown += 1
+                y, line = c["now_label_y"], c["target_y"]
+                now = (y - rnr.LABEL_TALL - 2, y) if c["now_label"] == "left" else (y, y + rnr.LABEL_TALL + 2)
+                label = (line, line + 8) if c["target_below"] else (line - 8, line)
+                assert label[1] <= now[0] or label[0] >= now[1], (last, target, first_day)
+                assert not now[0] < line < now[1], (last, target, first_day)
+    assert shown > 1000                                             # and it is not simply left out
+
+
 def test_dates_within_the_month_use_their_own_pace():
     """1-10 Dec: 100 orders / 10 days x 31 = 310. What is needed a day is what
     the whole month still lacks: (1,000 - 550) / 10, not (1,000 - 100) / 10."""
