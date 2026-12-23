@@ -66,6 +66,8 @@ class InboundEvent:
     # every channel in the account; see integrations/gallabox/channel.py.
     channel_id: str = ""
     channel_number: str = ""
+    # Gallabox's own id for the chat: a handover acts on exactly this one.
+    conversation_id: str = ""
     raw: dict = field(default_factory=dict)
 
     @property
@@ -113,6 +115,7 @@ def parse_inbound(body: dict) -> InboundEvent:
         contact_name=str(contact.get("name") or payload.get("name") or ""),
         channel_id=str(body.get("channelId") or payload.get("channelId") or ""),
         channel_number=str(body.get("channelNumber") or payload.get("channelNumber") or ""),
+        conversation_id=str(body.get("conversationId") or payload.get("conversationId") or ""),
         raw=body,
     )
 

@@ -125,6 +125,9 @@ class Settings(BaseSettings):
     gallabox_account_id: str = ""
     gallabox_base_url: str = "https://server.gallabox.com/devapi"
     gallabox_webhook_token: str = ""
+    # The Gallabox person (user id) a "Talk to Us" chat is assigned to. Each
+    # business sets its own (DST_ for DST India); empty, a handover only logs.
+    gallabox_handover_user_id: str = ""
     # The business's own WhatsApp number, digits with country code
     # (e.g. 14438011011). Powers the "Open WhatsApp" button after a web
     # order; left empty, the page simply does not show it.

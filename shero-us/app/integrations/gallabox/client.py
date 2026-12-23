@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from app.core.config import settings
+from app.core.config import is_unset, settings
 from app.core.exceptions import IntegrationError
 from app.core.logging import get_logger
 from app.integrations.base import ApiClient
@@ -146,28 +146,62 @@ class GallaboxClient(ApiClient):
         return await self._send(to, render(spec, *values, button_value=button_value))
 
     # -- agent handover (spec step 5, "Talk to Us") ---------------------------
-    async def handover_to_agent(self, to: str, *, note: str | None = None) -> dict:
-        """Take the bot out of the loop so a human agent can take over.
+    async def handover_to_agent(self, to: str, *, note: str | None = None,
+                                conversation_id: str | None = None) -> dict:
+        """Assign the chat to the business's handover person in Gallabox
+        (GALLABOX_HANDOVER_USER_ID), so it is in their inbox.
 
-        Gallabox models this as assigning the contact's conversation to the
-        team inbox. If the client's workspace uses a different mechanism
-        (a bot-flow "handoff" node, say), swap the call here.
+        By the chat's own conversation id (Assign Conversation), from the
+        message being answered. Never "by phone": on 2026-11-30 Gallabox's
+        .../conversations/phone/<number>/unassign ignored the number and
+        changed the channel's newest chat instead - someone else's.
         """
-        payload = {
-            "channelId": channel_id(),
-            "phone": normalise_phone(to),
-            "assignedTo": None,      # null -> unassigned team inbox
-            "botEnabled": False,     # stop the bot replying over the agent
-        }
-        if note:
-            payload["note"] = note
-        try:
-            return await self.post("/conversations/assign", json=payload) or {}
-        except Exception as exc:  # noqa: BLE001 - handover must never break the chat
-            # The customer has already been told an agent is coming; log loudly
-            # so ops can pick it up manually rather than dropping the thread.
-            log.error("handover_failed", to=mask_phone(to), error=str(exc))
+        conversation = conversation_id or conversation_for(to)
+        user = (settings.gallabox_handover_user_id or "").strip()
+        problem = ("no Gallabox conversation id for this chat" if not conversation
+                   else "GALLABOX_HANDOVER_USER_ID is not set (DST_ for DST India): "
+                        "the Gallabox person who takes Talk to Us chats" if is_unset(user)
+                   else "GALLABOX_ACCOUNT_ID is not set" if is_unset(settings.gallabox_account_id)
+                   else None)
+        if problem:
+            # The customer has already been told someone is coming; log loudly
+            # so ops pick the chat up in Gallabox rather than dropping it.
+            log.error("handover_failed", to=mask_phone(to), error=problem, note=note)
             return {}
+        try:
+            result = await self.post(
+                f"/accounts/{settings.gallabox_account_id}/conversations/{conversation}/assign",
+                json={"userId": user}) or {}
+        except Exception as exc:  # noqa: BLE001 - handover must never break the chat
+            log.error("handover_failed", to=mask_phone(to), error=str(exc)[:300], note=note)
+            return {}
+        got = str(result.get("assigneeId") or result.get("userId") or "")
+        if got and got != user:
+            log.error("handover_failed", to=mask_phone(to), note=note,
+                      error=f"Gallabox assigned the chat to {got}, not {user}")
+            return result
+        log.info("handed_over_in_gallabox", to=mask_phone(to), conversation=conversation,
+                 user=user, note=note)
+        return result
+
+
+# The Gallabox chat of the message being handled (webhooks_gallabox.py), so a
+# handover during it acts on that chat only. Each webhook runs in its own
+# context: nothing carries over to another customer's message.
+_conversation: ContextVar[tuple[str, str] | None] = ContextVar("gallabox_conversation",
+                                                                default=None)
+
+
+def remember_conversation(number: str, conversation_id: str) -> None:
+    _conversation.set((normalise_phone(number), conversation_id) if conversation_id else None)
+
+
+def conversation_for(number: str) -> str | None:
+    """The chat id of the message being handled, when it is this number's."""
+    current = _conversation.get()
+    if current and current[0] == normalise_phone(number):
+        return current[1]
+    return None
 
 
 def normalise_phone(raw: str) -> str:

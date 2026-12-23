@@ -19,6 +19,7 @@ from app.core.logging import get_logger
 from app.core.security import verify_gallabox_token
 from app.db.session import get_session, session_scope
 from app.integrations.gallabox import channel
+from app.integrations.gallabox.client import remember_conversation
 from app.schemas.inbound import parse_inbound
 from app.services import allowlist, reply_triggers, welcome_menu
 from app.services.conversation.engine import handle_event
@@ -66,6 +67,8 @@ async def gallabox_webhook(
 
     event = parse_inbound(body)
     event_name = request.headers.get("x-event-name") or str(body.get("event") or "")
+    # A "Talk to Us" while answering this message assigns this very chat.
+    remember_conversation(event.whatsapp_number, event.conversation_id)
 
     # Shero Food Training (app/sft/) first: its own number, or a chat that
     # asks for it on Shero US's. Off, or not SFT's: it changes nothing here.
