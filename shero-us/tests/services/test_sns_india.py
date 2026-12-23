@@ -155,6 +155,7 @@ async def chat(session, sns_on, monkeypatch):
     from tests.conversation.test_happy_path import FakeGallabox
 
     handed: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(settings_for(tenants.SNS), "bot_reply_mode", "")
 
     async def hand_over(owner, event, *, fresh_start):
         handed.append((owner.key, event.text or event.reply_title or "", fresh_start))
@@ -212,6 +213,20 @@ async def test_typing_snacks_hands_over_too(chat):
     await asyncio.sleep(0.05)
     await chat("I want sweets and snacks")
     assert chat.handed and chat.handed[0][0] == "sns" and chat.handed[0][2] is True
+
+
+async def test_only_the_numbers_sns_answers_are_handed_over(chat, monkeypatch):
+    """SMO India's menu goes to everyone; S&S India answers its test number
+    only. Anyone else tapping Sweets & Snacks keeps the Gallabox flow."""
+    monkeypatch.setattr(settings_for(tenants.SNS), "bot_reply_mode", "allowlist")
+    monkeypatch.setattr(settings_for(tenants.SNS), "bot_allowed_numbers", "919999999999")
+    await chat("hi")
+    await asyncio.sleep(0.05)
+    assert await chat(pick=SNACKS) == []
+    assert await chat("Asha") == [] and chat.handed == []          # the flow's, as before
+    monkeypatch.setattr(settings_for(tenants.SNS), "bot_allowed_numbers", TESTER)
+    await chat(pick=SNACKS)
+    assert chat.handed == [("sns", SNACKS, True)]
 
 
 async def test_nothing_is_handed_while_sns_is_off(chat, monkeypatch):

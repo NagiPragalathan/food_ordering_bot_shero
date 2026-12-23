@@ -39,7 +39,10 @@ and only SMO India's webhook hears it. SMO India hands chats over:
    pick brings the customer back to SMO India.
 
 S&S India's **Bot replies** page decides whom it answers, as SMO India's does:
-it starts in test mode (`allowlist`), answering only the listed numbers.
+it starts in test mode (`allowlist`), answering only the listed numbers. Only
+those numbers are handed over: anyone else who taps the button keeps what it
+gave before (the Gallabox flow), so the button can point to S&S India while
+it is still being tested.
 
 Until step 1 is done nothing reaches it, so it can be set up, filled and
 tested without touching SMO India's customers.

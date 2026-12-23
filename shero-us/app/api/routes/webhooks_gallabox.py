@@ -313,6 +313,12 @@ async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> 
         # A business on this number (S&S India on SMO India's) takes the chat
         # from here; a Gallabox flow starts on the button's words by itself.
         owner = _set_up(welcome_menu.owner_of(welcome_menu.load(), decision.label))
+        if owner is not None and not _answers(owner, number):
+            # Not one of the numbers it answers yet (its Bot replies page):
+            # this customer keeps what the button gave before, the Gallabox flow.
+            log.info("handover_not_for_this_number", business=owner.key,
+                     number_tail=number[-4:])
+            owner = None
         await welcome_menu.left_to_gallabox(session, number, decision.label,
                                             owner=owner.key if owner else "")
         if owner is not None:
@@ -384,6 +390,12 @@ async def _receipt_for_guests(body: dict) -> bool:
             log.warning("receipt_not_saved_db_busy", business=guest.key,
                         error=str(exc.orig)[:80])
     return False
+
+
+def _answers(owner: tenants.Tenant, number: str) -> bool:
+    """Would `owner`'s bot answer this number (its own Bot replies page)?"""
+    with tenants.use(owner):
+        return bool(number) and allowlist.permits(number)
 
 
 def _set_up(key: str) -> tenants.Tenant | None:
