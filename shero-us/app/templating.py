@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.core import locale
 from app.core.config import settings
+from app.services import gtm
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -35,6 +36,9 @@ def static_url(path: str) -> str:
 templates.env.globals["locale"] = locale
 templates.env.globals["tenant_settings"] = settings
 templates.env.globals["static_url"] = static_url
+# Google Tag Manager: only the customer pages call these, never the dashboard.
+templates.env.globals["gtm_head"] = gtm.head
+templates.env.globals["gtm_body"] = gtm.body
 
 
 def paid_by(code: str | None) -> str:

@@ -27,7 +27,7 @@ from app.db.models import Customer, PaymentStatus
 from app.db.session import get_session
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
-from app.services import order_link
+from app.services import gtm, order_link
 from app.services import orders as order_service
 from app.services import payments
 from app.services.slots import as_utc
@@ -274,6 +274,7 @@ def _page(title: str, message: str, order_number: str,
     body = f"""<!doctype html>
 <html lang="en">
 <head>
+{gtm.head()}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)} - Shero Home Food</title>
@@ -303,6 +304,7 @@ def _page(title: str, message: str, order_number: str,
 </style>
 </head>
 <body>
+{gtm.body()}
   <div class="card">
     <img class="logo" src="/static/brand/shero-logo-192.png" alt="Shero Home Food">
     <h1>{html.escape(title)}</h1>

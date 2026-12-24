@@ -112,6 +112,8 @@ class Settings(BaseSettings):
     enable_scheduler: bool = True
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
+    # Google Tag Manager on the customer pages (services/gtm.py); blank = off.
+    gtm_id: str = "GTM-MT6FFJZV"
 
     # --- Database ------------------------------------------------------------
     # Any Postgres URL works (postgres://, postgresql://, ?sslmode=require as

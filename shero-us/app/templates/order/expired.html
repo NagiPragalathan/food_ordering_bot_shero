@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  {{ gtm_head() }}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Link expired</title>
@@ -8,6 +9,7 @@
   {% include "_brand.html" %}
 </head>
 <body class="flex min-h-screen items-center justify-center bg-mist-100 px-4 text-ink-900">
+{{ gtm_body() }}
   <div class="w-full max-w-sm rounded-2xl border border-mist-200 bg-white p-8 text-center">
     <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="64" height="64"
          class="mx-auto h-16 w-16 rounded-xl">

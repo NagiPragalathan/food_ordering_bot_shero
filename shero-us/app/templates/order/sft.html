@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  {{ gtm_head() }}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
@@ -10,6 +11,7 @@
   {% include "_brand.html" %}
 </head>
 <body class="min-h-screen bg-mist-100 text-ink-900 antialiased">
+{{ gtm_body() }}
 
 {# --- Header ------------------------------------------------------------------------- #}
 <header class="bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 text-white">
