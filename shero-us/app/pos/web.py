@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import tenants
@@ -85,28 +86,61 @@ async def _record(session: AsyncSession, endpoint: str, answer: Answer) -> None:
     await session.flush()
 
 
-async def _serve(request: Request, session: AsyncSession, endpoint: str, work) -> JSONResponse:
+async def _serve(request: Request, session: AsyncSession, endpoint: str, work,
+                 *, retry: bool = False) -> JSONResponse:
+    """Check, run and record one POS call.
+
+    `retry`: the call only changes our own tables (no message, no outside
+    call), so a "database is locked" from SQLite is rolled back and run again
+    a few times, rather than answering the POS a 500 (it shows each one as a
+    failed toggle). Order statuses can message the customer: never retried.
+    """
     if not tenants.current().uses_pos:
         return JSONResponse({"success": False, "message": "Not found"}, status_code=404)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    tries = LOCK_RETRIES if retry else 1
+    for attempt in range(1, tries + 1):
+        try:
+            answer = await _run(request, session, endpoint, work, body)
+            if retry:
+                await session.commit()
+            break
+        except OperationalError as exc:
+            if attempt == tries or not _locked(exc):
+                raise
+            await session.rollback()
+            log.warning("pos_db_busy_retrying", endpoint=endpoint, attempt=attempt)
+            await asyncio.sleep(LOCK_BACKOFF_SECONDS * attempt)
+    log.info("pos_call", endpoint=endpoint, status=answer.status, store=answer.store,
+             order=answer.order)
+    return JSONResponse(answer.body(), status_code=answer.status)
+
+
+LOCK_RETRIES = 4
+LOCK_BACKOFF_SECONDS = 0.5
+
+
+def _locked(exc: OperationalError) -> bool:
+    return "database is locked" in str(exc) or "database is busy" in str(exc)
+
+
+async def _run(request: Request, session: AsyncSession, endpoint: str, work,
+               body) -> Answer:
     state = await keys.load(session)
     if not state.on:
         answer = Answer(503, "The Shero POS channel is not switched on yet.")
     elif not keys.matches(state, request.headers.get("key")):
         answer = Answer(401, "Invalid key")
+    elif not isinstance(body, dict):
+        answer = Answer(400, "The body must be a JSON object.")
     else:
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict):
-            answer = Answer(400, "The body must be a JSON object.")
-        else:
-            answer = await work(session, body)
+        answer = await work(session, body)
     if answer.status != 503:
         await _record(session, endpoint, answer)
-    log.info("pos_call", endpoint=endpoint, status=answer.status, store=answer.store,
-             order=answer.order)
-    return JSONResponse(answer.body(), status_code=answer.status)
+    return answer
 
 
 async def _outlet(session: AsyncSession, code: str) -> Outlet | None:
@@ -133,7 +167,7 @@ def _unknown_store(code: str) -> Answer:
 # --- 2.1 menu push --------------------------------------------------------------------------
 @router.post("/menu")
 async def menu_push(request: Request, session: AsyncSession = Depends(get_session)):
-    return await _serve(request, session, "menu", _menu)
+    return await _serve(request, session, "menu", _menu, retry=True)
 
 
 async def _menu(session: AsyncSession, body: dict) -> Answer:
@@ -190,7 +224,7 @@ async def _our_dishes(session: AsyncSession, codes: list[str]) -> dict:
 # --- 2.2 item toggle ------------------------------------------------------------------------
 @router.post("/item-status")
 async def item_status(request: Request, session: AsyncSession = Depends(get_session)):
-    return await _serve(request, session, "item-status", _items)
+    return await _serve(request, session, "item-status", _items, retry=True)
 
 
 async def _items(session: AsyncSession, body: dict) -> Answer:
@@ -229,7 +263,7 @@ async def _items(session: AsyncSession, body: dict) -> Answer:
 # --- 2.3 store toggle -----------------------------------------------------------------------
 @router.post("/store-status")
 async def store_status(request: Request, session: AsyncSession = Depends(get_session)):
-    return await _serve(request, session, "store-status", _store_status)
+    return await _serve(request, session, "store-status", _store_status, retry=True)
 
 
 async def _store_status(session: AsyncSession, body: dict) -> Answer:
@@ -254,7 +288,7 @@ async def _store_status(session: AsyncSession, body: dict) -> Answer:
 # --- 2.4 operating hours --------------------------------------------------------------------
 @router.post("/store-operating-hours")
 async def operating_hours(request: Request, session: AsyncSession = Depends(get_session)):
-    return await _serve(request, session, "store-operating-hours", _hours)
+    return await _serve(request, session, "store-operating-hours", _hours, retry=True)
 
 
 async def _hours(session: AsyncSession, body: dict) -> Answer:

@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (AsyncEngine, AsyncSession, async_sessionmaker,
                                     create_async_engine)
 from sqlalchemy.pool import NullPool
@@ -20,7 +21,10 @@ from sqlalchemy.pool import NullPool
 from app.core import tenants
 from app.core.config import settings, settings_for
 from app.core.exceptions import ConfigurationError
+from app.core.logging import get_logger
 from app.db.url import driver_url
+
+log = get_logger(__name__)
 
 
 def _engine_options(url: str, *, serverless: bool = False) -> dict:
@@ -57,8 +61,35 @@ def _engine_options(url: str, *, serverless: bool = False) -> dict:
 
 
 def _make_engine(url: str) -> AsyncEngine:
-    return create_async_engine(
+    engine = create_async_engine(
         url, echo=False, **_engine_options(url, serverless=settings.is_serverless))
+    if url.startswith("sqlite"):
+        event.listen(engine.sync_engine, "connect", _sqlite_wal)
+    return engine
+
+
+def _sqlite_wal(dbapi_connection, _record) -> None:
+    """WAL journal for the SQLite files.
+
+    In the default rollback journal a reader blocks a writer and the other way
+    round. Two connections that both read, then both want to write, are a
+    deadlock SQLite ends at once with "database is locked", whatever the busy
+    timeout: the Shero POS's item and store toggles got that 500 while a
+    nudge run or the CRM sync was writing. In WAL, readers never block the
+    writer and the writer never blocks readers. The mode is kept in the file,
+    so this only changes it once; an in-memory database (the tests) answers
+    "memory" and stays as it is.
+    """
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        # Safe with WAL (a power cut can lose the last commit, never corrupt
+        # the file) and much less disk syncing per commit.
+        cursor.execute("PRAGMA synchronous=NORMAL")
+    except Exception as exc:  # busy at that moment: the next connection tries again
+        log.warning("sqlite_wal_not_set", error=str(exc))
+    finally:
+        cursor.close()
 
 
 # Shero US's engine, made at import as it always was (scripts and the

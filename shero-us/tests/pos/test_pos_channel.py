@@ -345,3 +345,41 @@ async def test_the_page_is_smo_india_only(admin):
     assert answer.status_code == 303 and answer.headers["location"].endswith("/admin/")
     assert "Shero POS" not in admin.get("/admin/").text
     assert "Shero POS" in admin.get("/dst/admin/").text
+
+
+# --- a busy database --------------------------------------------------------------------------
+def _locked_once(monkeypatch, times: int = 1):
+    """keys.load raises SQLite's "database is locked" the first `times` calls."""
+    from sqlalchemy.exc import OperationalError
+
+    real, calls = keys.load, {"n": 0}
+
+    async def load(session):
+        calls["n"] += 1
+        if calls["n"] <= times:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+        return await real(session)
+
+    monkeypatch.setattr(web.keys, "load", load)
+    monkeypatch.setattr(web, "LOCK_BACKOFF_SECONDS", 0)
+    return calls
+
+
+async def test_a_toggle_that_meets_a_locked_database_is_retried_not_a_500(
+        pos, session, outlet, monkeypatch):
+    await session.commit()  # the key and kitchen are saved, as on the live server
+    calls = _locked_once(monkeypatch, times=2)
+    answer = pos.post(f"{BASE}/store-status", json={"restId": "EDISON", "orderingEnabled": False})
+    assert answer.status_code == 200
+    assert calls["n"] == 3
+    assert (await _store(session)).ordering_enabled is False
+    logged = (await session.execute(select(func.count()).select_from(PosCall))).scalar_one()
+    assert logged == 1  # the failed tries left nothing behind
+
+
+async def test_an_order_status_is_never_retried(pos, outlet, monkeypatch):
+    calls = _locked_once(monkeypatch)
+    with pytest.raises(Exception, match="database is locked"):
+        pos.post(f"{BASE}/order-status", json={"orderId": "DST-261202-K7Q2M",
+                                               "restId": "EDISON", "status": "food_ready"})
+    assert calls["n"] == 1

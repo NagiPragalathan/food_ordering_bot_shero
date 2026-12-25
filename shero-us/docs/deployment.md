@@ -160,6 +160,19 @@ fine for one process at a small shop's order volume (see the limits in
 `DATABASE_URL` change plus `alembic upgrade head` on the new database; the
 data has to be copied across.
 
+**WAL journal.** The app switches every SQLite file to WAL (`app/db/session.py`,
+on each new connection; the mode is kept in the file). In the old rollback journal
+a reader blocked a writer, and two read-then-write transactions failed one of them
+at once with "database is locked". That happened to the Shero POS's item and
+store toggles (4% of calls answered 500) while nudges or the CRM sync were writing.
+WAL keeps recent writes in `shero*.db-wal` beside each file. **Never copy a `.db`
+file on its own while the app runs.** Use SQLite's backup API (the backup step in
+the runbook does), or copy the `.db`, `-wal` and `-shm` together with the app stopped.
+
+The POS's menu, item, store and hours calls retry a locked database up to 4 times
+before answering (`app/pos/web.py`). Order statuses are never retried, because they
+can message the customer.
+
 ## Suggested AWS shape
 
 | Piece | Service |
