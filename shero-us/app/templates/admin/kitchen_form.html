@@ -530,7 +530,7 @@
   const kf = window.__kitchenForm;
   const field = kf.field;
   const status = document.getElementById('map-status');
-  const box = document.getElementById('kitchen-map');
+  let box = document.getElementById('kitchen-map');
   const say = (text, bad = false) => {
     status.textContent = text;
     status.classList.toggle('text-red-700', bad);
@@ -597,7 +597,11 @@
   }
 
   function freeMap(s) {
-    box.innerHTML = '';
+    // A new box: Google, refused after it started, paints its "Oops!" into
+    // the one it was given - which is then no longer on the page.
+    const fresh = box.cloneNode(false);
+    box.replaceWith(fresh);
+    box = fresh;
     const map = L.map(box).setView([s.center.lat, s.center.lng], s.zoom);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
