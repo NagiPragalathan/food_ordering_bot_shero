@@ -12,7 +12,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -229,3 +229,15 @@ async def root() -> dict:
         "version": app.version,
         "environment": settings.app_env,
     }
+
+
+# A Pay link sent without its /pay (28 Dec 2026: S&S's SNS_PAY_REDIRECT_BASE_URL
+# lacked it, so links went out as india.shero.in/sns/SNS-...): an order number
+# straight after the business's path goes on to its pay page. Registered last,
+# so it never stands in front of another page; anything else is still a 404.
+@app.get("/{code}", include_in_schema=False)
+async def order_number_to_pay(code: str):
+    if not (pay.ORDER_NUMBER_RE.match(code) or pay.TOP_UP_RE.match(code)):
+        raise HTTPException(status_code=404, detail="Not Found")
+    # Relative: /sns/SNS-... -> /sns/pay/SNS-..., /dst/DST-... -> /dst/pay/DST-...
+    return RedirectResponse(url=f"pay/{code}", status_code=307)

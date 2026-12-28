@@ -250,8 +250,12 @@ async def _kpi_block(session, report) -> dict:
     first, _ = kpi_rates.weeks_span(today)
     start = datetime.combine(first, datetime.min.time(), tz)
     leads_by_day: dict = {}
-    for (created,) in await session.execute(select(SftLead.created_at).where(
+    for created, source in await session.execute(select(SftLead.created_at, SftLead.source).where(
             SftLead.source != TEST_SOURCE, SftLead.created_at >= start)):
+        # A blast list (uploaded, not from an ad's form) is no lead, as on the
+        # Leads card (analytics.uploaded_list): 28 Dec 2026, one week showed 937.
+        if analytics.uploaded_list(SftLead(source=source)):
+            continue
         day = kpi_rates._aware(created).astimezone(tz).date()
         leads_by_day[day] = leads_by_day.get(day, 0) + 1
     return {
