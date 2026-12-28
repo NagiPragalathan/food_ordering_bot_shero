@@ -148,11 +148,11 @@ async def test_india_shows_this_month_s_run_rate_whatever_the_dates(admin, decem
     from app.core.config import settings_for
     from app.services import targets
     from tests.services.test_rnr import _cell, card_of
-    # This month so far, as India counts it: 1-15 Dec of the fixture = 1 delivered, Rs 502.
+    # This month so far, as India counts it: 1-15 Dec of the fixture = 2 booked, Rs 502.
     with tenants.use(tenants.DST):
         rows, _ = await dashboard._india_month_days(session, date(2026, 12, 1), date(2026, 12, 15))
         assert (sum(d["figures"].completed for d in rows), sum(d["figures"].revenue for d in rows)) == \
-            (1, Decimal("502.00"))
+            (2, Decimal("502.00"))
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     month = today.strftime("%Y-%m")
     monkeypatch.setattr(settings_for(tenants.DST), "dashboard_targets",

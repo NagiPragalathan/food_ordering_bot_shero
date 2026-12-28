@@ -219,10 +219,20 @@ async def _us_month_days(session, channel: str, first, today):
     return all_orders.combine(loaded.rows, channel, first, today, loaded.prior).by_day, loaded.website_error
 
 
+def booked_days(days: list[dict]) -> list[dict]:
+    """SMO India's day rows for the RNR card, counting booked (paid) orders as
+    its Booked Orders and Revenue cards do: every booked order, not only the
+    delivered ones (28 Dec 2026: it showed 10 delivered beside the revenue of
+    11 booked)."""
+    from dataclasses import replace
+
+    return [{**d, "figures": replace(d["figures"], completed=d["figures"].orders)} for d in days]
+
+
 async def _india_month_days(session, first, today):
     """SMO India this month so far day by day (paid days), for the RNR card."""
     rng = periods.resolve("custom", first.isoformat(), today.isoformat(), tz=settings.report_timezone)
-    return business_orders.combined(await business_orders.load(session, rng), first, today).by_day, None
+    return booked_days(business_orders.combined(await business_orders.load(session, rng), first, today).by_day), None
 
 
 def funnel_link(rng: periods.Range, by_event: bool):
@@ -266,7 +276,8 @@ def us_words(request: Request, query: str, combined, rows: list) -> dict:
 
 async def overview(request: Request, session: AsyncSession, first, last, combined,
                    rows: list, channel: str, s, reorder: list, by_event: bool, *, link=None,
-                   reorder_link=None, extra: dict, month_days=None, picked: bool = True) -> dict:
+                   reorder_link=None, extra: dict, month_days=None, picked: bool = True,
+                   rnr_days=None) -> dict:
     """The performance overview on the Dashboard (services/performance.py): the
     figures above, laid out as the owner's modules, with day-wise leads and
     Meta spend and the monthly targets. `extra` is the business's own links
@@ -307,7 +318,9 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     start, month_rnr = today.replace(day=1), None
     if month_days is not None:
         since, until, note = rnr.span(*((first, last) if picked else (None, None)), today)
-        by_day, unread, so_far = combined.by_day, extra.get("unread"), None
+        # rnr_days: how this business counts a day's orders for the card (India: booked).
+        by_day = rnr_days(combined.by_day) if rnr_days else combined.by_day
+        unread, so_far = extra.get("unread"), None
         if not (first <= start and last >= today):
             if note:
                 by_day, unread = await month_days(start, today)
@@ -417,7 +430,7 @@ async def business_block(request: Request, session: AsyncSession, rng: periods.R
                           reorder_link=lambda row: urlencode({**rng.query(), "reorder": row["step"]}),
                           extra=india_words(request, urlencode(days), urlencode({**days, "date": "ordered"}),
                                             booked.figures),
-                          month_days=lambda f, t: _india_month_days(session, f, t),
+                          month_days=lambda f, t: _india_month_days(session, f, t), rnr_days=booked_days,
                           picked=rng.first is not None)
     return {"figures": booked.figures, "orders": booked.orders, "now_at": business_orders.NOW_AT,
             "perf": perf, "combined": combined,
