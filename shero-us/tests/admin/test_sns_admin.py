@@ -47,10 +47,16 @@ def test_every_link_on_an_sns_page_stays_in_sns(admin):  # noqa: F811
     assert "S&amp;S India Admin" in page or "S&S India Admin" in page
 
 
-def test_it_has_a_tab_and_the_pos_pages_are_not_its(admin):  # noqa: F811
-    here = tabs(admin.get("/sns/admin/orders").text)
-    assert ("/sns/admin/orders", "S&amp;S India", True) in here or \
-        ("/sns/admin/orders", "S&S India", True) in here
+def test_its_admin_shows_only_its_own_site_and_the_pos_pages_are_not_its(admin):  # noqa: F811
+    """Owner, 28 Dec 2026: on india.shero.in only S&S and Party Orders India
+    (the Shero India app's page on the same site) - no SMO US, SMO India,
+    Shero Food Training or Party Orders (US) tabs."""
+    page = admin.get("/sns/admin/orders").text
+    got = [(href, name.replace("&amp;", "&"), active) for href, name, active in tabs(page)]
+    assert got == [("/sns/admin/orders", tenants.SNS.name, True),
+                   ("/dst/admin/party", "Party Orders India", False)]
+    for other in (">SMO US<", ">SMO India<", ">Shero Food Training<", ">Party Orders<"):
+        assert other not in page, other
     assert admin.get("/sns/admin/pos").status_code in (303, 404)
     settings_page = admin.get("/sns/admin/settings").text
     assert "data-pos-card" not in settings_page
@@ -63,8 +69,8 @@ def test_its_tab_names_its_own_site_from_another(admin, monkeypatch):  # noqa: F
     sns_tab = from_dst.get("S&amp;S India") or from_dst.get("S&S India")
     assert sns_tab == "https://india.shero.in/sns/admin/orders"
     assert from_dst["SMO US"] == "/admin/orders"                       # as before
-    from_sns = dict((name, href) for href, name, _ in tabs(admin.get("/sns/admin/orders").text))
-    assert from_sns["SMO India"] == "https://smo.shero.us/dst/admin/orders"
+    # From S&S's own admin, only S&S and Party Orders India (28 Dec 2026, above).
+    assert [n for _, n, _ in tabs(admin.get("/sns/admin/orders").text)][1:] == ["Party Orders India"]
 
 
 def test_its_sign_in_has_a_cookie_of_its_own():

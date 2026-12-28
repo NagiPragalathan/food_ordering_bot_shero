@@ -91,6 +91,11 @@ def _comment_mode(request: Request, template: str, user) -> dict[str, Any]:
     }
 
 
+# Party Orders India's dashboard: the Shero India app's own page on
+# india.shero.in (not this app), the S&S admin's second tab.
+INDIA_PARTY_ADMIN_PATH = "/dst/admin/party"
+
+
 def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     """One tab per business: its name, where it leads, and whether it is open.
 
@@ -117,6 +122,18 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
         inner == "/admin/party" or (inner == "/admin/notifications" and area == "party"))
     if on_sft or on_party:
         inner = "/admin/"
+    if here.channel_of:
+        # A business on its own site (S&S India on india.shero.in): only what
+        # lives on that site (owner, 28 Dec 2026: "in India there is only Party
+        # Order and the S&S, use only both in the tab"): its own businesses,
+        # and Party Orders India, which the Shero India app serves on the same
+        # site (INDIA_PARTY_ADMIN_PATH). No SMO US, SMO India, SFT, Party Orders US.
+        tabs = [{"key": t.key, "name": t.name, "active": t == here,
+                 "url": f"{outer}{t.url_prefix}{inner}"}
+                for t in tenants.enabled() if t.channel_of]
+        tabs.append({"key": "party-india", "name": "Party Orders India", "active": False,
+                     "url": INDIA_PARTY_ADMIN_PATH})
+        return tabs
     tabs = []
     for tenant in tenants.enabled():
         tabs.append({"key": tenant.key, "name": tenant.name,
