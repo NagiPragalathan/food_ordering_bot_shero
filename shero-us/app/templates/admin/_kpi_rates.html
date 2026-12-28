@@ -3,11 +3,11 @@
    `kpi` is the dashboard's own card macro: kpi(key, title, value, sub, link,
    details, tone=). #}
 
-{% macro conversion_card(kpi, rate, new_label, link, notes=[], title='New customer conversion', leads_word='leads') %}
+{% macro conversion_card(kpi, rate, new_label, link, notes=[], title='New customer conversion', leads_word='leads', new_note='first orders from new customers') %}
 {% if rate %}
 {{ kpi('conversion', title, rate.text,
        '%d %s ÷ %d %s · %s' | format(rate.part, new_label, rate.whole, leads_word, rate.target_text), link,
-       [(new_label | capitalize ~ ' (first orders from new customers)', rate.part), ('÷ New ' ~ leads_word, rate.whole),
+       [(new_label | capitalize ~ ' (' ~ new_note ~ ')', rate.part), ('÷ New ' ~ leads_word, rate.whole),
         ('= New customer conversion', rate.text), ('Target', rate.target_text | replace('target ', '') if rate.target is not none else '—'),
         ('Repeat orders are never counted here', '')] + notes,
        tone=rate.tone) }}

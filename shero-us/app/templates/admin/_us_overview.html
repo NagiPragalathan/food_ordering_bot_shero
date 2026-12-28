@@ -169,13 +169,13 @@
           ('Website and party orders are left out: the ads are the bot\'s', '')])}) %}
   {# New customer conversion and repeat rate (client review, 28 Dec 2026), the
      two core KPIs with CPL: services/kpi_rates.py via dashboard.kpi_block. #}
-  {% set _ = cards.update({'conversion': kr.conversion_card(kpi, p.rates.conversion, 'new orders', orders_url ~ '&bucket=completed&customer=new',
+  {% set _ = cards.update({'conversion': kr.conversion_card(kpi, p.rates.conversion, 'new customers', orders_url ~ '&bucket=completed&customer=new',
          [('The WhatsApp bot\'s delivered orders that were the customer\'s first order ever (any channel, matched on the phone)', ''),
-          ('Leads who first messaged in these dates; uploaded people are not in this rate', '')], leads_word='leads who messaged')}) %}
+          ('Leads who first messaged in these dates', '')], leads_word='leads excluding uploads', new_note='first order delivered in these dates')}) %}
   {% set _ = cards.update({'repeat-rate': kr.repeat_card(kpi, p.rates.repeat, orders_url ~ '&bucket=completed&customer=existing',
          [('The WhatsApp bot\'s delivered orders, all time', '')])}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
-{{ kr.weekly_table(p.rates.weeks, 'new orders', leads_label='Leads who messaged') }}
+{{ kr.weekly_table(p.rates.weeks, 'new customers', leads_label='Leads excluding uploads') }}
 
 {{ modules(p, locale, ui, request, current_user) }}
 {% endmacro %}

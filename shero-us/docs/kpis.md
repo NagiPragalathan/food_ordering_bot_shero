@@ -18,7 +18,7 @@ week. This is the table to share every week.
 
 | Dashboard | Conversion counts | Repeat rate counts | Default targets |
 |---|---|---|---|
-| SMO US | First delivered orders from new customers ÷ bot leads | Delivered orders | 5% / 30% |
+| SMO US | New customers (first delivered order) ÷ leads excluding uploads | Delivered orders | 5% / 30% |
 | SMO India, S&S India | First paid orders ÷ leads | Paid orders | 3% / 10% |
 | Party Orders | Leads in the range whose paid order was that phone's first paid party order | Paid party orders (test payments left out) | none / 10% |
 | SFT | Enrolments ÷ leads (test chats left out) | — (a course is bought once) | 10% / — |

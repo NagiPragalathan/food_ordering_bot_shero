@@ -430,7 +430,7 @@ async def test_conversion_is_new_customers_first_orders_over_leads(session, ever
     leads = int(stat(block, "Total leads"))
     assert leads > 0
     card = block.split('data-us-card="conversion"', 1)[1].split("</details>", 1)[0]
-    new = int(re.search(r"(\d+) new orders ÷ (\d+) leads", card).group(1))
+    new = int(re.search(r"(\d+) new customers ÷ (\d+) leads excluding uploads · target 5%", card).group(1))
     assert stat(block, "New customer conversion") == "%.1f%%" % (100 * new / leads)
     assert "target 5%" in card
     web = _page(session, QUERY + "&channel=website")
@@ -666,8 +666,9 @@ async def test_everyone_counts_and_the_cpl_is_over_our_meta_ad_leads(session, ev
     total = block.split("data-total-row", 1)[1].split("</tr>", 1)[0]
     cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td.*?</td>", total, re.S)]
     assert (cells[1], cells[2], cells[7]) == ("$60.00", "7", "$20.00")
-    # Conversion: over the 5 who messaged.
-    assert "÷ 5 leads who messaged" in block
+    # Conversion: over the 5 who messaged (client, 28 Dec 2026: "New customers /
+    # Leads excluding the uploads - Target 5%").
+    assert "÷ 5 leads excluding uploads · target 5%" in block
 
 
 async def test_each_details_total_is_the_card_s_number(session, everything):
