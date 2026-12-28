@@ -166,3 +166,18 @@ def test_sweet_and_snacks_has_no_tab_unless_it_is_switched_on(client, party_only
         monkeypatch.setattr(settings_for(tenant), "dashboard_snacks_tab", True)
     page = client.get(PARTY).text
     assert "data-business-tabs" in page and "/dst/admin/snacks" in page
+
+
+def test_the_s_and_s_tab_can_open_s_and_s_india_s_own_admin(client, party_only, monkeypatch):
+    """The owner, 28 Dec 2026: on india.shero.in only Party Orders and S&S,
+    switching between them; S&S India's admin is the Shero US app's, on this
+    same site (SNACKS_TAB_URL=/sns/admin/)."""
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "snacks_tab_url", "/sns/admin/")
+    page = client.get(PARTY).text
+    bar = page.split("data-business-tabs", 1)[1].split("</nav>", 1)[0]
+    links = re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', bar)
+    assert [(href, name.strip()) for href, name in links] == \
+        [("/dst/admin/party", "Party Orders"), ("/sns/admin/", "S&amp;S India")]
+    assert 'aria-current="page"' in bar.split("/sns/admin/", 1)[0]       # Party Orders is open
+    assert "/dst/admin/snacks" not in bar

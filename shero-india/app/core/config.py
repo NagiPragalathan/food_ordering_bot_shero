@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     # Off: no tab, and the dashboard looks as it did before Sweet & Snacks
     # (the owner, 18 Dec 2026); its pages still open at /dst/admin/snacks.
     dashboard_snacks_tab: bool = False
+    # Where that tab leads instead, when set: S&S India's own admin, which the
+    # Shero US app serves on this same site (owner, 28 Dec 2026: "in India
+    # there is only Party Order and the S&S, use only both in the tab").
+    # Set (e.g. /sns/admin/): the tab shows, named S&S India, and opens there.
+    snacks_tab_url: str = ""
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
 
@@ -537,7 +542,7 @@ class DstSettings(Settings):
 # set: one Gallabox account, one admin sign-in, one server.
 SHARED_FIELDS: tuple[str, ...] = (
     "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only",
-    "dashboard_party_only", "dashboard_snacks_tab", "vercel",
+    "dashboard_party_only", "dashboard_snacks_tab", "snacks_tab_url", "vercel",
     "cron_secret",
     "blob_read_write_token", "media_dir",
     "gallabox_api_key", "gallabox_api_secret", "gallabox_account_id",

@@ -154,7 +154,7 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     page = request.url.path
     # The page's path without the current business's prefix: /dst/admin/x -> /admin/x.
     inner = page[len(root):] if root and page.startswith(root) else page
-    if settings.dashboard_party_only and settings.dashboard_snacks_tab:
+    if settings.dashboard_party_only and (settings.dashboard_snacks_tab or settings.snacks_tab_url.strip()):
         return _party_only_tabs(request, inner)
     parts = [p for p in inner.split("/") if p]
     inner = "/admin/" + (parts[1] if len(parts) > 1 and parts[0] == "admin" else "")
@@ -190,6 +190,11 @@ def _party_only_tabs(request: Request, inner: str) -> list[dict[str, Any]]:
     from app.snacks import content as snacks_content
 
     base = str(request.scope.get("root_path", ""))
+    elsewhere = settings.snacks_tab_url.strip()
+    if elsewhere:
+        # S&S India's own admin (SNACKS_TAB_URL), not this app's snacks pages.
+        return [{"key": "party", "name": "Party Orders", "active": True, "url": f"{base}/admin/party"},
+                {"key": "snacks", "name": "S&S India", "active": False, "url": elsewhere}]
     on = "snacks" if inner.rstrip("/").startswith("/admin/snacks") else "party"
     names = {"snacks": snacks_content.title()}
     return [{"key": key, "name": names.get(key, name), "active": key == on,
