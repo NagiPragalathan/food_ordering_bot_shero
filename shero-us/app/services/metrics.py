@@ -168,6 +168,15 @@ def uploaded_in(rng: periods.Range) -> list:
     return [food_customer(), uploaded_lead(), *rng.where(Customer.created_at)]
 
 
+def counts_uploaded() -> bool:
+    """SMO US counts everyone in Total leads, uploaded people included, and
+    divides its ad spend by the Meta ad leads alone (client, 28 Dec 2026,
+    replacing the 16 Dec rule there). The other businesses keep that rule:
+    uploaded people apart, spend over every lead. Conversion and the funnel
+    are over the people who messaged, everywhere."""
+    return tenants.current().is_default
+
+
 def kept():
     """Revenue: what was kept (a part refund comes off its order; a full refund
     leaves the order Refunded, so it is not counted at all)."""
@@ -266,6 +275,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
         select(func.count(func.distinct(Order.customer_id)))
         .where(*orders, Order.customer_id.in_(regulars(order_range(rng).end)))) or 0)
 
+    total_leads = int(leads or 0) + (int(uploaded or 0) if counts_uploaded() else 0)
     ads = costs = campaigns = None
     if with_spend:
         ads = await ad_spend.spend(await spend_from(session, rng), rng.last, fresh=fresh)
@@ -277,8 +287,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
                 lead.ad_id for lead in leads_with_ads)
             meta_leads = campaigns.ad_total.leads     # the table's own count, so the two agree
             costs = {
-                # CPL: the spend over every lead the Leads card counts
-                # (owner, 16 Dec 2026); per Meta ad lead shown beside it.
+                # The spend over every lead who messaged (owner, 16 Dec 2026).
                 "per_any_lead": ads.total / leads if leads else None,
                 # Unknown when no lead could be matched to its campaign.
                 "per_lead": ads.total / meta_leads if meta_leads and not campaigns.ad_map_missing else None,
@@ -286,6 +295,8 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
                 # What winning these orders cost in all: the ads plus the discounts.
                 "marketing": ads.total + Decimal(discount or 0),
             }
+            # The CPL card's own rule (counts_uploaded).
+            costs["cpl"] = costs["per_lead"] if counts_uploaded() else costs["per_any_lead"]
 
     return Summary(
         rng=rng, by=by, by_event=by_event, funnel=funnel, came_in=came_in,
@@ -299,10 +310,13 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
             "refunded": Decimal(refunded or 0),
             "refunded_orders": int(refunded_orders or 0),
             "leads": int(leads or 0),
+            # The Total leads card: with the uploaded people where they count.
+            "total_leads": total_leads,
+            "counts_uploaded": counts_uploaded(),
             "customers": int(customers or 0),
             # SFT enquiries on the shared number (not in Leads; the API names them).
             "sft_leads": int(messaged or 0) - int(customers or 0) - int(uploaded or 0),
-            # Added from an uploaded list in the range: not leads, shown apart.
+            # Added from an uploaded list in the range (never in "leads").
             "uploaded": int(uploaded or 0),
             "converted": int(converted or 0),
             "cohort_paid": cohort_paid,
@@ -341,7 +355,8 @@ async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
     # whatever the order basis: what readers of the list have always had.
     # completed_orders / revenue: on the order basis (SMO US: delivered, on
     # the delivery day in US Eastern), the Dashboard's own figures.
-    days = {d: {"day": d, "leads": 0, "food_leads": 0, "paid_orders": 0, "paid_revenue": Decimal(0),
+    # total_leads: with the uploaded people where they count (counts_uploaded).
+    days = {d: {"day": d, "leads": 0, "food_leads": 0, "total_leads": 0, "paid_orders": 0, "paid_revenue": Decimal(0),
                 "completed_orders": 0, "revenue": Decimal(0)}
             for d in rng.days()}
     for (created,) in await session.execute(select(Customer.created_at).where(*joined_in(rng))):
@@ -349,6 +364,12 @@ async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
         if row is not None:
             row["leads"] += 1
             row["food_leads"] += 1
+            row["total_leads"] += 1
+    if counts_uploaded():
+        for (created,) in await session.execute(select(Customer.created_at).where(*uploaded_in(rng))):
+            row = days.get(rng.day_of(created))
+            if row is not None:
+                row["total_leads"] += 1
     ord_rng = order_range(rng)
     for when, total, refund in await session.execute(
             select(order_day(), Order.total, Order.refund_amount).where(*orders_in(rng))):
@@ -424,6 +445,26 @@ async def sft_leads_in(session: AsyncSession, rng: periods.Range) -> int | None:
         SftLead.source != TEST_SOURCE, *rng.where(SftLead.created_at)))).scalars().all()
     # An uploaded list is not leads, there as on SFT's own page.
     return sum(1 for source in sources if not uploaded_list(SftLead(source=source)))
+
+
+async def ad_leads_by_day(session: AsyncSession, rng: periods.Range, ads) -> dict:
+    """The Meta ad leads the spend in `ads` paid for, on the day each came in:
+    the CPL card's own leads (ad_report), so the day-wise CPL is worked out as
+    the card's is. Empty when Meta's ad list could not be read and a lead
+    needed it: the CPL is then not known."""
+    rows = (await session.execute(
+        select(Customer.created_at, Customer.ad_id, Customer.lead_source).where(*joined_in(rng)))).all()
+    ad_map = await ad_spend.ad_campaigns()
+    if ad_spend.ad_map_missing() and any((ad_id or "").strip() for _, ad_id, _ in rows):
+        return {}
+    own = {c.name for c in ads.rows}
+    out: dict = {}
+    for created, ad_id, source in rows:
+        lead = ad_report.Lead(ad_id=(ad_id or "").strip() or None, from_ad=source == "Meta Ad")
+        if ad_report.shares_the_spend(ad_report.row_of(lead, ad_map, own)[0]):
+            day = rng.day_of(created)
+            out[day] = out.get(day, 0) + 1
+    return out
 
 
 async def campaign_leads(session: AsyncSession, rng: periods.Range) -> list[ad_report.Lead]:

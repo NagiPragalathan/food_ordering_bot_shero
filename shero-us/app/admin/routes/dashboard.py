@@ -181,8 +181,9 @@ async def us_business(request: Request, session: AsyncSession, rng: periods.Rang
     query = urlencode({**rng.query(), "channel": channel})
     base = {"channel": channel, "channels": all_orders.CHANNELS, "labels": all_orders.ATTENTION_LABELS,
             "query": query,
-            # The Leads card opens Customers on the leads who came in in these dates.
-            "leads_query": urlencode({**rng.query(), "date": "came", "origin": "messaged"}),
+            # The Leads card opens Customers on everyone it counts: who messaged
+            # and who was uploaded in these dates.
+            "leads_query": urlencode({**rng.query(), "date": "came"}),
             "uploaded_query": urlencode({**rng.query(), "date": "came", "origin": "uploaded"})}
     first, last = all_orders.days_of(rng)
     loaded = await all_orders.load(session, first, last,
@@ -264,7 +265,8 @@ def us_words(request: Request, query: str, combined, rows: list) -> dict:
         "words": {"mix": "Delivered orders: first-ever order, or ordered before (any channel, matched on the phone)",
                   "order": "delivered order", "none": "No delivered orders in these dates.",
                   "cuisine": "Delivered orders, every kitchen of a cuisine together",
-                  "days": "Orders and revenue on the delivery day (US Eastern)"},
+                  "days": "Orders and revenue on the delivery day (US Eastern)",
+                  "day_leads": "; leads include uploaded people, CPL is ad spend ÷ that day's Meta ad leads"},
         "open_note": f"{t.open_paid} paid · {t.open_unpaid} unpaid"
                      + (f"; out for delivery: {out_count} ({locale.money(out_total)})" if out_count else ""),
         "cancelled_note": f"order value {locale.money(t.cancelled_total)}"
@@ -293,17 +295,19 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     spend = ads.total if bot and ads is not None and not ads.error else None
     # Day-wise leads (the business's own days) and Meta's daily spend: the
     # bot's, so only on its channels.
-    leads_by_day = spend_by_day = steps_by_day = None
+    leads_by_day = spend_by_day = steps_by_day = cpl_by_day = None
     if bot:
         days_rng = periods.resolve("custom", first.isoformat(), last.isoformat(),
                                    tz=settings.report_timezone)
-        leads_by_day = {d["day"]: d["leads"] for d in await metrics.daily(session, days_rng)}
+        leads_by_day = {d["day"]: d["total_leads"] for d in await metrics.daily(session, days_rng)}
         # The funnel steps per day, on the header's Count by (owner, 18 Dec 2026).
         steps_by_day = await metrics.daily_steps(session, days_rng, by_event)
         if spend is not None:
             spend_by_day = await ad_spend.daily(first, last,
                                                 fresh=request.query_params.get("refresh") == "1")
-    day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day, steps_by_day)
+            if metrics.counts_uploaded():        # SMO US: CPL over the Meta ad leads alone
+                cpl_by_day = await metrics.ad_leads_by_day(session, days_rng, ads)
+    day_rows, day_totals = performance.days(combined, leads_by_day, spend_by_day, steps_by_day, cpl_by_day)
     page, days_url = own_pager(request, "perf", 25, len(day_rows), anchor="perf_page")
     today = datetime.now(ZoneInfo(extra["today_tz"])).date()
     # How the WhatsApp orders of these dates were paid (owner, 21 Dec 2026:
@@ -340,6 +344,9 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     status.update(open_note=extra["open_note"], cancelled_note=extra["cancelled_note"],
                   more_notes=extra["more_notes"])
     user = getattr(request.state, "admin_user", None)
+    cpl_leads = stats.get("leads")
+    if stats.get("counts_uploaded"):
+        cpl_leads = None if stats["meta_split_unknown"] else stats["meta_leads"]
     rates = await kpi_block(session, combined, channel, stats.get("leads") if bot else None, today)
     return {
         "rates": rates,
@@ -349,7 +356,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "arrange_url": str(request.url_for("admin_kpi_order_save"))
         if user is not None and user.is_admin else None,
         "bot": bot,
-        "kpis": performance.kpis(combined, bot, stats.get("leads"), spend),
+        "kpis": performance.kpis(combined, bot, stats.get("total_leads"), spend, cpl_leads),
         "status": status,
         "mix": performance.customer_mix(combined),
         "cuisines": performance.cuisines(combined),

@@ -24,9 +24,9 @@ log = get_logger(__name__)
 def uploaded_lead():
     """WHERE clause: a customer who came from a list uploaded on the
     Customers page (lead source "Upload..."), not one who messaged the bot.
-    Uploaded people are shown apart and never counted as new leads (owner,
-    16 Dec 2026): the ads did not bring them, so they are not in the cost per
-    lead either."""
+    The ads did not bring them, so they are never in the cost per lead, nor in
+    conversion or the funnel (owner, 16 Dec 2026). SMO US counts them in Total
+    leads (client, 28 Dec 2026); the other businesses show them apart."""
     return Customer.lead_source.like("Upload%")
 
 

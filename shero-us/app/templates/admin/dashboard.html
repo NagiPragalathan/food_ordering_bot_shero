@@ -239,7 +239,7 @@
 <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3" data-marketing-cards>
   {# The food business's leads only: Shero Food Training enquiries on the
      shared US number are on SFT's own dashboard. #}
-  {{ ui.stat('Leads', stats.leads, ('%d from Meta ads' | format(stats.meta_leads)) ~ ((' · %d uploaded, not counted' | format(stats.uploaded)) if stats.uploaded else ''),
+  {{ ui.stat('Leads', stats.total_leads, ('%d from Meta ads' | format(stats.meta_leads)) ~ ((' · %d uploaded%s' | format(stats.uploaded, '' if stats.counts_uploaded else ', not counted')) if stats.uploaded else ''),
              'accent', icon=people) }}
   {# By conversion date the buyers include leads from before these dates
      (the "Came in" card below splits them); by lead date they are these leads. #}
@@ -272,7 +272,7 @@
   </div>
   {% endif %}
   {% if full_ads %}
-  {{ ui.stat('Cost per lead', locale.money(costs.per_any_lead) if costs.per_any_lead is not none else '—', 'spend ÷ %d leads · per Meta ad lead %s' | format(stats.leads, locale.money(costs.per_lead) if costs.per_lead is not none else '—'), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
+  {{ ui.stat('Cost per lead', locale.money(costs.cpl) if costs.cpl is not none else '—', 'spend ÷ %d Meta ad leads' | format(stats.meta_leads) if stats.counts_uploaded else 'spend ÷ %d leads · per Meta ad lead %s' | format(stats.leads, locale.money(costs.per_lead) if costs.per_lead is not none else '—'), icon='M12 12a4 4 0 100-8 4 4 0 000 8zM4 21v-1a6 6 0 0112 0v1') }}
   {{ ui.stat('Cost per order', locale.money(costs.per_order) if costs.per_order is not none else '—', 'spend ÷ %d %s order(s)' | format(stats.paid_orders, 'completed' if stats.order_basis == 'delivered' else 'paid'), icon='M3 3h2l2 12h11l2-8H6') }}
   {% endif %}
   {# Last, and wide where it would sit alone: 5 tiles (no ad spend: wide on

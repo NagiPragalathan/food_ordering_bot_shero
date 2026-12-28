@@ -246,12 +246,12 @@ def test_cost_per_order_is_the_bot_s_spend_over_the_bot_s_delivered_orders():
     c = all_orders.Combined(channel="all", total=total, by_cuisine=[], repeat_customers=[], orders=9, by_day=[],
                             by_channel={"smo": all_orders.Figures(orders=5, completed=4),
                                         "website": all_orders.Figures(orders=4, completed=4)})
-    k = performance.kpis(c, bot=True, leads=10, spend=Decimal("100"))
+    k = performance.kpis(c, bot=True, leads=10, spend=Decimal("100"), cpl_leads=8)
     assert k.cost_per_order == Decimal("25.00")       # 100 ÷ 4 bot orders, never ÷ 8
-    assert performance.kpis(c, bot=True, leads=10, spend=None).cost_per_order is None
-    assert performance.kpis(c, bot=False, leads=10, spend=Decimal("100")).cost_per_order is None
+    assert performance.kpis(c, bot=True, leads=10, spend=None, cpl_leads=8).cost_per_order is None
+    assert performance.kpis(c, bot=False, leads=10, spend=Decimal("100"), cpl_leads=8).cost_per_order is None
     c.by_channel["smo"] = all_orders.Figures()
-    assert performance.kpis(c, bot=True, leads=10, spend=Decimal("100")).cost_per_order is None
+    assert performance.kpis(c, bot=True, leads=10, spend=Decimal("100"), cpl_leads=8).cost_per_order is None
 
 
 def test_day_wise_cpl_and_roas_come_from_that_day_s_spend():
@@ -266,6 +266,14 @@ def test_day_wise_cpl_and_roas_come_from_that_day_s_spend():
     assert rows[0]["roas"] == Decimal("0.00") and rows[0]["delivered"] == 0
     assert (totals["spend"], totals["leads"], totals["cpl"], totals["roas"]) == \
         (Decimal("50"), 10, Decimal("5.00"), Decimal("2.40"))
+    # SMO US (client, 28 Dec 2026): over the Meta ad leads alone, a day with
+    # spend and none has no CPL, and an unreadable ad list leaves it unknown.
+    rows, totals = performance.days(c, {date(2026, 12, 1): 4, date(2026, 12, 2): 6},
+                                    {date(2026, 12, 1): Decimal("20"), date(2026, 12, 2): Decimal("30")},
+                                    None, {date(2026, 12, 2): 5})
+    assert [r["cpl"] for r in rows] == [None, Decimal("6.00")]
+    assert (totals["leads"], totals["cpl"]) == (10, Decimal("10.00"))
+    assert performance.days(c, {date(2026, 12, 2): 6}, {date(2026, 12, 2): Decimal("30")}, None, {})[1]["cpl"] is None
     # Off the bot's channels: no spend or leads at all, not zeros.
     rows, totals = performance.days(c, None, None)
     assert rows[0]["spend"] is None and rows[0]["leads"] is None and totals["roas"] is None
@@ -597,23 +605,69 @@ async def test_the_leads_details_say_their_dates_and_add_up(session, everything)
     """Client, 28 Dec 2026: "these details are not matching": a panel opened on
     other dates was compared with the card, and it listed the total, its parts
     and people who are not leads alike. The panel now names its dates, its
-    sources add up to its total, and who is not counted stands apart."""
+    sources add up to its total, and who is not counted stands apart. Uploaded
+    people are one of the sources (client, 28 Dec 2026)."""
     from datetime import datetime, timezone
     from app.db.models import Customer
 
-    for n, source in enumerate(["Meta Ad", "Meta Ad", "Meta Ad", "WhatsApp"]):
+    for n, source in enumerate(["Meta Ad", "Meta Ad", "Meta Ad", "WhatsApp", "Upload"]):
         session.add(Customer(whatsapp_number=f"1301555200{n}", name=f"Lead {n}", lead_source=source,
                              created_at=datetime(2026, 12, 5, 15, tzinfo=timezone.utc)))
     await session.flush()
     panel = _panel(_page(session), "leads")
-    assert re.search(r"data-kpi-panel-value>4<", panel)
+    assert re.search(r"data-kpi-panel-value>5<", panel)
     assert re.search(r"data-kpi-dates>[^<]*Dec 2026", panel)
     counted, aside = panel.split("data-kpi-asides", 1)
     rows = _rows(counted)
-    assert [a for _, a in rows] == ["3 · 75%", "3", "0", "1 · 25%", "4"]
-    assert rows[-1] == ("= Total leads", "4")
+    assert [a for _, a in rows] == ["3 · 60%", "3", "0", "1 · 20%", "1 · 20%", "5"]
+    assert rows[-1] == ("= Total leads", "5")
     assert counted.count('data-kpi-line="sub"') == 2
-    assert [n for n, _ in _rows(aside)][0] == "Uploaded people"
+    assert [n for n, _ in _rows(aside)] == ["Website leads (not sent to the dashboard)"]
+
+
+async def test_everyone_counts_and_the_cpl_is_over_our_meta_ad_leads(session, everything, monkeypatch):
+    """Client, 28 Dec 2026: "show all the leads in counts but when calculating
+    the CPL you should calculate with Meta ads alone". The card, the day table
+    and its total agree; conversion stays on who messaged."""
+    from datetime import datetime, timezone
+    from app.db.models import Customer
+    from app.services import ad_spend
+
+    async def spend(*args, **kwargs):
+        return ad_spend.Spend(total=Decimal("60"), rows=[ad_spend.Campaign("US_SMO", Decimal("60"))])
+
+    async def daily(*args, **kwargs):
+        return {date(2026, 12, 5): Decimal("40"), date(2026, 12, 6): Decimal("20")}
+
+    async def ad_campaigns(**kwargs):
+        return {"11": "US_SMO", "22": "Another business"}
+
+    monkeypatch.setattr(ad_spend, "spend", spend)
+    monkeypatch.setattr(ad_spend, "daily", daily)
+    monkeypatch.setattr(ad_spend, "ad_campaigns", ad_campaigns)
+    people = [("Meta Ad", "11", 5), ("Meta Ad", "11", 5), ("Meta Ad", "11", 6), ("Meta Ad", "22", 5),
+              ("WhatsApp", None, 5), ("Upload", None, 5), ("Upload: list", None, 6)]
+    for n, (source, ad, day) in enumerate(people):
+        session.add(Customer(whatsapp_number=f"1240777200{n}", name=f"Lead {n}", lead_source=source, ad_id=ad,
+                             created_at=datetime(2026, 12, day, 20, tzinfo=timezone.utc)))
+    await session.flush()
+    page = _client(session).get(f"/admin/?{QUERY}").text
+    block = page.split("data-us-channels", 1)[1]
+    assert stat(block, "Total leads") == "7" and stat(block, "CPL") == "$20.00"      # 60 ÷ 3, not ÷ 7 or ÷ 4
+    assert "ad spend ÷ 3 Meta ad leads" in block
+    assert "Meta Ad 4\nWhatsApp 1\nUploaded 2" in block     # a line each: a narrow card never cuts one off
+    leads = _rows(_panel(block, "leads").split("data-kpi-asides", 1)[0])
+    assert [a for _, a in leads] == ["4 · 57%", "3", "1", "1 · 14%", "2 · 29%", "7"]
+    days = {}
+    for key, row in re.findall(r'<tr data-day-row="([^"]+)">(.*?)</tr>', block, re.S):
+        cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td.*?</td>", row, re.S)]
+        days[key] = (cells[1], cells[2], cells[7])
+    assert days["2026-12-05"] == ("$40.00", "5", "$20.00") and days["2026-12-06"] == ("$20.00", "2", "$20.00")
+    total = block.split("data-total-row", 1)[1].split("</tr>", 1)[0]
+    cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td.*?</td>", total, re.S)]
+    assert (cells[1], cells[2], cells[7]) == ("$60.00", "7", "$20.00")
+    # Conversion: over the 5 who messaged.
+    assert "÷ 5 leads who messaged" in block
 
 
 async def test_each_details_total_is_the_card_s_number(session, everything):

@@ -95,29 +95,38 @@ class Table:
         return self.ad_total.conversations - self.ad_total.leads
 
 
+def row_of(lead: Lead, ad_map: dict[str, str], own) -> tuple[str, str]:
+    """The table row a lead belongs in and its note: one of this business's
+    campaigns (`own`), or one of the rows that are not a campaign of ours."""
+    campaign = ad_map.get(lead.ad_id or "") if lead.ad_id else None
+    if campaign is not None:
+        return (campaign, "") if campaign in own else (OTHER_CAMPAIGN, "their spend is another business's")
+    if lead.ad_id:
+        return AD_NOT_FOUND, "an ad from before, or another account"
+    if lead.uploaded:
+        return UPLOADED, "added from lead-form sheets"
+    if lead.from_ad:
+        return NO_AD_ID, "the first message carried no ad id"
+    return NO_AD, ""
+
+
+def shares_the_spend(row: str) -> bool:
+    """Whether a row's leads are ones this business's ad spend paid for. Left
+    out: "not from an ad", and a campaign whose spend is another business's
+    (owner, 14 Dec 2026: each dashboard counts only its own campaigns, so
+    their leads cannot share this spend)."""
+    return row not in (NO_AD, OTHER_CAMPAIGN)
+
+
 def build(ads: ad_spend.Spend, ad_map: dict[str, str], leads: list[Lead]) -> Table:
     """The table for one business: `ads` is its spend for the dates (its own
     campaigns), `ad_map` every ad in the account as its campaign's name."""
     own = {c.name: Row(c.name, True, c.spend, c.conversations, c.form_leads) for c in ads.rows}
     extra: dict[str, Row] = {}
 
-    def bucket(name: str, note: str = "") -> Row:
-        return extra.setdefault(name, Row(name, False, note=note))
-
     for lead in leads:
-        campaign = ad_map.get(lead.ad_id or "") if lead.ad_id else None
-        if campaign is not None and campaign in own:
-            row = own[campaign]
-        elif campaign is not None:
-            row = bucket(OTHER_CAMPAIGN, "their spend is another business's")
-        elif lead.ad_id:
-            row = bucket(AD_NOT_FOUND, "an ad from before, or another account")
-        elif lead.uploaded:
-            row = bucket(UPLOADED, "added from lead-form sheets")
-        elif lead.from_ad:
-            row = bucket(NO_AD_ID, "the first message carried no ad id")
-        else:
-            row = bucket(NO_AD)
+        name, note = row_of(lead, ad_map, own)
+        row = own.get(name) or extra.setdefault(name, Row(name, False, note=note))
         row.leads += 1
         row.paid += int(lead.paid)
         row.revenue += lead.revenue if lead.paid else Decimal("0")
@@ -130,11 +139,9 @@ def build(ads: ad_spend.Spend, ad_map: dict[str, str], leads: list[Lead]) -> Tab
     ad_total.spend, ad_total.conversations, ad_total.form_leads = (
         ads.total, sum(c.conversations for c in ads.rows), sum(c.form_leads for c in ads.rows))
     # The leads this business's ads brought: the cost-per-lead cards divide by
-    # this same number. Left out: "not from an ad", and a campaign whose spend
-    # is another business's (owner, 14 Dec 2026: each dashboard counts only its
-    # own campaigns, so their leads cannot share this spend).
+    # this same number.
     for row in table.rows:
-        if row.name in (NO_AD, OTHER_CAMPAIGN):
+        if not shares_the_spend(row.name):
             continue
         ad_total.leads += row.leads
         ad_total.paid += row.paid

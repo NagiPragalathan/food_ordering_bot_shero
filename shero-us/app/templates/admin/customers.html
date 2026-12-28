@@ -106,8 +106,8 @@
 <div class="space-y-5">
 
   {# --- Tabs: who the list is about. Leads messaged the bot; uploaded people
-     came from a list uploaded here and are not leads (not in the Dashboard's
-     Leads or cost per lead). Each keeps the dates and filters. One row that
+     came from a list uploaded here (never in the Dashboard's cost per lead;
+     SMO US counts them in Total leads). Each keeps the dates and filters. One row that
      scrolls sideways on a phone, its bar hidden. #}
   {% set origin = filters.origin or '' %}
   <nav class="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1" aria-label="Who" data-customer-tabs>

@@ -66,6 +66,7 @@ def share(part, whole) -> Decimal | None:
 class Kpis:
     ad_spend: Decimal | None       # None: Meta not set up, not readable, or not the bot's channel
     leads: int | None              # the WhatsApp bot's leads (Total leads); None off the bot's channels
+    cpl_leads: int | None          # the leads the CPL divides by; None: not known
     website_leads: int | None      # the website reports none to us: always None for now
     cpl: Decimal | None
     booked: int
@@ -77,14 +78,18 @@ class Kpis:
     cost_per_order: Decimal | None = None
 
 
-def kpis(combined: Combined, bot: bool, leads: int | None, spend: Decimal | None) -> Kpis:
+def kpis(combined: Combined, bot: bool, leads: int | None, spend: Decimal | None,
+         cpl_leads: int | None) -> Kpis:
+    """`cpl_leads`: the leads the ad spend is divided by. SMO US: the Meta ad
+    leads alone; SMO India: every lead (metrics.counts_uploaded)."""
     t = combined.total
     spend = spend if bot else None
     smo = combined.by_channel.get("smo")
     bot_orders = smo.completed if smo else 0
     leads = leads if bot else None
-    return Kpis(ad_spend=spend, leads=leads, website_leads=None,
-                cpl=ratio(spend, leads) if spend is not None else None,
+    cpl_leads = cpl_leads if bot else None
+    return Kpis(ad_spend=spend, leads=leads, cpl_leads=cpl_leads, website_leads=None,
+                cpl=ratio(spend, cpl_leads) if spend is not None and cpl_leads else None,
                 booked=t.orders, delivered=t.completed, revenue=t.revenue,
                 roas=ratio(t.revenue, spend) if spend else None,
                 cost_per_order=ratio(spend, bot_orders) if spend is not None and bot_orders else None)
@@ -135,11 +140,16 @@ def cuisines(combined: Combined) -> list[dict]:
 
 def days(combined: Combined, leads_by_day: dict[date, int] | None,
          spend_by_day: dict[date, Decimal] | None,
-         steps_by_day: dict[date, dict] | None = None) -> tuple[list[dict], dict]:
+         steps_by_day: dict[date, dict] | None = None,
+         cpl_leads_by_day: dict[date, int] | None = None) -> tuple[list[dict], dict]:
     """One row per day with anything in it (spend, leads, a funnel step, an
     order), and the totals. Leads, spend and steps are absent (None) when
     they are not this view's. Steps (metrics.daily_steps) follow the
-    Dashboard's Count by, so each step's column adds up to the funnel's."""
+    Dashboard's Count by, so each step's column adds up to the funnel's.
+    `cpl_leads_by_day`: the leads the spend is divided by, when not every
+    lead (SMO US: the Meta ad leads)."""
+    if cpl_leads_by_day is None:
+        cpl_leads_by_day = leads_by_day
     orders = {d["day"]: d for d in combined.by_day}
     every = set(orders) | set(leads_by_day or {}) | set(spend_by_day or {}) | set(steps_by_day or {})
     out = []
@@ -147,18 +157,20 @@ def days(combined: Combined, leads_by_day: dict[date, int] | None,
         f = orders[day]["figures"] if day in orders else None
         spend = (spend_by_day or {}).get(day) if spend_by_day is not None else None
         leads = (leads_by_day or {}).get(day, 0) if leads_by_day is not None else None
+        cpl_leads = (cpl_leads_by_day or {}).get(day, 0)
         booked, delivered = (f.orders, f.completed) if f else (0, 0)
         revenue = f.revenue if f else ZERO
         steps = (steps_by_day or {}).get(day, {}) if steps_by_day is not None else None
         if not (booked or delivered or leads or spend or any((steps or {}).values())):
             continue
         out.append({"day": day, "spend": spend, "leads": leads, "steps": steps,
-                    "cpl": ratio(spend, leads) if spend and leads else None,
+                    "cpl": ratio(spend, cpl_leads) if spend and cpl_leads else None,
                     "booked": booked, "delivered": delivered, "revenue": revenue,
                     "roas": ratio(revenue, spend) if spend else None,
                     "channels": orders[day]["channels"] if day in orders else {}})
     spend_total = sum((d["spend"] or ZERO for d in out), ZERO) if spend_by_day is not None else None
     leads_total = sum(d["leads"] or 0 for d in out) if leads_by_day is not None else None
+    cpl_leads_total = sum((cpl_leads_by_day or {}).values())
     revenue_total = sum((d["revenue"] for d in out), ZERO)
     step_totals = None
     if steps_by_day is not None:
@@ -167,7 +179,7 @@ def days(combined: Combined, leads_by_day: dict[date, int] | None,
             for stage, n in (d["steps"] or {}).items():
                 step_totals[stage] = step_totals.get(stage, 0) + n
     totals = {"spend": spend_total, "leads": leads_total, "steps": step_totals,
-              "cpl": ratio(spend_total, leads_total) if spend_total and leads_total else None,
+              "cpl": ratio(spend_total, cpl_leads_total) if spend_total and cpl_leads_total else None,
               "booked": sum(d["booked"] for d in out), "delivered": sum(d["delivered"] for d in out),
               "revenue": revenue_total,
               "roas": ratio(revenue_total, spend_total) if spend_total else None}

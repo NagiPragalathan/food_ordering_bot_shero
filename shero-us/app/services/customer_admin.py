@@ -115,8 +115,8 @@ def zoho_connected() -> bool:
 
 # Filters and sorts the Customers page offers (the keys are the URL values).
 # The page's tabs: who the list is about. Leads messaged the bot; uploaded
-# people came from a list uploaded on this page and are not leads (owner,
-# 16 Dec 2026: "uploaded leads also keep a tab").
+# people came from a list uploaded on this page (owner, 16 Dec 2026:
+# "uploaded leads also keep a tab").
 ORIGINS = {"": "Everyone", "messaged": "Leads (messaged the bot)", "uploaded": "Uploaded"}
 ACTIVITY = {"ordered": "Has ordered", "paid": "Has paid", "repeat": "Repeat orders",
             "none": "No orders yet"}

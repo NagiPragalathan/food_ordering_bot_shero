@@ -168,14 +168,19 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
                      f" ({s.new_buyers} new + {st['converted'] - s.new_buyers} earlier leads:"
                      " see Came in)") if s.by_event else \
         "Of these dates' leads, those with a real paid order (whenever)"
-    rows = [
+    everyone = st["counts_uploaded"]        # SMO US: uploaded people are in Total leads
+    rows = ([("Total leads", st["total_leads"], "int",
+              "Everyone who came in in these dates: the leads who messaged plus the uploaded people "
+              "(the two rows below)")] if everyone else []) + [
         ("Leads", st["leads"], "int",
          "The food business's leads who first messaged the bot in these dates (Leads sheet). "
          "Conversion, the funnel and cuisines are over these. Shero Food Training leads are on "
          "SFT's own dashboard."),
         ("  from a Meta ad", st["meta_leads"], "int", "Leads who came from a Meta ad (Came from = Meta Ad)"),
-        ("Uploaded (not leads)", st["uploaded"], "int",
-         "People added from an uploaded list in these dates: not counted in Leads, conversion or cost per lead"),
+        ("Uploaded" if everyone else "Uploaded (not leads)", st["uploaded"], "int",
+         "People added from an uploaded list in these dates: "
+         + ("in Total leads, not in conversion or cost per lead" if everyone else
+            "not counted in Leads, conversion or cost per lead")),
         (orders_label, st["paid_orders"], "int", orders_how),
         ("Revenue", _num(st["revenue"]), "money",
          f"What the {orders_label.lower()} kept: total minus any part refund (Orders sheet, Kept column)"),
@@ -208,7 +213,8 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
         if s.ads.error is None:
             rows += [
                 ("Ad spend (Meta)", _num(s.ads.total), "money", "Read from Meta for the same dates"),
-                ("Cost per lead (CPL)", _num(s.costs and s.costs["per_any_lead"]), "money",
+                ("Cost per lead (CPL)", _num(s.costs and s.costs["cpl"]), "money",
+                 "Ad spend / leads from this business's Meta ads" if everyone else
                  "Ad spend / every lead (the Leads figure)"),
                 ("Cost per Meta lead", _num(s.costs and s.costs["per_lead"]), "money",
                  "Ad spend / leads from a Meta ad"),
@@ -471,16 +477,18 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     if bot and s.ads is not None and s.ads.error is None:
         lines.append(("Ad spend", money(s.ads.total), "money", "Meta ads, WhatsApp bot"))
     if bot:
-        lines.append(("Leads", st["leads"], "int",
-                      f"{st['meta_leads']} from Meta ads; {st['uploaded']} uploaded people not counted"))
+        lines.append(("Total leads", st["total_leads"], "int",
+                      f"{st['leads']} who messaged ({st['meta_leads']} from our Meta ads) "
+                      f"+ {st['uploaded']} uploaded"))
     if bot:
         for src in st.get("lead_sources", []):
             lines.append((f"  from {src['label']}", src["leads"], "int",
                           f"{src['paid']} of them have paid so far"))
+        lines.append(("  uploaded people", st["uploaded"], "int",
+                      "added from an uploaded list in these dates; not in conversion or CPL"))
     if bot and s.costs:
-        lines.append(("CPL", money(s.costs.get("per_any_lead")), "money",
-                      f"ad spend / {st['leads']} leads; per Meta ad lead "
-                      f"{locale.money(s.costs['per_lead']) if s.costs.get('per_lead') is not None else '-'}"))
+        lines.append(("CPL", money(s.costs["cpl"]), "money",
+                      f"ad spend / {st['meta_leads']} Meta ad leads"))
     lines += [
         ("Total orders booked", t.orders, "int", "every order: completed, cancelled and open"),
         ("Revenue", money(t.revenue), "money",
@@ -495,9 +503,6 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
         ("Open orders", t.open, "int",
          f"{t.open_paid} paid, awaiting delivery {locale.money(t.open_paid_total)}; {t.open_unpaid} unpaid {locale.money(t.open_unpaid_total)}"),
     ]
-    if bot:
-        lines.append(("Uploaded (not leads)", st["uploaded"], "int",
-                      "added from an uploaded list in these dates; not in Leads or CPL"))
     lines += [
         ("Average order", money(t.average), "money", "revenue / completed orders"),
         ("Discounts", money(t.discount), "money",
@@ -526,7 +531,7 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
     leads_by_day = {}
     if bot:
         for d in await metrics.daily(session, rng):
-            leads_by_day[d["day"]] = d["leads"]
+            leads_by_day[d["day"]] = d["total_leads"]
     keys = ["smo", "website", "party"] if channel == "all" else [channel]
     cols = [("Day", "text", 12)] + ([("Leads", "int", 8)] if bot else []) + [("Orders booked", "int", 9)]
     cols += [(f"Completed {all_orders.CHANNELS[k]}", "int", 11) for k in keys] + [("Completed", "int", 10)]
@@ -546,7 +551,7 @@ async def _whole_business(wb: Workbook, session: AsyncSession, rng: periods.Rang
                   + [_num(per.get(k, {}).get("revenue", 0)) for k in keys] + [_num(f.revenue)]
                   + [_num(f.tips), f.new_customers, f.existing_customers, f.cancelled,
                      _num(f.cancelled_total), f.open, _num(f.discount), _num(f.ppp)])
-    daily.add(["Total"] + ([st["leads"]] if bot else []) + [t.orders]
+    daily.add(["Total"] + ([st["total_leads"]] if bot else []) + [t.orders]
               + [split[k].completed for k in keys] + [t.completed]
               + [_num(split[k].revenue) for k in keys] + [_num(t.revenue)]
               + [_num(t.tips), t.new_customers, t.existing_customers, t.cancelled,

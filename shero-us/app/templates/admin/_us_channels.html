@@ -123,8 +123,8 @@
   {# More figures for the same orders. #}
   <div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6" data-us-more>
     {% if bot %}
-    {{ kpi('uploaded', 'Uploaded (not leads)', stats.uploaded, 'not counted', url_for('admin_customers') ~ '?' ~ us.uploaded_query,
-           [('Added from an uploaded list in these dates', stats.uploaded), ('Not counted in Leads, conversion or CPL', '')]) }}
+    {{ kpi('uploaded', 'Uploaded leads', stats.uploaded, 'counted in Total leads', url_for('admin_customers') ~ '?' ~ us.uploaded_query,
+           [('Added from an uploaded list in these dates', stats.uploaded), ('Counted in Total leads; not in conversion or CPL', '')]) }}
     {% endif %}
     {{ kpi('average', 'Average order', money(t.average) if t.average is not none else '—', 'per order', orders_url ~ '&bucket=completed',
            [('Revenue', money(t.revenue)), ('÷ completed orders', t.completed)]) }}

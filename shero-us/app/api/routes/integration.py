@@ -475,7 +475,7 @@ async def report(date_range: str | None = Query(None, alias="range"),
     if s.ads is not None:
         spend = ({"error": s.ads.error} if s.ads.error else {
             "ad_spend": _money(s.ads.total),
-            "cost_per_lead": _money(s.costs and s.costs["per_any_lead"]),
+            "cost_per_lead": _money(s.costs and s.costs["cpl"]),
             "cost_per_meta_lead": _money(s.costs and s.costs["per_lead"]),
             "cost_per_paid_order": _money(s.costs and s.costs["per_order"]),
             "ads_plus_discounts": _money(s.costs and s.costs["marketing"]),
@@ -487,6 +487,7 @@ async def report(date_range: str | None = Query(None, alias="range"),
         "to": rng.last.isoformat() if rng.last else None,
         "timezone": settings.report_timezone,
         "counted_by": "converted" if s.by_event else "lead",
+        "total_leads": st["total_leads"],
         "leads": st["leads"], "meta_ad_leads": st["meta_leads"], "uploaded": st["uploaded"],
         "lead_sources": [{"source": r["source"], "label": r["label"], "leads": r["leads"],
                           "paid": r["paid"]} for r in st["lead_sources"]],
@@ -518,15 +519,24 @@ async def report(date_range: str | None = Query(None, alias="range"),
                                "paid_in_range": _money(r["revenue"])} for r in s.came_in],
         "cuisines_chosen": [{"cuisine": r["name"], "leads": r["count"], "paid": r["paid"]}
                             for r in s.cuisines_chosen],
-        "daily": [{"day": d["day"].isoformat(), "leads": d["leads"], "food_leads": d["food_leads"],
+        "daily": [{"day": d["day"].isoformat(), "total_leads": d["total_leads"],
+                   "leads": d["leads"], "food_leads": d["food_leads"],
                    "paid_orders": d["paid_orders"], "paid_revenue": _money(d["paid_revenue"]),
                    "completed_orders": d["completed_orders"], "revenue": _money(d["revenue"])}
                   for d in days],
         "daily_note": (f"daily lists the last {len(days)} days only" if capped else None),
         "meanings": {
-            "leads": "The food business's leads who first messaged the bot in the range, as the Dashboard counts them; conversion, funnel and cuisines are over these",
+            "total_leads": ("The Dashboard's Total leads: the leads who messaged plus the uploaded people"
+                            if st["counts_uploaded"] else
+                            "The Dashboard's Total leads: the same as leads (uploaded people are not counted)"),
+            "cost_per_lead": ("The Dashboard's CPL: ad spend / the leads this business's Meta ads brought"
+                              if st["counts_uploaded"] else "The Dashboard's CPL: ad spend / leads"),
+            "leads": "The food business's leads who first messaged the bot in the range; conversion, funnel and cuisines are over these",
             "food_leads": "The same as leads (kept for older readers)",
-            "uploaded": "People added from an uploaded list in the range: not leads (not in leads, conversion or cost per lead)",
+            "uploaded": ("People added from an uploaded list in the range: in total_leads, "
+                         "not in leads, conversion or cost per lead" if st["counts_uploaded"] else
+                         "People added from an uploaded list in the range: not leads "
+                         "(not in leads, conversion or cost per lead)"),
             "sft_enquiries": "Shero Food Training leads on the shared US number who never ordered food: not in leads, counted on SFT's own dashboard (sft_overview)",
             "paid_orders": "Real paid orders on the day paid (the business's own days); "
                            "test payments are not counted. paid_revenue: what they kept",

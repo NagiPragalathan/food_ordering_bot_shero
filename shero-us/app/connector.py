@@ -189,8 +189,9 @@ def _tools() -> MCPServer:
                                                  "lead: the leads who came in during the range")
                            ] = "converted") -> dict:
         """The Dashboard's figures for a date range, the same numbers as the
-        admin Dashboard and its Download report: leads (with Meta ad leads, food
-        leads and Shero Food Training enquiries), paid orders, revenue after
+        admin Dashboard and its Download report: total_leads (the
+        Total leads card), leads who messaged (with Meta ad leads, food leads
+        and Shero Food Training enquiries), paid orders, revenue after
         refunds, discounts, refunds, converted, lead conversion, repeat
         customers, ad spend and costs, the funnel, buyers by when they came in,
         and a day-by-day list. Dates are the business's own days (US: Pacific).

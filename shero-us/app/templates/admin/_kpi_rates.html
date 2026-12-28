@@ -3,11 +3,11 @@
    `kpi` is the dashboard's own card macro: kpi(key, title, value, sub, link,
    details, tone=). #}
 
-{% macro conversion_card(kpi, rate, new_label, link, notes=[], title='New customer conversion') %}
+{% macro conversion_card(kpi, rate, new_label, link, notes=[], title='New customer conversion', leads_word='leads') %}
 {% if rate %}
 {{ kpi('conversion', title, rate.text,
-       '%d %s ÷ %d leads · %s' | format(rate.part, new_label, rate.whole, rate.target_text), link,
-       [(new_label | capitalize ~ ' (first orders from new customers)', rate.part), ('÷ New leads', rate.whole),
+       '%d %s ÷ %d %s · %s' | format(rate.part, new_label, rate.whole, leads_word, rate.target_text), link,
+       [(new_label | capitalize ~ ' (first orders from new customers)', rate.part), ('÷ New ' ~ leads_word, rate.whole),
         ('= New customer conversion', rate.text), ('Target', rate.target_text | replace('target ', '') if rate.target is not none else '—'),
         ('Repeat orders are never counted here', '')] + notes,
        tone=rate.tone) }}
@@ -27,7 +27,7 @@
 {% endmacro %}
 
 {# The numbers shared every week: newest week first. #}
-{% macro weekly_table(weeks, new_label='new orders', repeat=true, title='Weekly KPIs') %}
+{% macro weekly_table(weeks, new_label='new orders', repeat=true, title='Weekly KPIs', leads_label='Leads') %}
 <section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-kpi-weeks>
   <header class="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
     <h2 class="text-sm font-semibold">{{ title }}</h2>
@@ -36,7 +36,7 @@
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-[11px] uppercase tracking-wide text-stone-400">
-        <tr><th class="px-5 py-2 font-medium">Week</th><th class="px-3 py-2 text-right font-medium">Leads</th>
+        <tr><th class="px-5 py-2 font-medium">Week</th><th class="px-3 py-2 text-right font-medium">{{ leads_label }}</th>
             <th class="px-3 py-2 text-right font-medium">{{ new_label | capitalize }}</th>
             <th class="px-3 py-2 text-right font-medium">Conversion</th><th class="px-3 py-2 text-right font-medium">Target</th>
             {% if repeat %}<th class="px-3 py-2 text-right font-medium">Repeat rate</th><th class="px-5 py-2 text-right font-medium">Target</th>{% endif %}</tr>

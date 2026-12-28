@@ -48,7 +48,11 @@ looking at daily:
   New Enquiries Funnel. SFT also has an **Uploaded Leads Funnel** for people
   from uploaded lists, who are not counted as leads.
 - On SFT, cost per lead is ad spend ÷ the leads from Meta ads (ad-form
-  uploads included). SMO US and SMO India still divide by every lead.
+  uploads included). SMO US does the same: ad spend ÷ the leads its own
+  Meta campaigns brought. SMO India divides by every lead.
+- On SMO US, **Total leads** counts everyone who came in: Meta ads, WhatsApp
+  and people from uploaded lists. New customer conversion and the New
+  Enquiries Funnel stay on the people who messaged (28 Dec 2026).
 
 A banner at the top lists any credentials still missing.
 
