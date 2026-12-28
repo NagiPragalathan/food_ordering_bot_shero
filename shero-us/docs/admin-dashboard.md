@@ -678,17 +678,21 @@ menu and Gallabox pick in `welcome_menu_chats`. Code: `services/welcome_menu.py`
 
 ### New customers' details
 
-The bot always asks a new customer for their name. **Ask for their email**
-decides whether it then asks for an email:
+The bot always asks a new customer for their name. **Their email** decides
+whether it then asks for an email:
 
-- **On** (the default): name, then email, then the menu.
-- **Off**: name, then straight to the menu. Nobody is asked for an email,
+- **Required** (the default): name, then email, then the menu.
+- **Optional (Skip button)**: name, then the email question with **Skip** beside
+  **Change name**. Skip (or typing "skip", "no", "later") goes straight to the menu,
+  and that customer is never asked again. An email they type is kept, and a bad one
+  is asked again, still with Skip.
+- **Don't ask**: name, then straight to the menu. Nobody is asked for an email,
   including customers who gave a name earlier but no email. Someone who was
   asked just before it was switched off is moved on by their next message
   (an email they type then is still kept).
 
 Payments, receipts and Zoho work without an email. Saved as
-`ASK_CUSTOMER_EMAIL` (`on` / `off`), and takes effect at once.
+`ASK_CUSTOMER_EMAIL` (`on` / `optional` / `off`), per business, and takes effect at once.
 
 ---
 

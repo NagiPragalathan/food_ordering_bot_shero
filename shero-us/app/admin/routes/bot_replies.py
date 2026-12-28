@@ -60,6 +60,8 @@ async def bot_replies_page(
         "message_check": _message_check(message) if message.strip() else None,
         "message_query": message,
         "asks_email": settings.asks_customer_email,
+        "email_mode": ("optional" if settings.email_skippable else
+                       "on" if settings.asks_customer_email else "off"),
         "welcome": welcome_menu.load(),
         "goes_to": welcome_menu.goes_to_options(),
         "sent_by": welcome_menu.SENT_BY,
@@ -114,14 +116,24 @@ async def save_email_question(
     session: AsyncSession = Depends(get_session),
     current_user: AdminUser = Depends(require_admin),
 ):
-    """Ask new customers for their email, or not (onboarding.handle_name)."""
-    asks = (await request.form()).get("ask_email") == "1"
-    await save_many(session, {"ASK_CUSTOMER_EMAIL": "on" if asks else "off"},
+    """Ask new customers for their email: required, optional (a Skip button)
+    or not at all (onboarding.handle_name)."""
+    chosen = (await request.form()).get("ask_email", "")
+    mode = {"1": "on"}.get(chosen, chosen)   # "1": the old checkbox
+    if mode not in EMAIL_MODES:
+        mode = "off"
+    await save_many(session, {"ASK_CUSTOMER_EMAIL": mode},
                     updated_by=current_user.email, allow_blank={"ASK_CUSTOMER_EMAIL"})
-    log.info("ask_email_saved", asks=asks, by=current_user.email)
-    return redirect(str(request.url_for("admin_bot_replies")), flash=("success", (
-        "The bot now asks new customers for their email." if asks else
-        "The bot no longer asks for an email: new customers go from their name to the menu.")))
+    log.info("ask_email_saved", mode=mode, by=current_user.email)
+    return redirect(str(request.url_for("admin_bot_replies")),
+                    flash=("success", EMAIL_MODES[mode]))
+
+
+EMAIL_MODES = {
+    "on": "The bot now asks new customers for their email before the menu.",
+    "optional": "The bot now asks for the email with a Skip button: skipping goes to the menu.",
+    "off": "The bot no longer asks for an email: new customers go from their name to the menu.",
+}
 
 
 @router.post("", name="admin_bot_replies_save")

@@ -10,7 +10,7 @@ Every step from section 1 of the spec, with where it lives in the code.
 |---|---|---|---|
 | 1-2 | Entry, returning check. A known customer's "hi" / "hello" / "menu" gets one message, the `shero_welcome_back` template: "Welcome back to Shero Home Food, {name}! 👋" with **Order Now** (opens https://www.shero.us/) and **Continue on WhatsApp** (carries on with the bot). The name comes from our own database, or from the Zoho record found by the phone number when ours has none | `START` | `onboarding.start` |
 | 3 | Ask name | `AWAIT_NAME` | `onboarding.handle_name` |
-| 4 | Ask email, with a **Change name** button. Skipped while **Ask for their email** is off on the Bot replies page: the name leads straight to step 5 | `AWAIT_EMAIL` | `onboarding.handle_email` |
+| 4 | Ask email, with a **Change name** button, plus **Skip** while the email is *Optional* on the Bot replies page (Skip, or typing "skip"/"no"/"later", goes to step 5). Skipped while it is *Don't ask*: the name leads straight to step 5 | `AWAIT_EMAIL` | `onboarding.handle_email` |
 | 5 | Main menu: the welcome template (`shero_welcome_back`, or `shero_welcome_ready` right after sign-up) with **Order Now** (the website) and **Continue on WhatsApp** (the ordering flow, from any step) | `MAIN_MENU` | `onboarding.handle_main_menu` |
 | 6 | Cuisine + Check Availability | `CUISINE_MENU` | `menu.handle_cuisine_menu` |
 | 6a | Check Availability | `AWAIT_AVAILABILITY_LOCATION` | `menu.handle_availability_location` |
@@ -131,6 +131,7 @@ is recognisable rather than misread. All defined in `prompts.py`.
 | `Continue on WhatsApp` | The welcome template's quick reply (its label comes back as the reply); goes on to ordering from any step |
 | `menu:talk` | Retired from the main menu; still honoured so a stale button works |
 | `email:change_name` | Change name, under the email question |
+| `email:skip` | Skip, under the email question while it is optional |
 | `link:new` | Get new link on the old separate message (still honoured); the `menu_link` template's quick reply arrives as the text "Get new link" |
 | `cuisine:<name>` | Cuisine choice |
 | `cuisine:check_availability` | Check Availability |

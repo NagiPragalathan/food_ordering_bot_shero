@@ -152,13 +152,19 @@
     <div class="space-y-3 p-5">
       <h2 class="text-sm font-semibold text-stone-900">New customers' details</h2>
       <p class="text-xs text-stone-500">The bot always asks a new customer for their name.</p>
-      <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-stone-200 p-3">
-        <input type="checkbox" name="ask_email" value="1" {% if asks_email %}checked{% endif %} class="mt-0.5 h-4 w-4 accent-brand-600">
+      <p class="text-sm font-medium text-stone-800">Their email</p>
+      {% for value, title, note in [
+           ("on", "Required", "After the name, the bot asks for an email and shows the menu once it has one."),
+           ("optional", "Optional (Skip button)", "The bot asks for the email with a Skip button; skipping goes straight to the menu and is never asked again."),
+           ("off", "Don't ask", "After the name, the bot goes straight to the menu and never asks for an email.")] %}
+      <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-stone-200 p-3 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50">
+        <input type="radio" name="ask_email" value="{{ value }}" {% if email_mode == value %}checked{% endif %} class="mt-0.5 h-4 w-4 accent-brand-600">
         <span>
-          <span class="block text-sm font-medium text-stone-800">Ask for their email</span>
-          <span class="block text-xs text-stone-500">{% if asks_email %}On: after the name, the bot asks for an email before the menu.{% else %}Off: after the name, the bot goes straight to the menu and never asks for an email.{% endif %}</span>
+          <span class="block text-sm font-medium text-stone-800">{{ title }}</span>
+          <span class="block text-xs text-stone-500">{{ note }}</span>
         </span>
       </label>
+      {% endfor %}
     </div>
     <div class="flex border-t border-stone-100 bg-stone-50 px-5 py-3">
       <button class="ml-auto rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save</button>

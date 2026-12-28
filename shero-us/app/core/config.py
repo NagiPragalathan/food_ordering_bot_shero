@@ -380,7 +380,8 @@ class Settings(BaseSettings):
     # buttons) as JSON. Admin page only. See services/welcome_menu.py.
     bot_welcome_menu: str = Field(default="", validation_alias="ADMIN_PAGE_ONLY_BOT_WELCOME_MENU")
     # Ask a new customer for their email after their name: "on" (also when
-    # nothing is saved) or "off". Bot replies page only, like the above.
+    # nothing is saved), "optional" (asked, with a Skip button) or "off".
+    # Bot replies page only, like the above.
     # See services/conversation/handlers/onboarding.py.
     ask_customer_email: str = Field(default="",
                                     validation_alias="ADMIN_PAGE_ONLY_ASK_CUSTOMER_EMAIL")
@@ -496,6 +497,16 @@ class Settings(BaseSettings):
     def asks_customer_email(self) -> bool:
         """Whether the bot asks new customers for their email (Bot replies page)."""
         return self.ask_customer_email.strip().lower() != "off"
+
+    @property
+    def email_skippable(self) -> bool:
+        """Asked with a Skip button (Bot replies page: "optional")."""
+        return self.ask_customer_email.strip().lower() == "optional"
+
+    @property
+    def email_required(self) -> bool:
+        """Asked, and no menu until a valid email is given."""
+        return self.asks_customer_email and not self.email_skippable
 
     @property
     def test_payments_on(self) -> bool:

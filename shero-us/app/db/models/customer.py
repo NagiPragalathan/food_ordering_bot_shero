@@ -77,8 +77,9 @@ class Customer(Base, UUIDPrimaryKey, Timestamps):
     @property
     def has_details(self) -> bool:
         """True once name and email are captured (spec steps 3-4); the name
-        alone while the Bot replies page has asking for the email off."""
-        return bool(self.name and (self.email or not settings.asks_customer_email))
+        alone while the Bot replies page has the email off or optional (a
+        customer who tapped Skip is never asked again)."""
+        return bool(self.name and (self.email or not settings.email_required))
 
     @property
     def greeting_name(self) -> str:

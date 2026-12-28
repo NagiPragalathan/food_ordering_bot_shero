@@ -18,6 +18,7 @@ from app.core import locale, tenants
 MENU_ORDER = "menu:order"
 MENU_TALK = "menu:talk"
 CHANGE_NAME = "email:change_name"
+SKIP_EMAIL = "email:skip"
 NEW_LINK = "link:new"
 CHECK_AVAILABILITY = "cuisine:check_availability"
 CUISINE_PREFIX = "cuisine:"
@@ -67,6 +68,13 @@ ASK_EMAIL = "Thanks {name}! What is your email ID? We will send your receipt the
 # Shown under the email question, so a mistyped name - or a greeting the bot
 # took as one - can be put right before anything else is asked.
 BTN_CHANGE_NAME = "Change name"
+# With the email optional (Bot replies page): the question says so, and Skip
+# goes straight to the menu.
+ASK_EMAIL_OPTIONAL = ("Thanks {name}! What is your email ID? We will send your receipt there. "
+                      "Not now? Tap *Skip*.")
+BTN_SKIP_EMAIL = "Skip"
+# Typed instead of tapped: these count as Skip too.
+SKIP_WORDS = frozenset({"skip", "no", "no email", "none", "later", "not now", "na", "n/a"})
 ASK_NAME_AGAIN = "No problem - what is your full name?"
 EMAIL_REASK = (
     "That does not look like a valid email address. "

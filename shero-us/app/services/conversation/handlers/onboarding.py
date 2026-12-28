@@ -50,7 +50,8 @@ async def handle_name(ctx: FlowContext) -> None:
         # Switched off on the Bot replies page: the name is all we ask.
         await _details_captured(ctx)
         return
-    await _ask_email(ctx, p.ASK_EMAIL.format(name=name))
+    question = p.ASK_EMAIL_OPTIONAL if settings.email_skippable else p.ASK_EMAIL
+    await _ask_email(ctx, question.format(name=name))
     ctx.goto(ConversationStep.AWAIT_EMAIL)
 
 
@@ -81,9 +82,13 @@ async def _ask_email(ctx: FlowContext, question: str) -> None:
 
     The name is echoed in the question ("Thanks Asha!"), which is exactly when
     somebody notices it is wrong - so the button sits right there, and again on
-    a re-ask, rather than only on the first try.
+    a re-ask, rather than only on the first try. With the email optional,
+    Skip sits beside it.
     """
-    await ctx.reply_buttons(question, [Button(p.CHANGE_NAME, p.BTN_CHANGE_NAME)])
+    buttons = [Button(p.CHANGE_NAME, p.BTN_CHANGE_NAME)]
+    if settings.email_skippable:
+        buttons.append(Button(p.SKIP_EMAIL, p.BTN_SKIP_EMAIL))
+    await ctx.reply_buttons(question, buttons)
 
 
 async def handle_email(ctx: FlowContext) -> None:
@@ -95,6 +100,11 @@ async def handle_email(ctx: FlowContext) -> None:
         ctx.goto(ConversationStep.AWAIT_NAME)
         return
 
+    if settings.email_skippable and _skipped(ctx):
+        log.info("email_skipped", customer_id=str(ctx.customer.id))
+        await _details_captured(ctx)
+        return
+
     email = clean_email(ctx.text)
     if email is None and settings.asks_customer_email:
         await _ask_email(ctx, p.EMAIL_REASK)
@@ -104,6 +114,13 @@ async def handle_email(ctx: FlowContext) -> None:
     # is still kept, and anything else moves them on without asking again.
     ctx.customer.email = email or ctx.customer.email
     await _details_captured(ctx)
+
+
+def _skipped(ctx: FlowContext) -> bool:
+    """Skip tapped, or typed ("skip", "no", "later")."""
+    if ctx.event.reply_id == p.SKIP_EMAIL:
+        return True
+    return (ctx.text or "").strip().lower().rstrip(".!") in p.SKIP_WORDS
 
 
 async def _details_captured(ctx: FlowContext) -> None:

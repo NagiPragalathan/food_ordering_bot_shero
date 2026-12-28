@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.db.models import AdminUser, ConversationStep, Customer, LeadStage
 from app.services.conversation import prompts as p
 from app.services.conversation.engine import handle_event
-from tests.conversation.test_happy_path import _state, bot, text  # noqa: F401
+from tests.conversation.test_happy_path import _state, bot, reply, text  # noqa: F401
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ async def test_the_switch_on_the_bot_replies_page(session, monkeypatch):
     client = TestClient(app, follow_redirects=False)
 
     page = client.get("/admin/bot-replies").text
-    assert "Ask for their email" in page and 'name="ask_email" value="1" checked' in page
+    assert "Their email" in page and 'name="ask_email" value="on" checked' in page
 
     assert client.post("/admin/bot-replies/email", data={}).status_code == 303
     assert not settings.asks_customer_email
@@ -89,3 +89,70 @@ async def test_the_switch_on_the_bot_replies_page(session, monkeypatch):
 
     client.post("/admin/bot-replies/email", data={"ask_email": "1"})
     assert settings.asks_customer_email
+
+    client.post("/admin/bot-replies/email", data={"ask_email": "optional"})
+    assert settings.email_skippable and not settings.email_required
+    assert 'value="optional" checked' in client.get("/admin/bot-replies").text
+
+    client.post("/admin/bot-replies/email", data={"ask_email": "rubbish"})
+    assert not settings.asks_customer_email
+
+
+# --- optional: asked, with a Skip button ------------------------------------------------------
+@pytest.fixture
+def optional(monkeypatch):
+    monkeypatch.setattr(settings, "ask_customer_email", "optional")
+
+
+async def test_optional_asks_with_skip_and_change_name(session, outlet, menu, bot, optional):
+    await handle_event(session, text("hi"))
+    await handle_event(session, text("Asha Menon"))
+
+    _, conversation = await _state(session)
+    assert conversation.step == ConversationStep.AWAIT_EMAIL
+    asked = bot.last()
+    assert asked.body == p.ASK_EMAIL_OPTIONAL.format(name="Asha Menon")
+    assert asked.payload["buttons"] == [(p.CHANGE_NAME, p.BTN_CHANGE_NAME),
+                                      (p.SKIP_EMAIL, p.BTN_SKIP_EMAIL)]
+
+
+@pytest.mark.parametrize("answer", [reply(p.SKIP_EMAIL), text("Skip"), text("no"), text("later")])
+async def test_skip_goes_to_the_menu_and_is_never_asked_again(session, outlet, menu, bot,
+                                                             optional, answer):
+    await handle_event(session, text("hi"))
+    await handle_event(session, text("Asha Menon"))
+    await handle_event(session, answer)
+
+    customer, conversation = await _state(session)
+    assert conversation.step == ConversationStep.MAIN_MENU
+    assert customer.email is None and customer.has_details
+    assert customer.lead_stage == LeadStage.DETAILS_CAPTURED
+
+    bot.clear()
+    await handle_event(session, text("hi"))
+    assert not any("email" in m.body.lower() for m in bot.sent)
+
+
+async def test_optional_still_keeps_an_email_and_re_asks_a_bad_one(session, outlet, menu, bot,
+                                                                  optional):
+    await handle_event(session, text("hi"))
+    await handle_event(session, text("Asha Menon"))
+    await handle_event(session, text("asha@"))
+    assert bot.last().body == p.EMAIL_REASK
+    assert (p.SKIP_EMAIL, p.BTN_SKIP_EMAIL) in bot.last().payload["buttons"]
+
+    await handle_event(session, text("asha@example.com"))
+    customer, conversation = await _state(session)
+    assert conversation.step == ConversationStep.MAIN_MENU
+    assert customer.email == "asha@example.com"
+
+
+async def test_required_never_shows_skip_and_skip_is_not_an_email(session, outlet, menu, bot,
+                                                                 monkeypatch):
+    monkeypatch.setattr(settings, "ask_customer_email", "on")
+    await handle_event(session, text("hi"))
+    await handle_event(session, text("Asha Menon"))
+    assert bot.last().payload["buttons"] == [(p.CHANGE_NAME, p.BTN_CHANGE_NAME)]
+    await handle_event(session, text("skip"))
+    _, conversation = await _state(session)
+    assert conversation.step == ConversationStep.AWAIT_EMAIL
