@@ -58,6 +58,25 @@ it looks in S&S India's database (only when S&S India uses the same account).
 Delivery and read receipts for messages S&S India sent are found the same
 way. Shiprocket has no webhook: its tracking job runs for both.
 
+## Its pages' files under /sns
+
+On india.shero.in, only `/sns/*` comes to this app. The site's root belongs to the
+Shero-India app, so `/media/x.jpg` there is a 404 and `/static/css/order.css` is
+that app's own, different, stylesheet. S&S India's pages (the menu link and the
+dashboard) therefore ask for their stylesheets, logo, favicons and dish photos under
+`/sns/...`. `tenants.own_path()` adds the prefix for a business running on
+another's channel. It is used by `static_url()` and by the menu's `image_url` /
+`thumb_url`. Shero US and SMO India keep their root paths.
+
+## Its menu
+
+On 28 Dec 2026, SMO India's own "Sweets & Snacks" cuisine was copied into S&S India,
+with its 20 categories (Chettinad, Andhra and Kerala sweets and snacks) and 191
+dishes, including photos, prices and codes. The cuisine is switched on in S&S India.
+In SMO India it is unchanged and still switched off. Kitchens are S&S India's own:
+the team adds them on its dashboard and gives them the Sweets & Snacks cuisine.
+Until one covers the customer's address, the bot has no menu to send.
+
 ## Setting it up
 
 1. `.env` on the server (see `.env.example`, Sweet & Snacks India section):

@@ -41,7 +41,7 @@ def test_its_sidebar_is_smo_indias_without_the_pos(admin):  # noqa: F811
 
 def test_every_link_on_an_sns_page_stays_in_sns(admin):  # noqa: F811
     page = admin.get("/sns/admin/menu").text
-    links = re.findall(r'href="(?:https?://[^/"]+)?(/(?!static/)[^"]*admin[^"]*)"',
+    links = re.findall(r'href="(?:https?://[^/"]+)?(/(?!(?:sns/)?static/)[^"]*admin[^"]*)"',
                        page.split("data-business-tabs")[0])
     assert len(links) > 10 and all(link.startswith("/sns/admin") for link in links)
     assert "S&amp;S India Admin" in page or "S&S India Admin" in page

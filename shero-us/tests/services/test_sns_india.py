@@ -339,3 +339,21 @@ async def test_its_orders_are_numbered_sns(session):
 
     with tenants.use(tenants.SNS):
         assert (await allocate_order_number(session)).startswith("SNS-")
+
+
+# --- its pages ask for their files under /sns ------------------------------------------------
+def test_its_pages_ask_for_files_under_its_own_prefix():
+    """india.shero.in's root is the Shero-India app: /media/x.jpg there is a 404."""
+    from app.templating import static_url
+
+    with tenants.use(tenants.SNS):
+        assert tenants.own_path("/media/abc.jpg") == "/sns/media/abc.jpg"
+        assert tenants.own_path("/media/thumb/abc.jpg") == "/sns/media/thumb/abc.jpg"
+        assert tenants.own_path("/sns/media/abc.jpg") == "/sns/media/abc.jpg"  # never twice
+        assert tenants.own_path("https://cdn.example/x.jpg") == "https://cdn.example/x.jpg"
+        assert tenants.own_path("") == ""
+        assert static_url("css/order.css").startswith("/sns/static/css/order.css?v=")
+    for tenant in (tenants.US, tenants.DST):  # served where the root is theirs: unchanged
+        with tenants.use(tenant):
+            assert tenants.own_path("/media/abc.jpg") == "/media/abc.jpg"
+            assert static_url("css/order.css").startswith("/static/css/order.css?v=")

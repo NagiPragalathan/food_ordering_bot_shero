@@ -83,6 +83,20 @@ def current() -> Tenant:
     return _current.get()
 
 
+def own_path(path: str) -> str:
+    """`path` (/static/..., /media/...) as the current page must ask for it.
+
+    A business that runs on another one's channel (S&S India) is served at
+    india.shero.in/sns, where the site's root belongs to the Shero-India app:
+    /media/x.jpg there is not ours (a 404), /sns/media/x.jpg is. So its pages
+    ask under their own prefix. The others keep the root path they always had.
+    """
+    tenant = current()
+    if tenant.channel_of and path.startswith("/") and not path.startswith(tenant.url_prefix + "/"):
+        return tenant.url_prefix + path
+    return path
+
+
 def by_key(key: str | None) -> Tenant | None:
     return BY_KEY.get((key or "").strip().lower())
 

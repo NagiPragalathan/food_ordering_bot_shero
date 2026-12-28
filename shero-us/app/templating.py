@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
 
-from app.core import locale
+from app.core import locale, tenants
 from app.core.config import settings
 from app.services import gtm
 
@@ -24,11 +24,15 @@ templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
 
 
 @cache
+def _digest(path: str) -> str:
+    return hashlib.sha256((STATIC_DIR / path).read_bytes()).hexdigest()[:12]
+
+
 def static_url(path: str) -> str:
     """`/static/<path>?v=<digest of the file>`: a new file after a deploy is a
-    new URL, so no phone keeps showing yesterday's stylesheet."""
-    digest = hashlib.sha256((STATIC_DIR / path).read_bytes()).hexdigest()[:12]
-    return f"/static/{path}?v={digest}"
+    new URL, so no phone keeps showing yesterday's stylesheet. Under the
+    business's own prefix where its site's root is not ours (tenants.own_path)."""
+    return tenants.own_path(f"/static/{path}?v={_digest(path)}")
 
 
 # Money, distances and postal codes in the business's own terms, on every

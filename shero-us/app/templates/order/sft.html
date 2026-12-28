@@ -17,7 +17,7 @@
 <header class="bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 text-white">
   <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-4">
     <div class="flex items-center gap-3">
-      <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="44" height="44"
+      <img src="{{ static_url('brand/shero-logo-192.png') }}" alt="Shero Home Food" width="44" height="44"
            class="h-11 w-11 rounded-xl bg-white shadow-sm">
       <div class="leading-tight">
         <p class="text-[15px] font-semibold">Shero Food Training</p>
@@ -272,7 +272,7 @@
     {% if state == 'pending' %}
     <span class="mx-auto block h-12 w-12 animate-spin rounded-full border-4 border-brand-100 border-t-brand-600"></span>
     {% else %}
-    <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="56" height="56" class="mx-auto h-14 w-14 rounded-xl">
+    <img src="{{ static_url('brand/shero-logo-192.png') }}" alt="Shero Home Food" width="56" height="56" class="mx-auto h-14 w-14 rounded-xl">
     {% endif %}
     <h1 class="mt-4 text-lg font-semibold">{{ title }}</h1>
     <p class="mt-2 text-sm text-stone-600">{{ message }}</p>

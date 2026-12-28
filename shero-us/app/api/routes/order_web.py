@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (BotFlowError, ConfigurationError,
                                  IntegrationError, PaymentError)
-from app.core import locale
+from app.core import locale, tenants
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import ConversationStep, Customer, DeliverySlot, LeadStage, OrderStage
@@ -165,10 +165,10 @@ async def menu_json(token: str, address: str | None = None,
                     # Empty for every row in the client's sheet today; the
                     # page falls back to a drawn placeholder rather than a
                     # broken image.
-                    "image_url": item.image_url or "",
+                    "image_url": tenants.own_path(item.image_url or ""),
                     # Card-sized copy for the list and the cart; image_url
                     # stays the full photo for the dish's own sheet.
-                    "thumb_url": media_thumbs.thumb_url(item.image_url),
+                    "thumb_url": tenants.own_path(media_thumbs.thumb_url(item.image_url)),
                     "description": item.description or "",
                     "category": category.name,
                     "cuisine": cuisine.name,
