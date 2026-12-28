@@ -38,6 +38,17 @@ looking at daily:
   against the targets in Settings → KPI targets. The **Weekly KPIs** table
   covers the last 8 weeks. See [kpis.md](kpis.md). Party Orders and SFT show
   the same cards.
+- **Run Rate** (above Cuisine contribution): this month's target, what is
+  achieved so far, the daily run rate, the month's projection and what is
+  still needed per day, with an orders chart and a revenue chart. It follows
+  the dates you picked when they fall inside one month; otherwise it shows
+  this month and says so. It replaced Target vs achievement and the small
+  Run rate card (22 Dec 2026). SFT has the same card for enrolments.
+- The three funnels sit in one row. The WhatsApp Funnel is now called the
+  New Enquiries Funnel. SFT also has an **Uploaded Leads Funnel** for people
+  from uploaded lists, who are not counted as leads.
+- On SFT, cost per lead is ad spend ÷ the leads from Meta ads (ad-form
+  uploads included). SMO US and SMO India still divide by every lead.
 
 A banner at the top lists any credentials still missing.
 

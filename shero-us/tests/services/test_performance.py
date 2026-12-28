@@ -10,9 +10,10 @@ from datetime import date
 from decimal import Decimal
 
 from app.core.config import settings
-from app.services import all_orders, performance, targets
+from app.services import all_orders, performance, rnr, targets
 from tests.services.test_all_orders import FIRST, LAST, _client, everything, legend, mix  # noqa: F401
 from tests.services.test_delivery_basis import QUERY, december  # noqa: F401
+from tests.services.test_rnr import _cell, card_of
 from tests.services.test_website_orders import api  # noqa: F401
 from tests.admin.test_dashboard_range import stat
 
@@ -26,7 +27,7 @@ async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion", "repeat-rate", "run-rate"]
+         "conversion", "repeat-rate"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
@@ -69,23 +70,26 @@ async def test_cuisine_contribution_is_largest_first_and_adds_up(session, everyt
 async def test_from_the_1st_the_target_is_the_whole_month(session, everything, monkeypatch):
     # Owner, 19 Dec 2026: "That Target should be constant because we show overall
     # month". December: 31 orders and $3,100.00; 1-15 Dec is measured against them,
-    # and the 15 days' share (15 orders, $1,500.00) is said underneath.
+    # on the RNR card (22 Dec 2026).
     monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
     block = _page(session)
-    goal = block.split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
-    orders = goal.split('data-target-row="orders"', 1)[1].split("</tr>", 1)[0]
-    revenue = goal.split('data-target-row="revenue"', 1)[1].split("</tr>", 1)[0]
-    assert "Dec target" in goal
-    assert ">31<" in orders and ">19<" in orders and "61%" in orders and "12 remaining" in orders
-    assert "$3100.00" in revenue and "$1295.82" in revenue and "42%" in revenue and "$1804.18 remaining" in revenue
-    assert "for the whole month" in goal and "15 of 31 days: 15 orders, $1500.00" in goal
-    assert "range=month" in goal
+    assert "data-target-achievement" not in block        # SFT's only now
+    card = card_of(block)
+    assert _cell(card, "target", "orders") == "31" and _cell(card, "target", "revenue") == "$3,100.00"
+    assert _cell(card, "actual", "orders") == "19 61.3% of target"
+    assert _cell(card, "actual", "revenue") == "$1,295.82 41.8% of target"
+    # The calculation behind SFT's card: what is left, and the 15 days' share.
+    lines = targets.for_range(FIRST, LAST, 19, Decimal("1295.82"), date(2026, 12, 21)).lines
+    assert [(line.achieved, line.gap, line.to_date) for line in lines] == \
+        [(61, 12, 15), (42, Decimal("1804.18"), Decimal("1500.00"))]
 
 
 async def test_no_target_says_where_to_set_one(session, everything, monkeypatch):
     monkeypatch.setattr(settings, "dashboard_targets", "")
     block = _page(session)
-    assert "data-target-unset" in block and "#targets" in block
+    card = card_of(block)
+    assert _cell(card, "target", "orders") == _cell(card, "target", "revenue") == "Not set"
+    assert "Set monthly targets in Settings" in card and "#targets" in card
 
 
 def test_a_month_running_to_today_gets_a_forecast():
@@ -152,17 +156,18 @@ def test_run_rate_holds_the_pace_against_the_month_target():
 
 async def test_the_card_shows_the_run_rate_for_this_month(session, everything, monkeypatch):
     monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"orders":31,"revenue":"3100"}}')
-    real = targets.for_range
-    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
-    goal = _page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0]
-    orders = goal.split('data-run-rate="orders"', 1)[1].split("</td>", 1)[0]
-    revenue = goal.split('data-run-rate="revenue"', 1)[1].split("</td>", 1)[0]
-    # 19 delivered in 14 finished days -> 42 by 31 Dec = 135% of 31; 1.4 a day, 12 more
-    # over 17 days left = 0.71 (under 1 a day: two decimals).
-    assert "42" in orders and "135%" in orders and "1.4/day</span>" in orders and "need 0.71" in orders
+    real = rnr.period
+    monkeypatch.setattr(rnr, "period", lambda rows, first, last, today, **k: real(
+        rows, first, last, date(2026, 12, 15), **k))
+    card = card_of(_page(session))
+    # 19 delivered in 14 finished days -> 42 by 31 Dec = 135.8% of 31; 12 more
+    # over 17 days left = 0.71.
+    assert _cell(card, "per-day", "orders") == "1.36 / day" and _cell(card, "projected", "orders") == "42"
+    assert _cell(card, "need", "orders") == "0.71 / day" and "135.8%" in _cell(card, "projected-pct", "orders")
     # $1295.82 in 14 days -> $2869.32 = 93% of $3100; need ($3100 - $1295.82) / 17.
-    assert "$2869.32" in revenue and "93%" in revenue and "$92.56/day" in revenue and "need $106.13" in revenue
-    assert "Run rate</th>" in goal and "Run rate: where we end by 31 Dec" in goal
+    assert _cell(card, "per-day", "revenue") == "$92.56 / day" and _cell(card, "projected", "revenue") == "$2,869.32"
+    assert _cell(card, "need", "revenue") == "$106.13 / day" and "92.6%" in _cell(card, "projected-pct", "revenue")
+    assert ">Run Rate</h2>" in card and "December 2026" in card and "14 of 31 Days Complete" in card
 
 
 def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
@@ -175,21 +180,25 @@ def test_run_rate_is_revenue_over_the_days_so_far_times_the_month():
     assert with_target.revenue_pct == 79      # 2365.30 / 3000
 
 
-async def test_the_run_rate_kpi_card(session, everything, monkeypatch):
-    """The Run rate card follows the dates picked (owner, 21 Dec 2026:
-    "filter wise"): revenue in them / their days * days in the month."""
-    monkeypatch.setattr(settings, "dashboard_targets", "")
-    block = _page(session)                       # 1-15 Dec: $1295.82 in 15 days
-    assert stat(block, "Run rate") == "$2678.03"  # 1295.82 / 15 * 31
-    card = block.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "$1295.82 ÷ 15 days × 31" in card and 'href="#target-achievement"' in card
-    assert 'id="target-achievement"' in block
-    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3000"}}')
-    card = _page(session).split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
-    assert "89% of $3000.00 target" in card
+async def test_the_small_run_rate_card_is_gone_and_its_figures_hold(session, everything):
+    """The small Run rate card is off SMO US (22 Dec 2026: the RNR card shows
+    it). Its formula stays, for SFT and Party Orders, and follows the dates
+    picked (owner, 21 Dec 2026: "filter wise"): revenue in them / their days *
+    days in the month."""
+    block = _page(session)
+    assert 'data-us-card="run-rate"' not in block and 'href="#rnr"' not in block and 'id="rnr"' in block
+
+    async def pace(first, last, months):
+        loaded = await all_orders.load(session, first, last)
+        t = all_orders.combine(loaded.rows, "all", first, last, loaded.prior).total
+        return targets.pace(first, last, t.completed, t.revenue, months, today=date(2026, 12, 31))
+    whole = await pace(FIRST, LAST, {})              # 1-15 Dec: $1295.82 in 15 days
+    assert (whole.revenue, whole.days_gone, whole.days_in_month) == (Decimal("1295.82"), 15, 31)
+    assert whole.revenue_rate == Decimal("2678.03")  # 1295.82 / 15 * 31
+    assert (await pace(FIRST, LAST, {"2026-12": {"revenue": "3000"}})).revenue_pct == 89
     # Other dates, other figures: 1-5 Dec has its own revenue and 5 days.
-    five = _page(session, "range=custom&from=2026-12-01&to=2026-12-05")
-    assert "÷ 5 days × 31" in five.split('data-us-card="run-rate"', 1)[1].split("</details>", 1)[0]
+    five = await pace(date(2026, 12, 1), date(2026, 12, 5), {})
+    assert five.days_gone == 5 and five.revenue != whole.revenue
 
 
 def test_the_targets_setting_reads_and_writes_safely():
@@ -274,6 +283,16 @@ async def test_the_website_channel_has_no_bot_figures(session, everything):
     block = _page(session, f"{QUERY}&channel=website")
     assert stat(block, "Delivered Orders") == "8" and stat(block, "Total leads") == "—"
     assert "data-conversion-funnel" not in block and "data-reorder-funnel" not in block
+
+
+async def test_the_three_funnels_share_a_row(session, everything):
+    from tests.admin.test_india_overview import check_funnels
+    check_funnels(_page(session))
+
+
+async def test_run_rate_comes_before_cuisine_contribution(session, everything):
+    from tests.admin.test_india_overview import check_run_rate_place
+    check_run_rate_place(_page(session))
 
 
 async def test_every_conversion_step_opens_its_leads(session, everything):
@@ -380,10 +399,11 @@ async def test_new_orders_card_and_two_rows(session, everything):
     assert rows == ["1", "2"]
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    # Six and six since the Run rate card (owner, 21 Dec 2026).
+    # Six and five: the small Run rate card is off (22 Dec 2026), the five fill the row.
+    assert "lg:grid-cols-6" in re.search(r'<div class="([^"]*)" data-kpi-row="2"', block).group(1)   # with Repeat rate
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders"]
     assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["repeat-orders", "revenue", "roas", "cost-per-order",
-                                                                "conversion", "repeat-rate", "run-rate"]
+                                                                "conversion", "repeat-rate"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
 
@@ -413,6 +433,8 @@ def test_the_kpi_order_keeps_known_cards_once_and_adds_new_ones_last():
     assert performance.kpi_order("") == performance.KPI_KEYS
     assert performance.kpi_order("roas, revenue,roas,unknown")[:2] == ["roas", "revenue"]
     assert sorted(performance.kpi_order("roas,revenue")) == sorted(performance.KPI_KEYS)
+    # An order saved while the small Run rate card was there still works (22 Dec 2026).
+    assert performance.kpi_order("run-rate,roas")[0] == "roas" and "run-rate" not in performance.kpi_order("run-rate,roas")
 
 
 async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
@@ -434,7 +456,7 @@ async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:6]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion", "repeat-rate", "run-rate"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion", "repeat-rate"]
     assert "data-kpi-arrange" in block and "/admin/kpi-order" in block
     # Only this dashboard's cards, each once; reset brings the default back.
     bad = client.post("/admin/kpi-order", json={"order": order[:-1] + ["revenue"]})
@@ -542,14 +564,17 @@ def test_a_metric_without_a_target_keeps_its_row():
     assert [line.days_ahead for line in us.lines] == [Decimal("-12.6"), Decimal("-10.1")]
 
 
-async def test_the_card_explains_its_numbers_on_hover(session, everything, monkeypatch):
+def test_the_card_explains_its_numbers_on_hover():
     """Owner, 21 Dec 2026: "hover on numbers to get indepth detail why that
-    number shows"."""
+    number shows": Target vs achievement, which SFT shows (SMO US and SMO India
+    have the RNR card), on SMO US's 1-15 Dec."""
     import html
-    monkeypatch.setattr(settings, "dashboard_targets", '{"2026-12":{"revenue":"3100"}}')
-    real = targets.for_range
-    monkeypatch.setattr(targets, "for_range", lambda *a, **k: real(*a[:4], date(2026, 12, 15), **k))
-    card = html.unescape(_page(session).split("data-target-achievement", 1)[1].split("data-day-wise", 1)[0])
+
+    from app.templating import templates
+    goal = targets.for_range(FIRST, LAST, 19, Decimal("1295.82"), date(2026, 12, 15),
+                             {"2026-12": {"revenue": "3100"}})
+    macros = templates.env.get_template("admin/_us_overview.html").module
+    card = html.unescape(str(macros.target_card(goal, lambda v: f"${v:.2f}", None, None, "")))
     assert "data-target-not-set" in card                                  # orders: no target, still a row
     assert 'title="December\'s whole-month target, as entered in Settings."' in card
     assert 'title="$1295.82 ÷ $3100.00 = 42%"' in card

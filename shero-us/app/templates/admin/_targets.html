@@ -1,4 +1,4 @@
-{# Settings page: monthly targets for the Dashboard's Target vs achievement.
+{# Settings page: monthly targets for the Dashboard's run rate (SFT: Target vs achievement).
    Saved by admin_targets_save (services/targets.py). `targets_card` from
    admin/routes/targets.py card(). #}
 {% set t_unit = targets_unit | default('Orders delivered') %}
@@ -7,7 +7,7 @@
   <header class="flex items-center justify-between gap-3 border-b border-stone-200 bg-stone-50 px-5 py-3">
     <div>
       <h2 class="text-sm font-semibold">Monthly targets</h2>
-      <p class="text-xs text-stone-500">What the Dashboard's Target vs achievement compares with: {{ t_unit | lower }} and revenue for each month, counted as that Dashboard counts them.</p>
+      <p class="text-xs text-stone-500">What the Dashboard's {{ targets_shown_in | default('Run Rate card') }} compares with: {{ t_unit | lower }} and revenue for each month, counted as that Dashboard counts them.</p>
     </div>
     <div class="flex shrink-0 items-center gap-2">
       <span class="whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold {{ 'bg-emerald-50 text-emerald-700' if targets_card.set else 'bg-stone-100 text-stone-600' }}">

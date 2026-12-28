@@ -16,15 +16,38 @@ def _block(html: str) -> str:
     return html.split("data-biz-cards", 1)[1].split("data-biz-details", 1)[0]
 
 
+def check_funnels(block: str):
+    """The three funnels by name, in this order, in one row (22 Dec 2026)."""
+    row = block.split("data-funnels>", 1)[1].split("<script>", 1)[0]
+    assert re.findall(r"<h2[^>]*>([^<]+)</h2>", row) == \
+        ["New Enquiries Funnel", "Reorder Funnel", "Uploaded Leads Funnel"]
+    assert "WhatsApp conversion funnel" not in block and "xl:grid-cols-3" in block
+
+
+def check_run_rate_place(block: str):
+    """Run Rate comes right after Customer mix, before Cuisine contribution
+    (22 Dec 2026), titled "Run Rate"."""
+    places = [block.index(k) for k in ("data-order-status", "data-customer-mix", "data-rnr>",
+                                       "data-cuisine-contribution", "data-day-wise")]
+    assert places == sorted(places)
+    assert re.search(r"<h2[^>]*>([^<]+)</h2>", block.split("data-rnr>", 1)[1]).group(1) == "Run Rate"
+
+
 def test_india_has_the_us_layout(admin, december):  # noqa: F811
     html = admin.get(PAGE).text
     block = _block(html)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion", "repeat-rate", "run-rate"]
+         "conversion", "repeat-rate"]
     for module in ("data-order-status", "data-customer-mix", "data-cuisine-contribution",
-                   "data-target-achievement", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
+                   "data-rnr>", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
         assert module in block, module
+    # The RNR card has the targets (22 Dec 2026): Target vs achievement is SFT's only.
+    assert "data-target-achievement" not in html and 'id="rnr"' in block
+    # Off since 22 Dec 2026: the small Run rate card and Buyers by month.
+    assert 'data-us-card="run-rate"' not in html and "data-came-in" not in html
+    check_funnels(block)
+    check_run_rate_place(block)
     # The rest of India's cards are below, once each; the old funnels are not repeated.
     more = html.split("data-biz-details", 1)[1]
     for key in ("lead-to-order", "unpaid", "kitchen", "to-deliver", "cancelled", "discounts", "dishes", "repeat"):
@@ -42,12 +65,12 @@ def test_india_modules_add_up_to_its_kpis(admin, december):  # noqa: F811
     status = block.split("data-order-status", 1)[1].split("data-customer-mix", 1)[0]
     assert "0 waiting for the kitchen · 1 at the kitchen · 0 out for delivery" in status
     assert "Not paid: 1 placed, never paid (₹183.00)" in status
-    mix = block.split("data-customer-mix", 1)[1].split("data-cuisine-contribution", 1)[0]
+    mix = block.split("data-customer-mix", 1)[1].split("data-rnr>", 1)[0]
     assert sum(int(n) for n in re.findall(r'<b class="tabular-nums">(\d+)</b>', mix)) == 2
     assert "booked order" in mix
     total = block.split("data-day-wise", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
     assert ">2<" in total and ">1<" in total and "₹502.00" in total       # booked, delivered, 240 + 262
-    cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-target-achievement", 1)[0]
+    cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-day-wise", 1)[0]
     assert "₹502.00" in cuisines
 
 
@@ -73,9 +96,10 @@ async def test_india_conversion_is_new_customers_first_orders_over_leads(admin, 
     assert short == f"{new} new orders ÷ {leads} leads · target 3%", short
     assert "of" in re.search(r"data-kpi-short>([^<]*)<",
                              block.split('data-us-card="repeat-rate"', 1)[1]).group(1)
-    # Two rows: six, then seven.
+    # Two rows: six, then six (the small Run rate card is off, 22 Dec 2026).
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 7
+    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 6
+    assert "lg:grid-cols-6" in block.split('data-kpi-row="2"', 1)[0][-200:]
     assert "data-kpi-weeks" in block
 
 
@@ -112,38 +136,42 @@ async def test_india_uploaded_leads_have_their_own_funnel(admin, december, sessi
 async def test_india_shows_this_month_s_run_rate_whatever_the_dates(admin, december, session,  # noqa: F811
                                                                     monkeypatch):
     """Owner, 21 Dec 2026: "Run Rate in SMO India?" - the Dashboard opens on
-    dates that cross months (no pace of their own): this month's run rate shows
-    under the card, from this month so far."""
-    from datetime import date, datetime
+    dates that cross months (no pace of their own): this month's run rate shows,
+    in the RNR card, from this month so far."""
+    from datetime import date, datetime, timedelta
     from decimal import Decimal
+    from types import SimpleNamespace
     from zoneinfo import ZoneInfo
 
     from app.admin.routes import dashboard
     from app.core import tenants
-    from app.core.config import settings
+    from app.core.config import settings_for
     from app.services import targets
+    from tests.services.test_rnr import _cell, card_of
     # This month so far, as India counts it: 1-15 Dec of the fixture = 1 delivered, Rs 502.
     with tenants.use(tenants.DST):
-        assert await dashboard._india_month(session, date(2026, 12, 1), date(2026, 12, 15)) == \
+        rows, _ = await dashboard._india_month_days(session, date(2026, 12, 1), date(2026, 12, 15))
+        assert (sum(d["figures"].completed for d in rows), sum(d["figures"].revenue for d in rows)) == \
             (1, Decimal("502.00"))
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     month = today.strftime("%Y-%m")
-    with tenants.use(tenants.DST):
-        monkeypatch.setattr(settings, "dashboard_targets", '{"%s":{"orders":30,"revenue":"9000"}}' % month)
+    monkeypatch.setattr(settings_for(tenants.DST), "dashboard_targets",
+                        '{"%s":{"orders":30,"revenue":"9000"}}' % month)
 
     async def so_far(session, first, last):
-        return 3, Decimal("1200")
-    monkeypatch.setattr(dashboard, "_india_month", so_far)
-    # PAGE is 1-15 Dec: dates with no pace of their own (they end before today).
-    box = _block(admin.get(PAGE).text).split("data-target-achievement", 1)[1]
-    run = box.split("data-month-run-rate", 1)[1].split("</section>", 1)[0]
-    want = targets.for_range(today.replace(day=1), today, 3, Decimal("1200"), today,
-                             {month: {"orders": 30, "revenue": Decimal("9000")}}).lines
-    orders = run.split('data-month-run-rate-row="orders"', 1)[1].split("</tr>", 1)[0]
-    revenue = run.split('data-month-run-rate-row="revenue"', 1)[1].split("</tr>", 1)[0]
-    assert f">{want[0].forecast}" in orders.replace("\n", "").replace(" ", "") and f"{want[0].run_rate_pct}%" in orders
-    assert f"{want[0].per_day}/day" in orders and ">3<" in orders
-    assert f"₹{want[1].forecast}" in revenue and "₹1200.00" in revenue
+        return [{"day": first, "figures": SimpleNamespace(completed=3, revenue=Decimal("1200"))}], None
+    monkeypatch.setattr(dashboard, "_india_month_days", so_far)
+    # The two months before this one: dates with no pace of their own.
+    last = today.replace(day=1) - timedelta(days=1)
+    first = last.replace(day=1) - timedelta(days=1)
+    card = card_of(admin.get(f"/dst/admin/?range=custom&from={first}&to={last}").text)
+    want = targets.month_pace(today, 3, Decimal("1200"), {month: {"orders": 30, "revenue": "9000"}})
+    assert _cell(card, "target", "orders") == "30" and _cell(card, "target", "revenue") == "₹9,000.00"
+    assert _cell(card, "actual", "orders") == "3 10.0% of target"
+    assert _cell(card, "actual", "revenue") == "₹1,200.00 13.3% of target"
+    assert _cell(card, "per-day", "orders") == f"{3 / want.days_gone:.2f} / day"
+    assert _cell(card, "projected", "revenue").replace(",", "") == f"₹{want.revenue_rate}"
+    assert round(float(_cell(card, "projected-pct", "orders").split("%")[0])) == want.orders_pct
 
 
 async def test_india_cuisine_is_the_menu_tab_of_most_of_the_order(session):
@@ -165,7 +193,7 @@ def test_india_customer_mix_shares_are_of_booked_orders(admin, december):  # noq
     """Seen locally 18 Dec 2026: 7 new of 11 booked read as 175% (divided by
     the 4 delivered). The two shares are of the booked orders and add up to 100%."""
     block = _block(admin.get(PAGE).text)
-    mix = block.split("data-customer-mix", 1)[1].split("data-cuisine-contribution", 1)[0]
+    mix = block.split("data-customer-mix", 1)[1].split("data-rnr>", 1)[0]
     shares = [float(x) for x in re.search(
         r'aria-label="New customers ([\d.]+)%, existing customers ([\d.]+)%"', mix).groups()]
     assert shares and abs(sum(shares) - 100) < 0.2 and all(x <= 100 for x in shares), shares

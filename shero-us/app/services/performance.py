@@ -7,7 +7,7 @@ modules at the top of the page, in the owner's layout.
   Cuisine          revenue and orders per cuisine
   Target           monthly targets (services/targets.py) against what was done
   Day-wise         ad spend, leads, CPL, booked, delivered, revenue, ROAS per day
-  Funnels          the WhatsApp conversion funnel and the reorder funnel, with the largest drop
+  Funnels          the new enquiries (WhatsApp), reorder and uploaded leads funnels, with the largest drop
 
 Every order figure is the whole US business's (services/all_orders.py:
 WhatsApp bot + shero.us website + party, delivery day, US Eastern), filtered
@@ -34,7 +34,7 @@ CENT = Decimal("0.01")
 # leads; "repeat-rate": customers who ordered again ÷ all who ever ordered
 # (client review, 28 Dec 2026; services/kpi_rates.py). A dashboard shows the ones it fills.
 KPI_KEYS = ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders",
-            "revenue", "roas", "cost-per-order", "conversion", "repeat-rate", "run-rate"]
+            "revenue", "roas", "cost-per-order", "conversion", "repeat-rate"]
 
 
 def kpi_order(saved: str | None) -> list[str]:
