@@ -1,8 +1,10 @@
 """Party Orders' admin page: /admin/party (each business's own), a dashboard
 of its own with its own sidebar (`side_nav`), one item per tab below.
 
-    Dashboard    the cards (open leads, waiting for payment, confirmed, revenue,
-                 discount, ad spend) for the chosen dates, the funnel cards
+    Dashboard    laid out as SMO India's (party/dashboard.py, _party_dashboard.html):
+                 the KPI cards with their Details for the chosen dates, the
+                 weekly KPIs, order status, customer mix, target vs actuals,
+                 cuisines, day-wise figures, the funnels; then the funnel cards
                  (lead to qualified, qualified to order, average order value,
                  repeat orders, executive conversion and response time,
                  retargeting recovery, paid orders by event type) for the
@@ -69,9 +71,9 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyEvent, PartyOrder
 from app.db.session import get_session
-from app.party import (config, coupons, delivery, editing, flow, imports, kitchen_views,
-                       loyalty, nudge_views, nudges, orders, payments, reports, rules,
-                       sending)
+from app.party import (config, coupons, dashboard, delivery, editing, flow, imports,
+                       kitchen_views, loyalty, nudge_views, nudges, orders, payments,
+                       reports, rules, sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import sessions as meal_sessions
@@ -82,7 +84,7 @@ from app.party import wa_templates
 from app.party import crm as party_crm
 from app.party.config import MODES, PartyConfigError
 from app.services import (customer_admin, google_ads, media, media_thumbs, promotions,
-                          settings_store)
+                          settings_store, targets)
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -187,8 +189,9 @@ def _shortcuts(today: date) -> dict[str, str]:
 
 
 # What the From/To dates filter on (?by=): the event (the kitchen's plan, the
-# default) or the day the order was paid (its conversion).
-DATE_BY = {"event": "Event date", "paid": "Paid date"}
+# default), the day the order was paid (its conversion), or the day the lead
+# came in (so the Dashboard's Total leads card can open its leads).
+DATE_BY = {"event": "Event date", "paid": "Paid date", "lead": "Lead came in"}
 
 
 def date_by(value: str | None) -> str:
@@ -196,9 +199,12 @@ def date_by(value: str | None) -> str:
 
 
 def _between(first: date | None, last: date | None, by: str = "event", tz=None) -> list:
-    """Party orders whose event (or payment, `by="paid"`, on local days in `tz`)
-    falls between the two dates, both included; an open end is no limit."""
+    """Party orders whose event (or payment, `by="paid"`, on local days in `tz`,
+    or first message, `by="lead"`) falls between the two dates, both included;
+    an open end is no limit."""
     where = []
+    if by == "lead":
+        return reports.created_between(first, last, tz)
     if by == "paid":
         def start(day: date) -> datetime:
             return datetime.combine(day, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
@@ -267,12 +273,10 @@ def ad_spend(cfg, first: date | None, last: date | None) -> dict:
             "entered": sorted(cfg.ad_spend.items(), reverse=True)}
 
 
-async def google_ads_cards(first: date | None, last: date | None, today: date,
-                           funnel: dict) -> dict | None:
-    """Google Ads' live figures for the dates, beside the party orders started
-    in them. None when Google Ads is not connected. The orders and revenue are
-    of every lead started in the dates, whichever way it came: nothing on a
-    WhatsApp chat says which ad was clicked."""
+async def google_ads_cards(first: date | None, last: date | None,
+                           today: date) -> dict | None:
+    """Google Ads' live figures for the dates; None when it is not connected.
+    What each lead and order cost is worked out in party/dashboard.py."""
     found = await google_ads.report(first, last, today)
     if found is None:
         return None
@@ -287,13 +291,9 @@ async def google_ads_cards(first: date | None, last: date | None, today: date,
         return money(found.spend / Decimal(str(count))) if count and found.spend else "—"
 
     return {
-        "report": found, "error": found.error, "money": money, "spend": money(found.spend),
+        "report": found, "error": found.error, "same": same, "money": money,
         "other": money(found.other) if found.other else "",
-        "per_click": each(found.clicks), "per_lead": each(funnel["leads"]),
-        "per_order": each(funnel["paid"]),
-        "roas": (f"{Decimal(funnel['takings']) / found.spend:.2f}x"
-                 if same and found.spend else "—"),
-        "takings": rules.show(funnel["takings"])}
+        "per_click": each(found.clicks)}
 
 
 async def _count(session, *conditions) -> int:
@@ -311,6 +311,7 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                      session: AsyncSession = Depends(get_session),
                      current_user: AdminUser = Depends(require_admin)):
     cfg = await config.load(session, fresh=True)
+    asked_by = by
     by = date_by(by)
     # No tab: the Dashboard. A list's own filters (a view, a search) are the Orders tab's.
     if tab not in TABS:
@@ -371,15 +372,31 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
 
     if tab in ("dashboard", "orders"):
         first, last = event_days(day_from, day_to)
+        if tab == "dashboard":
+            # The header's range (?range=today, 7, month ...), as SMO India's.
+            # From-To without ?range= are links from before it. The day paid
+            # is the usual basis; those older links meant the event date.
+            rng = periods.resolve(request.query_params.get("range")
+                                  or (periods.CUSTOM if first or last else None),
+                                  day_from, day_to, tz=cfg.timezone, default="all")
+            first, last = rng.first, rng.last
+            if asked_by not in DATE_BY:
+                by = "event" if (day_from or day_to) and not request.query_params.get(
+                    "range") else "paid"
+            context.update(rng=rng, presets=periods.PRESETS)
         between = _between(first, last, by, cfg.tz)
         open_ = PartyOrder.closed_at.is_(None)
+        # An unpaid order has no paid date: the Dashboard's open leads and
+        # stages then go by the day the lead came in, never a false 0.
+        open_by = "lead" if tab == "dashboard" and by == "paid" else by
+        open_between = _between(first, last, open_by, cfg.tz)
         # The Orders tab's stage chips count the kitchen it is filtered to.
         one_kitchen = _kitchen_filter(kitchen) if tab == "orders" else []
-        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *between,
+        stages = {stage: await _count(session, open_, PartyOrder.stage == stage, *open_between,
                                       *one_kitchen)
                   for stage in c.STAGES}
         context.update(
-            stages=stages, by=by, date_by=DATE_BY,
+            stages=stages, by=by, open_by=open_by, date_by=DATE_BY,
             # The date filter (event or paid date), kept on the page's
             # links and the CSV link; `by` only when it is not the default.
             days={"from": first.isoformat() if first else "",
@@ -435,27 +452,38 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
         # The funnel row (the owner's flow image): counted on the orders
         # started between the same dates, whatever the dates count by.
         funnel = await reports.funnel(session, first, last, cfg.tz)
+        # Google Ads spend, live when connected, else typed in by hand:
+        # admins only, never an executive.
+        gads = (await google_ads_cards(first, last, today)
+                if current_user.is_admin else None)
+        ads = ad_spend(cfg, first, last) if current_user.is_admin else None
+        context["dash"] = await dashboard.build(
+            session, cfg, first=first, last=last, by=by, real=real,
+            came=reports.created_between(first, last, cfg.tz), today=today, funnel=funnel,
+            gads=gads, ads=ads, page=request.query_params.get("days_page"))
         context.update(
+            days_url=lambda **kw: listing.url_with(
+                request, days_page=kw.get("page")) + "#day-wise",
             waiting=waiting, waiting_total=await _count(
                 session, open_, PartyOrder.needs_executive.is_(True)),
             upcoming=upcoming, upcoming_days=UPCOMING_DAYS,
             event_lines={row.number: orders.event_line(row) for row in upcoming},
             kpis={
-                "open": await _count(session, open_, PartyOrder.paid_at.is_(None), *between),
+                "open": await _count(session, open_, PartyOrder.paid_at.is_(None), *open_between),
                 "executive": await _count(session, open_, PartyOrder.needs_executive.is_(True),
-                                          *between),
+                                          *open_between),
                 "pending": await _count(session, open_, PartyOrder.paid_at.is_(None),
-                                        PartyOrder.payment_status == payments.LINK_SENT, *between),
+                                        PartyOrder.payment_status == payments.LINK_SENT, *open_between),
                 "confirmed": await _count(session, *real),
                 "revenue": rules.show(revenue),
                 "discount": rules.show(discount),
             },
-            funnel=funnel,
-            # Google Ads spend, live when connected, else typed in by hand:
-            # admins only, never an executive.
-            gads=(await google_ads_cards(first, last, today, funnel)
-                  if current_user.is_admin else None),
-            ads=ad_spend(cfg, first, last) if current_user.is_admin else None)
+            funnel=funnel, gads=gads, ads=ads)
+    elif tab == "settings":
+        context["target_months"] = [
+            {"key": key, "label": date.fromisoformat(f"{key}-01").strftime("%b %Y"),
+             "now": key == rules.today(cfg).strftime("%Y-%m"), **cfg.targets.get(key, {})}
+            for key in targets.form_months(rules.today(cfg))]
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
                                              lead_flow=lead_flow, page=page,
@@ -733,6 +761,43 @@ async def save_ad_spend(request: Request, session: AsyncSession = Depends(get_se
     shown = date.fromisoformat(f"{month}-01").strftime("%b %Y")
     return redirect(back, flash=("success", f"Saved the Google Ads spend for {shown}."
                                  if amount > 0 else f"Removed the Google Ads spend for {shown}."))
+
+
+@router.post("/targets", name="admin_party_targets")
+async def save_targets(request: Request, session: AsyncSession = Depends(get_session),
+                       current_user: AdminUser = Depends(require_admin)):
+    """Party Orders' own targets: paid orders and revenue for each month, and
+    the standing % for new customer conversion and repeat rate. An empty box
+    is no target; months the form does not show keep theirs. Admins only."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    cfg = await config.load(session, fresh=True)
+    back = _url(request, tab="settings") + "#targets"
+
+    def number(raw, name: str) -> Decimal | None:
+        if not str(raw or "").strip():
+            return None
+        try:
+            return _decimal(str(raw).replace("%", ""))
+        except (ValueError, InvalidOperation):
+            raise ValueError(f"{name}: {raw!r} is not a number") from None
+    try:
+        months = dict(cfg.targets)
+        for month, count, amount in zip(form.getlist("month"), form.getlist("orders"),
+                                        form.getlist("revenue")):
+            month = config.month_key(month)
+            months[month] = {"orders": number(count, f"{month} orders"),
+                             "revenue": number(amount, f"{month} revenue")}
+        await config.save(session, {
+            **cfg.model_dump(), "targets": months,
+            "target_conversion": number(form.get("target_conversion"), "Conversion"),
+            "target_repeat": number(form.get("target_repeat"), "Repeat rate")},
+            current_user.email)
+    except (PartyConfigError, ValueError) as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    log.info("party_targets_saved", by=current_user.email)
+    return redirect(back, flash=("success", "Targets saved. The Dashboard compares with them now."))
 
 
 @router.post("/google-ads", name="admin_party_google_ads")

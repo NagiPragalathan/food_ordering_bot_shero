@@ -19,7 +19,7 @@ from tests.party.test_admin import PAGE, _card, _settings_form
 NOW = datetime.now(timezone.utc)
 EVENT = date(2031, 3, 7)
 DAYS = "from=2031-03-07&to=2031-03-07"
-SPEND = "Ad spend (Google Ads, entered by hand)"
+SPEND = "Ad spend"
 
 
 def login(client, role: str | None) -> None:
@@ -61,7 +61,7 @@ async def test_admin_enters_monthly_spend_and_sees_the_months_the_dates_touch(
         "2031-02": Decimal("9000"), "2031-03": Decimal("150000"), "2031-04": Decimal("70000")}
 
     page = client.get(f"{PAGE}?{DAYS}").text
-    assert "data-party-ad-spend" in page
+    assert "data-party-ad-spend" in page and "Google Ads, entered by hand" in page
     assert _card(page, SPEND) == rules.show(150000) == "₹1,50,000"
     page = client.get(f"{PAGE}?from=2031-03-20&to=2031-04-02").text
     assert _card(page, SPEND) == rules.show(220000)

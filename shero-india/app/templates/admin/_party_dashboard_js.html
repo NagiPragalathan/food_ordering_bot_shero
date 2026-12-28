@@ -1,0 +1,78 @@
+{# Party Orders' Dashboard: the greeting, the date range panel, the cards'
+   Details, and the day-wise card, as on SMO India's Dashboard. #}
+<script>
+  // The viewer's own time of day; the server clock may be in another zone.
+  const h = new Date().getHours();
+  document.getElementById('greeting').textContent =
+    h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+
+  // Date range panel: a quick range drops the From-To from the link; a click
+  // outside or Escape closes the panel.
+  (function () {
+    const box = document.querySelector('[data-dashboard-range]');
+    if (!box) return;
+    box.querySelectorAll('[data-range-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        box.querySelectorAll('input[type=date]').forEach(function (i) { i.disabled = true; });
+      });
+    });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) box.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') box.open = false; });
+  })();
+</script>
+<script>
+  (function () {
+    // A card's Details panel: one open at a time; Escape or a click outside closes it.
+    function close(except) {
+      document.querySelectorAll('[data-kpi-details][open]').forEach(function (d) { if (d !== except) d.open = false; });
+    }
+    document.addEventListener('click', function (e) { close(e.target.closest('[data-kpi-details]')); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(null); });
+    // A panel that would run off the right edge moves left to stay on screen.
+    document.querySelectorAll('[data-kpi-details]').forEach(function (d) {
+      d.addEventListener('toggle', function () {
+        const panel = d.querySelector('[data-kpi-panel]');
+        if (!panel || !d.open) return;
+        panel.style.left = '0px';
+        const over = panel.getBoundingClientRect().right - (document.documentElement.clientWidth - 12);
+        if (over > 0) panel.style.left = (-over) + 'px';
+      });
+    });
+  })();
+</script>
+<script>
+  (function () {
+    // Day-wise: Table or Chart, remembered for the next visit.
+    const box = document.querySelector('[data-day-wise]');
+    if (!box) return;
+    function show(view) {
+      box.querySelectorAll('[data-day-view]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.dayView === view)); });
+      box.querySelectorAll('[data-day-panel]').forEach(function (p) { p.classList.toggle('hidden', p.dataset.dayPanel !== view); });
+      try { localStorage.setItem('shero.partyDayView', view); } catch (e) {}
+    }
+    box.querySelectorAll('[data-day-view]').forEach(function (b) { b.addEventListener('click', function () { show(b.dataset.dayView); }); });
+    let saved = null;
+    try { saved = localStorage.getItem('shero.partyDayView'); } catch (e) {}
+    if (saved === 'chart') show('chart');
+    // Fold: the card's body hides, its title stays; remembered for the next visit.
+    const fold = box.querySelector('[data-day-fold]'), body = box.querySelector('[data-day-body]');
+    function open(on) {
+      fold.setAttribute('aria-expanded', String(on));
+      body.classList.toggle('hidden', !on);
+      box.querySelector('[data-day-fold-icon] path').setAttribute('d', on ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6');
+      box.querySelector('[data-day-fold-label]').textContent = (on ? 'Hide' : 'Show') + ' day-wise performance';
+      box.querySelectorAll('[data-day-view]').forEach(function (b) { b.disabled = !on; b.classList.toggle('opacity-50', !on); });
+      try { localStorage.setItem('shero.partyDayOpen', on ? '1' : '0'); } catch (e) {}
+    }
+    function flip() { open(fold.getAttribute('aria-expanded') !== 'true'); }
+    fold.addEventListener('click', function (e) { e.stopPropagation(); flip(); });
+    // Anywhere on the card's title bar opens and closes it (owner, 18 Dec 2026),
+    // except the Chart / Table switch.
+    const bar = box.querySelector('header');
+    bar.classList.add('cursor-pointer', 'select-none');
+    bar.addEventListener('click', function (e) { if (!e.target.closest('[data-day-view]')) flip(); });
+    let was = null;
+    try { was = localStorage.getItem('shero.partyDayOpen'); } catch (e) {}
+    if (was === '0') open(false);
+  })();
+</script>

@@ -192,6 +192,35 @@ class PartyConfig(BaseModel):
     # Admins only: never shown to an executive (admin.py).
     ad_spend: dict[str, Decimal] = Field(default_factory=dict)
 
+    # The Dashboard's targets, Party Orders' own: each month's paid orders and
+    # revenue ({"2026-12": {"orders": 40, "revenue": 500000}}, either one
+    # optional), and the standing % for new customer conversion and repeat
+    # rate. None: no target is set, and the cards say so.
+    targets: dict[str, dict[str, Decimal | None]] = Field(default_factory=dict)
+    target_conversion: Decimal | None = Field(default=None, ge=0, le=100)
+    target_repeat: Decimal | None = Field(default=None, ge=0, le=100)
+
+    @field_validator("targets", mode="before")
+    @classmethod
+    def _targets(cls, value):
+        found = {}
+        for month, figures in (value or {}).items():
+            row = {}
+            for key in ("orders", "revenue"):
+                raw = (figures or {}).get(key)
+                if raw in (None, ""):
+                    continue
+                amount = Decimal(str(raw))
+                if not amount.is_finite() or amount < 0:
+                    raise ValueError("a target cannot be negative")
+                if key == "orders" and amount != amount.to_integral_value():
+                    raise ValueError("an orders target is a whole number")
+                if amount > 0:
+                    row[key] = amount
+            if row:
+                found[month_key(month)] = row
+        return found
+
     @field_validator("ad_spend", mode="before")
     @classmethod
     def _ad_spend(cls, value):

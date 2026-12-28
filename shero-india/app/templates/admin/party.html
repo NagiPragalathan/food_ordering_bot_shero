@@ -4,6 +4,13 @@
 {% block title %}{% if order is defined and order %}{{ order.number }}{% elif tabs is defined and tab in tabs %}{{ tabs[tab] }}{% else %}{{ party_name | default('Party orders') }}{% endif %}{% endblock %}
 {% block heading %}{{ party_name | default('Party orders') }}{% endblock %}
 {% block subheading %}
+{% if tab == 'dashboard' and rng is defined %}
+<p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
+  Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key not in ('custom', 'all') %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
+  {% if rng.key != 'all' %}· orders and revenue by {{ {'paid': 'the day paid', 'event': 'the event date', 'lead': 'the day the lead came in'}[by] }}
+  <a href="{{ url() }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>{% endif %}
+</p>
+{% else %}
 {% if channel is defined and channel.number %}
 <p class="mt-1 text-sm" data-party-number>
   <a href="{{ channel.chat_url }}" target="_blank" rel="noopener" title="Open this number in WhatsApp"
@@ -13,8 +20,77 @@
 </p>
 {% endif %}
 <p class="mt-1 text-sm text-stone-500">Event orders by quantity: WhatsApp for the name, the party page for the event, location and menu, Pay Now back on WhatsApp.</p>
+{% endif %}
 {% endblock %}
+{% block header_filters %}
+{% if tab == 'dashboard' and rng is defined %}
+{% set ranged = rng.key != 'all' %}
+{% if rng.key == 'custom' %}
+  {% set pill = (rng.first.strftime('%d %b') if rng.first else '…') ~ ' – ' ~ (rng.last.strftime('%d %b') if rng.last else '…') %}
+{% else %}{% set pill = rng.label %}{% endif %}
+<details class="group relative" data-dashboard-range>
+  <summary title="Date range for the dashboard's figures"
+           class="inline-flex cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold transition
+                  {{ 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100' if ranged else 'border-stone-300 bg-white text-stone-700 hover:bg-stone-50' }}">
+    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v3M16 3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z"/></svg>
+    <span data-range-pill>{{ pill }}</span>
+    {% if by != 'paid' %}<span class="font-medium opacity-70">· {{ date_by[by] }}</span>{% endif %}
+    <svg class="h-3 w-3 opacity-60 transition group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+  </summary>
+  {# Left-aligned on a phone (the pills wrap under the title), right-aligned from sm up. #}
+  <div class="absolute left-0 z-20 mt-2 w-[min(18rem,calc(100vw-2.5rem))] rounded-xl bg-white p-3 text-left text-xs shadow-lg ring-1 ring-stone-200 sm:left-auto sm:right-0">
+    {# Count by: links, so switching keeps the range (and the range form keeps this). #}
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Count by</p>
+    <div class="grid grid-cols-3 gap-1 rounded-lg bg-stone-100 p-1" role="group" aria-label="Count by" data-range-basis>
+      {% for key, label in date_by.items() %}
+      <a href="{{ url(by=key, **rng.query()) }}" {% if by == key %}aria-current="true"{% endif %}
+         class="rounded-md px-1 py-1.5 text-center font-semibold transition
+                {{ 'bg-white text-brand-700 shadow-sm ring-1 ring-stone-200' if by == key else 'text-stone-600 hover:text-stone-900' }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    <p class="mt-1.5 px-1 text-[11px] leading-snug text-stone-500">
+      {% if by == 'paid' %}Confirmed orders and revenue on the day they were paid.
+      {% elif by == 'event' %}Confirmed orders and revenue on the day of the event.
+      {% else %}Only leads who first messaged in the range, and what they went on to pay.{% endif %} Leads always count on the day they came in.
+    </p>
+    <div class="my-3 border-t border-stone-100"></div>
+  <form method="get" action="{{ request.url.path }}">
+    <input type="hidden" name="by" value="{{ by }}">
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Quick ranges</p>
+    <div class="grid grid-cols-2 gap-1.5">
+      {% for key, label in presets.items() %}
+      <button name="range" value="{{ key }}" data-range-preset {% if rng.key == key %}aria-pressed="true"{% endif %}
+              class="rounded-lg px-2.5 py-1.5 text-left font-semibold transition
+                     {{ 'bg-brand-600 text-white shadow-sm' if rng.key == key else 'bg-stone-50 text-stone-700 hover:bg-stone-100' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <div class="my-3 border-t border-stone-100"></div>
+    <p class="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-stone-500">Custom range</p>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="grid gap-1 font-medium text-stone-600">From
+        <input type="date" name="from" value="{{ rng.first.isoformat() if rng.key == 'custom' and rng.first else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+      <label class="grid gap-1 font-medium text-stone-600">To
+        <input type="date" name="to" value="{{ rng.last.isoformat() if rng.key == 'custom' and rng.last else '' }}"
+               class="w-full rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"></label>
+    </div>
+    <button name="range" value="custom"
+            class="mt-3 w-full rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Apply dates</button>
+    <p class="mt-2 px-1 text-[11px] text-stone-500">Dates are {{ rng.tz.split('/')[-1] | replace('_', ' ') }} time.</p>
+  </form>
+  </div>
+</details>
+{% endif %}
+{% endblock %}
+
 {% block actions %}
+  {% if tab == 'dashboard' and rng is defined %}
+  <a href="{{ url_for('admin_party_export') }}?view=paid&amp;from={{ days.from }}&amp;to={{ days.to }}&amp;by={{ by }}" data-party-download
+     title="The confirmed orders of these dates, as a CSV"
+     class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
+    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v12m0 0-4-4m4 4 4-4M4 20h16"/></svg>
+    Download orders</a>
+  {% endif %}
   {% if tab == 'orders' and not (order is defined and order) %}
   {# Party leads from a CSV (app/party/imports.py). #}
   <details class="relative" data-party-import>
@@ -529,187 +605,7 @@
 
 {# ====================================================================================== #}
 {% elif tab == 'dashboard' %}
-{# The dates the cards count (event, paid or lead date). #}
-<form method="get" action="{{ url() }}" class="mb-5 flex flex-wrap items-center gap-2" data-party-dashboard-dates>
-  <span class="inline-grid {% if date_by | length == 3 %}grid-cols-3{% else %}grid-cols-2{% endif %} gap-0.5 rounded-lg border border-stone-300 bg-white p-0.5 text-xs" role="radiogroup" aria-label="Count by">
-    {% for key, label in date_by.items() %}
-    <label class="cursor-pointer">
-      <input type="radio" name="by" value="{{ key }}" class="peer sr-only" {% if by == key %}checked{% endif %}
-             onchange="this.form.requestSubmit()">
-      <span class="block whitespace-nowrap rounded-md px-2.5 py-1 text-center font-semibold text-stone-500 transition hover:text-stone-900
-                   peer-checked:bg-brand-50 peer-checked:text-brand-700 peer-checked:ring-1 peer-checked:ring-brand-200
-                   peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40">{{ label }}</span>
-    </label>
-    {% endfor %}
-  </span>
-  <span class="inline-flex items-center gap-1.5">
-    <input type="date" name="from" value="{{ days.from }}" aria-label="{{ date_by[by] }} from" class="w-36 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-    <span class="text-xs text-stone-400">to</span>
-    <input type="date" name="to" value="{{ days.to }}" aria-label="{{ date_by[by] }} to" class="w-36 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-  </span>
-  <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Show</button>
-  {% if days.from or days.to %}<a href="{{ url(by=by if by != 'event' else '') }}" class="px-1 text-xs font-semibold text-stone-500 hover:text-stone-800">All dates</a>{% endif %}
-</form>
-
-<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-kpis>
-  {{ ui.stat('Open leads', kpis.open) }}
-  {{ ui.stat('Needs an executive', kpis.executive, tone='warn' if kpis.executive else 'default') }}
-  {{ ui.stat('Waiting for payment', kpis.pending) }}
-  {{ ui.stat('Confirmed orders', kpis.confirmed, tone='good') }}
-  {{ ui.stat('Revenue', kpis.revenue, 'paid, without test payments') }}
-</div>
-
-{# Discount for everyone; the Google Ads spend for admins only: `gads` (live,
-   services/google_ads.py) and `ads` (typed in by hand, per month) are None for
-   an executive. The hand-typed one shows while Google Ads is not connected or
-   does not answer. #}
-<div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-marketing>
-  {{ ui.stat('Discount given', kpis.discount, 'coupons and quotes, paid orders') }}
-  {% if gads and not gads.error %}
-  <div class="contents" data-party-google-ads>
-    {{ ui.stat('Ad spend (Google Ads)', gads.spend, 'live, ' ~ gads.report.first.strftime('%d %b %Y') ~ ' to ' ~ gads.report.last.strftime('%d %b %Y')) }}
-    {{ ui.stat('Cost per lead', gads.per_lead, 'spend ÷ ' ~ funnel.leads ~ ' leads started, from anywhere') }}
-    {{ ui.stat('Cost per order', gads.per_order, 'spend ÷ ' ~ funnel.paid ~ ' of those leads that paid') }}
-    {{ ui.stat('ROAS', gads.roas, gads.takings ~ ' from those orders ÷ spend') }}
-  </div>
-  {% elif ads is not none %}
-  <div data-party-ad-spend>
-    {{ ui.stat('Ad spend (Google Ads, entered by hand)', show(ads.total) if ads.months else '—',
-               ('whole months: ' ~ ads.months | join(', ')) if ads.months else 'none entered for these dates') }}
-  </div>
-  <details class="col-span-2 rounded-2xl border border-stone-200/70 bg-white p-4 text-sm shadow-card lg:col-span-3" data-party-ad-spend-form>
-    <summary class="cursor-pointer font-semibold text-stone-900">Enter Google Ads spend for a month</summary>
-    <form method="post" action="{{ url_for('admin_party_ad_spend') }}" class="mt-3 flex flex-wrap items-center gap-2">
-      <input type="month" name="month" required aria-label="Month" class="w-40 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-      <input name="amount" inputmode="decimal" placeholder="Amount in ₹ (0 removes it)" aria-label="Amount in rupees" class="w-52 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
-      <button class="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700">Save</button>
-    </form>
-    {% if ads.entered %}
-    <ul class="mt-3 grid gap-1 text-xs text-stone-600">
-      {% for month, amount in ads.entered %}<li><span class="tabular-nums">{{ month }}</span>: {{ show(amount) }}</li>{% endfor %}
-    </ul>
-    {% endif %}
-  </details>
-  {% if gads %}<p class="col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 lg:col-span-5" data-party-google-ads-error>Google Ads could not be read, so the spend entered by hand is shown. {{ gads.error }}</p>{% endif %}
-  {% endif %}
-</div>
-
-{% if gads and not gads.error %}
-<section class="mb-5 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-google-campaigns>
-  <div class="border-b border-stone-100 px-5 py-3">
-    <h2 class="font-semibold text-stone-900">Google Ads campaigns</h2>
-    <p class="mt-0.5 text-xs text-stone-500">{{ '{:,}'.format(gads.report.impressions) }} impressions · {{ '{:,}'.format(gads.report.clicks) }} clicks · {{ gads.per_click }} a click · conversions are Google's own count{% if gads.other %} · {{ gads.other }} more was spent on campaigns not counted here{% endif %}</p>
-  </div>
-  {% if gads.report.campaigns %}
-  <div class="overflow-x-auto">
-    <table class="w-full text-sm">
-      <thead class="text-left text-xs text-stone-500"><tr>
-        <th class="px-5 py-2 font-medium">Campaign</th>
-        {% for head in ('Spend', 'Impressions', 'Clicks', 'Conversions') %}<th class="px-5 py-2 text-right font-medium">{{ head }}</th>{% endfor %}
-      </tr></thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for row in gads.report.campaigns %}
-        <tr>
-          <td class="px-5 py-2.5 text-stone-800">{{ row.name }}</td>
-          <td class="px-5 py-2.5 text-right font-semibold tabular-nums">{{ gads.money(row.spend) }}</td>
-          <td class="px-5 py-2.5 text-right tabular-nums">{{ '{:,}'.format(row.impressions) }}</td>
-          <td class="px-5 py-2.5 text-right tabular-nums">{{ '{:,}'.format(row.clicks) }}</td>
-          <td class="px-5 py-2.5 text-right tabular-nums">{{ row.conversions | round(1) }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <p class="px-5 py-6 text-sm text-stone-500">No campaign ran in these dates.</p>
-  {% endif %}
-</section>
-{% endif %}
-
-{# The funnel (the owner's flow image), reports.funnel: counted on the orders
-   started between the dates, whatever the dates above count by. Each card
-   says how it is counted; "—" when there is nothing to divide by. #}
-<section class="mb-5" data-party-funnel>
-  <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-    <h2 class="text-sm font-semibold text-stone-900">Lead to order</h2>
-    <p class="text-xs text-stone-500">Orders started {% if days.from or days.to %}{{ days.from or 'from the first' }} to {{ days.to or 'today' }}{% else %}on any date{% endif %} · {{ funnel.leads }} lead{{ '' if funnel.leads == 1 else 's' }} · a test payment is not a paid order</p>
-  </div>
-  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-    {% for card in funnel.cards %}
-    <div class="grid" data-party-funnel-card="{{ card.key }}">{{ ui.stat(card.label, card.value, card.hint) }}</div>
-    {% endfor %}
-    <div class="rounded-2xl border border-stone-200 bg-white p-4 shadow-card sm:p-5" data-party-event-types>
-      <div class="text-[13px] font-medium text-stone-500">Paid orders by event type</div>
-      {% if funnel.event_types %}
-      <ul class="mt-1.5 grid gap-1 text-sm">
-        {% for name, count in funnel.event_types %}
-        <li class="flex justify-between gap-3"><span class="truncate text-stone-700">{{ name }}</span><span class="font-semibold tabular-nums text-stone-900">{{ count }}</span></li>
-        {% endfor %}
-      </ul>
-      {% else %}
-      <div class="mt-1.5 text-2xl font-semibold tracking-tight text-stone-900">—</div>
-      {% endif %}
-      <div class="mt-1 text-xs text-stone-500">paid orders started in these dates; past the top {{ funnel.top }}, Other</div>
-    </div>
-  </div>
-</section>
-
-<div class="mb-5 flex flex-wrap gap-1.5 text-xs" data-party-stages>
-  <span class="py-1 pr-1 font-medium text-stone-500">Open by stage:</span>
-  {% for stage, count in stages.items() %}{% if count %}
-  <a href="{{ url(tab='orders', view=stage, **days) }}" class="rounded-full bg-white px-2.5 py-1 text-stone-600 ring-1 ring-inset ring-stone-200 hover:ring-stone-300">{{ c.STAGES[stage] }} <b>{{ count }}</b></a>
-  {% endif %}{% else %}{% endfor %}
-  {% if not (stages.values() | select | list) %}<span class="py-1 text-stone-400">none</span>{% endif %}
-</div>
-
-<div class="grid gap-5 lg:grid-cols-2">
-  <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-waiting>
-    <div class="flex items-center justify-between border-b border-stone-100 px-5 py-3">
-      <h2 class="font-semibold text-stone-900">Needs an executive now</h2>
-      {% if waiting_total %}<a href="{{ url(tab='orders', view='executive') }}" class="text-xs font-semibold text-brand-700 hover:underline">All {{ waiting_total }}</a>{% endif %}
-    </div>
-    {% if waiting %}
-    <ul class="divide-y divide-stone-100 text-sm">
-      {% for o in waiting %}
-      <li class="flex items-start justify-between gap-3 px-5 py-3">
-        <div class="min-w-0">
-          <a href="{{ url(order=o.number) }}" class="font-semibold text-brand-700 hover:underline">{{ o.number }}</a>
-          <span class="text-stone-700">· {{ o.customer_name or o.profile_name or 'Unknown' }}</span>
-          <span class="block truncate text-xs text-stone-500">{{ o.executive_reason or c.STAGES.get(o.stage, o.stage) }}</span>
-        </div>
-        <span class="shrink-0 text-xs text-stone-500">{{ local(o.last_activity_at) }}</span>
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="px-5 py-6 text-sm text-stone-500">Nobody is waiting for the team.</p>
-    {% endif %}
-  </section>
-
-  <section class="rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-upcoming>
-    <div class="flex items-center justify-between border-b border-stone-100 px-5 py-3">
-      <h2 class="font-semibold text-stone-900">Paid events, next {{ upcoming_days }} days</h2>
-      <a href="{{ url(tab='orders', view='paid') }}" class="text-xs font-semibold text-brand-700 hover:underline">All confirmed</a>
-    </div>
-    {% if upcoming %}
-    <ul class="divide-y divide-stone-100 text-sm">
-      {% for o in upcoming %}
-      <li class="flex items-start justify-between gap-3 px-5 py-3">
-        <div class="min-w-0">
-          <a href="{{ url(order=o.number) }}" class="font-semibold text-brand-700 hover:underline">{{ o.number }}</a>
-          <span class="text-stone-700">· {{ o.customer_name or o.profile_name or 'Unknown' }}</span>
-          {% if o.test_payment %}{{ ui.badge('Test payment', 'warn') }}{% endif %}
-          <span class="block truncate text-xs text-stone-500">{{ event_lines[o.number] }}{% if o.outlet_name %} · {{ o.outlet_name }}{% endif %}</span>
-        </div>
-        {{ ui.badge(c.STAGES.get(o.stage, o.stage), stage_tone(o)) }}
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}
-    <p class="px-5 py-6 text-sm text-stone-500">No paid events in the next {{ upcoming_days }} days.</p>
-    {% endif %}
-  </section>
-</div>
+{% include "admin/_party_dashboard.html" %}
 
 {# ====================================================================================== #}
 {% elif tab == 'orders' %}
@@ -725,7 +621,7 @@
     <span class="flex flex-wrap items-center gap-1.5" data-party-dates>
       {# What the dates filter on: the event (default) or the day it was paid. #}
       {# White track with a border, like the inputs beside it: a grey track vanishes on the page background. #}
-      <span class="inline-grid grid-cols-2 gap-0.5 rounded-lg border border-stone-300 bg-white p-0.5 text-xs" role="radiogroup" aria-label="Filter dates by" data-party-date-by>
+      <span class="inline-grid grid-cols-3 gap-0.5 rounded-lg border border-stone-300 bg-white p-0.5 text-xs" role="radiogroup" aria-label="Filter dates by" data-party-date-by>
         {% for key, label in date_by.items() %}
         <label class="cursor-pointer">
           <input type="radio" name="by" value="{{ key }}" class="peer sr-only" {% if by == key %}checked{% endif %}
@@ -750,8 +646,8 @@
 
 <div class="mb-4 flex flex-wrap items-center gap-1.5 text-xs" data-party-day-shortcuts>
   {% set keep_by = by if by != 'event' else '' %}
-  <span class="font-medium text-stone-500">{{ 'Paid' if by == 'paid' else 'Event' }} day:</span>
-  {% for label, day in shortcuts.items() if not (by == 'paid' and label == 'Tomorrow') %}
+  <span class="font-medium text-stone-500">{{ {'paid': 'Paid', 'lead': 'Lead'}.get(by, 'Event') }} day:</span>
+  {% for label, day in shortcuts.items() if not (by != 'event' and label == 'Tomorrow') %}
   {% set on = days.from == day and days.to == day %}
   <a href="{{ url(tab='orders', view=view, q=query, by=keep_by, kitchen=kitchen_filter, **({} if on else {'from': day, 'to': day})) }}" class="rounded-full px-2.5 py-1 ring-1 ring-inset {% if on %}bg-brand-600 text-white ring-brand-600{% else %}bg-white text-stone-600 ring-stone-200 hover:ring-stone-300{% endif %}">{{ label }}</a>
   {% endfor %}
@@ -972,10 +868,38 @@
   <div class="lg:col-span-2"><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save settings</button></div>
 </form>
 
+{# Party Orders' own targets, for the Dashboard's Target vs actuals and the two
+   rate cards: admins only, a form of its own. #}
+{% if current_user.is_admin %}
+<div class="mt-5 scroll-mt-24" id="targets" data-party-targets>
+  {% call ui.card('Targets', 'What the Dashboard compares with. Orders and revenue are confirmed (paid) party orders, on the day paid. Leave a box empty for no target.') %}
+  {% set tbox = 'w-full min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-sm tabular-nums outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20' %}
+  <form method="post" action="{{ url_for('admin_party_targets') }}" class="grid gap-4">
+    <div class="grid gap-4 sm:grid-cols-2">
+      {{ field('New customer conversion target (%)', 'target_conversion', cfg.target_conversion if cfg.target_conversion is not none else '', 'New customers ÷ leads excluding uploads.') }}
+      {{ field('Repeat rate target (%)', 'target_repeat', cfg.target_repeat if cfg.target_repeat is not none else '', 'Customers with 2 or more paid party orders ÷ every customer who has paid.') }}
+    </div>
+    <div class="grid gap-2">
+      <div class="grid grid-cols-[6rem_1fr_1fr] gap-2 text-xs font-medium text-stone-600"><span>Month</span><span>Confirmed orders</span><span>Revenue (₹)</span></div>
+      {% for row in target_months %}
+      <div class="grid grid-cols-[6rem_1fr_1fr] items-center gap-2" data-target-month="{{ row.key }}">
+        <input type="hidden" name="month" value="{{ row.key }}">
+        <span class="text-sm {{ 'font-semibold text-stone-900' if row.now else 'text-stone-700' }}">{{ row.label }}{% if row.now %} <span class="text-[11px] font-normal text-brand-700">now</span>{% endif %}</span>
+        <input name="orders" value="{{ row.orders | int if row.orders else '' }}" inputmode="numeric" aria-label="{{ row.label }} confirmed orders target" class="{{ tbox }}">
+        <input name="revenue" value="{{ row.revenue if row.revenue else '' }}" inputmode="decimal" aria-label="{{ row.label }} revenue target" class="{{ tbox }}">
+      </div>
+      {% endfor %}
+    </div>
+    <div><button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save targets</button></div>
+  </form>
+  {% endcall %}
+</div>
+{% endif %}
+
 {# Google Ads: a form of its own (secrets are stored encrypted, apart from the
    settings above), for admins only, as the spend is. #}
 {% if current_user.is_admin %}
-<div class="mt-5" data-party-google-ads-settings>
+<div class="mt-5 scroll-mt-24" id="google-ads-settings" data-party-google-ads-settings>
   {% call ui.card('Google Ads', 'Shows live ad spend, cost per lead, cost per order and ROAS on the Dashboard tab. It only reads: it cannot change a campaign.') %}
   {% set connected = settings.google_ads_customer_id and settings.google_ads_credentials_json %}
   <form method="post" action="{{ url_for('admin_party_google_ads') }}" class="grid gap-4 lg:grid-cols-2">
@@ -1619,4 +1543,8 @@ document.addEventListener('click', function (event) {
 {% include "admin/_party_more.html" %}
 {% endif %}
 
+{% endblock %}
+
+{% block scripts %}
+{% if tab == 'dashboard' and rng is defined %}{% include "admin/_party_dashboard_js.html" %}{% endif %}
 {% endblock %}

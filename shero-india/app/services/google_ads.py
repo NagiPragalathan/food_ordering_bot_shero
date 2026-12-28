@@ -74,6 +74,8 @@ class Report:
     campaigns: list[Campaign] = field(default_factory=list)
     # Spend in the account that the campaign words left out.
     other: Decimal = Decimal("0")
+    # The counted campaigns' spend on each day (the ad account's own days).
+    by_day: dict[date, Decimal] = field(default_factory=dict)
     error: str | None = None
 
     @property
@@ -159,19 +161,27 @@ async def report(first: date | None, last: date | None, today: date) -> Report |
 
     try:
         rows = await _search(account, manager, raw, (
-            "SELECT campaign.id, campaign.name, customer.currency_code, metrics.cost_micros, "
-            "metrics.impressions, metrics.clicks, metrics.conversions FROM campaign "
+            "SELECT campaign.id, campaign.name, customer.currency_code, segments.date, "
+            "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM campaign "
             f"WHERE segments.date BETWEEN '{first.isoformat()}' AND '{last.isoformat()}'"))
+        # One row per campaign and day.
+        found: dict[str, Campaign] = {}
         for row in rows:
-            metrics = row.get("metrics") or {}
-            campaign = Campaign(
-                name=(row.get("campaign") or {}).get("name") or "",
-                spend=Decimal(str(metrics.get("costMicros") or 0)) / 1_000_000,
-                impressions=int(metrics.get("impressions") or 0),
-                clicks=int(metrics.get("clicks") or 0),
-                conversions=float(metrics.get("conversions") or 0))
+            metrics, about = row.get("metrics") or {}, row.get("campaign") or {}
+            name = about.get("name") or ""
+            campaign = found.setdefault(str(about.get("id") or name), Campaign(name=name))
+            spend = Decimal(str(metrics.get("costMicros") or 0)) / 1_000_000
+            campaign.spend += spend
+            campaign.impressions += int(metrics.get("impressions") or 0)
+            campaign.clicks += int(metrics.get("clicks") or 0)
+            campaign.conversions += float(metrics.get("conversions") or 0)
             result.currency = result.currency or (row.get("customer") or {}).get(
                 "currencyCode", "")
+            on = (row.get("segments") or {}).get("date")
+            if on and spend and matches(name):
+                on = date.fromisoformat(on)
+                result.by_day[on] = result.by_day.get(on, Decimal("0")) + spend
+        for campaign in found.values():
             if not campaign.spend and not campaign.impressions:
                 continue                # did not run in these dates
             if matches(campaign.name):

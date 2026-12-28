@@ -38,9 +38,11 @@ FIELDS = ("google_ads_customer_id", "google_ads_login_customer_id",
           "google_ads_campaign_match", "google_ads_credentials_json")
 
 
-def row(name, micros, clicks=0, impressions=100, conversions=0, currency="INR"):
+def row(name, micros, clicks=0, impressions=100, conversions=0, currency="INR",
+        day="2031-03-05"):
     # As Google's REST answers: 64-bit numbers are strings.
     return {"campaign": {"name": name}, "customer": {"currencyCode": currency},
+            "segments": {"date": day},
             "metrics": {"costMicros": str(micros), "clicks": str(clicks),
                         "impressions": str(impressions), "conversions": conversions}}
 
@@ -112,14 +114,14 @@ async def test_live_cards_and_campaigns(session, cfg, client, connected, google,
     login(client, "admin")
     page = client.get(f"{PAGE}?{DAYS}").text
 
-    assert _card(page, "Ad spend (Google Ads)") == rules.show(1500)
-    assert _card(page, "Cost per lead") == rules.show(750)
+    assert _card(page, "Ad spend") == rules.show(1500)
+    assert _card(page, "CPL") == rules.show(750)
     assert _card(page, "Cost per order") == rules.show(1500)
     assert _card(page, "ROAS") == "4.00x"
     assert "Party Chennai" in page and "CATERING leads" in page
     assert "Kitchen partners" not in page and "Party old" not in page
     assert rules.show(700) in page                      # said to be left out
-    assert "entered by hand" not in page
+    assert "Google Ads, live" in page and "entered by hand" not in page
 
     sent = search.calls.last.request
     assert sent.headers["authorization"] == "Bearer at"
@@ -148,7 +150,8 @@ async def test_a_failure_shows_the_hand_typed_spend_and_why(
                      "message": "x"}]}]}}])
     login(client, "admin")
     page = client.get(f"{PAGE}?{DAYS}").text
-    assert _card(page, "Ad spend (Google Ads, entered by hand)") == rules.show(9000)
+    assert _card(page, "Ad spend") == rules.show(9000)
+    assert "Google Ads, entered by hand" in page
     assert "data-party-google-ads-error" in page and "only Test access" in page
 
 
@@ -158,7 +161,7 @@ async def test_another_currency_is_never_shown_as_rupees(
     google.post(SEARCH).respond(json=[{"results": [row("Party", 20_000_000, currency="USD")]}])
     login(client, "admin")
     page = client.get(f"{PAGE}?{DAYS}").text
-    assert _card(page, "Ad spend (Google Ads)") == "USD 20.00"
+    assert _card(page, "Ad spend") == "USD 20.00"
     assert _card(page, "ROAS") == "—"
 
 
@@ -223,3 +226,35 @@ async def test_dates_to_come_and_a_network_failure(own, connected, google):
         google.post(SEARCH).mock(side_effect=httpx.ConnectTimeout("secret detail"))
         failed = await google_ads.report(None, None, date(2031, 4, 1))
     assert failed.error and "secret" not in failed.error
+
+
+async def test_a_campaigns_days_add_up_and_the_day_wise_table_shows_them(
+        session, cfg, client, connected, google, in_2031):
+    """Google answers one row a day: the campaign is one row, each day its own."""
+    await _orders(session)
+    google.post(SEARCH).respond(json=[{"results": [
+        row("Party Chennai", 1_000_000_000, 40, day="2031-03-05"),
+        row("Party Chennai", 500_000_000, 10, day="2031-03-08")]}])
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{DAYS}").text
+    assert _card(page, "Ad spend") == rules.show(1500)
+    campaigns = page.split("data-party-google-campaigns", 1)[1].split("</section>", 1)[0]
+    assert campaigns.count("Party Chennai") == 1 and rules.show(1500) in campaigns
+    fifth = page.split('data-day-row="2031-03-05"', 1)[1].split("</tr>", 1)[0]
+    assert rules.show(1000) in fifth and rules.show(500) in fifth      # spend, and CPL of 2 leads
+    assert rules.show(500) in page.split('data-day-row="2031-03-08"', 1)[1].split("</tr>", 1)[0]
+
+
+async def test_uploaded_people_are_leads_but_not_in_the_cpl(
+        session, cfg, client, connected, google, in_2031):
+    await _orders(session)
+    session.add(PartyOrder(
+        number="PO-GADS-UP", token="gads-up", whatsapp_number="919876522290", source="Upload: May",
+        created_at=datetime(2031, 3, 5, 6, tzinfo=timezone.utc),
+        last_activity_at=datetime(2031, 3, 6, tzinfo=timezone.utc)))
+    await session.flush()
+    google.post(SEARCH).respond(json=[{"results": [row("Party", 1_500_000_000)]}])
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{DAYS}").text
+    assert _card(page, "Total leads") == "3"
+    assert _card(page, "CPL") == rules.show(750)               # 1500 / 2, not / 3
