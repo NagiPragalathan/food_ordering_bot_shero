@@ -583,3 +583,47 @@ def test_the_card_explains_its_numbers_on_hover():
     assert "($3100.00 target − $1295.82 so far) ÷ 17 days left = $106.13 a day" in card
     # $1295.82 / $100 a day = 13.0 days of target in 14 finished days: 1.0 behind.
     assert "1.0 days behind" in card and 'data-days-ahead="revenue"' in card
+
+
+def _panel(block: str, card: str) -> str:
+    return block.split(f'data-us-card="{card}"', 1)[1].split("data-kpi-panel", 1)[1].split("</details>", 1)[0]
+
+
+def _rows(html: str) -> list[tuple[str, str]]:
+    return re.findall(r"<tr[^>]*><td[^>]*>([^<]*)</td><td[^>]*>([^<]*)</td>", html)
+
+
+async def test_the_leads_details_say_their_dates_and_add_up(session, everything):
+    """Client, 28 Dec 2026: "these details are not matching": a panel opened on
+    other dates was compared with the card, and it listed the total, its parts
+    and people who are not leads alike. The panel now names its dates, its
+    sources add up to its total, and who is not counted stands apart."""
+    from datetime import datetime, timezone
+    from app.db.models import Customer
+
+    for n, source in enumerate(["Meta Ad", "Meta Ad", "Meta Ad", "WhatsApp"]):
+        session.add(Customer(whatsapp_number=f"1301555200{n}", name=f"Lead {n}", lead_source=source,
+                             created_at=datetime(2026, 12, 5, 15, tzinfo=timezone.utc)))
+    await session.flush()
+    panel = _panel(_page(session), "leads")
+    assert re.search(r"data-kpi-panel-value>4<", panel)
+    assert re.search(r"data-kpi-dates>[^<]*Dec 2026", panel)
+    counted, aside = panel.split("data-kpi-asides", 1)
+    rows = _rows(counted)
+    assert [a for _, a in rows] == ["3 · 75%", "3", "0", "1 · 25%", "4"]
+    assert rows[-1] == ("= Total leads", "4")
+    assert counted.count('data-kpi-line="sub"') == 2
+    assert [n for n, _ in _rows(aside)][0] == "Uploaded people"
+
+
+async def test_each_details_total_is_the_card_s_number(session, everything):
+    block = _page(session)
+    for card, name in (("booked", "= Booked orders"), ("delivered", "= Delivered orders"), ("revenue", "= Revenue")):
+        panel = _panel(block, card)
+        assert dict(_rows(panel))[name] == re.search(r"data-kpi-panel-value>([^<]*)<", panel).group(1), card
+    rows = _rows(_panel(block, "delivered"))
+    assert sum(int(a) for _, a in rows[:-1]) == int(rows[-1][1])
+
+
+async def test_the_repeat_rate_details_do_not_claim_the_picked_dates(session, everything):
+    assert "data-kpi-dates>Full order history<" in _panel(_page(session), "repeat-rate")

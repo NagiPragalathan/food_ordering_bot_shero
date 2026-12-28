@@ -4,10 +4,37 @@
    delivery day, US Eastern. The website's copy of the bot's orders (its smo
    channel) is never added: it is the same orders. `us` comes from
    admin/routes/dashboard.py. #}
+{# The dates a card counts, for the head of its Details panel ("Last 7 days ·
+   22 Dec – 28 Dec 2026"). Pages without a `rng` show none. #}
+{% macro dates_line() %}
+{%- if rng is defined and rng -%}
+{{ rng.label }}
+{%- if rng.key != 'custom' and rng.first and rng.last %} · {{ rng.first.strftime('%d %b') ~ ' – ' if rng.first != rng.last else '' }}{{ rng.last.strftime('%d %b %Y') }}{% endif -%}
+{%- endif -%}
+{% endmacro %}
+
 {# One KPI card: every card the same height (the value and one short line,
    cut to one line). The card opens its list; "Details" opens the full
-   split-up in a panel over the page (Escape or a click outside closes it). #}
-{% macro kpi(key, label, value, short, href, details, tone='default') %}
+   split-up in a panel over the page (Escape or a click outside closes it).
+
+   The panel starts with the card's own number and the dates it counts, so it
+   can be read, or shared as a screenshot, on its own. `details` is a list of
+   (name, amount) or (name, amount, kind):
+     no kind   a plain row; a name starting "= " is the total, under a rule
+     'sub'     a part of the row above it, indented
+     'head'    a heading over the rows after it (no amount)
+     'aside'   not in the card's number: listed apart, under "Not counted"
+     amount '' a note, in small print under the figures
+   `dates` replaces the page's dates where a card counts others. #}
+{% macro kpi(key, label, value, short, href, details, tone='default', dates=none) %}
+{% set rows = [] %}{% set asides = [] %}{% set notes = [] %}
+{% for d in details %}
+{% set kind = d[2] if d | length > 2 else '' %}
+{% if kind == 'aside' %}{% set _ = asides.append(d) %}
+{% elif kind != 'head' and d[1] is string and d[1] == '' %}{% set _ = notes.append(d[0]) %}
+{% else %}{% set _ = rows.append((d[0], d[1], 'total' if d[0].startswith('= ') else kind)) %}{% endif %}
+{% endfor %}
+{% set when = dates if dates is not none else dates_line() %}
 <div class="relative h-full" data-us-card="{{ key }}">
   <a href="{{ href }}" class="flex h-full flex-col rounded-2xl border border-stone-200 bg-white p-4 pb-9 shadow-card transition hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 sm:p-5 sm:pb-10">
     {# Two lines kept for every label, so the values line up across a row. #}
@@ -21,12 +48,30 @@
   <details class="group absolute bottom-2 left-4 sm:left-5" data-kpi-details>
     <summary class="cursor-pointer list-none rounded-md text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Details</summary>
     <div class="absolute left-0 top-6 z-30 hidden w-[min(20rem,80vw)] rounded-xl group-open:block bg-white p-3 text-xs shadow-lg ring-1 ring-stone-200" role="dialog" aria-label="{{ label }}" data-kpi-panel>
-      <div class="mb-2 font-semibold text-stone-900">{{ label }}</div>
-      <table class="w-full">
-        {% for name, amount in details %}
-        <tr><td class="py-1 pr-3 text-stone-600">{{ name }}</td><td class="whitespace-nowrap py-1 text-right font-semibold tabular-nums text-stone-900">{{ amount }}</td></tr>
+      <div class="flex items-baseline justify-between gap-3 text-sm font-semibold text-stone-900">
+        <span>{{ label }}</span><span class="whitespace-nowrap tabular-nums" data-kpi-panel-value>{{ value }}</span>
+      </div>
+      {% if when %}<div class="mt-0.5 text-[11px] text-stone-500" data-kpi-dates>{{ when }}</div>{% endif %}
+      {% if rows %}
+      <table class="mt-2 w-full border-t border-stone-100">
+        {% for name, amount, kind in rows %}
+        <tr {% if kind %}data-kpi-line="{{ kind }}"{% endif %}><td class="py-1 pr-3 {{ {'total': 'border-t border-stone-200 font-semibold text-stone-900', 'sub': 'pl-4 text-stone-500', 'head': 'pt-2.5 font-semibold text-stone-500'}.get(kind, 'text-stone-600') }}">{{ name }}</td><td class="whitespace-nowrap py-1 text-right tabular-nums {{ {'total': 'border-t border-stone-200 font-semibold text-stone-900', 'sub': 'text-stone-500'}.get(kind, 'font-semibold text-stone-900') }}">{{ amount }}</td></tr>
         {% endfor %}
       </table>
+      {% endif %}
+      {% if asides %}
+      <div class="mt-2 rounded-lg bg-stone-50 px-2 py-1.5" data-kpi-asides>
+        <div class="text-[11px] font-semibold text-stone-500">Not counted</div>
+        <table class="w-full">
+          {% for d in asides %}
+          <tr><td class="py-0.5 pr-3 text-stone-500">{{ d[0] }}</td><td class="whitespace-nowrap py-0.5 text-right tabular-nums text-stone-500">{{ d[1] }}</td></tr>
+          {% endfor %}
+        </table>
+      </div>
+      {% endif %}
+      {% for note in notes %}
+      <p class="{{ 'mt-2' if loop.first else 'mt-1' }} text-[11px] leading-4 text-stone-500" data-kpi-note>{{ note }}</p>
+      {% endfor %}
     </div>
   </details>
 </div>

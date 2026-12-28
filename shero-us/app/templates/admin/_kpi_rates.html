@@ -23,7 +23,7 @@
        [('Customers who ordered 2 or more times', rate.part), ('÷ Every customer who has ever ordered', rate.whole),
         ('= Repeat rate', rate.text), ('Target', rate.target_text | replace('target ', '') if rate.target is not none else '—'),
         ('Full order history, not only the dates picked; matched on the phone number', '')] + notes,
-       tone=rate.tone) }}
+       tone=rate.tone, dates='Full order history') }}
 {% endmacro %}
 
 {# The numbers shared every week: newest week first. #}

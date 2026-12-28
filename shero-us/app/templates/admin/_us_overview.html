@@ -90,30 +90,39 @@
   {% if p.bot %}
   {% set lead_split = [] %}{% for r in stats.lead_sources %}{% set _ = lead_split.append(('%s %d' | format(r.source, r.leads))) %}{% endfor %}
   {% set lead_more = ['campaign split unavailable (Meta)' if stats.meta_split_unknown else '%d from our campaigns' | format(stats.meta_leads)] %}
-  {% set src = [] %}{% for r in stats.lead_sources %}{% set _ = src.append((r.label, r.leads)) %}{% endfor %}
+  {# The sources add up to the total; the Meta ads row splits into our own
+     campaigns and another business's on the same number. #}
+  {% set src = [] %}
+  {% for r in stats.lead_sources %}
+    {% set _ = src.append((r.label, '%d · %.0f%%' | format(r.leads, 100 * r.leads / k.leads) if k.leads else r.leads)) %}
+    {% if r.source == 'Meta Ad' and not stats.meta_split_unknown and stats.meta_leads <= r.leads %}
+      {% set _ = src.append(('from our campaigns', stats.meta_leads, 'sub')) %}
+      {% set _ = src.append(("from another business's campaigns", r.leads - stats.meta_leads, 'sub')) %}
+    {% endif %}
+  {% endfor %}
   {% set _ = cards.update({'leads': kpi('leads', 'Total leads', k.leads,
          ['SMO %d · Website —' | format(k.leads), lead_split | join(' · '), lead_more | join(' · ')] | select | join('\n'),
          url_for('admin_customers') ~ '?' ~ us.leads_query,
-         [('WhatsApp bot (SMO)', k.leads), ('Website: not reported to the dashboard', '—')] + src
+         src + [('= Total leads', k.leads),
+                ('Uploaded people', stats.uploaded, 'aside'), ('Website leads (not sent to the dashboard)', '—', 'aside')]
          + ([("Campaign split unavailable: Meta's ad list could not be read; it is tried again every 10 minutes", '')]
-            if stats.meta_split_unknown else [('From our Meta campaigns', stats.meta_leads)])
-         + [('Uploaded people, not counted', stats.uploaded)], tone='accent')}) %}
+            if stats.meta_split_unknown else []), tone='accent')}) %}
   {% else %}
   {% set _ = cards.update({'leads': kpi('leads', 'Total leads', '—', bot_only, url_for('admin_customers') ~ '?' ~ us.leads_query,
          [('Leads are the WhatsApp bot\'s; the website reports none to the dashboard', '')])}) %}
   {% endif %}
   {% set _ = cards.update({'cpl': kpi('cpl', 'CPL', money(k.cpl) if k.cpl is not none else '—', 'ad spend ÷ total leads' if p.bot else bot_only, '#meta-campaigns',
          [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ total leads', k.leads if k.leads is not none else '—'),
-          ('Cost per lead', money(k.cpl) if k.cpl is not none else '—')])}) %}
+          ('= Cost per lead', money(k.cpl) if k.cpl is not none else '—')])}) %}
   {% set _ = cards.update({'booked': kpi('booked', 'Booked Orders', k.booked, 'every order placed', orders_url,
-         [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled),
+         [('Delivered', k.delivered), ('Open', us.combined.total.open), ('Cancelled', us.combined.total.cancelled), ('= Booked orders', k.booked),
           ('Completed on the day delivered; open and cancelled on the day placed (US Eastern)', '')]
-         + ([('Paid by (WhatsApp orders paid in these dates)', '')] + p.paid_by if p.paid_by else []))}) %}
+         + ([('Paid by (WhatsApp orders paid in these dates)', '', 'head')] + p.paid_by if p.paid_by else []))}) %}
   {% set _ = cards.update({'delivered': kpi('delivered', 'Delivered Orders', k.delivered,
          ('SMO %d · Web %d · Party %d' | format(us.combined.by_channel.smo.completed, us.combined.by_channel.website.completed, us.combined.by_channel.party.completed)) if us.channel == 'all' else 'paid and delivered',
          orders_url ~ '&bucket=completed',
          [('WhatsApp (SMO)', us.combined.by_channel.smo.completed), ('Website', us.combined.by_channel.website.completed),
-          ('Party', us.combined.by_channel.party.completed), ('Counted on the day delivered, US Eastern', '')])}) %}
+          ('Party', us.combined.by_channel.party.completed), ('= Delivered orders', k.delivered), ('Counted on the day delivered, US Eastern', '')])}) %}
   {% set t = us.combined.total %}
   {# New and repeat orders (owner, 18 Dec 2026): delivered orders of a
      customer's first order ever, or of one who had ordered before; any
@@ -133,12 +142,14 @@
           ('First-ever orders (new customers)', t.new_customers),
           ('Any channel, matched on the last 10 digits of the phone', '')], tone='accent')}) %}
   {% set _ = cards.update({'revenue': kpi('revenue', 'Revenue', money(k.revenue), 'incl. tips %s' | format(money(t.tips)), orders_url ~ '&bucket=completed',
-         [('What customers paid (delivered orders)', money(t.revenue)), ('Tips', money(t.tips)), ('Without tips', money(t.revenue_without_tips))]
-         + ([('WhatsApp (SMO)', money(us.combined.by_channel.smo.revenue)), ('Website', money(us.combined.by_channel.website.revenue)),
-             ('Party', money(us.combined.by_channel.party.revenue))] if us.channel == 'all' else []), tone='good')}) %}
+         ([('WhatsApp (SMO)', money(us.combined.by_channel.smo.revenue)), ('Website', money(us.combined.by_channel.website.revenue)),
+             ('Party', money(us.combined.by_channel.party.revenue)), ('= Revenue', money(t.revenue))] if us.channel == 'all' else [('Revenue', money(t.revenue))])
+         + [('of which tips', money(t.tips), 'sub'), ('without tips', money(t.revenue_without_tips), 'sub'),
+            ('What customers paid for delivered orders', '')], tone='good')}) %}
   {% set _ = cards.update({'roas': kpi('roas', 'ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—',
          'revenue ÷ ad spend' if p.bot else bot_only, '#meta-campaigns',
          [('Revenue (every channel shown)', money(k.revenue)), ('÷ Meta ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'),
+          ('= ROAS', ('%.2f×' | format(k.roas | float)) if k.roas is not none else '—'),
           ('Website and party revenue are counted against the bot\'s ads too', '')])}) %}
   {# Cost per order (owner, 18 Dec 2026: the card from before, back): the
      bot's ad spend over the bot's own delivered orders. #}
@@ -146,7 +157,7 @@
   {% set _ = cards.update({'cost-per-order': kpi('cost-per-order', 'Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—',
          ('ad spend ÷ %d WhatsApp delivered' | format(bot_done)) if p.bot else bot_only, '#meta-campaigns',
          [('Ad spend', money(k.ad_spend) if k.ad_spend is not none else '—'), ('÷ WhatsApp bot (SMO) delivered orders', bot_done),
-          ('Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—'),
+          ('= Cost per order', money(k.cost_per_order) if k.cost_per_order is not none else '—'),
           ('Website and party orders are left out: the ads are the bot\'s', '')])}) %}
   {# New customer conversion and repeat rate (client review, 28 Dec 2026), the
      two core KPIs with CPL: services/kpi_rates.py via dashboard.kpi_block. #}
