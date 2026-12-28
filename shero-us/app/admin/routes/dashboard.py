@@ -333,7 +333,9 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     status.update(open_note=extra["open_note"], cancelled_note=extra["cancelled_note"],
                   more_notes=extra["more_notes"])
     user = getattr(request.state, "admin_user", None)
+    rates = await kpi_block(session, combined, channel, stats.get("leads") if bot else None, today)
     return {
+        "rates": rates,
         "links": extra["links"], "words": extra["words"], "channel_names": extra["channel_names"],
         # The KPI cards in the team's order; admins may rearrange them.
         "kpi_order": performance.kpi_order(settings.dashboard_kpi_order),
@@ -356,6 +358,38 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "uploaded_funnel": performance.funnel(
             uploaded_rows, (lambda row: came(row) + "&origin=uploaded") if came else None),
         "by_event": by_event,
+    }
+
+
+async def kpi_block(session: AsyncSession, combined, channel: str, leads: int | None,
+                    today) -> dict:
+    """New customer conversion and repeat rate (services/kpi_rates.py), each
+    against its target, and the same two for each of the last weeks.
+
+    Conversion: the WhatsApp bot's first orders from new customers in these
+    dates / its leads in them (SMO US: the bot's delivered first-ever orders,
+    any channel's history; India: first paid orders). Repeat rate: the whole
+    order history, not these dates."""
+    from app.services import kpi_rates
+
+    goal = kpi_rates.targets().get("smo", {})
+    if channel == "india":
+        new = combined.total.new_customers
+    else:
+        smo = combined.by_channel.get("smo")
+        new = smo.new_customers if smo is not None else 0
+    history = await kpi_rates.smo_history(session)
+    zone = settings.order_timezone if metrics.on_delivery() else settings.report_timezone
+    first, last = kpi_rates.weeks_span(today)
+    span = periods.resolve("custom", first.isoformat(), last.isoformat(), tz=settings.report_timezone)
+    leads_by_day = {d["day"]: d["leads"] for d in await metrics.daily(session, span)}
+    return {
+        "conversion": kpi_rates.Rate(new, leads, goal.get("conversion")) if leads is not None else None,
+        "repeat": kpi_rates.repeat_rate(history, goal.get("repeat")),
+        "weeks": kpi_rates.weekly(history, leads_by_day, zone=zone, today=today,
+                                  conversion_target=goal.get("conversion"),
+                                  repeat_target=goal.get("repeat")),
+        "unit": "delivered" if metrics.on_delivery() else "paid",
     }
 
 

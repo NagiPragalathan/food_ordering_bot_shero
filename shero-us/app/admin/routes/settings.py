@@ -85,6 +85,7 @@ async def _settings_page(request: Request, session: AsyncSession, current_user: 
         # The Monthly targets card (admin/routes/targets.py): each business its
         # own (SMO US and SMO India both have Target vs achievement).
         "targets_card": target_routes.card(),
+        "kpi_targets_card": target_routes.kpi_card(),
         # DST India pays through Razorpay; Shero US's page has no such card.
         "razorpay": razorpay_card() if payment_gateway.uses_razorpay() else None,
         # DST India's own CRM (Lead Pipeline & Tracker); Shero US has Zoho only.

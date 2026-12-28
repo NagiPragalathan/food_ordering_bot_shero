@@ -12,6 +12,7 @@ Start here.
 | [sft-bot.md](sft-bot.md) | Shero Food Training: the course's WhatsApp journey, team hand-overs, follow-ups, Zoho tags, going live |
 | [kitchen-payouts.md](kitchen-payouts.md) | Splitting each order between its kitchen partner and Shero, and the orders with each side's amount |
 | [admin-dashboard.md](admin-dashboard.md) | Running the bot day to day: menu, import, orders, settings |
+| [kpis.md](kpis.md) | New customer conversion % and repeat rate % on every dashboard: how each is worked out, the targets, the weekly table |
 | [dst-india.md](dst-india.md) | DST India, the second business: its own tab, database, Razorpay payments and own delivery staff; setting it up |
 | [sns-india.md](sns-india.md) | Sweet & Snacks India, the third business: SMO India's flow with its own menu and kitchens, on SMO India's number; setting it up |
 | [analytics-gtm.md](analytics-gtm.md) | Google Tag Manager on the customer pages: which pages, the setting, turning it off |

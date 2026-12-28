@@ -159,14 +159,17 @@ async def test_the_dashboard_is_laid_out_as_smo_us(session, cfg, party_orders, c
     login(client, "admin")
     page = client.get(PAGE).text
     assert rows(page) == [["ad-spend", "leads", "cpl", "confirmed", "revenue"],
-                          ["cost-per-order", "roas", "conversion", "run-rate", "pending", "executive"]]
+                          ["cost-per-order", "roas", "conversion", "repeat-rate", "run-rate", "pending", "executive"]]
     assert _card(page, "Cost per order") == rules.show(750)          # 1500 / 2 paid
     assert _card(page, "ROAS") == "1.33×"                             # 2000 / 1500
-    assert _card(page, "Lead to order") == "50%"                      # 2 of 4 leads, real payments
+    # New customer conversion: 2 of 4 leads paid their phone's first party order.
+    assert _card(page, "New customer conversion") == "50.0%"
+    assert "data-kpi-weeks" in page
     assert page.index("data-kpi-row") < page.index("data-party-waiting") < page.index("data-party-details")
     login(client, "executive")
     page = client.get(PAGE).text
-    assert rows(page) == [["leads", "confirmed", "revenue"], ["conversion", "run-rate", "pending", "executive"]]
+    assert rows(page) == [["leads", "confirmed", "revenue"],
+                          ["conversion", "repeat-rate", "run-rate", "pending", "executive"]]
     assert "Ad spend" not in page and ">ROAS<" not in page
 
 

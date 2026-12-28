@@ -307,6 +307,38 @@ def performance(leads: int, converted: int, paid: int, revenue: Decimal, google,
             "conversion": round(100 * converted / leads) if leads else None}
 
 
+async def kpi_block(session, came: list, leads: int, tz, today: date) -> dict:
+    """New customer conversion and repeat rate (services/kpi_rates.py, client
+    review 28 Dec 2026), each against Party Orders' target.
+
+    Conversion: of the leads who came in during the dates, those whose order
+    was the phone's first paid party order, over those leads (a returning
+    customer's new party order is a repeat, never a conversion). Repeat rate:
+    phones with 2+ paid party orders over phones with any, all time."""
+    from app.services import kpi_rates
+
+    goal = kpi_rates.targets().get("party", {})
+    history = await kpi_rates.party_history(session)
+    paid = (await session.execute(select(PartyOrder.whatsapp_number, PartyOrder.paid_at).where(
+        *came, PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False)))).all()
+    first_paid = {phone: moments[0] for phone, moments in history.items()}
+    new = sum(1 for phone, at in paid
+              if at is not None and first_paid.get(kpi_rates.phone10(phone)) == kpi_rates._aware(at))
+    first, last = kpi_rates.weeks_span(today)
+    leads_by_day: dict = {}
+    for (created,) in await session.execute(select(PartyOrder.created_at).where(
+            *_between(first, last, "lead", tz))):
+        day = kpi_rates._aware(created).astimezone(tz).date()
+        leads_by_day[day] = leads_by_day.get(day, 0) + 1
+    return {
+        "conversion": kpi_rates.Rate(new, leads, goal.get("conversion")),
+        "repeat": kpi_rates.repeat_rate(history, goal.get("repeat")),
+        "weeks": kpi_rates.weekly(history, leads_by_day, zone=str(tz), today=today,
+                                  conversion_target=goal.get("conversion"),
+                                  repeat_target=goal.get("repeat")),
+    }
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -473,6 +505,7 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                                  PartyOrder.test_payment.is_(False))
         context["perf"] = performance(leads, converted, context["kpis"]["confirmed"],
                                       Decimal(revenue), context["ads"], context["meta_ads"])
+        context["rates"] = await kpi_block(session, came, leads, cfg.tz, today)
         # Run rate (owner, 21 Dec 2026, every dashboard, "filter wise"): revenue
         # in the dates / their days (to today) * days in the month they end in;
         # All time from the first paid order.

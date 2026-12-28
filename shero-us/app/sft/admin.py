@@ -231,8 +231,35 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
     cut = len(report.daily) >= periods.CHART_DAYS and (
         rng.first is None or report.daily[0][0] > rng.first)
     return {"report": report, "queue": queue, "chart_top": top, "chart_cut": cut,
+            "kpi": await _kpi_block(session, report),
             "goal": goal, "month_goal": month_goal, "month_query": month_query, "pace": pace,
             "targets_href": _url(request, "settings") + "#targets"}
+
+
+async def _kpi_block(session, report) -> dict:
+    """New customer conversion for SFT (client review, 28 Dec 2026): enrolments
+    ÷ leads (the Overall conversion above), against SFT's target, and the same
+    for each of the last weeks (services/kpi_rates.py). A course is bought
+    once, so SFT has no repeat rate."""
+    from app.services import kpi_rates
+
+    goal = kpi_rates.targets().get("sft", {}).get("conversion")
+    overall = next((r for r in report.rates if r.label == "Overall conversion"), None)
+    tz = ZoneInfo(settings.sft_timezone)
+    today = datetime.now(tz).date()
+    history = await kpi_rates.sft_history(session, SftLead.source != TEST_SOURCE)
+    first, _ = kpi_rates.weeks_span(today)
+    start = datetime.combine(first, datetime.min.time(), tz)
+    leads_by_day: dict = {}
+    for (created,) in await session.execute(select(SftLead.created_at).where(
+            SftLead.source != TEST_SOURCE, SftLead.created_at >= start)):
+        day = kpi_rates._aware(created).astimezone(tz).date()
+        leads_by_day[day] = leads_by_day.get(day, 0) + 1
+    return {
+        "conversion": kpi_rates.Rate(overall.part, overall.whole, goal) if overall else None,
+        "weeks": kpi_rates.weekly(history, leads_by_day, zone=settings.sft_timezone, today=today,
+                                  conversion_target=goal, repeat_target=None, with_repeat=False),
+    }
 
 
 async def _enrolled(session, rng: periods.Range) -> tuple[int, Decimal]:

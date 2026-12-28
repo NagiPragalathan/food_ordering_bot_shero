@@ -13,7 +13,7 @@ from app.admin.deps import redirect, require_admin
 from app.core.logging import get_logger
 from app.db.models import AdminUser
 from app.db.session import get_session
-from app.services import targets
+from app.services import kpi_rates, targets
 from app.services.settings_store import save_many
 
 log = get_logger(__name__)
@@ -69,3 +69,36 @@ async def save_targets(
     log.info("targets_saved", months=len(months), by=current_user.email)
     return redirect(_back(request), flash=("success", f"Targets saved for {len(months)} month(s)."
                                            if months else "Targets cleared."))
+
+
+# --- KPI targets: new customer conversion % and repeat rate % ----------------------------------
+def kpi_card() -> dict:
+    """The Settings page's KPI targets card: one row per dashboard this
+    business has, with its saved (or the review's) targets."""
+    saved = kpi_rates.targets()
+    return {"rows": [{"key": board, "name": kpi_rates.DASHBOARDS[board],
+                      "conversion": _shown(saved[board]["conversion"]),
+                      "repeat": _shown(saved[board]["repeat"]),
+                      # SFT sells a course once: no repeat rate.
+                      "has_repeat": board != "sft"}
+                     for board in kpi_rates.dashboards()]}
+
+
+def _shown(value) -> str:
+    return "" if value is None else ("%g" % float(value))
+
+
+@router.post("/kpi", name="admin_kpi_targets_save")
+async def save_kpi_targets(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: AdminUser = Depends(require_admin),
+):
+    chosen, bad = kpi_rates.read_form(await request.form())
+    back = str(request.url_for("admin_settings")) + "#kpi-targets"
+    if bad:
+        return redirect(back, flash=("error", "Targets are percentages from 0 to 100. Check: " + ", ".join(bad)))
+    await save_many(session, {kpi_rates.KEY: kpi_rates.dump(chosen)}, updated_by=current_user.email,
+                    allow_blank={kpi_rates.KEY})
+    log.info("kpi_targets_saved", targets=chosen, by=current_user.email)
+    return redirect(back, flash=("success", "KPI targets saved."))

@@ -5,6 +5,7 @@
    comes from admin/routes/dashboard.py; the card is _us_channels.kpi. #}
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_us_overview.html" as ov with context %}
+{% import "admin/_kpi_rates.html" as kr %}
 
 {% macro block(biz, stats, ads, costs, ui, locale, rng, campaigns=none, request=none, current_user=none) %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
@@ -127,17 +128,16 @@
            ('ad spend ÷ %d booked' | format(f.booked)) if has_ads else ('Meta not connected' if ads is none else 'Meta could not be read'), '#meta-campaigns',
            [('Ad spend', money(ads.total) if has_ads else '—'), ('÷ booked (paid) orders', f.booked),
             ('Cost per order', money(cpo) if cpo is not none else '—')])}) %}
-    {# Conversion (owner, 21 Dec 2026): delivered orders ÷ total leads, the
-       same dates as the Delivered Orders and Total leads cards. #}
-    {% set conversion = (100 * f.delivered / stats.leads) if stats.leads else none %}
-    {% set _ = cards.update({'conversion': usc.kpi('conversion', 'Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—',
-           '%d delivered ÷ %d leads' | format(f.delivered, stats.leads), orders_url ~ '&stage=Delivered',
-           [('Delivered orders', f.delivered), ('÷ Total leads', stats.leads),
-            ('= Conversion', ('%.1f%%' | format(conversion)) if conversion is not none else '—'),
-            ('Orders paid in these dates and delivered, over leads who first messaged in them; a buyer can be an earlier lead', '')],
-           tone='good')}) %}
+    {# New customer conversion and repeat rate (client review, 28 Dec 2026),
+       the two core KPIs with CPL: services/kpi_rates.py via dashboard.kpi_block. #}
+    {% set _ = cards.update({'conversion': kr.conversion_card(usc.kpi, biz.perf.rates.conversion, 'new orders', orders_url,
+           [("Booked orders that were the customer's first paid order (matched on the phone)", ''),
+            ('Leads who first messaged in these dates', '')])}) %}
+    {% set _ = cards.update({'repeat-rate': kr.repeat_card(usc.kpi, biz.perf.rates.repeat, orders_url ~ '&repeat=1',
+           [('Booked (paid) orders, all time', '')])}) %}
     {% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, biz.perf.pace, money)}) %}
   {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis', split=6) }}
+  {{ kr.weekly_table(biz.perf.rates.weeks, 'new orders') }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}
 

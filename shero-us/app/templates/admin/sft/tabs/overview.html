@@ -4,6 +4,7 @@
 {% set r = report %}
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_us_overview.html" as ov with context %}
+{% import "admin/_kpi_rates.html" as kr %}
 {# Laid out as SMO US's Dashboard (owner, 18 Dec 2026: "the dashboard UI for all
    the dashboard should be arranged like the SMO US"): the KPI cards in two
    rows of five, each opening its list, "Details" with the split; then the
@@ -44,10 +45,10 @@
 {% set c2 %}<div class="h-full" data-sft-revenue>{{ usc.kpi('revenue', 'Revenue', r.revenue, 'paid by %d enrolment(s)' | format(r.paid), drill('customers'),
        [('Paid by real enrolments', r.revenue), ('Enrolments', r.paid)], tone='good') }}</div>{% endset %}
 {% set _ = cards.update({'revenue': c2}) %}
-{% set _ = cards.update({'conversion': usc.kpi('conversion', 'Lead to enrolment', conv.percent if conv else '—',
-       ('%s of %s leads paid' | format(conv.part, conv.whole)) if conv else 'no leads in these dates', drill('leads', reached=c.ENROLLED),
-       [('Leads who came in during these dates', conv.whole if conv else 0), ('Of them, paid', conv.part if conv else 0),
-        ('Overall conversion', conv.percent if conv else '—')])}) %}
+{# New customer conversion (client review, 28 Dec 2026): enrolments ÷ leads,
+   against SFT's target (sft/admin.py _kpi_block, services/kpi_rates.py). #}
+{% set _ = cards.update({'conversion': kr.conversion_card(usc.kpi, kpi.conversion, 'enrolments', drill('leads', reached=c.ENROLLED),
+       [('Leads who came in during these dates, of them paid (real payments)', '')], 'Lead to enrolment')}) %}
 {% set _ = cards.update({'needs-team': usc.kpi('needs-team', 'Needs the team', r.needs_attention,
        'from these dates · %d open now, all dates' | format(attention_count), url('leads', view='attention'),
        [('Leads of these dates waiting for the team', r.needs_attention), ('Open now, all dates', attention_count)],
@@ -58,6 +59,7 @@
 {% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, pace, money, 'Enrolments', 'enrolments')}) %}
 {% set order = ['ad-spend', 'leads', 'cpl', 'enrolled', 'revenue', 'cost-per-enrolment', 'roas', 'conversion', 'run-rate', 'needs-team', 'with-team'] %}
 {{ ov.kpi_rows(cards, order, none, 'data-sft-cards' ~ (' data-marketing-cards' if has_ads else ''), 5 if has_ads else 3) }}
+{{ kr.weekly_table(kpi.weeks, 'enrolments', repeat=false, title='Weekly KPIs: lead to enrolment') }}
 
 {# The ad cards cannot be worked out: say why (admins only). #}
 {% if ads_unset %}

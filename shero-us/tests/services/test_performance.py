@@ -26,11 +26,11 @@ async def test_the_kpi_row_is_the_owner_s_seven_cards(session, everything):
     block = _page(session)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion", "run-rate"]
+         "conversion", "repeat-rate", "run-rate"]
     assert (stat(block, "Booked Orders"), stat(block, "Delivered Orders"), stat(block, "Revenue")) == ("26", "19", "$1295.82")
     # No Meta in tests: spend, CPL and ROAS say so rather than a made-up 0.
     assert stat(block, "Ad spend") == "—" and stat(block, "ROAS") == "—"
-    assert stat(block, "Conversion") == "—"      # no leads: no rate, never a made-up 0
+    assert stat(block, "New customer conversion") == "—"      # no leads: no rate, never a made-up 0
     leads = block.split('data-us-card="leads"', 1)[1].split("data-kpi-details", 1)[0]
     assert "SMO 0 · Website —" in leads
 
@@ -383,14 +383,15 @@ async def test_new_orders_card_and_two_rows(session, everything):
     # Six and six since the Run rate card (owner, 21 Dec 2026).
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders"]
     assert re.findall(r'data-us-card="([a-z-]+)"', second) == ["repeat-orders", "revenue", "roas", "cost-per-order",
-                                                                "conversion", "run-rate"]
+                                                                "conversion", "repeat-rate", "run-rate"]
     assert int(stat(block, "New Orders")) + int(stat(block, "Repeat Orders")) == int(stat(block, "Delivered Orders"))
     assert stat(block, "New Orders") == mix(block, "new")
 
 
-async def test_conversion_is_total_delivered_over_total_leads(session, everything):
-    """Owner, 21 Dec 2026: a Conversion card on every dashboard, delivered
-    orders ÷ leads; the website alone has no leads, so no rate."""
+async def test_conversion_is_new_customers_first_orders_over_leads(session, everything):
+    """Client review, 28 Dec 2026 (was delivered orders ÷ leads, 21 Dec): new
+    customer conversion = first orders from new customers ÷ new leads, repeat
+    orders never counted; the website alone has no leads, so no rate."""
     from datetime import datetime, timezone
     from app.db.models import Customer
     for n in range(4):
@@ -398,11 +399,14 @@ async def test_conversion_is_total_delivered_over_total_leads(session, everythin
                              created_at=datetime(2026, 12, 5, 15, tzinfo=timezone.utc)))
     await session.flush()
     block = _page(session)
-    delivered, leads = int(stat(block, "Delivered Orders")), int(stat(block, "Total leads"))
+    leads = int(stat(block, "Total leads"))
     assert leads > 0
-    assert stat(block, "Conversion") == "%.1f%%" % (100 * delivered / leads)
+    card = block.split('data-us-card="conversion"', 1)[1].split("</details>", 1)[0]
+    new = int(re.search(r"(\d+) new orders ÷ (\d+) leads", card).group(1))
+    assert stat(block, "New customer conversion") == "%.1f%%" % (100 * new / leads)
+    assert "target 5%" in card
     web = _page(session, QUERY + "&channel=website")
-    assert stat(web, "Conversion") == "—"
+    assert stat(web, "New customer conversion") == "—"
 
 
 def test_the_kpi_order_keeps_known_cards_once_and_adds_new_ones_last():
@@ -430,7 +434,7 @@ async def test_the_team_arranges_the_cards(session, everything, monkeypatch):
     first = block.split('data-kpi-row="1"', 1)[1].split('data-kpi-row="2"', 1)[0]
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
     assert re.findall(r'data-us-card="([a-z-]+)"', first) == order[:6]
-    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion", "run-rate"]
+    assert re.findall(r'data-us-card="([a-z-]+)"', second) == order[6:] + ["conversion", "repeat-rate", "run-rate"]
     assert "data-kpi-arrange" in block and "/admin/kpi-order" in block
     # Only this dashboard's cards, each once; reset brings the default back.
     bad = client.post("/admin/kpi-order", json={"order": order[:-1] + ["revenue"]})

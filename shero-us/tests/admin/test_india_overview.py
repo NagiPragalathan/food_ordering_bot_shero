@@ -21,7 +21,7 @@ def test_india_has_the_us_layout(admin, december):  # noqa: F811
     block = _block(html)
     assert re.findall(r'data-us-card="([a-z-]+)"', block) == \
         ["ad-spend", "leads", "cpl", "booked", "delivered", "new-orders", "repeat-orders", "revenue", "roas", "cost-per-order",
-         "conversion", "run-rate"]
+         "conversion", "repeat-rate", "run-rate"]
     for module in ("data-order-status", "data-customer-mix", "data-cuisine-contribution",
                    "data-target-achievement", "data-day-wise", "data-conversion-funnel", "data-reorder-funnel"):
         assert module in block, module
@@ -51,8 +51,10 @@ def test_india_modules_add_up_to_its_kpis(admin, december):  # noqa: F811
     assert "₹502.00" in cuisines
 
 
-async def test_india_conversion_is_delivered_orders_over_leads(admin, december, session):  # noqa: F811
-    """Owner, 21 Dec 2026: a Conversion card, total delivered orders ÷ leads."""
+async def test_india_conversion_is_new_customers_first_orders_over_leads(admin, december, session):  # noqa: F811
+    """Client review, 28 Dec 2026: new customer conversion = first orders from
+    new customers ÷ new leads (repeat orders never count), against SMO India's
+    3% target; repeat rate beside it, over the full history."""
     from app.db.models import Customer
     day = utc(2026, 12, 5, 6)
     for n in range(2):
@@ -64,15 +66,17 @@ async def test_india_conversion_is_delivered_orders_over_leads(admin, december, 
     def number(key):
         part = block.split(f'data-us-card="{key}"', 1)[1]
         return re.search(r'text-2xl[^>]*>\s*([^<]+?)\s*<', part).group(1)
-    delivered, leads = int(number("delivered")), int(number("leads"))
-    assert delivered == 1 and leads > 0
-    assert number("conversion") == "%.1f%%" % (100 * delivered / leads)
+    new, leads = int(number("new-orders")), int(number("leads"))
+    assert leads > 0
+    assert number("conversion") == "%.1f%%" % (100 * new / leads)
     short = re.search(r"data-kpi-short>([^<]*)<", block.split('data-us-card="conversion"', 1)[1]).group(1)
-    assert short == f"{delivered} delivered ÷ {leads} leads", short
-    # Two rows: five, then six.
+    assert short == f"{new} new orders ÷ {leads} leads · target 3%", short
+    assert "of" in re.search(r"data-kpi-short>([^<]*)<",
+                             block.split('data-us-card="repeat-rate"', 1)[1]).group(1)
+    # Two rows: six, then seven.
     second = block.split('data-kpi-row="2"', 1)[1].split("data-order-status", 1)[0]
-    assert "lg:grid-cols-6" in block.split('data-kpi-row="2"', 1)[0][-200:]
-    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 6
+    assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 7
+    assert "data-kpi-weeks" in block
 
 
 async def test_india_uploaded_leads_have_their_own_funnel(admin, december, session):  # noqa: F811

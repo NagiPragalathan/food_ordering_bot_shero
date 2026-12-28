@@ -551,6 +551,7 @@
    are admins only (perf.spend is None for an executive). #}
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_us_overview.html" as ov with context %}
+{% import "admin/_kpi_rates.html" as kr %}
 {% set p = perf %}
 {% set lead_days = dict(days, by='lead') %}
 {% set money = show %}
@@ -576,9 +577,13 @@
        [('Paid orders (test payments left out)', kpis.confirmed), ('Counted by', date_by[by])], tone='good')}) %}
 {% set _ = cards.update({'revenue': usc.kpi('revenue', 'Revenue', kpis.revenue, 'paid, without test payments', url(tab='orders', view='paid', **days),
        [('What the paid orders paid', kpis.revenue), ('Discount given on them', kpis.discount)], tone='good')}) %}
-{% set _ = cards.update({'conversion': usc.kpi('conversion', 'Lead to order', ('%d%%' | format(p.conversion)) if p.conversion is not none else '—',
-       ('%d of %d leads paid' | format(p.converted, p.leads)) if p.leads else 'no leads in these dates', url(tab='orders', view='all', **lead_days),
-       [('Leads who came in during these dates', p.leads), ('Of them, paid (real payments)', p.converted)])}) %}
+{# New customer conversion and repeat rate (client review, 28 Dec 2026):
+   party/admin.py kpi_block, services/kpi_rates.py. #}
+{% set _ = cards.update({'conversion': kr.conversion_card(usc.kpi, rates.conversion, 'first party orders', url(tab='orders', view='all', **lead_days),
+       [('Leads who came in during these dates whose order was the phone\'s first paid party order', ''),
+        ('A returning customer\'s new party order is a repeat, never a conversion', '')])}) %}
+{% set _ = cards.update({'repeat-rate': kr.repeat_card(usc.kpi, rates.repeat, url(tab='orders', view='paid'),
+       [('Paid party orders (test payments left out), matched on the WhatsApp number', '')])}) %}
 {% set _ = cards.update({'pending': usc.kpi('pending', 'Waiting for payment', kpis.pending, 'payment link sent', url(tab='orders', view=c.PAYMENT_PENDING, **days),
        [('Open orders with a payment link sent, not paid', kpis.pending)])}) %}
 {% set _ = cards.update({'executive': usc.kpi('executive', 'Needs an executive', kpis.executive, 'waiting for the team', url(tab='orders', view='executive', **days),
@@ -586,8 +591,9 @@
        tone='warn' if kpis.executive else 'default')}) %}
 {# Run rate (owner, 21 Dec 2026): revenue in the dates / their days * days in the month. #}
 {% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, run_pace, show, 'Confirmed orders', 'orders')}) %}
-{% set order = ['ad-spend', 'leads', 'cpl', 'confirmed', 'revenue', 'cost-per-order', 'roas', 'conversion', 'run-rate', 'pending', 'executive'] %}
+{% set order = ['ad-spend', 'leads', 'cpl', 'confirmed', 'revenue', 'cost-per-order', 'roas', 'conversion', 'repeat-rate', 'run-rate', 'pending', 'executive'] %}
 <div class="mb-5">{{ ov.kpi_rows(cards, order, none, 'data-party-cards', 5 if p.spend is not none else 3) }}</div>
+{{ kr.weekly_table(rates.weeks, 'first party orders') }}
 
 <div class="mb-5 flex flex-wrap gap-1.5 text-xs" data-party-stages>
   <span class="py-1 pr-1 font-medium text-stone-500">Open by stage:</span>

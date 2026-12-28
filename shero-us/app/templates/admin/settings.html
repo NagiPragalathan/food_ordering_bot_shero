@@ -470,6 +470,7 @@
 {% include "admin/_order_alerts.html" %}
 
 {% if targets_card %}{% include "admin/_targets.html" %}{% endif %}
+{% if kpi_targets_card %}{% include "admin/_kpi_targets.html" %}{% endif %}
 
 <form method="post" action="{{ url_for('admin_settings_save') }}" class="space-y-5">
   {# Zoho is rendered above as its own OAuth card. #}

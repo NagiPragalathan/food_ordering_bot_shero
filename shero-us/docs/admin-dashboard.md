@@ -34,6 +34,10 @@ looking at daily:
   report the spec asks for: if most people reach "Cart Created" and few reach
   "Payment Link Sent", the problem is between those two steps.
 - **Needs attention** — paid orders not yet delivered.
+- **New customer conversion** and **Repeat rate**: these cards are measured
+  against the targets in Settings → KPI targets. The **Weekly KPIs** table
+  covers the last 8 weeks. See [kpis.md](kpis.md). Party Orders and SFT show
+  the same cards.
 
 A banner at the top lists any credentials still missing.
 

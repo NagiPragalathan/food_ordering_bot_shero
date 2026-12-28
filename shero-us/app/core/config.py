@@ -221,6 +221,10 @@ class Settings(BaseSettings):
     dashboard_targets: str = ""
     # The same for Shero Food Training: enrolments and revenue (SFT Settings).
     sft_targets: str = ""
+    # Standing targets for new customer conversion % and repeat rate %, per
+    # dashboard (services/kpi_rates.py, Settings page's KPI targets card):
+    # JSON {"smo": {"conversion": "5", "repeat": "30"}}. Blank: the review's.
+    kpi_targets: str = ""
     # The Dashboard's KPI cards in the team's order (card keys, comma-separated),
     # arranged on the Dashboard by an admin (services/performance.kpi_order).
     dashboard_kpi_order: str = ""
