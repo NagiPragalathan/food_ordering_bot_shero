@@ -80,3 +80,18 @@ def test_its_sign_in_has_a_cookie_of_its_own():
         assert session_cookie() == "shero_admin_sns"
     with tenants.use(tenants.DST):
         assert session_cookie() == "shero_admin"                       # one sign-in, as before
+
+
+def test_the_kitchen_map_falls_back_to_the_free_map(admin, monkeypatch):  # noqa: F811
+    """28 Dec 2026: on india.shero.in Google refused the map key ("Oops!
+    Something went wrong"); the kitchen form then draws the free OpenStreetMap
+    map instead, and with no key at all it uses it straight away."""
+    from app.core.config import settings_for
+    monkeypatch.setattr(settings_for(tenants.SNS), "google_maps_browser_key", "AIza-test")
+    page = admin.get("/sns/admin/kitchens/new").text
+    assert "gm_authFailure = () => { swapping = true; useFreeMap(); }" in page
+    assert "tile.openstreetmap.org" in page and "leaflet/1.9.4/leaflet.min.js" in page
+    assert '{"lat": 13.0827, "lng": 80.2707}' in page                  # starts on Chennai
+    monkeypatch.setattr(settings_for(tenants.SNS), "google_maps_browser_key", "")
+    page = admin.get("/sns/admin/kitchens/new").text
+    assert "if (!key) { useFreeMap(); return; }" in page and "map needs GOOGLE_MAPS_BROWSER_KEY" not in page

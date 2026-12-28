@@ -92,6 +92,15 @@ kitchens.
   opening hours and slot length.
 - To go back to orders for now, set `SNS_INSTANT_ORDERS=true` in `.env`.
 
+## Maps
+
+The Google Maps browser key is restricted to smo.shero.us. Until
+`https://india.shero.in/sns/*` is added to the key's allowed websites, Google
+refuses it on S&S pages. When that happens, the kitchen form and the customer's
+address picker use the free OpenStreetMap map instead. It has the same search,
+pin, drag, "Use my location" and delivery circle. The searches always go
+through the server's own geocoder.
+
 ## Setting it up
 
 1. `.env` on the server (see `.env.example`, Sweet & Snacks India section):

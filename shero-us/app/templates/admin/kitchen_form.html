@@ -102,15 +102,10 @@
         <!-- The lookups go through the server's geocoder (admin_kitchen_geo),
              so the browser key only draws the map. -->
         <div id="kitchen-map" class="h-[22rem] w-full overflow-hidden rounded-xl border border-stone-200 bg-stone-100 sm:h-[26rem]">
-          {% if not maps_browser_key %}
-          <div class="flex h-full items-center justify-center p-6 text-center text-sm text-stone-500">
-            The map needs GOOGLE_MAPS_BROWSER_KEY in .env.<br>Type the address and coordinates below instead.
-          </div>
-          {% endif %}
         </div>
         <p id="map-status" role="status"
            class="pointer-events-none absolute inset-x-3 bottom-3 rounded-lg bg-white/95 px-3 py-2 text-xs text-stone-600 shadow-card backdrop-blur
-                  {{ '' if maps_browser_key else 'hidden' }}">
+">
           Click the map or drag the pin onto the kitchen door.
         </p>
       </div>
@@ -138,7 +133,7 @@
         </div>
       </div>
 
-      <details class="group rounded-xl border border-stone-200 bg-stone-50/60" {% if not maps_browser_key %}open{% endif %}>
+      <details class="group rounded-xl border border-stone-200 bg-stone-50/60">
         <summary class="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-xs font-semibold text-stone-600">
           <span>Exact coordinates <span id="coords-summary" class="ml-1 font-mono font-normal text-stone-400"></span></span>
           <svg class="h-4 w-4 transition group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -522,14 +517,20 @@
 })();
 </script>
 
-{% if maps_browser_key %}
 <script>
+// The kitchen's pin. Google Maps when its browser key works on this website;
+// otherwise - no key, the key refused here (india.shero.in, 28 Dec 2026), or
+// Google not loading - the free OpenStreetMap map (Leaflet, as the customer
+// pages use), with the same search, pin, drag, "Use my location" and area.
+// Lookups always go through the server's geocoder (admin_kitchen_geo).
 (() => {
-  const key = {{ maps_browser_key | tojson }};
+  const key = {{ (maps_browser_key or '') | tojson }};
   const lookupUrl = {{ url_for('admin_kitchen_geo') | string | tojson }};
+  const HOME = {{ ({'lat': 13.0827, 'lng': 80.2707} if india else {'lat': 39.2, 'lng': -76.7}) | tojson }};   // Chennai / Maryland
   const kf = window.__kitchenForm;
   const field = kf.field;
   const status = document.getElementById('map-status');
+  const box = document.getElementById('kitchen-map');
   const say = (text, bad = false) => {
     status.textContent = text;
     status.classList.toggle('text-red-700', bad);
@@ -540,7 +541,7 @@
     const lat = parseFloat(field('latitude').value), lng = parseFloat(field('longitude').value);
     return Number.isFinite(lat) && Number.isFinite(lng)
       ? { center: { lat, lng }, zoom: 13, pinned: true }
-      : { center: { lat: 39.2, lng: -76.7 }, zoom: 10, pinned: false };   // Maryland
+      : { center: HOME, zoom: 11, pinned: false };
   };
 
   // Fill the form from a lookup. Only fields the lookup actually knows are
@@ -555,11 +556,11 @@
     kf.markDirty(); kf.refresh();
   };
 
-  function haversineMiles(lat1, lng1, lat2, lng2) {
+  function haversineMiles(a, b) {
     const rad = (d) => d * Math.PI / 180;
-    const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 +
-              Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
-    return 3958.8 * 2 * Math.asin(Math.sqrt(a));
+    const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+              Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+    return 3958.8 * 2 * Math.asin(Math.sqrt(h));
   }
 
   async function lookup(params) {
@@ -570,35 +571,77 @@
     return data;
   }
 
-  window.__sheroKitchenMap = () => {
-    const s = start();
-    const map = new google.maps.Map(document.getElementById('kitchen-map'), {
+  // --- the two maps, behind one small interface; positions are {lat, lng} ---
+  function googleMap(s) {
+    const g = google.maps;
+    const map = new g.Map(box, {
       center: s.center, zoom: s.zoom, mapTypeControl: true,
       mapTypeControlOptions: { mapTypeIds: ['roadmap', 'hybrid'] },
       streetViewControl: false, fullscreenControl: true,
     });
-    const pin = new google.maps.Marker({ map, position: s.center, draggable: true,
-                                         visible: s.pinned });
-    // The delivery area, redrawn whenever the pin, rule or miles change.
-    const area = new google.maps.Circle({
-      map, center: s.center, radius: 0, clickable: false,
+    const pin = new g.Marker({ map, position: s.center, draggable: true, visible: s.pinned });
+    const circle = new g.Circle({ map, center: s.center, radius: 0, clickable: false,
       strokeColor: '#0f766e', strokeOpacity: 0.8, strokeWeight: 2,
-      fillColor: '#14b8a6', fillOpacity: 0.12, visible: false,
-    });
-    const drawArea = () => {
-      const metres = kf.miles();
-      const show = pin.getVisible() && Number.isFinite(metres) && metres > 0;
-      area.setVisible(show);
-      if (show) { area.setCenter(pin.getPosition()); area.setRadius(metres); }
+      fillColor: '#14b8a6', fillOpacity: 0.12, visible: false });
+    const plain = (ll) => ({ lat: ll.lat(), lng: ll.lng() });
+    return {
+      pinned: () => pin.getVisible(),
+      pinAt: () => plain(pin.getPosition()),
+      placePin: (at) => { pin.setPosition(at); pin.setVisible(true); },
+      area: (show, at, metres) => { circle.setVisible(show); if (show) { circle.setCenter(at); circle.setRadius(metres); } },
+      fitArea: () => { if (circle.getVisible()) map.fitBounds(circle.getBounds()); },
+      view: (at, zoom) => { map.setCenter(at); map.setZoom(zoom); },
+      onPick: (fn) => { map.addListener('click', (e) => fn(plain(e.latLng)));
+                        pin.addListener('dragend', (e) => fn(plain(e.latLng))); },
     };
+  }
+
+  function freeMap(s) {
+    box.innerHTML = '';
+    const map = L.map(box).setView([s.center.lat, s.center.lng], s.zoom);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+    const pin = L.marker([s.center.lat, s.center.lng], { draggable: true });
+    if (s.pinned) pin.addTo(map);
+    const circle = L.circle([s.center.lat, s.center.lng], { radius: 1, color: '#0f766e', weight: 2,
+      fillColor: '#14b8a6', fillOpacity: 0.12, interactive: false });
+    const plain = (ll) => ({ lat: ll.lat, lng: ll.lng });
+    return {
+      pinned: () => map.hasLayer(pin),
+      pinAt: () => plain(pin.getLatLng()),
+      placePin: (at) => { pin.setLatLng([at.lat, at.lng]); if (!map.hasLayer(pin)) pin.addTo(map); },
+      area: (show, at, metres) => {
+        if (show) { circle.setLatLng([at.lat, at.lng]); circle.setRadius(metres); if (!map.hasLayer(circle)) circle.addTo(map); }
+        else if (map.hasLayer(circle)) map.removeLayer(circle);
+      },
+      fitArea: () => { if (map.hasLayer(circle)) map.fitBounds(circle.getBounds()); },
+      view: (at, zoom) => map.setView([at.lat, at.lng], zoom),
+      onPick: (fn) => { map.on('click', (e) => fn(plain(e.latlng)));
+                        pin.on('dragend', () => fn(plain(pin.getLatLng()))); },
+    };
+  }
+
+  // --- the page, the same on either map ---
+  function drawArea() {
+    const metres = kf.miles();
+    const show = active.pinned() && Number.isFinite(metres) && metres > 0;
+    active.area(show, show ? active.pinAt() : null, metres);
+  }
+  // The buttons and the area follow whichever map is showing (`active`):
+  // Google can be swapped for the free map after it started.
+  let ready = false, active = null, pick = null;
+  function run(m, s) {
+    active = m;
+    if (ready) { m.onPick(pick); drawArea(); if (s.pinned) active.fitArea(); return; }
+    ready = true;
     kf.onChange.push(drawArea);
     drawArea();
-    if (s.pinned && area.getVisible()) map.fitBounds(area.getBounds());
+    if (s.pinned) active.fitArea();
 
     // A dropped pin keeps its exact spot; the address comes from it.
-    async function dropAt(latLng) {
-      pin.setPosition(latLng); pin.setVisible(true); drawArea();
-      const lat = latLng.lat().toFixed(6), lng = latLng.lng().toFixed(6);
+    async function dropAt(at) {
+      active.placePin(at); drawArea();
+      const lat = at.lat.toFixed(6), lng = at.lng.toFixed(6);
       field('latitude').value = lat; field('longitude').value = lng;
       kf.markDirty(); kf.refresh();
       say('Finding the address…');
@@ -610,9 +653,8 @@
         say('Pinned at ' + lat + ', ' + lng + '. ' + err.message + ' Type the address below.', true);
       }
     }
-
-    map.addListener('click', (e) => dropAt(e.latLng));
-    pin.addListener('dragend', (e) => dropAt(e.latLng));
+    pick = dropAt;
+    m.onPick(dropAt);   // each map's own clicks; a map swapped in gets them above
 
     async function search() {
       const q = document.getElementById('map-search').value.trim();
@@ -621,9 +663,8 @@
       try {
         const found = await lookup({ q });
         fill(found);
-        const at = { lat: found.lat, lng: found.lng };
-        pin.setPosition(at); pin.setVisible(true); drawArea();
-        map.setCenter(at); map.setZoom(17);
+        const at = { lat: Number(found.lat), lng: Number(found.lng) };
+        active.placePin(at); drawArea(); active.view(at, 17);
         say('Found: ' + (found.label || q) + '. Drag the pin onto the kitchen door if needed, then save.');
       } catch (err) {
         say(err.message, true);
@@ -640,14 +681,11 @@
       say('Finding your location… allow it if the browser asks.');
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
-          const here = new google.maps.LatLng(pos.coords.latitude, pos.coords.longitude);
+          const here = { lat: pos.coords.latitude, lng: pos.coords.longitude };
           // Guard: clicked from an office far away, this would move the
           // kitchen there - and every customer would be "too far".
-          if (pin.getVisible()) {
-            const was = pin.getPosition();
-            const miles = google.maps.geometry
-              ? google.maps.geometry.spherical.computeDistanceBetween(was, here) / 1609.344
-              : haversineMiles(was.lat(), was.lng(), here.lat(), here.lng());
+          if (active.pinned()) {
+            const miles = haversineMiles(active.pinAt(), here);
             if (miles > 50 && !confirm(`You are about ${Math.round(miles).toLocaleString()} miles from this ` +
                 'kitchen\'s current pin. Move the kitchen to where you are now?\n\nOnly do this if you ' +
                 'are standing in the kitchen.')) {
@@ -655,7 +693,7 @@
               return;
             }
           }
-          map.setCenter(here); map.setZoom(19);
+          active.view(here, 19);
           await dropAt(here);
           if (pos.coords.accuracy > 100) {
             // A laptop on Wi-Fi can be off by a few hundred metres.
@@ -674,19 +712,43 @@
     document.getElementById('map-search').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); search(); }   // never submit the form
     });
+  }
+
+  // --- which map ---
+  let fellBack = false, swapping = false;
+  function useFreeMap() {
+    if (fellBack || (ready && !swapping)) return;
+    fellBack = true;
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+    document.head.appendChild(css);
+    const js = document.createElement('script');
+    js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+    js.onload = () => {
+      const s = start();
+      run(freeMap(s), s);
+      say('Click the map or drag the pin onto the kitchen door.');
+    };
+    js.onerror = () => say('The map could not load. Type the address and coordinates instead.', true);
+    document.head.appendChild(js);
+  }
+
+  if (!key) { useFreeMap(); return; }
+
+  window.__sheroKitchenMap = () => {
+    // A refused key still calls this, then gm_authFailure: wait a moment
+    // before trusting it, so a refusal goes straight to the free map.
+    setTimeout(() => { if (!fellBack) { const s = start(); run(googleMap(s), s); } }, 400);
   };
-
   // Google calls this when the key is refused for this website.
-  window.gm_authFailure = () =>
-    say('Google refused the map key for this website. Add this address to the key\'s allowed websites.', true);
-
+  window.gm_authFailure = () => { swapping = true; useFreeMap(); };
   const script = document.createElement('script');
   script.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) +
                '&callback=__sheroKitchenMap&loading=async';
   script.async = true;
-  script.onerror = () => say('The map could not load. Type the address and coordinates instead.', true);
+  script.onerror = useFreeMap;
   document.head.appendChild(script);
 })();
 </script>
-{% endif %}
 {% endblock %}
