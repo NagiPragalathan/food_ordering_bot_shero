@@ -443,4 +443,4 @@ async def funnel(session: AsyncSession, first: date | None, last: date | None, t
          "hint": f"{paid_of(reminded)} of {len(reminded)} orders sent a reminder paid"},
     ]
     return {"cards": cards, "event_types": _event_types(paid), "top": TOP_EVENT_TYPES,
-            "leads": len(leads), "paid": len(paid)}
+            "leads": len(leads), "paid": len(paid), "takings": takings}

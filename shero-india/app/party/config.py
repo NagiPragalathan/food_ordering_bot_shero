@@ -187,7 +187,8 @@ class PartyConfig(BaseModel):
     texts: dict[str, str] = Field(default_factory=dict)
 
     # Google Ads spend, typed in by an admin for each month: {"2026-12": 150000}.
-    # Party Orders runs on Google Ads, so there is no live spend to read.
+    # Shown only while Google Ads is not connected (services/google_ads.py) or
+    # does not answer.
     # Admins only: never shown to an executive (admin.py).
     ad_spend: dict[str, Decimal] = Field(default_factory=dict)
 

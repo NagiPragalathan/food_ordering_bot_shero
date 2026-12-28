@@ -559,11 +559,20 @@
   {{ ui.stat('Revenue', kpis.revenue, 'paid, without test payments') }}
 </div>
 
-{# Discount for everyone; the Google Ads spend (typed in by hand, per month)
-   for admins only: `ads` is None for an executive. #}
+{# Discount for everyone; the Google Ads spend for admins only: `gads` (live,
+   services/google_ads.py) and `ads` (typed in by hand, per month) are None for
+   an executive. The hand-typed one shows while Google Ads is not connected or
+   does not answer. #}
 <div class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-marketing>
   {{ ui.stat('Discount given', kpis.discount, 'coupons and quotes, paid orders') }}
-  {% if ads is not none %}
+  {% if gads and not gads.error %}
+  <div class="contents" data-party-google-ads>
+    {{ ui.stat('Ad spend (Google Ads)', gads.spend, 'live, ' ~ gads.report.first.strftime('%d %b %Y') ~ ' to ' ~ gads.report.last.strftime('%d %b %Y')) }}
+    {{ ui.stat('Cost per lead', gads.per_lead, 'spend ÷ ' ~ funnel.leads ~ ' leads started, from anywhere') }}
+    {{ ui.stat('Cost per order', gads.per_order, 'spend ÷ ' ~ funnel.paid ~ ' of those leads that paid') }}
+    {{ ui.stat('ROAS', gads.roas, gads.takings ~ ' from those orders ÷ spend') }}
+  </div>
+  {% elif ads is not none %}
   <div data-party-ad-spend>
     {{ ui.stat('Ad spend (Google Ads, entered by hand)', show(ads.total) if ads.months else '—',
                ('whole months: ' ~ ads.months | join(', ')) if ads.months else 'none entered for these dates') }}
@@ -581,8 +590,41 @@
     </ul>
     {% endif %}
   </details>
+  {% if gads %}<p class="col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 lg:col-span-5" data-party-google-ads-error>Google Ads could not be read, so the spend entered by hand is shown. {{ gads.error }}</p>{% endif %}
   {% endif %}
 </div>
+
+{% if gads and not gads.error %}
+<section class="mb-5 rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-google-campaigns>
+  <div class="border-b border-stone-100 px-5 py-3">
+    <h2 class="font-semibold text-stone-900">Google Ads campaigns</h2>
+    <p class="mt-0.5 text-xs text-stone-500">{{ '{:,}'.format(gads.report.impressions) }} impressions · {{ '{:,}'.format(gads.report.clicks) }} clicks · {{ gads.per_click }} a click · conversions are Google's own count{% if gads.other %} · {{ gads.other }} more was spent on campaigns not counted here{% endif %}</p>
+  </div>
+  {% if gads.report.campaigns %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-left text-xs text-stone-500"><tr>
+        <th class="px-5 py-2 font-medium">Campaign</th>
+        {% for head in ('Spend', 'Impressions', 'Clicks', 'Conversions') %}<th class="px-5 py-2 text-right font-medium">{{ head }}</th>{% endfor %}
+      </tr></thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in gads.report.campaigns %}
+        <tr>
+          <td class="px-5 py-2.5 text-stone-800">{{ row.name }}</td>
+          <td class="px-5 py-2.5 text-right font-semibold tabular-nums">{{ gads.money(row.spend) }}</td>
+          <td class="px-5 py-2.5 text-right tabular-nums">{{ '{:,}'.format(row.impressions) }}</td>
+          <td class="px-5 py-2.5 text-right tabular-nums">{{ '{:,}'.format(row.clicks) }}</td>
+          <td class="px-5 py-2.5 text-right tabular-nums">{{ row.conversions | round(1) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="px-5 py-6 text-sm text-stone-500">No campaign ran in these dates.</p>
+  {% endif %}
+</section>
+{% endif %}
 
 {# The funnel (the owner's flow image), reports.funnel: counted on the orders
    started between the dates, whatever the dates above count by. Each card
@@ -929,6 +971,28 @@
 
   <div class="lg:col-span-2"><button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save settings</button></div>
 </form>
+
+{# Google Ads: a form of its own (secrets are stored encrypted, apart from the
+   settings above), for admins only, as the spend is. #}
+{% if current_user.is_admin %}
+<div class="mt-5" data-party-google-ads-settings>
+  {% call ui.card('Google Ads', 'Shows live ad spend, cost per lead, cost per order and ROAS on the Dashboard tab. It only reads: it cannot change a campaign.') %}
+  {% set connected = settings.google_ads_customer_id and settings.google_ads_credentials_json %}
+  <form method="post" action="{{ url_for('admin_party_google_ads') }}" class="grid gap-4 lg:grid-cols-2">
+    {{ field('Customer ID of the ad account', 'customer_id', settings.google_ads_customer_id, 'The 10 digits at the top of Google Ads, like 123-456-7890.') }}
+    {{ field('Manager account ID (optional)', 'login_customer_id', settings.google_ads_login_customer_id, 'Only when access comes through a manager account.') }}
+    {{ field('Party Orders campaigns', 'campaign_match', settings.google_ads_campaign_match, 'Words in their names, with commas, like party, catering. Empty: every campaign in the account.') }}
+    <label class="block"><span class="text-xs font-medium text-stone-600">Credentials (JSON)</span>
+      <textarea name="credentials" rows="3" autocomplete="off" spellcheck="false" placeholder="{{ 'Saved. Paste a new file to replace it.' if settings.google_ads_credentials_json else 'Paste the whole file' }}" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs"></textarea>
+      <span class="mt-1 block text-xs text-stone-500">A service account's key file, once its email is added in Google Ads under Admin &gt; Access and security with Read only access. Stored encrypted and never shown again.</span></label>
+    <div class="flex flex-wrap items-center gap-3 lg:col-span-2">
+      <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save and test</button>
+      {% if connected %}<button name="disconnect" value="1" class="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Disconnect</button>{% endif %}
+    </div>
+  </form>
+  {% endcall %}
+</div>
+{% endif %}
 
 {# ====================================================================================== #}
 {% elif tab == 'nudges' %}

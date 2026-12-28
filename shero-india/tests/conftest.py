@@ -31,6 +31,7 @@ SERVICE_KEYS = (
     "zoho_client_id", "zoho_client_secret", "zoho_refresh_token",
     "google_maps_api_key", "google_maps_browser_key",
     "meta_catalog_id", "meta_system_user_token",
+    "google_ads_customer_id", "google_ads_credentials_json",
 )
 
 
