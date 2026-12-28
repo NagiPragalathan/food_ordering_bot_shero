@@ -79,7 +79,7 @@ async def test_the_event_details_template_goes_with_the_next_run_then_the_remind
 async def test_without_a_template_the_page_says_nothing_is_sent(session, cfg, rec, client):
     await config.save(session, {**cfg.model_dump(), "nudges_on": True,
                                 "nudge_templates": {**cfg.nudge_templates, "details": []}}, "t@shero")
-    assert "Nothing is sent yet" in client.get("/dst/admin/party").text
+    assert "Nothing is sent yet" in client.get("/dst/admin/party?tab=orders").text
     page = client.get(_upload(client, f"WhatsApp\n{NUMBER}\n").headers["location"]).text
     assert "No template is chosen for event-details reminder 1" in page
 

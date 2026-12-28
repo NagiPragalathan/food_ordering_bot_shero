@@ -47,7 +47,13 @@ def show(amount) -> str:
 
 
 def lines(order: PartyOrder) -> list[dict]:
-    """The cart, well-formed lines only, with each line's total."""
+    """The cart, well-formed lines only, with each line's total. A dish from
+    the party menu (party/menu.py) also has its PPP: `unit_ppp` and
+    `line_ppp`, None when the line has none. `session` is the dish's meal
+    (sessions.meal_of: the first meal for a dish saved without one)."""
+    from app.party import sessions
+
+    meal_keys = sessions.keys(order)
     found = []
     for line in order.items or []:
         if not isinstance(line, dict):
@@ -55,18 +61,61 @@ def lines(order: PartyOrder) -> list[dict]:
         try:
             quantity = int(line.get("quantity") or 0)
             price = money(line.get("unit_price"))
+            ppp = money(line["unit_ppp"]) if line.get("unit_ppp") not in (None, "") else None
         except (TypeError, ValueError, ArithmeticError):
             continue
         if quantity <= 0 or not line.get("retailer_id"):
             continue
         found.append({"retailer_id": str(line["retailer_id"]), "name": str(line.get("name") or ""),
                       "quantity": quantity, "unit_price": price,
-                      "line_total": money(price * quantity)})
+                      "line_total": money(price * quantity), "unit_ppp": ppp,
+                      "line_ppp": money(ppp * quantity) if ppp is not None else None,
+                      "session": sessions.meal_of(order, line.get("session"), meal_keys)})
     return found
+
+
+def groups(order: PartyOrder) -> list[dict]:
+    """The cart by meal, in the meals' order: [{"key", "label", "lines",
+    "subtotal"}]. An order with one meal (or none) is one group, key None.
+    A line whose meal is not on the order any more counts with the first."""
+    from app.party import sessions
+
+    cart = lines(order)
+    meal_keys = sessions.keys(order)
+    if not meal_keys:
+        return [{"key": None, "label": "", "lines": cart,
+                 "subtotal": money(sum((l["line_total"] for l in cart), Decimal("0")))}]
+    found = []
+    for i, meal in enumerate(meal_keys):
+        mine = [l for l in cart if l["session"] == meal
+                or (i == 0 and l["session"] not in meal_keys)]
+        found.append({"key": meal, "label": sessions.label(order, meal), "lines": mine,
+                      "subtotal": money(sum((l["line_total"] for l in mine), Decimal("0")))})
+    return found
+
+
+def delivery_for(order: PartyOrder, cfg: PartyConfig) -> Decimal:
+    """The delivery charge: once per meal that has dishes, each meal a
+    separate delivery (owner, 17 Dec 2026), free for a meal whose own
+    dishes reach the free-delivery amount."""
+    free_above = money(cfg.free_delivery_above)
+    charge = money(cfg.delivery_charge)
+    total = Decimal("0.00")
+    for group in groups(order):
+        dishes = group["subtotal"]
+        if dishes > 0 and not (free_above > 0 and dishes >= free_above):
+            total += charge
+    return money(total)
 
 
 def subtotal(order: PartyOrder) -> Decimal:
     return money(sum((line["line_total"] for line in lines(order)), Decimal("0")))
+
+
+def ppp_total(order: PartyOrder) -> Decimal | None:
+    """What the dishes cost Shero at the PPP; None when no line has a PPP."""
+    priced = [line["line_ppp"] for line in lines(order) if line["line_ppp"] is not None]
+    return money(sum(priced, Decimal("0"))) if priced else None
 
 
 @dataclass(frozen=True)
@@ -99,10 +148,8 @@ def totals(order: PartyOrder, cfg: PartyConfig, promotion=None) -> Totals:
     from app.services import promotions
 
     dishes = subtotal(order)
-    free_above = money(cfg.free_delivery_above)
-    delivery = money(cfg.delivery_charge)
-    if dishes <= 0 or (free_above > 0 and dishes >= free_above):
-        delivery = Decimal("0.00")
+    # Once per meal (each is its own delivery); one meal: as it always was.
+    delivery = delivery_for(order, cfg)
     discount, problem, taxable = Decimal("0.00"), "", dishes
     if promotion is not None and dishes > 0:
         problem = promotions.amount_problem(promotion, dish_total=dishes,
@@ -152,6 +199,16 @@ def is_urgent(order: PartyOrder, cfg: PartyConfig) -> bool:
     return order.event_date is not None and order.event_date < earliest_standard_date(cfg)
 
 
+OWN_DISHES = "dishes not on our menu, to price"
+
+
+def own_dishes(order: PartyOrder) -> list[dict]:
+    """The dishes they added that are not on our menu (party page, owner
+    17 Dec 2026), with the tray size and how many: custom_request's items."""
+    raw = order.custom_request if isinstance(order.custom_request, dict) else {}
+    return [i for i in raw.get("items") or [] if isinstance(i, dict) and i.get("name")]
+
+
 def bulk_reasons(order: PartyOrder, cfg: PartyConfig) -> list[str]:
     """Why this order goes to an executive; empty for a standard order."""
     reasons = []
@@ -171,6 +228,13 @@ def bulk_reasons(order: PartyOrder, cfg: PartyConfig) -> list[str]:
         reasons.append(f"cart value {show(value)} (high value)")
     if cfg.bulk_on_customisation and order.customisation:
         reasons.append("custom menu or special request")
+    elif order.customisation and not cart:
+        # Only a custom menu, no dishes from ours: nothing to price but a quote.
+        reasons.append("custom menu only")
+    elif own_dishes(order):
+        # Dishes not on our menu (the page's "Can't find a dish?"): nothing to
+        # charge for them until the team prices them, whatever the setting.
+        reasons.append(OWN_DISHES)
     if is_urgent(order, cfg):
         reasons.append("urgent event date")
     if order.serviceable is False:
@@ -219,11 +283,16 @@ def summary(order: PartyOrder, *, limit: int = 12) -> str:
     event = orders.event_line(order)
     if event:
         rows.append(f"🎉 {event}")
-    cart = lines(order)
-    for line in cart[:limit]:
-        rows.append(f"• {line['quantity']} x {line['name']}")
-    if len(cart) > limit:
-        rows.append(f"• and {len(cart) - limit} more dishes")
+    shown = 0
+    for group in groups(order):
+        if group["label"]:
+            rows.append(f"*{group['label']}*")           # several meals: each with its dishes
+        for line in group["lines"]:
+            if shown < limit:
+                rows.append(f"• {line['quantity']} x {line['name']}")
+            shown += 1
+    if shown > limit:
+        rows.append(f"• and {shown - limit} more dishes")
     bill = [f"Food: {show(order.dish_total)}"]
     if order.delivery_fee and order.delivery_fee > 0:
         bill.append(f"Delivery: {show(order.delivery_fee)}")

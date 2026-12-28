@@ -4,7 +4,8 @@ Set up in the Razorpay Dashboard -> Accounts & Settings -> Webhooks:
 
     URL     https://<domain>/dst/webhooks/razorpay     (the business's own prefix)
     Secret  the value of DST_RAZORPAY_WEBHOOK_SECRET
-    Events  payment_link.paid (payment_link.expired and .cancelled optional)
+    Events  payment_link.paid (payment_link.expired and .cancelled optional;
+            payment.failed hands a party order's failed try to an executive)
 
 The URL is under the business that uses Razorpay (app/core/tenants.py), so its
 own settings and database answer it. A business on Stripe refuses every call
@@ -30,6 +31,7 @@ from app.db.session import get_session
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
 from app.party import payments as party_payments
+from app.snacks import payments as snacks_payments
 from app.services import orders as order_service
 from app.services import payments
 
@@ -60,7 +62,7 @@ async def razorpay_webhook(
 
     kind = str(event.get("event") or "")
     log.info("razorpay_webhook_received", kind=kind)
-    if kind not in PAID_EVENTS | CLOSED_EVENTS:
+    if kind not in PAID_EVENTS | CLOSED_EVENTS | party_payments.FAILED_EVENTS:
         return {"status": "ignored", "type": kind}
 
     body = event.get("payload") or {}
@@ -71,6 +73,13 @@ async def razorpay_webhook(
     party = await party_payments.handle_webhook(session, kind, link, payment)
     if party is not None:
         return party
+    if kind in party_payments.FAILED_EVENTS:
+        # Only party orders act on a failed try; the ordering bot never did.
+        return {"status": "ignored", "type": kind}
+    # ...nor is a Sweet & Snacks cycle's (app/snacks/payments.py).
+    snacks = await snacks_payments.handle_webhook(session, kind, link, payment)
+    if snacks is not None:
+        return snacks
 
     order = await find_order(session, link)
     if order is None:

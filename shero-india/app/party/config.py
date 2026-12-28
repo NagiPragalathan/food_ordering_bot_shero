@@ -40,10 +40,12 @@ DEFAULT_EVENT_TYPES = ["Birthday", "Wedding", "Housewarming", "Corporate event",
 # hours after their last move for each reminder, then hours until an
 # executive takes over. From the retargeting table in the flow.
 DEFAULT_NUDGE_HOURS: dict[str, list[float]] = {
+    "start": [1, 24],
     "details": [1, 24], "location": [2, 24], "menu": [6, 24], "cart": [3, 24],
     "quote": [4, 24], "payment": [1, 12],
 }
 DEFAULT_ESCALATE_HOURS: dict[str, float] = {
+    "start": 26,
     "details": 26, "location": 24, "menu": 48, "cart": 48, "quote": 48, "payment": 24,
 }
 # After WhatsApp's 24-hour window (wa_templates.py): the approved template a
@@ -51,6 +53,7 @@ DEFAULT_ESCALATE_HOURS: dict[str, float] = {
 # check-in's; and each update's after payment. "" sends nothing then.
 _CHECK_IN = ["dst_rnr_1", "dst_rnr_2"]
 DEFAULT_NUDGE_TEMPLATES: dict[str, list[str]] = {
+    "start": list(_CHECK_IN),
     "details": list(_CHECK_IN), "location": list(_CHECK_IN), "menu": list(_CHECK_IN),
     "cart": list(_CHECK_IN), "quote": ["dst_quotation_party", "dst_quotation_followup"],
     "payment": ["smo_payment_retry", "smo_payment_retry"],
@@ -61,6 +64,18 @@ DEFAULT_UPDATE_TEMPLATES: dict[str, str] = {
     "packed": "dst_order_food_ready", "dispatched": "dst_order_out_for_delivery",
     "delivered": "dst_order_delivered",
 }
+
+
+# How a keyword matches a message, as SMO's trigger keywords (shero-us
+# services/reply_triggers.MATCHES): the whole message, its words anywhere, or
+# its first words. Shown on the Settings page in this order.
+EXACT, CONTAINS, STARTS = "exact", "contains", "starts"
+KEYWORD_MATCHES = {EXACT: "Exact message", CONTAINS: "Contains the word", STARTS: "Starts with"}
+
+
+def keyword_words(text: str) -> str:
+    """Lower-case words only: "Party Order!" and " party  order " agree."""
+    return " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
 
 
 class PartyConfigError(ValueError):
@@ -86,11 +101,21 @@ class PartyConfig(BaseModel):
     # the party journey.
     keywords: list[str] = Field(default_factory=lambda: ["party order", "party orders",
                                                          "party"])
+    # Each keyword's match (KEYWORD_MATCHES), by its words (keyword_words).
+    # A keyword not here is CONTAINS, as every keyword was before 21 Dec 2026.
+    keyword_match: dict[str, str] = Field(default_factory=dict)
 
     # The questions on WhatsApp before the link. The name is always asked.
     ask_email: bool = False
-    # "Shall we plan your event?": Yes, Proceed / Later / No.
+    # "Shall we plan your event?": Yes, Proceed (typed "later" / "no" work too).
     ask_proceed: bool = True
+    # Its Later and No buttons too (the owner's flow image, 19 Dec 2026); off:
+    # Yes, Proceed only (Anand, 18 Dec 2026).
+    proceed_choices: bool = True
+    # Who owns a Later follow-up (the flow image: "schedule retargeting &
+    # assign owner"): this executive's name goes on the order when they pick
+    # a day. Empty: nobody by name; the team still sees it on the Later list.
+    later_owner: str = Field(default="", max_length=120)
 
     # The party page.
     event_types: list[str] = Field(default_factory=lambda: list(DEFAULT_EVENT_TYPES))
@@ -99,6 +124,19 @@ class PartyConfig(BaseModel):
     max_days_ahead: int = Field(default=365, ge=7, le=730)
     # The most of one dish the page accepts at all.
     max_item_quantity: int = Field(default=5000, ge=10, le=100000)
+    # Fewer guests than this: the page shows min_guests_note in a popup and
+    # does not go on ("" = the standard note, see min_guests_text()).
+    min_guests: int = Field(default=10, ge=1, le=10000)
+    min_guests_note: str = Field(default="", max_length=400)
+    # Notice needed before a session is served (app/party/sessions.py): this
+    # many hours for daytime, and notice_hours_night for a serving between
+    # night_from and night_until ("21:00" to "06:00": 9 PM to 6 AM).
+    notice_hours_day: int = Field(default=8, ge=0, le=720)
+    notice_hours_night: int = Field(default=12, ge=0, le=720)
+    night_from: str = "21:00"
+    night_until: str = "06:00"
+    # The page offers more than one meal session (breakfast, lunch...).
+    multi_sessions: bool = True
     # Which cuisines are on the party menu (their slugs). Empty: all of them.
     cuisines: list[str] = Field(default_factory=list)
 
@@ -124,6 +162,10 @@ class PartyConfig(BaseModel):
     send_from_hour: int = Field(default=9, ge=0, le=23)
     send_until_hour: int = Field(default=21, ge=1, le=24)
     nudges_on: bool = True
+    # A stage's reminders switched off on the Nudges tab (its On switch), by
+    # NUDGE_RULES key: its waits stay saved, and the hand-over to an
+    # executive still happens on time.
+    nudges_off: list[str] = Field(default_factory=list)
     nudge_hours: dict[str, list[float]] = Field(
         default_factory=lambda: {k: list(v) for k, v in DEFAULT_NUDGE_HOURS.items()})
     escalate_hours: dict[str, float] = Field(
@@ -145,7 +187,8 @@ class PartyConfig(BaseModel):
     texts: dict[str, str] = Field(default_factory=dict)
 
     # Google Ads spend, typed in by an admin for each month: {"2026-12": 150000}.
-    # Party Orders runs on Google Ads, so there is no live spend to read.
+    # Shown only while Google Ads is not connected (services/google_ads.py) or
+    # does not answer.
     # Admins only: never shown to an executive (admin.py).
     ad_spend: dict[str, Decimal] = Field(default_factory=dict)
 
@@ -192,6 +235,14 @@ class PartyConfig(BaseModel):
                 found.append(word[:60])
         return found
 
+    @field_validator("keyword_match", mode="before")
+    @classmethod
+    def _matches(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        return {keyword_words(str(k)): str(v) for k, v in value.items()
+                if keyword_words(str(k)) and v in KEYWORD_MATCHES and v != CONTAINS}
+
     @field_validator("keywords")
     @classmethod
     def _need_keyword(cls, value):
@@ -203,6 +254,19 @@ class PartyConfig(BaseModel):
     @classmethod
     def _need_event_type(cls, value):
         return value or list(DEFAULT_EVENT_TYPES)
+
+    @field_validator("night_from", "night_until", mode="before")
+    @classmethod
+    def _clock(cls, value):
+        text = str(value or "").strip()
+        parts = text.split(":")
+        try:
+            hour, minute = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
+        except ValueError:
+            raise ValueError(f"{text!r} is not a time (HH:MM)") from None
+        if not (0 <= hour < 24 and 0 <= minute < 60):
+            raise ValueError(f"{text!r} is not a time (HH:MM)")
+        return f"{hour:02d}:{minute:02d}"
 
     @field_validator("nudge_hours", mode="before")
     @classmethod
@@ -219,6 +283,12 @@ class PartyConfig(BaseModel):
                 raise ValueError("list up to 4 waits, from shortest to longest")
             found[key] = hours
         return found
+
+    @field_validator("nudges_off", mode="before")
+    @classmethod
+    def _nudges_off(cls, value):
+        keys = value if isinstance(value, (list, tuple, set)) else []
+        return [key for key in DEFAULT_NUDGE_HOURS if key in {str(k) for k in keys}]
 
     @field_validator("escalate_hours", mode="before")
     @classmethod
@@ -292,6 +362,19 @@ class PartyConfig(BaseModel):
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
 
+    def min_guests_text(self) -> str:
+        """The popup for fewer guests than min_guests: the team's own words
+        ({min} is the number), or the standard ones."""
+        note = " ".join((self.min_guests_note or "").split())
+        if not note:
+            note = ("Party orders are for {min} guests or more. For a smaller group, "
+                    "order a single meal from us on WhatsApp.")
+        return note.replace("{min}", str(self.min_guests))
+
+    def reminds(self, key: str) -> bool:
+        """Do stage rule `key`'s reminders go (Nudges on, its switch on)?"""
+        return self.nudges_on and key not in self.nudges_off
+
     def template_for(self, key: str, which: int) -> str:
         """The template reminder `which` (1, 2...) of stage rule `key` sends
         after WhatsApp's 24 hours: its own, or the last one listed."""
@@ -311,19 +394,38 @@ class PartyConfig(BaseModel):
         return bool(digits) and any(digits == n or digits.endswith(n[-10:])
                                     for n in self.test_numbers)
 
+    def match_of(self, keyword: str) -> str:
+        return self.keyword_match.get(keyword_words(keyword), CONTAINS)
+
+    @property
+    def keyword_rows(self) -> list[tuple[str, str]]:
+        """(keyword, match) for the Settings page."""
+        return [(k, self.match_of(k)) for k in self.keywords]
+
     def has_keyword(self, text: str) -> bool:
-        said = " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
+        """A keyword matches the message, each by its own match: the whole
+        message (Exact), its words anywhere (Contains) or its first words
+        (Starts with). Capitals, punctuation and emoji are ignored."""
+        said = keyword_words(text)
         if not said:
             return False
-        return any(re.search(rf"(?<!\w){re.escape(k.lower())}(?!\w)", said)
-                   for k in self.keywords)
+        for k in self.keywords:
+            word, how = keyword_words(k), self.match_of(k)
+            if not word:
+                continue
+            if how == EXACT and said == word:
+                return True
+            if how == STARTS and (said == word or said.startswith(word + " ")):
+                return True
+            if how == CONTAINS and f" {word} " in f" {said} ":
+                return True
+        return False
 
     def is_keyword(self, text: str) -> bool:
         """The message is a keyword and nothing else ("Party Order"), not a
         sentence that happens to hold one ("the party was great")."""
-        said = " ".join(re.sub(r"[^\w\s]", " ", (text or "").lower()).split())
-        return bool(said) and any(
-            said == " ".join(re.sub(r"[^\w\s]", " ", k.lower()).split()) for k in self.keywords)
+        said = keyword_words(text)
+        return bool(said) and any(said == keyword_words(k) for k in self.keywords)
 
 
 _cache: tenants.PerTenant[list] = tenants.PerTenant(lambda: [0.0, None])

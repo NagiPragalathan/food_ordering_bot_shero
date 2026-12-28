@@ -122,7 +122,10 @@ def _counted(now: datetime):
     return or_(Order.payment_status == PaymentStatus.PAID, _held(now))
 
 
-# --- party orders (app/party/) use the same codes --------------------------------
+# --- party orders (app/party/) that used these codes -------------------------------
+# Until 16 Dec 2026 a party order took the business's own codes, and those uses
+# still count here (by promotion_id). Party Orders now has codes of its own
+# (app/party/offers.py), which never touch these.
 def _party_held(now: datetime):
     """A party order with Pay Now open: it holds one use of its code."""
     return and_(PartyOrder.paid_at.is_(None), PartyOrder.closed_at.is_(None),

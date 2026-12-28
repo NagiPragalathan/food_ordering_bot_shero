@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Sweet &amp; Snacks · Shero Home Food</title>
+  <link rel="stylesheet" href="{{ static_url('css/order.css') }}">
+  {% include "_brand.html" %}
+  <style>
+    .no-bar::-webkit-scrollbar { display: none; }
+    .no-bar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes rise { from { transform: translateY(8px); opacity: 0 } to { transform: none; opacity: 1 } }
+    .rise { animation: rise .22s ease-out both }
+    @keyframes spin { to { transform: rotate(360deg) } }
+    .spin { animation: spin .7s linear infinite }
+    @media (prefers-reduced-motion: reduce) { .rise, .spin { animation: none } }
+  </style>
+</head>
+<body class="min-h-screen bg-mist-100 text-ink-900 antialiased">
+
+{# --- Header: the brand, the subscription's number and the steps ------------------------- #}
+<header class="bg-gradient-to-br from-brand-700 via-brand-600 to-brand-800 text-white">
+  <div class="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 pb-3 pt-4 sm:px-6">
+    <div class="flex min-w-0 items-center gap-3">
+      <img src="/static/brand/shero-logo-192.png" alt="Shero Home Food" width="44" height="44"
+           class="h-11 w-11 shrink-0 rounded-xl bg-white shadow-sm">
+      <div class="min-w-0 leading-tight">
+        <p class="truncate text-[15px] font-semibold">Shero Sweet &amp; Snacks</p>
+        <p class="truncate text-[11px] text-white/75">Homemade sweets &amp; snacks for your family</p>
+      </div>
+    </div>
+    {% if state %}
+    <span class="shrink-0 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold ring-1 ring-white/25" data-snacks-number>{{ state.number }}</span>
+    {% endif %}
+  </div>
+  {% if state %}
+  <nav id="stepper" class="mx-auto hidden max-w-2xl px-4 pb-4 sm:px-6" aria-label="Steps"></nav>
+  {% endif %}
+</header>
+
+{% if not state %}
+{# --- A link we do not know ------------------------------------------------------------ #}
+<main class="mx-auto max-w-md px-4 py-10">
+  <div class="rounded-3xl border border-mist-200 bg-white p-8 text-center shadow-card" data-snacks-missing>
+    <h1 class="text-lg font-semibold">This snack link isn't valid</h1>
+    <p class="mt-2 text-sm text-stone-600">Send <strong>Sweet &amp; Snacks</strong> to us on WhatsApp and we'll send you a fresh link.</p>
+    {% if contact %}
+    <a href="{{ contact }}?text=Sweet%20%26%20Snacks" class="mt-6 flex h-12 w-full items-center justify-center rounded-xl bg-[#25D366] text-sm font-semibold text-white">Open WhatsApp</a>
+    {% endif %}
+  </div>
+</main>
+{% else %}
+
+{% if state.test %}
+<div class="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900" data-snacks-test>
+  Test mode: payments here charge nobody.
+</div>
+{% endif %}
+
+<main class="mx-auto max-w-5xl px-4 pb-40 pt-4 sm:px-6 sm:pt-6" id="app">
+
+  {# 6-7. Browse the categories and the products ----------------------------------------- #}
+  <section id="panel-browse" class="rise hidden">
+    <div class="flex flex-wrap items-end justify-between gap-2">
+      <div>
+        <h1 class="text-xl font-semibold tracking-tight" id="browse-title">Browse snacks</h1>
+        <p class="mt-0.5 text-sm text-stone-600" id="browse-sub">Choose a pack size and add your favourites to your snack box.</p>
+      </div>
+      <button type="button" data-back-plan class="hidden rounded-lg border border-mist-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 shadow-sm">Back to my plan</button>
+    </div>
+    <div id="cats" class="no-bar -mx-4 mt-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0" role="tablist" aria-label="Categories"></div>
+    <div id="products" class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-live="polite">
+      <p class="col-span-full flex items-center justify-center gap-2 py-16 text-sm text-stone-500" id="menu-loading">
+        <svg class="spin h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M21 12a9 9 0 00-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        Loading the menu…</p>
+    </div>
+  </section>
+
+  {# 8. The snack box ------------------------------------------------------------------- #}
+  <section id="panel-box" class="rise mx-auto hidden max-w-2xl">
+    <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-7">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h1 class="text-xl font-semibold tracking-tight">Your Snack Box</h1>
+          <p class="mt-1 text-sm text-stone-600" id="box-sub">This box comes with every delivery.</p>
+        </div>
+        <button type="button" data-goto="browse" class="shrink-0 rounded-lg border border-brand-200 bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-700">+ Add snacks</button>
+      </div>
+      <div id="box-lines" class="mt-4 divide-y divide-mist-200"></div>
+      <div class="mt-3 flex items-end justify-between border-t border-dashed border-mist-200 pt-3">
+        <span class="text-sm font-semibold">Box total <span data-per-delivery class="font-normal text-stone-500">(each delivery)</span></span>
+        <span class="text-xl font-bold tabular-nums text-brand-700" id="box-total"></span>
+      </div>
+      <p id="box-min" class="mt-3 hidden rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900"></p>
+      <p class="mt-3 hidden rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" data-error="box" role="alert"></p>
+    </div>
+  </section>
+
+  {# 4 + 9. How often, and the delivery schedule ------------------------------------------- #}
+  <section id="panel-delivery" class="rise mx-auto hidden max-w-2xl">
+    <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-7">
+      <h1 class="text-xl font-semibold tracking-tight">Delivery schedule</h1>
+      <p class="mt-1 text-sm text-stone-600" id="delivery-sub">Choose when your snacks arrive.</p>
+
+      <div id="plan-block">
+        <p class="mt-6 text-[13px] font-semibold text-ink-800" id="plan-label">How often would you like your snacks?</p>
+        <div id="plans" class="mt-2 grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-labelledby="plan-label"></div>
+      </div>
+
+      <div id="count-block" class="hidden">
+        <p class="mt-6 text-[13px] font-semibold text-ink-800">Deliveries a month</p>
+        <div id="counts" class="mt-2 flex flex-wrap gap-2"></div>
+      </div>
+
+      <div id="weeks-block" class="hidden">
+        <p class="mt-6 text-[13px] font-semibold text-ink-800" id="weeks-label"></p>
+        <div id="weeks" class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4"></div>
+        <p class="mt-2 text-xs text-stone-500" id="weeks-note"></p>
+      </div>
+
+      <div id="date-block" class="hidden">
+        <p class="mt-6 text-[13px] font-semibold text-ink-800">Delivery date</p>
+        <div id="dates" class="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4"></div>
+      </div>
+
+      <p class="mt-6 text-[13px] font-semibold text-ink-800">Time slot</p>
+      <div id="slots" class="mt-2 flex flex-wrap gap-2"></div>
+
+      <label for="address" class="mt-6 block text-[13px] font-semibold text-ink-800">Delivery address</label>
+      <textarea id="address" rows="3" maxlength="400" autocomplete="street-address"
+                class="mt-2 block w-full rounded-xl border border-mist-200 bg-white px-3.5 py-3 text-sm shadow-sm placeholder:text-stone-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+                placeholder="House / flat, street, area, landmark"></textarea>
+      <p class="mt-1.5 text-xs text-stone-500" id="pin-line"></p>
+      <p class="mt-4 hidden rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" data-error="delivery" role="alert"></p>
+    </div>
+  </section>
+
+  {# 10-12. Review the plan, then pay -------------------------------------------------------- #}
+  <section id="panel-review" class="rise mx-auto hidden max-w-2xl space-y-4">
+    <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-7">
+      <h1 class="text-xl font-semibold tracking-tight" id="review-title">Review your plan</h1>
+      <p class="mt-1 text-sm text-stone-600">Check everything before you confirm.</p>
+      <dl id="summary" class="mt-5 grid gap-3 text-sm sm:grid-cols-2"></dl>
+      <div class="mt-5 rounded-2xl border border-mist-200 bg-mist-50 p-4">
+        <div class="flex items-center justify-between">
+          <p class="text-[13px] font-semibold">Snack box <span data-per-delivery class="font-normal text-stone-500">(each delivery)</span></p>
+          <button type="button" data-goto="box" class="text-xs font-semibold text-brand-700 underline">Edit</button>
+        </div>
+        <div id="review-lines" class="mt-2 divide-y divide-mist-200 text-sm"></div>
+      </div>
+    </div>
+
+    <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-7">
+      <p class="text-[13px] font-semibold">Coupon</p>
+      <div class="mt-2 flex gap-2">
+        <input id="promo" type="text" maxlength="30" autocomplete="off" autocapitalize="characters"
+               class="min-w-0 flex-1 rounded-xl border border-mist-200 px-3.5 py-2.5 text-sm uppercase shadow-sm placeholder:normal-case placeholder:text-stone-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+               placeholder="Have a coupon code?">
+        <button type="button" id="promo-apply" class="shrink-0 rounded-xl bg-ink-900 px-4 text-sm font-semibold text-white">Apply</button>
+      </div>
+      <div id="offers" class="mt-2 flex flex-wrap gap-2"></div>
+      <label id="points-row" class="mt-4 hidden cursor-pointer items-center justify-between gap-3 rounded-xl border border-mist-200 px-3.5 py-3">
+        <span class="text-sm"><span class="font-semibold">Use my points</span> <span class="text-stone-500" id="points-note"></span></span>
+        <input type="checkbox" id="use-points" class="h-5 w-5 rounded border-mist-200 text-brand-600 focus:ring-brand-500">
+      </label>
+
+      <div id="bill" class="mt-5 space-y-1.5 border-t border-dashed border-mist-200 pt-4 text-sm"></div>
+
+      <label class="mt-5 flex cursor-pointer items-start gap-3 rounded-xl bg-mist-50 px-3.5 py-3">
+        <input type="checkbox" id="consent" class="mt-0.5 h-5 w-5 shrink-0 rounded border-mist-200 text-brand-600 focus:ring-brand-500">
+        <span class="text-xs leading-relaxed text-stone-600" id="consent-text"></span>
+      </label>
+      <p class="mt-4 hidden rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" data-error="review" role="alert"></p>
+    </div>
+
+    <div id="pay-card" class="hidden rounded-3xl border border-emerald-200 bg-emerald-50 p-5 text-center shadow-card sm:p-7" data-snacks-pay-ready>
+      <p class="text-xs font-semibold uppercase tracking-widest text-herb-700">Almost done</p>
+      <h2 id="pay-title" class="mt-1 text-lg font-semibold">Pay to confirm your plan</h2>
+      <p class="mt-1 text-sm text-stone-600">We've also sent this payment link to you on WhatsApp. Your order is confirmed only after the payment is verified.</p>
+      <a id="pay-link" href="{{ pay_url }}" class="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 py-3.5 text-[15px] font-semibold text-white shadow-sm hover:bg-brand-700"></a>
+    </div>
+  </section>
+
+  {# 13 + 19. A subscriber's own page: the plan, this cycle and the deliveries ----------------- #}
+  <section id="view-plan" class="rise hidden">
+    <div class="grid gap-4 lg:grid-cols-3">
+      <div class="space-y-4 lg:col-span-2">
+        <div id="plan-card" class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6"></div>
+        <div id="cycle-card" class="hidden rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6"></div>
+        <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card sm:p-6">
+          <h2 class="text-[15px] font-semibold">Deliveries</h2>
+          <div id="deliveries" class="mt-3 space-y-3"></div>
+        </div>
+      </div>
+      <aside class="space-y-4">
+        <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-[15px] font-semibold">My Snack Box</h2>
+            <button type="button" data-edit="box" class="text-xs font-semibold text-brand-700 underline">Change Snack Box</button>
+          </div>
+          <div id="my-box" class="mt-2 divide-y divide-mist-200 text-sm"></div>
+        </div>
+        <div class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card">
+          <div class="flex items-center justify-between gap-2">
+            <h2 id="schedule-title" class="text-[15px] font-semibold">Delivery schedule</h2>
+            <button type="button" data-edit="schedule" class="text-xs font-semibold text-brand-700 underline">Change Delivery Schedule</button>
+          </div>
+          <div id="my-schedule" class="mt-2 space-y-1 text-sm text-stone-700"></div>
+        </div>
+        <div data-help-one class="hidden rounded-3xl border border-mist-200 bg-white p-5 shadow-card">
+          <h2 class="text-[15px] font-semibold">Need help with your order?</h2>
+          <p class="mt-1 text-xs text-stone-500">Our team is on WhatsApp for any change to your order.</p>
+          {% if contact %}
+          <a href="{{ contact }}?text=Support" class="mt-3 flex items-center justify-center rounded-xl border border-mist-200 px-3 py-2.5 text-sm font-semibold">Contact Support</a>
+          {% else %}
+          <p class="mt-3 rounded-xl bg-mist-50 px-3 py-2.5 text-sm">Reply <b>Support</b> in our WhatsApp chat.</p>
+          {% endif %}
+        </div>
+        <div data-manage-sub class="rounded-3xl border border-mist-200 bg-white p-5 shadow-card">
+          <h2 class="text-[15px] font-semibold">Manage subscription</h2>
+          <p class="mt-1 text-xs text-stone-500">Pause or cancel before the cutoff day. Changes after it apply from the next cycle.</p>
+          {% if contact %}
+          <div class="mt-3 grid gap-2">
+            <a href="{{ contact }}?text=Manage" class="flex items-center justify-center rounded-xl border border-mist-200 px-3 py-2.5 text-sm font-semibold">Pause or Cancel on WhatsApp</a>
+            <a href="{{ contact }}?text=Support" class="flex items-center justify-center rounded-xl border border-mist-200 px-3 py-2.5 text-sm font-semibold">Contact Support</a>
+          </div>
+          {% else %}
+          <p class="mt-3 rounded-xl bg-mist-50 px-3 py-2.5 text-sm">Reply <b>Manage</b> in our WhatsApp chat to pause, cancel or change your plan.</p>
+          {% endif %}
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+{# --- The bar at the bottom: each step's one main action ------------------------------------ #}
+<div id="action-bar" class="fixed inset-x-0 bottom-0 z-20 hidden border-t border-mist-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+  <div class="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3 sm:px-6">
+    <button type="button" id="bar-back" class="hidden h-12 shrink-0 items-center justify-center rounded-xl border border-mist-200 px-4 text-sm font-semibold text-stone-700">Back</button>
+    <div id="bar-info" class="hidden min-w-0 flex-1 leading-tight">
+      <p class="truncate text-sm font-semibold" id="bar-count"></p>
+      <p class="truncate text-xs text-stone-500" id="bar-note"></p>
+    </div>
+    <button type="button" id="bar-main" class="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 text-[15px] font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:bg-stone-300"></button>
+  </div>
+</div>
+<div id="toast" class="fixed inset-x-4 bottom-24 z-30 mx-auto hidden max-w-sm rounded-xl bg-ink-900 px-4 py-3 text-center text-sm text-white shadow-lg" role="status"></div>
+
+<script id="snacks-state" type="application/json">{{ state | tojson }}</script>
+<script>
+(function () {
+  'use strict';
+  var BASE = {{ base | tojson }};
+  var PAY_URL = {{ pay_url | tojson }};
+  var S = JSON.parse(document.getElementById('snacks-state').textContent);
+  var SYM = '₹';
+  var SIGNUP_STEPS = [['browse', 'Snacks'], ['box', 'Box'], ['delivery', 'Delivery'], ['review', 'Review']];
+  var BOX_STEPS = [['browse', 'Snacks'], ['box', 'Box']];
+  var STEPS = SIGNUP_STEPS;
+  var mode = S.signing_up ? 'signup' : 'plan';   // signup | plan | box | schedule
+  var step = 'browse', menu = null, category = '', confirmed = false;
+  var box = {};                 // "product|pack" -> quantity
+  var packOf = {};              // product id -> chosen pack id
+  var sched = {};               // the delivery step's choices before saving
+  var WEEK_NAMES = {1: '1st', 2: '2nd', 3: '3rd', 4: '4th'};
+  var STATUS_STEPS = [['confirmed', 'Confirmed'], ['preparing', 'Preparing'], ['out', 'Out for delivery'], ['delivered', 'Delivered']];
+
+  // Line icons (24 x 24, in the text colour): the page uses these, never emoji.
+  var ICON_PATHS = {
+    sweets: '<rect x="7" y="8" width="10" height="8" rx="4"/><path d="M7 12L3 9v6zM17 12l4-3v6z"/>',
+    savoury: '<path d="M3.5 11h17a8.5 8.5 0 01-17 0z"/><path d="M8 21h8"/><path d="M8 7.5l1-3M12 7.5V4M16 7.5l-1-3"/>',
+    festival: '<path d="M3.5 14h17c0 3.3-3.8 6-8.5 6s-8.5-2.7-8.5-6z"/><path d="M12 11c-1.7-1.2-2-3-.1-6 1.9 3 1.7 4.8.1 6z"/>',
+    combos: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20v-.8A5.2 5.2 0 018.2 14h1.6a5.2 5.2 0 015.2 5.2v.8"/><circle cx="17" cy="9.5" r="2.4"/><path d="M16.5 14.1a4.4 4.4 0 014.5 4.4V20"/>',
+    gift: '<rect x="3.5" y="9" width="17" height="11" rx="1.5"/><path d="M3.5 13h17M12 9v11"/><path d="M12 9c-1.5-3.5-5-4-5-1.5S10 9 12 9zM12 9c1.5-3.5 5-4 5-1.5S14 9 12 9z"/>',
+    all: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    truck: '<path d="M3 6.5h11V16H3z"/><path d="M14 9.5h4l3 3.5V16h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
+    calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>'
+  };
+  function icon(name, cls) {
+    return '<svg class="' + (cls || 'h-5 w-5') + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">' +
+      (ICON_PATHS[name] || ICON_PATHS.sweets) + '</svg>';
+  }
+  function $(id) { return document.getElementById(id); }
+  function isOne() { return S.kind === 'one_time' || (S.schedule || {}).plan === 'one'; }
+  function oneTimeWords() {          // a one-time order is an order, not a plan
+    var one = isOne();
+    document.querySelectorAll('[data-per-delivery]').forEach(function (el) { show(el, !one); });
+    $('pay-title').textContent = one ? 'Pay to confirm your order' : 'Pay to confirm your plan';
+  }
+  function weekList(weeks) {        // "1st, 2nd & 3rd"
+    var names = (weeks || []).map(function (w) { return WEEK_NAMES[w]; });
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' & ' + names[names.length - 1] : names.join('');
+  }
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"']/g, function (ch) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch];
+    });
+  }
+  function money(value) {
+    var n = Number(value || 0);
+    return SYM + n.toLocaleString('en-IN', {minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2});
+  }
+  function toast(text) {
+    var el = $('toast');
+    el.textContent = text;
+    show(el, true);
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { show(el, false); }, 4200);
+  }
+  function fail(where, text) {
+    var el = document.querySelector('[data-error="' + where + '"]');
+    if (!el) { if (text) { toast(text); } return; }
+    el.textContent = text || '';
+    show(el, !!text);
+    if (text && el.scrollIntoView) { el.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+  }
+  function settle(data) {
+    if (data && data.gone) { location.reload(); }
+    return data;
+  }
+  var OFFLINE = {ok: false, error: 'We could not reach the server. Please check your connection and try again.'};
+  function post(path, body) {
+    return fetch(BASE + path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json(); }).then(settle).catch(function () { return OFFLINE; });
+  }
+  function get(path) {
+    return fetch(BASE + path).then(function (r) { return r.json(); }).then(settle)
+      .catch(function () { return OFFLINE; });
+  }
+  function adopt(data) {                 // a fresh state from the server
+    if (data && data.state) { S = data.state; }
+    if (data && data.state && data.state.notice) { toast(data.state.notice); }
+  }
+
+  // --- the box, as the page holds it ---------------------------------------------------------
+  function fillBox() {
+    box = {};
+    (S.items || []).forEach(function (i) { box[i.product_id + '|' + i.pack] = i.quantity; });
+  }
+  function product(id) {
+    return menu ? menu.products.filter(function (p) { return p.id === id; })[0] : null;
+  }
+  function packFor(p, id) { return p.packs.filter(function (k) { return k.id === id; })[0] || p.packs[0]; }
+  function boxLines() {                  // [{key, product, pack, quantity}] for what is on the menu
+    var lines = [];
+    Object.keys(box).forEach(function (key) {
+      var q = box[key] || 0, parts = key.split('|');
+      if (!q) { return; }
+      var p = product(parts[0]);
+      if (!p) {                          // not loaded yet: draw from the server's own lines
+        var known = (S.items || []).filter(function (i) { return i.product_id === parts[0] && i.pack === parts[1]; })[0];
+        if (known) { lines.push({key: key, name: known.name, label: known.pack_label, unit: Number(String(known.unit).replace(/[^0-9.]/g, '')), quantity: q, category: known.category}); }
+        return;
+      }
+      var k = packFor(p, parts[1]);
+      lines.push({key: key, name: p.name, label: k.label, unit: Number(k.price_raw), quantity: q, category: p.category, picture: p.picture});
+    });
+    return lines;
+  }
+  function boxTotal() { return boxLines().reduce(function (sum, l) { return sum + l.unit * l.quantity; }, 0); }
+  function boxCount() { return boxLines().reduce(function (sum, l) { return sum + l.quantity; }, 0); }
+  function boxItems() {
+    return Object.keys(box).filter(function (k) { return box[k] > 0; }).map(function (k) {
+      var parts = k.split('|');
+      return {product_id: parts[0], pack: parts[1], quantity: box[k]};
+    });
+  }
+  var saveTimer = null;
+  function saveBox(now) {                // signing up: saved as they go (for the CRM's Cart stage)
+    clearTimeout(saveTimer);
+    var run = function () {
+      return post('/box', {items: boxItems()}).then(function (data) {
+        if (!data.ok) { fail('box', data.error); return data; }
+        adopt(data);
+        return data;
+      });
+    };
+    if (now) { return run(); }
+    saveTimer = setTimeout(run, 600);
+    return Promise.resolve({ok: true});
+  }
+  function setQty(key, n) {
+    box[key] = Math.max(0, Math.min(99, n));
+    if (!box[key]) { delete box[key]; }
+    if (mode === 'signup') { saveBox(false); }
+  }
+
+  // --- which screen ----------------------------------------------------------------------
+  function render() {
+    fillBox();
+    show($('view-plan'), mode === 'plan');
+    ['browse', 'box', 'delivery', 'review'].forEach(function (n) { show($('panel-' + n), false); });
+    if (mode === 'plan') {
+      show($('stepper'), false); show($('action-bar'), false);
+      drawPlan();
+      return;
+    }
+    STEPS = mode === 'box' ? BOX_STEPS : SIGNUP_STEPS;
+    show($('stepper'), mode === 'signup' || mode === 'box');
+  }
+  function firstOpenStep() {
+    if (!(S.items || []).length) { return 'browse'; }
+    if (!S.schedule.time_slot || !S.schedule.address) { return 'delivery'; }
+    return 'review';
+  }
+  function reached(name) {
+    if (mode === 'box') { return true; }
+    var order = STEPS.map(function (s) { return s[0]; });
+    var open = firstOpenStep();
+    if (open === 'delivery' && name === 'box') { return true; }
+    return order.indexOf(name) <= Math.max(order.indexOf(open), order.indexOf(step));
+  }
+  function go(name) {
+    step = name;
+    show($('view-plan'), false);
+    ['browse', 'box', 'delivery', 'review'].forEach(function (n) { show($('panel-' + n), n === name); });
+    document.querySelectorAll('[data-back-plan]').forEach(function (b) { show(b, mode !== 'signup'); });
+    drawStepper();
+    oneTimeWords();
+    if (name === 'browse') { drawBrowse(); }
+    if (name === 'box') { drawBox(); }
+    if (name === 'delivery') { drawDelivery(); }
+    if (name === 'review') { drawReview(); }
+    drawActionBar();
+    window.scrollTo(0, 0);
+  }
+  function drawStepper() {
+    if (mode === 'schedule' || mode === 'plan') { show($('stepper'), false); return; }
+    show($('stepper'), true);
+    var at = STEPS.map(function (s) { return s[0]; }).indexOf(step);
+    $('stepper').innerHTML = '<ol class="flex items-start">' + STEPS.map(function (s, i) {
+      var on = i === at, open = reached(s[0]), done = open && i < at;
+      return '<li class="relative flex flex-1 flex-col items-center">' +
+        (i ? '<span class="absolute right-1/2 top-4 h-0.5 w-full -translate-y-1/2 ' + (i <= at ? 'bg-white' : 'bg-white/25') + '" aria-hidden="true"></span>' : '') +
+        '<button type="button" data-step="' + s[0] + '" ' + (open ? '' : 'disabled') + (on ? ' aria-current="step"' : '') +
+        ' class="relative z-[1] flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold transition ' +
+        (on ? 'bg-white text-brand-700 shadow-md ring-4 ring-white/25' : open ? 'bg-white text-brand-700' : 'bg-brand-800 text-white/60 ring-1 ring-white/25') + '">' +
+        (done ? icon('check', 'h-4 w-4') : (i + 1)) + '<span class="sr-only"> ' + s[1] + '</span></button>' +
+        '<span class="mt-1.5 text-[11px] ' + (on ? 'font-semibold text-white' : open ? 'text-white/85' : 'text-white/55') + '" aria-hidden="true">' + s[1] + '</span></li>';
+    }).join('') + '</ol>';
+  }
+  $('stepper').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-step]');
+    if (b && !b.disabled) { go(b.dataset.step); }
+  });
+  document.addEventListener('click', function (e) {
+    var link = e.target.closest('[data-goto]');
+    if (link) { go(link.dataset.goto); return; }
+    var back = e.target.closest('[data-back-plan]');
+    if (back) { mode = 'plan'; render(); return; }
+    var edit = e.target.closest('[data-edit]');
+    if (edit) { startEdit(edit.dataset.edit); }
+  });
+  function startEdit(what) {
+    if (S.cycle && !S.cycle.editable && S.cycle.status !== 'paid') {
+      toast('Changes for these deliveries closed on ' + S.cycle.cutoff + '. They apply from the next cycle.');
+    }
+    if (what === 'schedule') { mode = 'schedule'; sched = {}; go('delivery'); return; }
+    mode = 'box'; STEPS = BOX_STEPS; go(what === 'box' ? 'box' : 'browse');
+  }
+
+  // --- 6-7. the menu ----------------------------------------------------------------------
+  function loadMenu() {
+    if (menu) { return Promise.resolve(menu); }
+    return get('/menu').then(function (data) {
+      if (!data.ok) { $('menu-loading').textContent = data.error || 'The menu could not be loaded.'; return null; }
+      menu = data;
+      menu.products.forEach(function (p) {
+        var chosen = Object.keys(box).filter(function (k) { return k.split('|')[0] === p.id; })[0];
+        packOf[p.id] = chosen ? chosen.split('|')[1] : (p.packs[0] || {}).id;
+      });
+      return menu;
+    });
+  }
+  function drawBrowse() {
+    $('browse-title').textContent = mode === 'box' ? 'Change your snack box' : (S.first && S.first !== 'there' ? 'Hi ' + S.first + ', pick your snacks' : 'Browse snacks');
+    loadMenu().then(function (m) {
+      if (!m) { return; }
+      var cats = m.categories.filter(function (cat) { return m.products.some(function (p) { return p.category === cat.slug; }); });
+      if (category && !cats.some(function (cat) { return cat.slug === category; })) { category = ''; }
+      $('cats').innerHTML = [{slug: '', name: 'View All'}].concat(cats).map(function (cat) {
+        var on = cat.slug === category;
+        return '<button type="button" role="tab" aria-selected="' + on + '" data-cat="' + esc(cat.slug) + '" class="flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm transition ' +
+          (on ? 'border-brand-600 bg-brand-600 font-semibold text-white' : 'border-mist-200 bg-white text-stone-700 hover:border-brand-300') + '">' +
+          icon(cat.slug || 'all', 'h-4 w-4') + esc(cat.name) + '</button>';
+      }).join('');
+      var list = m.products.filter(function (p) { return !category || p.category === category; });
+      $('products').innerHTML = list.length ? list.map(card).join('')
+        : '<p class="col-span-full py-12 text-center text-sm text-stone-500">Nothing here yet.</p>';
+      drawActionBar();
+    });
+  }
+  function vegMark(veg) {
+    return veg === false
+      ? '<span class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border-2 border-red-700" title="Non-veg"><span class="h-0 w-0 border-x-[4px] border-b-[6px] border-x-transparent border-b-red-700"></span></span>'
+      : '<span class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border-2 border-herb-600" title="Veg"><span class="h-1.5 w-1.5 rounded-full bg-herb-600"></span></span>';
+  }
+  function qtyStepper(key, n) {
+    return '<div class="flex items-center overflow-hidden rounded-xl border border-brand-600 bg-white">' +
+      '<button type="button" data-dec="' + esc(key) + '" class="h-10 w-10 text-lg font-semibold text-brand-700" aria-label="One less">−</button>' +
+      '<span class="w-8 text-center text-sm font-bold tabular-nums">' + n + '</span>' +
+      '<button type="button" data-inc="' + esc(key) + '" class="h-10 w-10 text-lg font-semibold text-brand-700" aria-label="One more">+</button></div>';
+  }
+  function card(p) {
+    var k = packFor(p, packOf[p.id]), key = p.id + '|' + k.id, n = box[key] || 0;
+    var inBox = p.packs.filter(function (x) { return box[p.id + '|' + x.id]; }).map(function (x) { return box[p.id + '|' + x.id] + ' × ' + x.label; });
+    var picture = p.picture
+      ? '<img src="' + esc(p.picture) + '" alt="" loading="lazy" class="h-full w-full object-cover">'
+      : '<span class="text-brand-600/70">' + icon(p.category, 'h-12 w-12') + '</span>';
+    return '<article class="flex flex-col overflow-hidden rounded-2xl border ' + (inBox.length ? 'border-brand-300 ring-1 ring-brand-200' : 'border-mist-200') + ' bg-white shadow-card" data-product="' + esc(p.id) + '">' +
+      '<div class="flex ' + (p.picture ? 'aspect-[16/9]' : 'h-24 sm:h-32') + ' items-center justify-center bg-gradient-to-br from-amber-50 via-white to-brand-50">' + picture + '</div>' +
+      '<div class="flex flex-1 flex-col p-4">' +
+      '<div class="flex items-start gap-2">' + vegMark(p.veg) + '<h3 class="text-[15px] font-semibold leading-snug">' + esc(p.name) + '</h3></div>' +
+      (p.description ? '<p class="mt-1 line-clamp-2 text-xs text-stone-500">' + esc(p.description) + '</p>' : '') +
+      '<div class="mt-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Pack size">' + p.packs.map(function (x) {
+        var on = x.id === k.id;
+        return '<button type="button" role="radio" aria-checked="' + on + '" data-pack="' + esc(p.id + '|' + x.id) + '" class="rounded-lg border px-2.5 py-1.5 text-xs transition ' +
+          (on ? 'border-brand-600 bg-brand-50 font-semibold text-brand-800' : 'border-mist-200 text-stone-600 hover:border-brand-300') + '">' + esc(x.label) + ' · ' + esc(x.price) + '</button>';
+      }).join('') + '</div>' +
+      '<div class="mt-auto flex items-center justify-between gap-3 pt-4">' +
+      '<div class="leading-tight"><p class="text-base font-bold tabular-nums">' + esc(k.price) + '</p><p class="text-[11px] text-stone-500">' + esc(k.label) + ' pack</p></div>' +
+      (n ? qtyStepper(key, n)
+         : '<button type="button" data-add="' + esc(key) + '" class="rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700">Add to Snack Box</button>') +
+      '</div>' +
+      (inBox.length ? '<p class="mt-2 text-[11px] font-medium text-brand-700">In your box: ' + esc(inBox.join(', ')) + '</p>' : '') +
+      '</div></article>';
+  }
+  $('cats').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-cat]');
+    if (!b) { return; }
+    category = b.dataset.cat;
+    if (category) { post('/viewed', {category: category}); }
+    drawBrowse();
+  });
+  $('products').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pack],[data-add],[data-inc],[data-dec]');
+    if (!b) { return; }
+    if (b.dataset.pack) {
+      var parts = b.dataset.pack.split('|');
+      packOf[parts[0]] = parts[1];
+      post('/viewed', {product: parts[0]});
+    } else if (b.dataset.add) {
+      setQty(b.dataset.add, 1);
+      toast('Added to your snack box');
+    } else if (b.dataset.inc) {
+      setQty(b.dataset.inc, (box[b.dataset.inc] || 0) + 1);
+    } else if (b.dataset.dec) {
+      setQty(b.dataset.dec, (box[b.dataset.dec] || 0) - 1);
+    }
+    drawBrowse();
+  });
+
+  // --- 8. the snack box ---------------------------------------------------------------------
+  function drawBox() {
+    loadMenu().then(function () {
+      var lines = boxLines();
+      $('box-sub').textContent = mode === 'box' ? 'Changes apply to your next deliveries.' :
+        (S.kind === 'one_time' || S.schedule.plan === 'one' ? 'Your one-time order.' : 'This box comes with every delivery.');
+      $('box-lines').innerHTML = lines.length ? lines.map(function (l) {
+        return '<div class="flex items-center gap-3 py-3">' +
+          '<span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-mist-50 text-brand-600">' + icon(l.category, 'h-6 w-6') + '</span>' +
+          '<div class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-2">' +
+          '<div class="min-w-[9rem] flex-1"><p class="text-sm font-semibold leading-snug">' + esc(l.name) + '</p><p class="text-xs text-stone-500">' + esc(l.label) + ' · ' + money(l.unit) + ' each</p></div>' +
+          '<div class="flex items-center gap-3">' + qtyStepper(l.key, l.quantity) +
+          '<p class="w-16 shrink-0 text-right text-sm font-semibold tabular-nums">' + money(l.unit * l.quantity) + '</p></div></div></div>';
+      }).join('') : '<p class="py-8 text-center text-sm text-stone-500">Your snack box is empty. <button type="button" data-goto="browse" class="font-semibold text-brand-700 underline">Browse snacks</button></p>';
+      $('box-total').textContent = money(boxTotal());
+      var short = Number(S.min_box_raw || 0) - boxTotal();
+      $('box-min').textContent = lines.length && short > 0 ? 'The smallest box is ' + S.min_box + ' a delivery: add ' + money(short) + ' more.' : '';
+      show($('box-min'), lines.length && short > 0);
+      fail('box', '');
+      drawActionBar();
+    });
+  }
+  $('box-lines').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-inc],[data-dec]');
+    if (!b) { return; }
+    if (b.dataset.inc) { setQty(b.dataset.inc, (box[b.dataset.inc] || 0) + 1); }
+    if (b.dataset.dec) { setQty(b.dataset.dec, (box[b.dataset.dec] || 0) - 1); }
+    drawBox();
+  });
+
+  // --- 4 + 9. how often and when ------------------------------------------------------------
+  function defaultWeeks(n) { return {1: [1], 2: [1, 3], 3: [1, 2, 3]}[n] || [1, 2, 3, 4]; }
+  function schedState() {
+    var s = S.schedule;
+    if (sched.ready) { return sched; }
+    sched = {ready: true, plan: s.plan || '', deliveries: s.deliveries || 0, weeks: (s.weeks || []).slice(),
+             time_slot: s.time_slot || (s.slots || [])[0] || '', deliver_on: s.deliver_on || '', address: s.address || ''};
+    if (sched.plan === 'fortnightly') { sched.deliveries = s.fortnightly; }
+    if (sched.plan === 'monthly' && s.monthly_options.indexOf(sched.deliveries) < 0) { sched.deliveries = s.monthly_options[0]; }
+    return sched;
+  }
+  function drawDelivery() {
+    var s = S.schedule, d = schedState();
+    $('delivery-sub').textContent = mode === 'schedule' ? 'Changes apply from your next deliveries that are still open.' : 'Choose how often and when your snacks arrive.';
+    show($('plan-block'), mode === 'signup');
+    $('plans').innerHTML = s.plans.map(function (p) {
+      var on = d.plan === p.id;
+      return '<button type="button" role="radio" aria-checked="' + on + '" data-plan="' + p.id + '" class="rounded-2xl border px-3.5 py-3 text-left transition ' +
+        (on ? 'border-brand-600 bg-brand-50 ring-1 ring-brand-600' : 'border-mist-200 hover:border-brand-300') + '">' +
+        '<span class="block text-sm font-semibold">' + esc(p.label) + '</span><span class="mt-0.5 block text-xs text-stone-500">' + esc(p.note) + '</span></button>';
+    }).join('');
+    var monthly = d.plan === 'monthly', sub = d.plan === 'fortnightly' || monthly, one = d.plan === 'one';
+    show($('count-block'), monthly && s.monthly_options.length > 1);
+    $('counts').innerHTML = s.monthly_options.map(function (n) {
+      var on = d.deliveries === n;
+      return '<button type="button" data-count="' + n + '" class="rounded-xl border px-4 py-2 text-sm ' + (on ? 'border-brand-600 bg-brand-50 font-semibold text-brand-800' : 'border-mist-200') + '">' + n + ' deliveries</button>';
+    }).join('');
+    show($('weeks-block'), sub);
+    if (sub) {
+      if (!d.deliveries) { d.deliveries = d.plan === 'fortnightly' ? s.fortnightly : s.monthly_options[0]; }
+      if (d.weeks.length !== d.deliveries) { d.weeks = defaultWeeks(d.deliveries); }
+      $('weeks-label').textContent = 'Which ' + d.deliveries + ' ' + s.weekday + 's of the month?';
+      $('weeks').innerHTML = [1, 2, 3, 4].map(function (w) {
+        var on = d.weeks.indexOf(w) >= 0;
+        return '<button type="button" data-week="' + w + '" aria-pressed="' + on + '" class="flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-sm transition ' +
+          (on ? 'border-brand-600 bg-brand-50 font-semibold text-brand-800' : 'border-mist-200 text-stone-700') + '">' +
+          (on ? icon('check', 'h-4 w-4') : '') + WEEK_NAMES[w] + ' ' + esc(s.weekday.slice(0, 3)) + '</button>';
+      }).join('');
+      $('weeks-note').textContent = 'Week ' + weekList(d.weeks) +
+        ' · We remind you ' + s.review_days + ' days before each cycle; changes close ' + s.cutoff_days + ' days before the first delivery.';
+    }
+    show($('date-block'), one);
+    if (one) {
+      $('dates').innerHTML = s.one_time_dates.map(function (x) {
+        var on = d.deliver_on === x.iso;
+        return '<button type="button" data-date="' + x.iso + '" class="rounded-xl border px-2 py-2.5 text-center text-sm ' + (on ? 'border-brand-600 bg-brand-50 font-semibold text-brand-800' : 'border-mist-200') + '">' + esc(x.label) + '</button>';
+      }).join('');
+    }
+    $('slots').innerHTML = s.slots.map(function (slot) {
+      var on = d.time_slot === slot;
+      return '<button type="button" data-slot="' + esc(slot) + '" class="rounded-xl border px-3.5 py-2.5 text-sm ' + (on ? 'border-brand-600 bg-brand-50 font-semibold text-brand-800' : 'border-mist-200') + '">' + esc(slot) + '</button>';
+    }).join('');
+    if (document.activeElement !== $('address')) { $('address').value = d.address; }
+    $('pin-line').textContent = s.pin ? 'PIN ' + s.pin + (s.place ? ' · ' + s.place : '') + '. To change the PIN code, message us on WhatsApp.' : '';
+    drawActionBar();
+  }
+  $('panel-delivery').addEventListener('click', function (e) {
+    var d = schedState(), b = e.target.closest('[data-plan],[data-count],[data-week],[data-date],[data-slot]');
+    if (!b) { return; }
+    if (b.dataset.plan) {
+      d.plan = b.dataset.plan;
+      d.deliveries = d.plan === 'fortnightly' ? S.schedule.fortnightly : d.plan === 'monthly' ? S.schedule.monthly_options[0] : 1;
+      d.weeks = d.plan === 'one' ? [] : defaultWeeks(d.deliveries);
+    }
+    if (b.dataset.count) { d.deliveries = +b.dataset.count; d.weeks = defaultWeeks(d.deliveries); }
+    if (b.dataset.week) {
+      var w = +b.dataset.week, at = d.weeks.indexOf(w);
+      if (at >= 0) { d.weeks.splice(at, 1); }
+      else { d.weeks.push(w); if (d.weeks.length > d.deliveries) { d.weeks.shift(); } }
+      d.weeks.sort();
+    }
+    if (b.dataset.date) { d.deliver_on = b.dataset.date; }
+    if (b.dataset.slot) { d.time_slot = b.dataset.slot; }
+    fail('delivery', '');
+    drawDelivery();
+  });
+  $('address').addEventListener('input', function () { schedState().address = this.value; });
+  function saveSchedule(button) {
+    var d = schedState();
+    if (mode === 'signup' && !d.plan) { return fail('delivery', 'Choose how often you would like your snacks.'); }
+    if (d.plan !== 'one' && d.weeks.length !== d.deliveries) { return fail('delivery', 'Choose ' + d.deliveries + ' weeks of the month.'); }
+    if (!d.time_slot) { return fail('delivery', 'Choose a time slot.'); }
+    if ((d.address || '').trim().length < 10) { return fail('delivery', 'Type your full delivery address (house, street, area).'); }
+    button.disabled = true;
+    return post('/schedule', {plan: d.plan, deliveries: d.deliveries, weeks: d.weeks, time_slot: d.time_slot,
+                              deliver_on: d.deliver_on, address: d.address}).then(function (data) {
+      button.disabled = false;
+      if (!data.ok) { return fail('delivery', data.error); }
+      adopt(data); sched = {};
+      if (mode === 'schedule') { mode = 'plan'; render(); toast('Delivery schedule saved'); return; }
+      go('review');
+    });
+  }
+
+  // --- 10. review the plan ------------------------------------------------------------------
+  function row(label, value) {
+    return '<div class="rounded-xl bg-mist-50 px-3.5 py-2.5"><dt class="text-[11px] font-semibold uppercase tracking-wider text-stone-500">' + esc(label) +
+      '</dt><dd class="mt-0.5 font-medium">' + esc(value || '—') + '</dd></div>';
+  }
+  function billRows(b, kind) {
+    var line = function (label, value, cls) {
+      return '<div class="flex items-center justify-between ' + (cls || '') + '"><span class="' + (cls ? '' : 'text-stone-600') + '">' + label + '</span><span class="tabular-nums">' + value + '</span></div>';
+    };
+    var out = line('Snack box ' + esc(b.box_total) + (b.deliveries > 1 ? ' × ' + b.deliveries + ' deliveries' : ''), esc(b.subtotal));
+    if (b.has_plan_discount) { out += line('Subscription saving (' + esc(b.plan_percent) + '%)', '−' + esc(b.plan_discount), 'text-herb-700'); }
+    if (b.has_discount) { out += line(b.promo_code ? 'Coupon ' + esc(b.promo_code) : 'Discount', '−' + esc(b.discount), 'text-herb-700'); }
+    if (b.points_used) { out += line(b.points_used + ' points', '−' + esc(b.points_value), 'text-herb-700'); }
+    out += line('Delivery', b.free_delivery ? 'Free' : esc(b.delivery_fee) + (b.deliveries > 1 ? ' <span class="text-xs text-stone-500">(' + esc(b.fee_each) + ' each)</span>' : ''));
+    out += '<div class="flex items-end justify-between border-t border-dashed border-mist-200 pt-2"><span class="font-semibold">' +
+      (kind === 'subscription' ? 'This cycle' : 'Total') + '</span><span class="text-2xl font-bold tabular-nums text-brand-700" data-snacks-total>' + esc(b.total) + '</span></div>' +
+      '<p class="text-[11px] text-stone-500">Prices include taxes.' + (S.has_free_above ? ' Free delivery on boxes of ' + esc(S.free_above) + ' or more.' : '') + '</p>';
+    return out;
+  }
+  function drawReview() {
+    oneTimeWords();
+    var s = S.schedule, one = S.kind === 'one_time';
+    $('review-title').textContent = one ? 'Review your order' : 'Review your plan';
+    var when = one ? (s.one_time_dates.filter(function (x) { return x.iso === s.deliver_on; })[0] || {}).label
+      : weekList(s.weeks) + ' ' + s.weekday + ' of each month';
+    $('summary').innerHTML = row('Plan', S.plan_label) + (one ? '' : row('Snack box', S.box_mode || 'Saved box, edit when needed')) +
+      row(one ? 'Delivery date' : 'Deliveries', when) + row('Time slot', s.time_slot) +
+      (!one && s.preview.length ? row('First deliveries', s.preview.join(', ')) : '') + row('Address', s.address + (s.pin ? ' · ' + s.pin : ''));
+    $('review-lines').innerHTML = (S.items || []).map(function (i) {
+      return '<div class="flex items-center justify-between gap-3 py-2"><span>' + i.quantity + ' × ' + esc(i.name) + ' <span class="text-stone-500">(' + esc(i.pack_label) + ')</span></span><span class="tabular-nums text-stone-600">' + esc(i.price) + '</span></div>';
+    }).join('') || '<p class="py-2 text-stone-500">Your snack box is empty.</p>';
+    $('promo').value = S.promo_code || '';
+    $('offers').innerHTML = (S.offers || []).map(function (o) {
+      return '<button type="button" data-offer="' + esc(o.code) + '" class="rounded-lg border border-dashed border-brand-300 bg-brand-50 px-2.5 py-1.5 text-left text-xs"><b class="text-brand-800">' + esc(o.code) + '</b> <span class="text-stone-600">' + esc(o.headline) + '</span></button>';
+    }).join('');
+    show($('points-row'), S.points.enabled && S.points.balance > 0);
+    $('points-row').classList.toggle('flex', S.points.enabled && S.points.balance > 0);
+    $('points-note').textContent = '(' + S.points.balance + ' available)';
+    $('use-points').checked = !!S.points.use;
+    $('bill').innerHTML = billRows(S.bill, S.kind);
+    $('consent-text').textContent = S.consent.text;
+    $('consent').checked = !!S.consent.given;
+    show($('pay-card'), confirmed);
+    $('pay-link').textContent = 'Pay ' + S.bill.total + ' Securely';
+    fail('review', (S.bill.problems || [])[0] || '');
+    drawActionBar();
+  }
+  function review(body) {
+    return post('/review', body).then(function (data) {
+      if (!data.ok) { fail('review', data.error); return; }
+      adopt(data); confirmed = false; drawReview();
+    });
+  }
+  $('promo-apply').addEventListener('click', function () { review({promo_code: $('promo').value.trim()}); });
+  $('promo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); review({promo_code: this.value.trim()}); } });
+  $('offers').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-offer]');
+    if (b) { review({promo_code: b.dataset.offer}); }
+  });
+  $('use-points').addEventListener('change', function () { review({use_points: this.checked}); });
+  $('consent').addEventListener('change', function () { post('/review', {consent: this.checked}).then(adopt); });
+  function confirmPlan(button) {
+    button.disabled = true;
+    var label = button.innerHTML;
+    button.textContent = 'Confirming…';
+    return post('/confirm', {}).then(function (data) {
+      button.disabled = false; button.innerHTML = label;
+      if (!data.ok) { fail(mode === 'plan' ? 'cycle' : 'review', data.error); return; }
+      adopt(data);
+      if (mode === 'plan') { location.href = data.pay_url || PAY_URL; return; }
+      confirmed = true; drawReview();
+      $('pay-card').scrollIntoView({block: 'center', behavior: 'smooth'});
+    });
+  }
+
+  // --- the bar at the bottom -----------------------------------------------------------------
+  function drawActionBar() {
+    var main = $('bar-main'), back = $('bar-back'), info = $('bar-info');
+    if (mode === 'plan') { show($('action-bar'), false); return; }
+    show($('action-bar'), true);
+    var withBack = step !== 'browse' || mode === 'box';
+    back.classList.toggle('hidden', !withBack); back.classList.toggle('flex', withBack);
+    show(info, step === 'browse' || step === 'box');
+    main.classList.toggle('flex-1', !(step === 'browse' || step === 'box'));
+    main.classList.toggle('shrink-0', step === 'browse' || step === 'box');
+    var n = boxCount(), short = Number(S.min_box_raw || 0) - boxTotal();
+    $('bar-count').textContent = n ? n + ' pack' + (n === 1 ? '' : 's') + ' · ' + money(boxTotal()) : 'Your box is empty';
+    $('bar-note').textContent = n && short > 0 ? 'Add ' + money(short) + ' more (smallest box ' + S.min_box + ')' : (mode === 'box' ? 'Each delivery' : (isOne() ? 'Your order' : 'Per delivery'));
+    main.disabled = false;
+    if (step === 'browse') { main.textContent = 'View Snack Box'; main.disabled = !n; }
+    if (step === 'box') {
+      main.textContent = mode === 'box' ? 'Save snack box' : 'Continue to delivery';
+      main.disabled = !n || short > 0;
+    }
+    if (step === 'delivery') { main.textContent = mode === 'schedule' ? 'Save delivery schedule' : 'Continue to review'; }
+    if (step === 'review') {
+      main.textContent = confirmed ? 'Pay ' + S.bill.total + ' Securely' : (S.kind === 'one_time' ? 'Confirm Order' : 'Confirm Plan');
+      main.disabled = !confirmed && !!(S.bill.problems || []).length;
+    }
+  }
+  $('bar-back').addEventListener('click', function () {
+    if (mode === 'schedule' || (mode === 'box' && step === 'browse')) { mode = 'plan'; render(); return; }
+    go({box: 'browse', delivery: 'box', review: 'delivery'}[step] || 'browse');
+  });
+  $('bar-main').addEventListener('click', function () {
+    var button = this;
+    if (step === 'browse') { return go('box'); }
+    if (step === 'box') {
+      button.disabled = true;
+      return saveBox(true).then(function (data) {
+        button.disabled = false;
+        if (!data.ok) { return; }
+        if (mode === 'box') { mode = 'plan'; render(); toast('Snack box saved'); return; }
+        go('delivery');
+      });
+    }
+    if (step === 'delivery') { return saveSchedule(button); }
+    if (step === 'review') {
+      if (confirmed) { location.href = PAY_URL; return; }
+      return confirmPlan(button);
+    }
+  });
+
+  // --- 13 + 19. a subscriber's own page -------------------------------------------------------
+  function badge(text, tone) {
+    var tones = {green: 'bg-emerald-50 text-herb-700 ring-emerald-200', amber: 'bg-amber-50 text-amber-800 ring-amber-200',
+                 grey: 'bg-mist-100 text-stone-600 ring-mist-200', brand: 'bg-brand-50 text-brand-700 ring-brand-200'};
+    return '<span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ' + (tones[tone] || tones.grey) + '">' + esc(text) + '</span>';
+  }
+  function drawPlan() {
+    var live = S.status === 'active' || S.status === 'paused', one = S.kind === 'one_time';
+    var tone = {active: 'green', paused: 'amber', lead: 'brand'}[S.status] || 'grey';
+    var orderNo = one && (S.deliveries || []).length ? S.deliveries[0].number : S.number;
+    var statusLabel = one && S.status === 'active' ? 'Confirmed' : S.status_label;
+    $('schedule-title').textContent = one ? 'Delivery' : 'Delivery schedule';
+    document.querySelectorAll('[data-help-one]').forEach(function (el) { show(el, one); });
+    document.querySelectorAll('[data-manage-sub]').forEach(function (el) { show(el, !one); });
+    $('plan-card').innerHTML =
+      '<div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-xs font-semibold uppercase tracking-widest text-brand-700">' + (one ? 'My order' : 'My subscription') + '</p>' +
+      '<h1 class="mt-1 text-xl font-semibold tracking-tight">' + (S.first && S.first !== 'there' ? 'Hi ' + esc(S.first) + '!' : 'Hello!') + '</h1></div>' + badge(statusLabel, tone) + '</div>' +
+      '<dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">' + row(one ? 'Order ID' : 'Subscription ID', orderNo) + row('Plan', S.plan_label) +
+      (one ? row('Delivery', S.next_delivery || '—') : row('Next delivery', S.next_delivery || '—')) +
+      (one ? '' : row('Next review', S.next_review || '—') + row('Snack box', S.box_mode || 'Saved box')) + '</dl>' +
+      (S.status === 'paused' ? '<p class="mt-4 rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-900">Your subscription is paused. Send <b>Resume</b> on WhatsApp whenever you want your snacks back.</p>' : '') +
+      (!live && S.status !== 'lead' ? '<p class="mt-4 rounded-xl bg-mist-50 px-3.5 py-2.5 text-sm text-stone-600">Send <b>Sweet &amp; Snacks</b> on WhatsApp whenever you want to order again.</p>' : '');
+    document.querySelectorAll('[data-edit]').forEach(function (b) { show(b, live && !one); });
+
+    var cy = S.cycle, cc = $('cycle-card');
+    show(cc, !!cy && live);
+    if (cy && live) {
+      var act = '';
+      if (cy.needs_confirm && cy.editable) {
+        act = '<div class="mt-4 grid gap-2 sm:grid-cols-3">' +
+          '<button type="button" data-confirm-cycle class="flex items-center justify-center rounded-xl bg-brand-600 px-3 py-3 text-sm font-semibold text-white">Confirm &amp; Continue</button>' +
+          '<button type="button" data-edit="box" class="flex items-center justify-center rounded-xl border border-mist-200 px-3 py-3 text-sm font-semibold">Edit Items</button>' +
+          '<button type="button" data-edit="schedule" class="flex items-center justify-center rounded-xl border border-mist-200 px-3 py-3 text-sm font-semibold">Change Dates</button></div>';
+      } else if (cy.payable) {
+        act = '<a href="' + esc(PAY_URL) + '" class="mt-4 flex items-center justify-center rounded-xl bg-brand-600 px-3 py-3 text-sm font-semibold text-white">Pay Now · ' + esc(cy.total) + '</a>';
+      }
+      cc.innerHTML = '<div class="flex flex-wrap items-start justify-between gap-2"><div><h2 class="text-[15px] font-semibold">Cycle ' + cy.seq + ': ' + esc(cy.starts) + '</h2>' +
+        '<p class="mt-0.5 text-xs text-stone-500">Deliveries ' + esc(cy.dates.join(', ')) + (cy.editable ? ' · Changes close ' + esc(cy.cutoff) : '') + '</p></div>' +
+        badge(cy.status_label, cy.status === 'paid' ? 'green' : cy.status === 'skipped' ? 'grey' : 'amber') + '</div>' +
+        '<div class="mt-3 space-y-1.5 border-t border-dashed border-mist-200 pt-3 text-sm">' + billRows(S.bill, S.kind) + '</div>' + act +
+        '<p class="mt-3 hidden rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700" data-error="cycle" role="alert"></p>';
+    }
+
+    $('deliveries').innerHTML = (S.deliveries || []).length ? S.deliveries.map(function (d) {
+      var at = STATUS_STEPS.map(function (s) { return s[0]; }).indexOf(d.status);
+      return '<div class="rounded-2xl border border-mist-200 p-3.5"><div class="flex flex-wrap items-center justify-between gap-2"><p class="flex items-center gap-2 text-sm font-semibold">' + icon('truck', 'h-4 w-4 text-brand-600') + esc(d.date) +
+        (d.slot ? ' <span class="font-normal text-stone-500">· ' + esc(d.slot) + '</span>' : '') + '</p><span class="text-xs text-stone-500">' + esc(d.number) + '</span></div>' +
+        (d.status === 'cancelled' ? '<p class="mt-2 text-xs text-stone-500">Cancelled</p>' :
+        '<ol class="mt-3 flex items-start">' + STATUS_STEPS.map(function (s, i) {
+          var done = i <= at;
+          return '<li class="relative flex flex-1 flex-col items-center px-1 text-center">' +
+            (i ? '<span class="absolute right-1/2 top-2.5 h-0.5 w-full -translate-y-1/2 ' + (done ? 'bg-brand-500' : 'bg-mist-200') + '" aria-hidden="true"></span>' : '') +
+            '<span class="relative z-[1] flex h-5 w-5 items-center justify-center rounded-full ' + (done ? 'bg-brand-600 text-white' : 'bg-mist-200 text-transparent') + '">' + icon('check', 'h-3 w-3') + '</span>' +
+            '<span class="mt-1 text-[10px] leading-tight ' + (i === at ? 'font-semibold text-ink-900' : 'text-stone-500') + '">' + s[1] + '</span></li>';
+        }).join('') + '</ol>') + '</div>';
+    }).join('') : '<p class="text-sm text-stone-500">Your deliveries show here once a cycle is paid.</p>';
+
+    $('my-box').innerHTML = (S.items || []).map(function (i) {
+      return '<div class="flex items-center justify-between gap-3 py-2"><span>' + i.quantity + ' × ' + esc(i.name) + ' <span class="text-stone-500">(' + esc(i.pack_label) + ')</span></span><span class="tabular-nums text-stone-600">' + esc(i.price) + '</span></div>';
+    }).join('') || '<p class="py-2 text-stone-500">Empty.</p>';
+    var s = S.schedule;
+    $('my-schedule').innerHTML = one
+      ? '<p>' + esc(S.next_delivery || '—') + '</p><p>' + esc(s.time_slot) + '</p><p class="text-stone-500">' + esc(s.address) + '</p>'
+      : '<p>' + esc(weekList(s.weeks)) + ' ' + esc(s.weekday) + ' of each month</p><p>' + esc(s.time_slot) + '</p><p class="text-stone-500">' + esc(s.address) + '</p>';
+  }
+  $('view-plan').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-confirm-cycle]');
+    if (b) { confirmPlan(b); }
+  });
+
+  // --- start --------------------------------------------------------------------------------
+  render();
+  if (S.notice) { toast(S.notice); }
+  var want = S.go || '';
+  if (mode === 'plan') {
+    if (want === 'box' || want === 'schedule') { startEdit(want); }
+    loadMenu();
+  } else {
+    if (want === 'box' || want === 'schedule' || want === 'review') {
+      var open = firstOpenStep();
+      go(want === 'schedule' ? (open === 'browse' ? 'browse' : 'delivery') : want === 'review' ? open : (open === 'browse' ? 'browse' : 'box'));
+    } else {
+      if (want && want !== 'all' && want !== 'view') { category = want; }
+      go(firstOpenStep() === 'review' && !want ? 'review' : 'browse');
+    }
+  }
+})();
+</script>
+{% endif %}
+</body>
+</html>

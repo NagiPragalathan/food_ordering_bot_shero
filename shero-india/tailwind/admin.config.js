@@ -22,8 +22,15 @@ module.exports = {
       fontFamily: {
         sans: ["Inter", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
       },
+      // Flatter, crisper cards (16 Dec 2026, the owner's ask: laid out like
+      // Stripe's dashboard, in Shero's colours): a hairline shadow, and
+      // corners a little tighter than Tailwind's, on every admin page at once.
       boxShadow: {
-        card: "0 1px 2px rgba(13,31,30,.04), 0 6px 20px -8px rgba(13,31,30,.10)",
+        card: "0 1px 2px rgba(13,31,30,.05)",
+      },
+      borderRadius: {
+        xl: "0.625rem",
+        "2xl": "0.75rem",
       },
     },
   },

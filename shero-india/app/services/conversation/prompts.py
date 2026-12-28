@@ -299,6 +299,14 @@ _POSTAL_LINES = {
 }
 
 
+# DST India delivers to the exact pin (locale.map_pin_required): before an
+# order, a typed PIN code is not enough - it is only its area's centre.
+ASK_EXACT_PIN = (
+    "📍 Please share your exact location so the rider comes to your door: tap the "
+    "button below (or 📎 → Location → Send your current location). Stand at home "
+    "when you send it.")
+
+
 def __getattr__(name: str) -> str:
     if name in _POSTAL_LINES:
         return _POSTAL_LINES[name].format(postal=locale.postal_label())

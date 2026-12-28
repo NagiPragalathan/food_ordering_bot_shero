@@ -63,6 +63,17 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     event_date: Mapped[date | None] = mapped_column(Date, index=True)
     guest_count: Mapped[int | None] = mapped_column(Integer)
     serving_time: Mapped[str | None] = mapped_column(String(20))
+    # Each session of the event (party page, app/party/sessions.py):
+    # [{"meal": "Lunch", "date": "2026-12-25", "time": "12:30", "guests": 40}].
+    # event_date / serving_time are the earliest session's, guest_count the
+    # most guests at one. None on orders from before sessions.
+    meal_sessions: Mapped[list | None] = mapped_column(JSONB)
+    # "veg", "nonveg" or "both" (party/menu.py FOOD_CHOICES): which dishes
+    # the page lists, and the cart may hold.
+    food_preference: Mapped[str | None] = mapped_column(String(10))
+    # The cuisines chosen before the menu (["South Indian", "North Indian"]):
+    # the menu lists only their dishes. None or []: every cuisine.
+    cuisines: Mapped[list | None] = mapped_column(JSONB)
 
     # --- Where ----------------------------------------------------------------
     postal_code: Mapped[str | None] = mapped_column(String(12))
@@ -83,6 +94,9 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     items: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     special_instructions: Mapped[str | None] = mapped_column(Text)
     customisation: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # The custom menu they asked for (customisation ticked):
+    # {"items": [{"name": "Masala Dosa", "quantity": 50}], "note": "less spicy"}.
+    custom_request: Mapped[dict | None] = mapped_column(JSONB)
 
     # "standard" (pays at once) or "bulk" (an executive reviews and quotes),
     # and why: ["120 guests (limit 100)", ...].
@@ -151,9 +165,24 @@ class PartyOrder(Base, UUIDPrimaryKey, Timestamps):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     feedback_rating: Mapped[str | None] = mapped_column(String(20))
     feedback_text: Mapped[str | None] = mapped_column(String(600))
+    # After the feedback: may we keep this order for their next event and a
+    # Reorder (the owner's flow image, step 11 "with consent")? None: not asked
+    # or not answered.
+    save_consent: Mapped[bool | None] = mapped_column(Boolean)
     # The Shiprocket rider booked for it (app/party/delivery.py): Shiprocket's
     # ids, the courier, AWB, tracking link, status, rider, and any error.
     courier: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+
+    # --- DST India's CRM (app/party/crm.py) -------------------------------------
+    # The CRM lead this order is (its id, from the CRM's first answer), and
+    # what was last sent: a fingerprint of the order as the CRM has it, so an
+    # unchanged order is not sent again. A failed send waits next_attempt_at.
+    crm_lead_id: Mapped[str | None] = mapped_column(String(64))
+    crm_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    crm_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    crm_next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    crm_error: Mapped[str | None] = mapped_column(String(500))
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<PartyOrder {self.number} {self.stage}>"

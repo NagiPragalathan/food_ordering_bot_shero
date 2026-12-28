@@ -373,6 +373,56 @@ async def _claim_message(session: AsyncSession, event: InboundEvent) -> bool:
     return True
 
 
+EARLIER_LOOKBACK = 20
+
+
+async def earlier_ad_click(session: AsyncSession, event: InboundEvent) -> InboundEvent | None:
+    """This number's ad click, kept in the last day, when the message in hand
+    carries none. Gallabox's own bot can answer the click: the bot first
+    hears of the chat at the tap on that bot's menu ("Party Order"), which
+    has no ad in it. The webhook keeps the click (remember_ad_click) for this."""
+    if event.referral or not event.whatsapp_number:
+        return None
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.schemas.inbound import parse_inbound
+
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    rows = (await session.execute(
+        select(InboundMessage.provider_message_id, InboundMessage.payload, InboundMessage.created_at)
+        .where(InboundMessage.whatsapp_number == event.whatsapp_number)
+        .order_by(InboundMessage.created_at.desc()).limit(EARLIER_LOOKBACK))).all()
+    for message_id, payload, created in rows:
+        if message_id == event.message_id or not isinstance(payload, dict):
+            continue
+        if created is not None and (created if created.tzinfo else
+                                    created.replace(tzinfo=timezone.utc)) < since:
+            break
+        earlier = parse_inbound(payload)
+        if earlier.referral and earlier.ad_id:
+            return earlier
+    return None
+
+
+async def remember_ad_click(session: AsyncSession, event: InboundEvent) -> None:
+    """Keep an ad click the bot does not answer (Gallabox's bot does), so the
+    lead it turns into is still the ad's (earlier_ad_click). In a savepoint,
+    and never in the way of the message: a failure is logged."""
+    if not (event.referral and event.ad_id and event.message_id and event.whatsapp_number):
+        return
+    try:
+        async with session.begin_nested():
+            session.add(InboundMessage(provider_message_id=event.message_id,
+                                       whatsapp_number=event.whatsapp_number, payload=event.raw))
+            await session.flush()
+    except IntegrityError:
+        pass                                    # a replay: already kept
+    except Exception:  # noqa: BLE001 - attribution must never break the webhook
+        log.exception("ad_click_not_kept", ad_id=event.ad_id)
+
+
 async def _safe_reply(ctx: FlowContext, body: str) -> None:
     """Send an error message, swallowing a further failure.
 

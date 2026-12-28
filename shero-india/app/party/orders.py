@@ -57,6 +57,43 @@ async def current(session: AsyncSession, number: str) -> PartyOrder | None:
         .limit(1))).scalars().first()
 
 
+# After the team closes an order, the customer's next words still get an
+# answer for this long (router.after_closing): without it, a "hi" from them
+# reached the ordering bot, which (keywords only) said nothing (17 Dec 2026).
+CLOSED_REPLY_DAYS = 7
+# "Your order was closed" is said at most once in this long; writing again
+# within it hands the chat to the team.
+CLOSED_REPLY_HOURS = 24
+
+
+async def recently_closed(session: AsyncSession, number: str) -> PartyOrder | None:
+    """Their newest party order closed in the last CLOSED_REPLY_DAYS, if any."""
+    number = digits(number)
+    if not number:
+        return None
+    since = now() - timedelta(days=CLOSED_REPLY_DAYS)
+    return (await session.execute(
+        select(PartyOrder).where(PartyOrder.whatsapp_number == number,
+                                 PartyOrder.closed_at.is_not(None),
+                                 PartyOrder.closed_at >= since)
+        .order_by(PartyOrder.closed_at.desc()).limit(1))).scalars().first()
+
+
+async def told_closed_lately(session: AsyncSession, order: PartyOrder) -> bool:
+    """Was "your order was closed" said in the last CLOSED_REPLY_HOURS?"""
+    since = now() - timedelta(hours=CLOSED_REPLY_HOURS)
+    return (await session.execute(
+        select(PartyEvent.id).where(PartyEvent.party_id == order.id,
+                                    PartyEvent.kind == "closed_reply",
+                                    PartyEvent.at >= since).limit(1))).first() is not None
+
+
+async def reopen(session: AsyncSession, order: PartyOrder, why: str) -> None:
+    """A closed order back on the list, so the team sees the customer's message."""
+    order.closed_at, order.closed_reason = None, None
+    await event(session, order, "reopened", why)
+
+
 async def by_token(session: AsyncSession, token: str, *, lock: bool = False) -> PartyOrder | None:
     """The order a link is for. `lock` holds its row until the change is
     committed, where the database has row locks (SQLite has one writer)."""
@@ -232,17 +269,157 @@ def tags(order: PartyOrder) -> list[str]:
     return [t for t in (order.stage, order.response_tag, order.retarget_tag) if t]
 
 
+# The customised quote's questions (the party page, as in the client's flow
+# image): where the items came from, and the additional details.
+SOURCES = {"suggested": "Picked from suggested items", "custom": "Typed their own items"}
+DIETS = {"veg": "Veg", "nonveg": "Non-Veg", "jain": "Jain"}
+CUISINES_MAX, CUISINE_NAME_MAX = 12, 40
+
+
+def custom_of(order: PartyOrder) -> dict:
+    """The customised quote they asked for: {"items": [{name, quantity,
+    size?, session? (its meal)}],
+    "note" (special requests), "diet" (DIETS keys), "cuisines", "source"
+    (SOURCES key or "")}."""
+    raw = order.custom_request if isinstance(order.custom_request, dict) else {}
+    return custom_meals(order, clean_custom_extras(raw, {
+        "items": [i for i in raw.get("items") or [] if isinstance(i, dict) and i.get("name")],
+        "note": str(raw.get("note") or "")}))
+
+
+def clean_custom_extras(raw: dict, custom: dict) -> dict:
+    """`custom` with the additional details from `raw`, cleaned: dietary
+    preference, cuisine preference and where the items came from."""
+    diet = [d for d in DIETS if d in (raw.get("diet") or [])]
+    cuisines, seen = [], set()
+    for name in raw.get("cuisines") or []:
+        name = " ".join(str(name or "").split())[:CUISINE_NAME_MAX]
+        if name and name.casefold() not in seen and len(cuisines) < CUISINES_MAX:
+            seen.add(name.casefold())
+            cuisines.append(name)
+    source = str(raw.get("source") or "")
+    return {**custom, "diet": diet, "cuisines": cuisines,
+            "source": source if source in SOURCES else ""}
+
+
+def custom_asked(custom: dict) -> bool:
+    """They told us something about the customised quote."""
+    return bool(custom.get("items") or custom.get("note") or custom.get("diet")
+                or custom.get("cuisines"))
+
+
+def custom_line(order: PartyOrder) -> str:
+    """The custom menu in one line, for the team: "Masala Dosa x 50, Veg
+    Biryani x 30; less spicy"."""
+    return custom_line_of(custom_of(order))
+
+
+CUSTOM_SIZE_MAX = 40
+
+
+def custom_item_text(item: dict) -> str:
+    """ "Masala Dosa (Large Tray) x 50"; the size and quantity when given."""
+    name = item["name"] + (f" ({item['size']})" if item.get("size") else "")
+    return f"{name} x {item['quantity']}" if item.get("quantity") else name
+
+
+def meal_short(meal: str | None) -> str:
+    """A meal key ("2026-12-26|Dinner") as "Dinner, Sat 26 Dec"."""
+    from app.party import sessions
+
+    if not meal or "|" not in meal:
+        return ""
+    when, name = meal.split("|", 1)
+    day = sessions.day(when).rsplit(" ", 1)[0] if when else ""
+    return ", ".join(part for part in (name, day) if part)
+
+
+def custom_meals(order: PartyOrder, custom: dict) -> dict:
+    """Each quote item's meal, as the order's dishes have one
+    (sessions.meal_of): kept while that meal is on the order, else the
+    first meal; no meal when the order has one meal or none."""
+    from app.party import sessions
+
+    meal_keys = sessions.keys(order)
+    items = []
+    for item in custom.get("items") or []:
+        meal = sessions.meal_of(order, item.get("session"), meal_keys)
+        item = {k: v for k, v in item.items() if k != "session"}
+        items.append({**item, "session": meal} if meal else item)
+    return {**custom, "items": items}
+
+
+def keep_custom_details(before: dict | None, after: dict) -> dict:
+    """The team edits the quote's items as text ("Masala Dosa x 50"): each
+    item keeps the size and meal the customer chose, matched by its name."""
+    pool = [i for i in ((before or {}).get("items") or []) if isinstance(i, dict)]
+    items = []
+    for item in after.get("items") or []:
+        match = next((p for p in pool
+                      if str(p.get("name") or "").casefold() == item["name"].casefold()), None)
+        if match is not None:
+            pool.remove(match)
+            item = {**item, **{k: match[k] for k in ("size", "session") if match.get(k)}}
+        items.append(item)
+    return {**after, "items": items}
+
+
+def custom_line_of(custom: dict) -> str:
+    rows = [i for i in custom.get("items") or [] if i.get("name")]
+    if any(i.get("session") for i in rows):
+        # Several meals: each meal's items under it, in the order they came.
+        by_meal: dict[str, list[dict]] = {}
+        for item in rows:
+            by_meal.setdefault(item.get("session") or "", []).append(item)
+        items = "; ".join((f"{meal_short(meal)}: " if meal else "")
+                          + ", ".join(custom_item_text(i) for i in mine)
+                          for meal, mine in by_meal.items())
+    else:
+        items = ", ".join(custom_item_text(i) for i in rows)
+    diet = ", ".join(DIETS[d] for d in custom.get("diet") or [] if d in DIETS)
+    cuisines = ", ".join(custom.get("cuisines") or [])
+    return "; ".join(part for part in (
+        items, f"Diet: {diet}" if diet else "", f"Cuisines: {cuisines}" if cuisines else "",
+        custom.get("note") or "") if part)
+
+
+def custom_extras_line(custom: dict) -> str:
+    """The additional details alone, for the admin page: "Diet: Veg, Jain ·
+    Cuisines: South Indian · Picked from suggested items"."""
+    diet = ", ".join(DIETS[d] for d in custom.get("diet") or [] if d in DIETS)
+    return " · ".join(part for part in (
+        f"Diet: {diet}" if diet else "",
+        f"Cuisines: {', '.join(custom.get('cuisines') or [])}" if custom.get("cuisines") else "",
+        SOURCES.get(custom.get("source") or "", "")) if part)
+
+
 def event_line(order: PartyOrder) -> str:
-    """"Birthday · Sat 12 Dec 2026 · 60 guests · serving 1:00 PM"."""
+    """"Birthday · Sat 12 Dec 2026 · 60 guests · serving 1:00 PM"; with the
+    meal ("Lunch · ...") and the food ("· Veg") when the page has them, and
+    every session when there are several: "Birthday · Lunch Fri 25 Dec
+    12:30 PM (40 guests), Dinner Fri 25 Dec 7:30 PM (60 guests) · Veg"."""
+    from app.party import menu as party_menu
+    from app.party import sessions as meal_sessions
+
     parts = []
     if order.event_type:
         parts.append(order.event_type)
-    if order.event_date:
-        parts.append(order.event_date.strftime("%a %d %b %Y").replace(" 0", " "))
-    if order.guest_count:
-        parts.append(f"{order.guest_count} guests")
-    if order.serving_time:
-        parts.append(f"serving {clock(order.serving_time)}")
+    made = meal_sessions.of(order) if order.meal_sessions else []
+    if len(made) > 1:
+        parts.append(", ".join(
+            f"{s['meal']} {meal_sessions.day(s['date'])[:-5]} {meal_sessions.clock(s['time'])}"
+            f" ({s['guests']} guests)" for s in made))
+    else:
+        if made and made[0].get("meal") not in (None, "", "Party"):
+            parts.append(made[0]["meal"])
+        if order.event_date:
+            parts.append(order.event_date.strftime("%a %d %b %Y").replace(" 0", " "))
+        if order.guest_count:
+            parts.append(f"{order.guest_count} guests")
+        if order.serving_time:
+            parts.append(f"serving {clock(order.serving_time)}")
+    if order.food_preference in party_menu.FOOD_SHORT:
+        parts.append(party_menu.FOOD_SHORT[order.food_preference])
     return " · ".join(parts)
 
 
@@ -254,3 +431,38 @@ def clock(value: str | None) -> str:
         return value or ""
     suffix = "AM" if hour < 12 else "PM"
     return f"{hour % 12 or 12}:{minute:02d} {suffix}"
+
+
+CUSTOM_ITEMS_MAX, CUSTOM_NAME_MAX, CUSTOM_NOTE_MAX = 30, 80, 1000
+
+
+def custom_text(order: PartyOrder) -> str:
+    """The custom menu's dishes as the admin box shows them: "Masala Dosa x 50"
+    one a line."""
+    return "\n".join(f"{i['name']} x {i['quantity']}" if i.get("quantity") else i["name"]
+                     for i in custom_of(order)["items"])
+
+
+def custom_from_text(items_text: str, note: str) -> dict | None:
+    """The admin boxes back to a custom request ({"items", "note"}); None
+    when both are empty. "Masala Dosa x 50", "Masala Dosa, 50" and
+    "Masala Dosa" all work. Raises ValueError."""
+    import re
+
+    items = []
+    for number, raw in enumerate(
+            (r for r in str(items_text or "").replace("\r\n", "\n").split("\n") if r.strip()),
+            start=1):
+        raw = " ".join(raw.split())
+        match = re.match(r"^(.*?)(?:\s*[x×,]\s*|\s+)(\d{1,6})$", raw, flags=re.IGNORECASE)
+        name, quantity = (match.group(1), int(match.group(2))) if match else (raw, None)
+        name = name.strip(" ,-")[:CUSTOM_NAME_MAX]
+        if not name:
+            raise ValueError(f"Custom menu line {number}: give the dish name.")
+        items.append({"name": name, "quantity": quantity})
+        if len(items) > CUSTOM_ITEMS_MAX:
+            raise ValueError(f"Keep the custom menu to {CUSTOM_ITEMS_MAX} dishes.")
+    note = str(note or "").replace("\r\n", "\n").strip()[:CUSTOM_NOTE_MAX]
+    if not items and not note:
+        return None
+    return {"items": items, "note": note}

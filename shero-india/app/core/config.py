@@ -104,6 +104,19 @@ class Settings(BaseSettings):
     # them); the SMO US and Shero Food Training tabs are gone and their
     # addresses open SMO India's. Blank: every business (app/admin/deps.py).
     dashboard_only: Literal["", "us", "dst"] = ""
+    # This server's dashboard is Party Orders alone (india.shero.in, the owner's
+    # ask, 16 Dec 2026): every page has Party Orders' own sidebar, with only
+    # its pages, and the dashboard's home is Party Orders' Dashboard.
+    dashboard_party_only: bool = False
+    # On that dashboard, Sweet & Snacks' tab beside Party Orders' (app/snacks/).
+    # Off: no tab, and the dashboard looks as it did before Sweet & Snacks
+    # (the owner, 18 Dec 2026); its pages still open at /dst/admin/snacks.
+    dashboard_snacks_tab: bool = False
+    # Where that tab leads instead, when set: S&S India's own admin, which the
+    # Shero US app serves on this same site (owner, 28 Dec 2026: "in India
+    # there is only Party Order and the S&S, use only both in the tab").
+    # Set (e.g. /sns/admin/): the tab shows, named S&S India, and opens there.
+    snacks_tab_url: str = ""
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
 
@@ -165,6 +178,17 @@ class Settings(BaseSettings):
     meta_capi_token: str = ""
     meta_capi_dataset_id: str = ""
     meta_capi_test_code: str = ""
+
+    # --- Google Ads spend on Party Orders' dashboard (app/services/google_ads.py) ---
+    # Set on Party Orders' Settings tab, or here (DST_ for India). The ad
+    # account's customer ID, the manager account's when access comes through
+    # one, words in the names of the campaigns that count (comma-separated;
+    # empty: all), and the credentials file's JSON on one line.
+    google_ads_customer_id: str = ""
+    google_ads_login_customer_id: str = ""
+    google_ads_campaign_match: str = ""
+    google_ads_credentials_json: str = ""
+    google_ads_api_version: str = "v26"
 
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.
@@ -528,7 +552,8 @@ class DstSettings(Settings):
 # What a second business takes from Shero US unless its own DST_ variable is
 # set: one Gallabox account, one admin sign-in, one server.
 SHARED_FIELDS: tuple[str, ...] = (
-    "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only", "vercel",
+    "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only",
+    "dashboard_party_only", "dashboard_snacks_tab", "snacks_tab_url", "vercel",
     "cron_secret",
     "blob_read_write_token", "media_dir",
     "gallabox_api_key", "gallabox_api_secret", "gallabox_account_id",

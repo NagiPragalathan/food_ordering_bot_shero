@@ -99,6 +99,16 @@ def postal_digits() -> int:
     return settings.postal_code_digits
 
 
+def map_pin_required() -> bool:
+    """DST India delivers to the customer's map pin, and an address without
+    one is not ordered to. A typed Indian address ("#14, Madha Koil Street",
+    "Ambattur, Chennai") rarely geocodes to the door: it came back as the PIN
+    code's centre, kilometres off, and the rider was sent there (December
+    2026: every paid order's saved address had no pin). US addresses geocode
+    to the door, so Shero US keeps the typed address as the truth."""
+    return settings.country_code.upper() == "IN"
+
+
 def trailing_postal_code() -> re.Pattern:
     """A postal code at the very end of a typed address: a US ZIP (or ZIP+4),
     an Indian 6-digit PIN."""

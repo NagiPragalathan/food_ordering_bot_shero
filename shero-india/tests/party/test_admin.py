@@ -34,11 +34,15 @@ def _settings_form(cfg, **changes) -> dict:
     return {k: v for k, v in form.items() if v is not None}
 
 
-@pytest.mark.parametrize("tab", ["orders", "settings", "nudges", "messages"])
+@pytest.mark.parametrize("tab", ["dashboard", "menu", "orders", "offers", "loyalty", "nudges",
+                                 "kitchens", "payouts", "customers", "messages", "settings"])
 def test_every_tab_opens(client, tab):
     page = client.get(f"{PAGE}?tab={tab}")
     assert page.status_code == 200, page.text[:400]
-    assert "Party orders" in page.text and "data-party-tabs" in page.text
+    # Each is an item of Party Orders' own sidebar (the owner's ask, 16 Dec 2026), picked.
+    assert "Party Orders India" in page.text and "data-side-nav" in page.text
+    link = "/admin/party" + (f"?tab={tab}" if tab != "dashboard" else "")
+    assert re.search(r'href="[^"]*' + re.escape(link) + r'" aria-current="page"', page.text)
     assert "Party Orders is <b>off</b>" in page.text or tab == "settings"
 
 
@@ -93,13 +97,13 @@ async def test_the_list_shows_each_order_with_its_stage_and_tags(
         session, cfg, rec, client, dishes, kitchen):
     order = await _planned(session, cfg, client, guests=150)
     client.post(f"/dst/party/{order.token}/confirm", json={})
-    page = client.get(PAGE).text
+    page = client.get(f"{PAGE}?tab=orders").text
     assert order.number in page and "Priya" in page and "Bulk review" in page
     assert "150 guests" in page and "Executive" in page
-    assert order.number in client.get(f"{PAGE}?view=executive").text
-    assert order.number not in client.get(f"{PAGE}?view=paid").text
-    assert order.number in client.get(f"{PAGE}?q=priya").text
-    assert order.number in client.get(f"{PAGE}?view={c.BULK_REVIEW}").text
+    assert order.number in client.get(f"{PAGE}?tab=orders&view=executive").text
+    assert order.number not in client.get(f"{PAGE}?tab=orders&view=paid").text
+    assert order.number in client.get(f"{PAGE}?tab=orders&q=priya").text
+    assert order.number in client.get(f"{PAGE}?tab=orders&view={c.BULK_REVIEW}").text
 
 
 async def test_the_list_and_csv_filter_by_event_date(session, cfg, rec, client):
@@ -109,12 +113,12 @@ async def test_the_list_and_csv_filter_by_event_date(session, cfg, rec, client):
     for query in ("from=2027-01-15&to=2027-01-15", "from=2027-01-10", "to=2027-01-20",
                   "from=2027-01-20&to=2027-01-10",       # reversed: swapped, still matches
                   "from=not-a-date"):                     # ignored, not an error
-        page = client.get(f"{PAGE}?{query}")
+        page = client.get(f"{PAGE}?tab=orders&{query}")
         assert page.status_code == 200 and order.number in page.text, query
     for query in ("from=2027-01-16", "to=2027-01-14", "from=2027-02-01&to=2027-02-28"):
-        assert order.number not in client.get(f"{PAGE}?{query}").text, query
+        assert order.number not in client.get(f"{PAGE}?tab=orders&{query}").text, query
 
-    page = client.get(f"{PAGE}?view=all&from=2027-01-01&to=2027-01-31").text
+    page = client.get(f"{PAGE}?tab=orders&view=all&from=2027-01-01&to=2027-01-31").text
     assert 'value="2027-01-01"' in page and 'value="2027-01-31"' in page
     assert "from=2027-01-01" in page and "data-party-day-shortcuts" in page   # kept on links
     assert ">Today<" in page and ">Tomorrow<" in page
@@ -133,8 +137,8 @@ async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, clien
     await session.flush()
     today = datetime.now(ZoneInfo(cfg.timezone)).date()
     day = f"from={today}&to={today}"
-    assert order.number not in client.get(f"{PAGE}?{day}").text            # event date: not today
-    paid = client.get(f"{PAGE}?{day}&by=paid").text
+    assert order.number not in client.get(f"{PAGE}?tab=orders&{day}").text            # event date: not today
+    paid = client.get(f"{PAGE}?tab=orders&{day}&by=paid").text
     assert order.number in paid
     # The Paid date choice is on, and the links and CSV keep it.
     assert re.search(r'name="by" value="paid"[^>]*checked', paid)
@@ -143,9 +147,9 @@ async def test_the_list_and_csv_can_filter_by_paid_date(session, cfg, rec, clien
     assert order.number in client.get(f"{PAGE}/export.csv?{day}&by=paid").text
     yesterday = today - timedelta(days=1)
     assert order.number not in client.get(
-        f"{PAGE}?from={yesterday}&to={yesterday}&by=paid").text
+        f"{PAGE}?tab=orders&from={yesterday}&to={yesterday}&by=paid").text
     # Event date is the default and keeps the URL clean.
-    plain = client.get(PAGE).text
+    plain = client.get(f"{PAGE}?tab=orders").text
     assert re.search(r'name="by" value="event"[^>]*checked', plain) and "by=event" not in plain
 
 
@@ -213,10 +217,11 @@ async def test_two_presses_on_an_order_run_one_after_the_other(
 
 
 async def test_a_formula_typed_as_a_name_is_text_in_the_csv(session, cfg, rec, client):
-    order = await to_link(session, cfg, name='=HYPERLINK("http://evil.example","Pay")')
+    # A name that passes the name check but would run as a formula in a sheet.
+    order = await to_link(session, cfg, name="=Asha Menon")
     sheet = client.get(f"{PAGE}/export.csv").text
-    assert order.number in sheet and "'=HYPERLINK(" in sheet
-    assert not re.search(r'(^|,)"?=HYPERLINK', sheet, re.M)
+    assert order.number in sheet and "'=Asha Menon" in sheet
+    assert not re.search(r'(^|,)"?=Asha', sheet, re.M)
 
 
 async def test_the_csv_follows_the_view_and_the_search(session, cfg, rec, client):
@@ -271,13 +276,20 @@ async def test_an_executive_takes_a_bulk_order_quotes_it_and_the_customer_pays(
     rec.clear()
     client.post(f"{PAGE}/order/{order.number}/quote",
                 data={"food": "8,000", "delivery": "500", "note": "10% off for 150 guests"})
-    kind, body, (url, label) = rec.last()
-    assert kind == "link" and label == "View & Pay" and url.endswith(f"/party/pay/{order.token}")
-    assert "here is the quote" in body and "₹8,900" in body and "10% off" in body
+    kind, body, choices = rec.last()
+    # The client's flow image, 17B: Accept Quote / Request Changes / Talk to Support.
+    assert kind == "buttons" and [t for _, t in choices] == [
+        "Accept Quote", "Request Changes", "Talk to Support"]
+    assert "your quote is ready" in body and "₹8,900" in body and "10% off" in body
     assert (order.dish_total, order.delivery_fee, order.tax, order.total) == (
         Decimal("8000.00"), Decimal("500.00"), Decimal("400.00"), Decimal("8900.00"))
     assert order.stage == c.QUOTE_SENT and order.quoted_by == "Ops"
     assert not order.needs_executive and not order.with_team          # the bot answers again
+
+    await say(session, cfg, button=c.B_QUOTE_OK.id, title="Accept Quote")
+    kind, body, (url, label) = rec.last()
+    assert kind == "link" and label == "Pay Securely" and url.endswith(f"/party/pay/{order.token}")
+    assert "Proceed to payment for the approved quote" in body and "₹8,900" in body
 
     page = client.get(f"/dst/party/pay/{order.token}").text
     assert "Your quote" in page and "Pay ₹8,900 (test)" in page and "10% off" in page
@@ -305,8 +317,14 @@ async def test_kitchen_and_delivery_updates_reach_the_customer_then_feedback(
     assert buttons[0] == (f"party:rate:great:{order.number}", "Great")
 
     await say(session, cfg, button=f"party:rate:great:{order.number}", title="Great")
-    assert order.feedback_rating == "great" and order.closed_reason == "completed"
-    assert rec.buttons() == ["Plan next event"]
+    # The flow image, step 11: a review, then "shall we save it?", then Reorder.
+    assert order.feedback_rating == "great" and order.step == c.REVIEW_TEXT
+    assert rec.buttons() == ["Skip"] and "short review" in rec.last()[1]
+    await say(session, cfg, "Lovely food, on time")
+    assert order.feedback_text == "Lovely food, on time" and rec.buttons() == ["Yes, save it", "No, thanks"]
+    await say(session, cfg, button="party:save:yes", title="Yes, save it")
+    assert order.save_consent is True and order.closed_reason == "completed"
+    assert rec.buttons() == ["Reorder", "Plan next event"]
     assert await orders.current(session, NUMBER) is None
 
 

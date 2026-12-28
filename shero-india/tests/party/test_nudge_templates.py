@@ -161,7 +161,9 @@ async def test_feedback_is_asked_when_they_write_after_a_late_delivery(
     assert kind == "buttons" and "How was your party order" in body
     assert order.feedback_text is None and order.closed_at is None
     await say(session, cfg, "The food was lovely")
-    assert order.feedback_text == "The food was lovely" and order.closed_reason == "completed"
+    assert order.feedback_text == "The food was lovely" and order.step == c.CONSENT
+    await say(session, cfg, button="party:save:yes", title="Yes, save it")
+    assert order.save_consent is True and order.closed_reason == "completed"
 
 
 async def test_the_link_again_after_24_hours_goes_as_the_reminder_template(
@@ -193,8 +195,9 @@ async def test_the_nudges_tab_saves_hours_templates_and_the_hand_over(
         session, cfg, client, templates_on_the_number):
     approve(templates_on_the_number, "dst_rnr_1", RNR_1)
     page = client.get(f"{PAGE}?tab=nudges").text
-    assert "Later check-in" in page and "dst_quotation_party" in page
+    assert "Stage retargeting" in page and "dst_quotation_party" in page
     assert "Approved" in page and "Not on this number" in page
+    assert "Later check-in" in client.get(f"{PAGE}?tab=nudges&part=sequence").text
     form = {"nudges_on": "1", "timezone": "Asia/Kolkata", "send_from_hour": "9",
             "send_until_hour": "21", "nudge_details": "2, 20", "escalate_details": "30",
             "template_details_1": "dst_rnr_final", "template_details_2": "",

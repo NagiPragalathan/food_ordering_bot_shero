@@ -119,7 +119,9 @@ async def test_the_order_goes_to_shiprocket_as_a_prepaid_hyperlocal_drop(session
     assert body["billing_customer_name"] == "Asha" and body["billing_last_name"] == "Menon"
     assert body["billing_phone"] == "9840012345"
     assert body["billing_city"] == "Chennai" and body["billing_state"] == "Tamil Nadu"
-    assert body["billing_address_2"] == "Flat 3B, Ring twice"
+    # The rider's link to the exact pin leads the line.
+    assert body["billing_address_2"] == \
+        "Pin: https://maps.google.com/?q=13.085000,80.210100, Flat 3B, Ring twice"
     assert [(i["sku"], i["units"], i["selling_price"]) for i in body["order_items"]] == \
         [("IDLI4", 2, 60.0), ("DOSA", 1, 110.0)]
     # What the customer paid, split as Shiprocket adds it up.

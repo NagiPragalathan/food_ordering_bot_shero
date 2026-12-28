@@ -190,6 +190,9 @@ async def handle_availability_location(ctx: FlowContext) -> None:
         return
 
     _save_location(ctx, point, check.distance_km)
+    # Only a shared pin is the door; a typed PIN code is asked again as a pin
+    # before ordering where the rider goes to the pin (location.request_or_resume).
+    ctx.put(pin_shared=ctx.event.latitude is not None and ctx.event.longitude is not None)
     distance = f" ({check.distance_display} away)" if check.distance_km else ""
     await ctx.reply_text(p.AVAILABILITY_OK.format(
         kitchen=check.kitchen_name, distance=distance))

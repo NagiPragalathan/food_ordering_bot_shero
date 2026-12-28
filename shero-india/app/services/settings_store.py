@@ -101,6 +101,11 @@ OTHER_EDITABLE: list[tuple[str, str, bool]] = [
     ("ORDER_ALERT_NUMBERS", "WhatsApp numbers told about every paid order", False),
     # Made by the Settings page's Integration API card (a new random key).
     ("INTEGRATION_API_KEY", "Read-only integration API key", True),
+    # Party Orders' Settings tab, Google Ads card (services/google_ads.py).
+    ("GOOGLE_ADS_CUSTOMER_ID", "Google Ads customer ID", False),
+    ("GOOGLE_ADS_LOGIN_CUSTOMER_ID", "Google Ads manager account ID", False),
+    ("GOOGLE_ADS_CAMPAIGN_MATCH", "Google Ads campaigns that are Party Orders'", False),
+    ("GOOGLE_ADS_CREDENTIALS_JSON", "Google Ads credentials (JSON)", True),
     # Pasted on SFT's Settings page (Shero Training course platform card).
     ("SFT_PLATFORM_WEBHOOK_SECRET", "Shero Training course platform webhook secret", True),
 ]

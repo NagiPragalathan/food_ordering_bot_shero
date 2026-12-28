@@ -110,6 +110,54 @@ async def test_confirming_the_order_on_the_page_is_order_created(session, cfg, r
     assert created[0].value == order.total
 
 
+async def _click_through_the_webhook(session, monkeypatch):
+    """An ad click the bot leaves to Gallabox's own bot (no keyword)."""
+    from app.api.routes import webhooks_gallabox
+    from app.services import allowlist, reply_triggers
+
+    async def decide(session, event):
+        return reply_triggers.Decision(False, "test")
+
+    monkeypatch.setattr(reply_triggers, "decide", decide)
+    monkeypatch.setattr(allowlist, "permits", lambda number: True)
+    monkeypatch.setattr(webhooks_gallabox, "verify_gallabox_token", lambda t: True)
+    body = {"id": "p-capi-click", "contact": {"name": "priya r"}, "whatsapp": {
+        "from": NUMBER, "type": "text", "text": {"body": "Hi"}, "referral": dict(REFERRAL)}}
+
+    class FakeRequest:
+        headers: dict = {}
+
+        async def json(self):
+            return body
+
+    return await webhooks_gallabox.gallabox_webhook(
+        FakeRequest(), session=session, authorization="t", x_gallabox_token=None,
+        x_webhook_secret=None, token=None)
+
+
+async def test_an_ad_click_answered_by_gallabox_s_bot_still_makes_the_party_lead_the_ad_s(
+        session, cfg, rec, on, monkeypatch):
+    """The click went to Gallabox's own bot (kept by the webhook); the later
+    "Party Order" tap on that bot's menu carries no ad."""
+    result = await _click_through_the_webhook(session, monkeypatch)
+    assert result["status"] == "ignored"                     # left to Gallabox's bot
+    tap = InboundEvent(whatsapp_number=NUMBER, kind=InboundKind.TEXT, text="Party Order",
+                       contact_name="priya r", message_id="p-capi-tap")
+    await flow.handle(session, tap, cfg, await orders.current(session, NUMBER))
+    order = await orders.current(session, NUMBER)
+    assert order.ctwa_clid == CLID
+    assert [(r.name, r.event_id) for r in await _events(session)] == [
+        ("LeadSubmitted", f"party-lead:{order.number}")]
+
+
+async def test_a_party_tap_without_a_kept_click_is_no_ad_lead(session, cfg, rec, on):
+    tap = InboundEvent(whatsapp_number=NUMBER, kind=InboundKind.TEXT, text="Party Order",
+                       contact_name="priya r", message_id="p-capi-tap2")
+    await flow.handle(session, tap, cfg, await orders.current(session, NUMBER))
+    assert (await orders.current(session, NUMBER)).ctwa_clid is None
+    assert await _events(session) == []
+
+
 async def test_nothing_is_recorded_before_it_is_set_up(session, cfg, rec):
     order = await _from_ad(session, cfg)
     assert order.ctwa_clid == CLID                       # the click is still kept

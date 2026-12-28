@@ -1,0 +1,705 @@
+{# Party Orders' Offers, Loyalty, Kitchens, Payouts and Customers tabs
+   (app/party/admin.py), included by admin/party.html. Party Orders' own
+   data only: its codes, its points, its orders. #}
+{% import "admin/_macros.html" as ui %}
+
+{% macro input(label, name, value, hint=None, type='text', step=None, placeholder='', width='w-full', required=False) %}
+<label class="block">
+  <span class="text-xs font-medium text-stone-600">{{ label }}</span>
+  <input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}" {% if step %}step="{{ step }}"{% endif %} {% if placeholder %}placeholder="{{ placeholder }}"{% endif %} {% if required %}required{% endif %}
+         class="mt-1 {{ width }} rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+  {% if hint %}<span class="mt-1 block text-xs text-stone-500">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% macro check(label, name, on, hint=None) %}
+<label class="flex items-start gap-3">
+  <input type="checkbox" name="{{ name }}" value="1" {% if on %}checked{% endif %} class="mt-0.5 h-4 w-4 rounded border-stone-300 text-brand-600">
+  <span class="text-sm"><span class="font-medium text-stone-800">{{ label }}</span>{% if hint %}<span class="block text-xs text-stone-500">{{ hint }}</span>{% endif %}</span>
+</label>
+{% endmacro %}
+
+{% set admin_only_note = 'Only admins can change this.' %}
+
+{# ====================================================================================== #}
+{% if tab == 'offers' %}
+<section class="space-y-5" data-party-offers>
+  <p class="max-w-3xl text-sm text-stone-600">Party Orders' own coupon codes. They work on party orders only, and SMO's codes do not work on a party order. The customer picks one on the party page's review step, or types it. A listed offer shows there; an unlisted one works only when typed.</p>
+
+  {% if offers %}
+  <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[56rem] text-sm" data-party-offer-list>
+        <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+          <tr><th class="px-4 py-2.5 font-medium">Code</th><th class="px-4 py-2.5 font-medium">Offer</th><th class="px-4 py-2.5 font-medium">Dates</th><th class="px-4 py-2.5 text-right font-medium">Used</th><th class="px-4 py-2.5 text-right font-medium">Given / sales</th><th class="px-4 py-2.5 font-medium">Status</th><th class="px-4 py-2.5"></th></tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for o in offers %}
+          {% set use = uses[o.code] %}
+          {% set st = statuses[o.id] %}
+          <tr data-party-offer="{{ o.code }}">
+            <td class="px-4 py-3"><span class="font-mono font-semibold text-stone-900">{{ o.code }}</span>{% if not o.listed %}<span class="block text-xs text-stone-500">Unlisted</span>{% endif %}</td>
+            <td class="min-w-[13rem] px-4 py-3"><span class="font-medium text-stone-900">{{ o.title }}</span><span class="block text-xs text-stone-500">{{ headline(o) }}{% for t in conditions(o, with_end=False) %} · {{ t }}{% endfor %}</span></td>
+            <td class="whitespace-nowrap px-4 py-3 text-xs text-stone-600">{% if o.starts_on %}{{ o.starts_on.strftime('%d %b %Y') }}{% else %}Now{% endif %} – {% if o.ends_on %}{{ o.ends_on.strftime('%d %b %Y') }}{% else %}no end{% endif %}</td>
+            <td class="px-4 py-3 text-right tabular-nums">{{ use.paid }}{% if o.usage_limit %} / {{ o.usage_limit }}{% endif %}{% if use.held %}<span class="block text-xs text-stone-500">{{ use.held }} waiting for payment</span>{% endif %}</td>
+            <td class="px-4 py-3 text-right tabular-nums">{{ show(use.discount_given) }}<span class="block text-xs text-stone-500">{{ show(use.revenue) }}</span></td>
+            <td class="px-4 py-3">{{ ui.badge(status_labels[st], 'good' if st == 'live' else ('warn' if st in ('scheduled', 'paused') else 'bad')) }}</td>
+            <td class="px-4 py-3">
+              {% if current_user.is_admin %}
+              <div class="flex flex-wrap justify-end gap-1.5">
+                <a href="{{ url(tab='offers', edit=o.id) }}#offer-form" class="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium hover:bg-stone-50">Edit</a>
+                <form method="post" action="{{ url_for('admin_party_offer_action', offer_id=o.id, action='resume' if not o.is_active else 'pause') }}">
+                  <button class="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium hover:bg-stone-50">{{ 'Start again' if not o.is_active else 'Pause' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('admin_party_offer_action', offer_id=o.id, action='delete') }}" class="flex items-center gap-1" onsubmit="return confirm('Delete {{ o.code }}? Orders that used it keep their discount.');">
+                  <input type="hidden" name="sure" value="1">
+                  <button class="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50">Delete</button>
+                </form>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center text-sm text-stone-500" data-party-offers-empty>No party offers yet. Add the first one below.</div>
+  {% endif %}
+
+  {% if current_user.is_admin %}
+  {% set e = editing %}
+  <form method="post" action="{{ url_for('admin_party_offers') }}" id="offer-form" class="space-y-4 rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-offer-form>
+    <h2 class="text-base font-semibold text-stone-900">{% if e %}Change {{ e.code }}{% else %}Add a party offer{% endif %}</h2>
+    {% if e %}<input type="hidden" name="offer_id" value="{{ e.id }}">{% endif %}
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {{ input('Code', 'code', e.code if e else new_code, 'What the customer types. Letters and digits.', required=True) }}
+      {{ input('Title', 'title', e.title if e else '', 'Such as: 10% off your party order', required=True) }}
+      <label class="block">
+        <span class="text-xs font-medium text-stone-600">Discount</span>
+        <select name="discount_type" class="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
+          {% for key, label in offer_types.items() %}<option value="{{ key }}" {% if (e.discount_type if e else 'percent') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      {{ input('How much', 'discount_value', e.discount_value if e else '', 'Percent, or the amount (not for free delivery)', type='number', step='0.01') }}
+      {{ input('Most it takes off', 'max_discount', e.max_discount if e else '', 'Percent offers: a cap (blank = none)', type='number', step='0.01') }}
+      {{ input('Minimum order', 'min_order', e.min_order if e else 0, 'The dishes must come to this', type='number', step='0.01') }}
+      {{ input('Uses in all', 'usage_limit', e.usage_limit if e else '', 'Blank = no limit', type='number') }}
+      {{ input('Uses per customer', 'per_customer_limit', e.per_customer_limit if e else 1, 'Blank = no limit', type='number') }}
+      {{ input('Starts on', 'starts_on', e.starts_on if e else '', 'Blank = now', type='date') }}
+      {{ input('Ends on', 'ends_on', e.ends_on if e else '', 'Blank = no end', type='date') }}
+      {{ input('Label', 'tag', e.tag if e else '', 'The banner word (blank = made from the discount)') }}
+      {{ input('Description', 'description', e.description if e else '', 'One line for the customer') }}
+    </div>
+    <div class="flex flex-wrap gap-6">
+      {{ check('Live', 'is_active', e.is_active if e else True, 'Off = paused') }}
+      {{ check('Listed on the party page', 'listed', e.listed if e else True, 'Off = works only when typed') }}
+      {{ check('First party order only', 'first_order_only', e.first_order_only if e else False) }}
+    </div>
+    <div class="flex items-center gap-3">
+      <button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">{% if e %}Save {{ e.code }}{% else %}Add offer{% endif %}</button>
+      {% if e %}<a href="{{ url(tab='offers') }}" class="text-sm font-medium text-stone-500 hover:text-stone-800">Cancel</a>{% endif %}
+    </div>
+  </form>
+  {% else %}<p class="text-xs text-stone-500">{{ admin_only_note }}</p>{% endif %}
+</section>
+
+{# ====================================================================================== #}
+{% elif tab == 'loyalty' %}
+{% set p = policy %}
+<section class="space-y-5" data-party-loyalty>
+  <div class="flex flex-wrap items-center gap-3 rounded-2xl border px-5 py-4 text-sm {% if p.enabled %}border-emerald-200 bg-emerald-50 text-emerald-900{% else %}border-amber-200 bg-amber-50 text-amber-900{% endif %}" data-party-loyalty-state>
+    <b>{{ p.name }} is {{ 'ON' if p.enabled else 'OFF' }}.</b>
+    {% if p.enabled %}Paid party orders earn points, and customers can use them on the party page's review step (as an offer called POINTS: points or a coupon, one per order).{% else %}No points are earned or used until you set the rules below and switch it on.{% endif %}
+  </div>
+
+  {% if current_user.is_admin %}
+  <form method="post" action="{{ url_for('admin_party_loyalty') }}" class="space-y-4 rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-loyalty-form>
+    <h2 class="text-base font-semibold text-stone-900">Rules</h2>
+    {{ check('Switch on ' ~ p.name, 'enabled', p.enabled, 'Party Orders\' own points: separate from SMO\'s loyalty.') }}
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {{ input('Name', 'name', p.name) }}
+      {{ input('Points per ' ~ show(1) ~ ' spent', 'points_per_currency', p.points_per_currency, 'Earned on what is paid for the dishes', type='number', step='0.01') }}
+      {{ input('Earn from', 'minimum_earn_subtotal', p.minimum_earn_subtotal, 'Dishes worth at least this earn points', type='number', step='0.01') }}
+      {{ input('First order bonus', 'first_order_bonus', p.first_order_bonus, 'Extra points on a first paid party order', type='number') }}
+      {{ input('One point is worth', 'point_value', p.point_value, 'What a point takes off', type='number', step='0.01') }}
+      {{ input('Fewest points to use', 'minimum_redeem_points', p.minimum_redeem_points, type='number') }}
+      {{ input('Most off an order (%)', 'maximum_redeem_percent', p.maximum_redeem_percent, 'Of the dishes', type='number', step='0.01') }}
+      {{ input('Most off an order', 'maximum_redeem_amount', p.maximum_redeem_amount, '0 = no fixed cap', type='number', step='0.01') }}
+    </div>
+    <p class="text-xs text-stone-500">Example with these rules: dishes of {{ show(1000) }} paid earn {{ ((1000 * p.points_per_currency) | int) }} points, worth {{ worth((1000 * p.points_per_currency) | int) }}.</p>
+    <button class="rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700">Save rules</button>
+  </form>
+  {% else %}<p class="text-xs text-stone-500">{{ admin_only_note }}</p>{% endif %}
+
+  <div class="grid gap-5 lg:grid-cols-2">
+    <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-loyalty-balances>
+      <h3 class="border-b border-stone-100 bg-stone-50 px-5 py-2.5 text-sm font-semibold text-stone-900">Customers with points</h3>
+      {% if balances %}
+      <table class="w-full min-w-[40rem] text-sm">
+        <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="px-5 py-2 font-medium">Customer</th><th class="py-2 text-right font-medium">Earned</th><th class="py-2 text-right font-medium">Used</th><th class="px-5 py-2 text-right font-medium">Points</th></tr></thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for number, b in balances %}
+          <tr><td class="px-5 py-2">{{ names.get(number) or 'Unknown' }}<span class="block text-xs text-stone-500">+{{ number }}</span></td>
+            <td class="py-2 text-right tabular-nums">{{ '{:,}'.format(b.earned) }}</td>
+            <td class="py-2 text-right tabular-nums">{{ '{:,}'.format(b.used) }}</td>
+            <td class="px-5 py-2 text-right font-semibold tabular-nums">{{ '{:,}'.format(b.balance) }}<span class="block text-xs font-normal text-stone-500">{{ worth(b.balance) }}</span></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<p class="px-5 py-6 text-sm text-stone-500">Nobody has party points yet.</p>{% endif %}
+    </div>
+
+    <div class="space-y-5">
+      {% if current_user.is_admin %}
+      <form method="post" action="{{ url_for('admin_party_loyalty_adjust') }}" class="space-y-3 rounded-2xl border border-stone-200/70 bg-white p-5 shadow-card" data-party-loyalty-adjust>
+        <h3 class="text-sm font-semibold text-stone-900">Add or take points by hand</h3>
+        <div class="grid gap-3 sm:grid-cols-3">
+          {{ input('WhatsApp number', 'number', '', placeholder='With the country code', required=True) }}
+          {{ input('Points', 'points', '', '100 adds, -50 takes off', type='number', required=True) }}
+          {{ input('Why', 'note', '', 'Shown on their order\'s timeline', required=True) }}
+        </div>
+        <button class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50">Save points</button>
+      </form>
+      {% endif %}
+      <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-loyalty-ledger>
+        <h3 class="border-b border-stone-100 bg-stone-50 px-5 py-2.5 text-sm font-semibold text-stone-900">Latest changes</h3>
+        {% if ledger %}
+        <ul class="divide-y divide-stone-100 text-sm">
+          {% for event, o in ledger %}
+          <li class="flex items-start justify-between gap-3 px-5 py-2.5">
+            <span><a href="{{ url(order=o.number) }}" class="font-medium text-brand-700 hover:underline">{{ o.number }}</a> · {{ o.customer_name or o.profile_name or ('+' ~ o.whatsapp_number) }}<span class="block text-xs text-stone-500">{{ event.detail }} · {{ local(event.at) }}</span></span>
+            <span class="shrink-0 font-semibold tabular-nums {{ 'text-emerald-700' if (event.data.points or 0) > 0 else 'text-red-700' }}">{{ '{:+,}'.format(event.data.points or 0) }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="px-5 py-6 text-sm text-stone-500">No points have moved yet.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ====================================================================================== #}
+{% elif tab == 'kitchens' %}
+{# Laid out like SMO's Kitchens page (admin/kitchens.html): the same kitchens, with
+   the party orders each has had (party/kitchen_views.py). #}
+{% macro party_figures(line) %}
+<dl class="grid gap-px border-t border-stone-100 bg-stone-100 text-center {{ 'grid-cols-3 sm:grid-cols-5' if see_ppp else 'grid-cols-2 sm:grid-cols-4' }}" data-party-kitchen-figures>
+  <div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">Party orders</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ line.orders }}</dd></div>
+  <div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">Open</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ line.open }}</dd></div>
+  <div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">Paid</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ line.paid }}</dd></div>
+  <div class="bg-stone-50 px-3 py-2 {{ 'col-span-2 sm:col-span-1' if see_ppp else '' }}"><dt class="text-[11px] font-medium text-stone-500">Sales</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ show(line.sales) }}</dd></div>
+  {% if see_ppp %}<div class="bg-stone-50 px-3 py-2"><dt class="text-[11px] font-medium text-stone-500">PPP owed</dt><dd class="text-sm font-semibold tabular-nums text-stone-900">{{ show(line.ppp) }}{% if line.missing_ppp %}<span class="block text-[11px] font-medium text-amber-700">{{ line.missing_ppp }} without a PPP</span>{% endif %}</dd></div>{% endif %}
+</dl>
+{% endmacro %}
+{% if not maps_browser_key %}<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">{% endif %}
+<section class="space-y-5" data-party-kitchens>
+{% if kitchens %}
+  {# --- Numbers ---------------------------------------------------------- #}
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-5" data-party-kitchen-stats>
+    {{ ui.stat('Taking orders', stats.active, 'of ' ~ stats.total ~ ' kitchen' ~ ('' if stats.total == 1 else 's'),
+               tone='good' if stats.active else 'warn', icon='M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z') }}
+    {{ ui.stat('Open right now', stats.open, 'inside opening hours', tone='accent',
+               icon='M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2') }}
+    {{ ui.stat('Paused', stats.paused, 'not given new orders', tone='warn' if stats.paused else 'default',
+               icon='M10 4H6v16h4zM18 4h-4v16h4z') }}
+    {{ ui.stat('Party orders', party_totals.orders, party_totals.open ~ ' open · ' ~ party_totals.paid ~ ' paid', tone='accent',
+               icon='M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2') }}
+    <div class="col-span-2 lg:col-span-1">
+    {{ ui.stat('Party sales', show(party_totals.sales),
+               ('PPP owed ' ~ show(party_totals.ppp)) if see_ppp else 'paid orders, tests left out', tone='good',
+               icon='M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6') }}
+    </div>
+  </div>
+
+  {% if not stats.active %}
+  <div class="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+    No kitchen is taking orders, so a new party order cannot be given one: each would need review. Resume one below.
+  </div>
+  {% endif %}
+
+  <div class="grid gap-5 xl:grid-cols-5">
+    {# --- List ------------------------------------------------------------ #}
+    <div class="space-y-3 xl:col-span-3" data-party-kitchen-list>
+      <form method="get" action="{{ url() }}"
+            class="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-card sm:flex-row sm:items-center" data-party-kitchen-search>
+        <input type="hidden" name="tab" value="kitchens">
+        {{ ui.search('find', find, 'Search kitchen name, code, street, city or ' ~ locale.postal_short()) }}
+        <div class="flex items-center gap-2 sm:ml-auto">
+          {{ ui.select('status', status, [('', 'All kitchens')] + status_options.items() | list, 'Show') }}
+          <button class="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-800">Search</button>
+          {% if find or status %}<a href="{{ url(tab='kitchens') }}" class="px-1 text-xs font-semibold text-stone-500 hover:text-stone-800">Clear</a>{% endif %}
+        </div>
+      </form>
+
+      {% for k in shown %}
+      {% set st = states[k.id] %}
+      {% set line = party.get(k.id) %}
+      {% set phone = k.phone or k.kitchen_whatsapp %}
+      {% set at_pos = pos.kitchens.get(k.id) if pos else none %}
+      {% set paused = not k.is_active or k.id in pos_closed %}
+      <article data-find="{{ [k.name, k.code, k.address_line1, k.city, k.state, k.postal_code] | select | join(' ') | lower }}"
+               data-party-kitchen="{{ k.code or k.name }}"
+               class="overflow-hidden rounded-2xl border bg-white shadow-card transition hover:shadow-lg
+                      {{ 'border-stone-200' if k.is_active else 'border-dashed border-stone-300 bg-stone-50/60' }}">
+        <div class="flex flex-col gap-4 p-4 sm:flex-row sm:items-start">
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl
+                       {{ 'bg-brand-50 text-brand-700' if k.is_active else 'bg-stone-100 text-stone-400' }}">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          </span>
+
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-[15px] font-semibold text-stone-900">{{ k.name }}</h2>
+              {% if k.is_primary %}{{ ui.badge('Default', 'info') }}{% endif %}
+              {% if at_pos %}{{ ui.badge('POS ' ~ at_pos.store_code, 'info') }}{% endif %}
+              {% if not k.is_active %}{{ ui.badge('Paused', 'warn') }}
+              {% elif k.id in pos_closed %}{{ ui.badge('Closed on the POS', 'warn') }}
+              {% elif st.open_now %}{{ ui.badge('Open now', 'good') }}
+              {% elif st.today %}{{ ui.badge('Closed now') }}
+              {% else %}{{ ui.badge('Closed today') }}{% endif %}
+            </div>
+            <p class="mt-0.5 truncate text-xs text-stone-500">{{ k.full_address }}</p>
+            <p class="mt-0.5 font-mono text-[11px] text-stone-400" title="Kitchen code (orders and the Ops API use it)">{{ k.code }}</p>
+
+            <div class="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-stone-600">
+              <span class="inline-flex items-center gap-1.5" title="Delivery area">
+                <svg class="h-3.5 w-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+                {% if k.service_area_mode == 'zips' %}{{ k.service_zips | length }} {{ locale.postal_label() }}s
+                {% elif k.service_area_mode == 'both' %}{{ miles(reach(k)) | round(1) }} {{ locale.distance_unit() }} + {{ k.service_zips | length }} {{ locale.postal_short() }}s
+                {% else %}Within <b class="font-semibold text-stone-800">{{ miles(reach(k)) | round(1) }} {{ locale.distance_unit() }}</b>{% endif %}
+              </span>
+              <span class="inline-flex items-center gap-1.5" title="Today's hours">
+                <svg class="h-3.5 w-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                {% if st.today %}Today {{ st.today[0] }}-{{ st.today[1] }}{% elif k.operating_hours or (at_pos and at_pos.hours) %}Closed today{% else %}<b class="text-amber-700">No opening hours</b>{% endif %}
+              </span>
+              <span class="inline-flex items-center gap-1.5" title="Phone for the courier">
+                <svg class="h-3.5 w-3.5 text-stone-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+                {% if phone %}<span class="font-mono">+{{ phone | replace('+', '') }}</span>{% else %}<b class="text-amber-700">No number for the rider</b>{% endif %}
+              </span>
+              {% if not (line and line.orders) %}
+              <span class="inline-flex items-center gap-1.5 text-stone-400">
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2"/></svg>
+                No party orders yet</span>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="flex shrink-0 flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+            {% if line and line.orders %}
+            <a href="{{ url(tab='orders', view='all', kitchen=k.id) }}" class="text-xs font-semibold text-brand-700 underline" data-party-kitchen-orders>View party orders ({{ line.open }} open)</a>
+            {% endif %}
+            <a href="{{ url_for('admin_kitchen_edit', kitchen_id=k.id) }}?back={{ kitchens_back | urlencode }}" data-party-kitchen-edit
+               class="rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-800">Edit</a>
+            <form method="post" action="{{ url_for('admin_kitchen_active', kitchen_id=k.id) }}" data-party-kitchen-active
+                  {% if k.is_active %}onsubmit='return confirm({{ ("Pause " ~ k.name ~ "? It is shared with SMO: neither new party orders nor SMO orders are given to it until you resume it." ~ (" It follows the Shero POS, so it opens again when the POS next opens this store." if at_pos and pos.follow else "")) | tojson }});'{% endif %}>
+              <input type="hidden" name="active" value="{{ '0' if k.is_active else '1' }}">
+              <input type="hidden" name="back" value="{{ kitchens_back }}">
+              <button class="rounded-lg px-3 py-1.5 text-xs font-semibold ring-1 ring-inset
+                             {{ 'text-stone-600 ring-stone-300 hover:bg-stone-50' if k.is_active else 'text-emerald-700 ring-emerald-300 hover:bg-emerald-50' }}">
+                {{ 'Pause' if k.is_active else 'Resume' }}
+              </button>
+            </form>
+            {% if not k.is_primary and k.is_active %}
+            <form method="post" action="{{ url_for('admin_kitchen_primary', kitchen_id=k.id) }}">
+              <input type="hidden" name="back" value="{{ kitchens_back }}">
+              <button class="text-[11px] font-medium text-stone-500 hover:text-stone-800 hover:underline">Make default</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        {% if line and line.orders %}{{ party_figures(line) }}{% endif %}
+      </article>
+      {% else %}
+      <div class="rounded-2xl border border-stone-200 bg-white">
+        {{ ui.empty('No kitchens match.') }}
+        <p class="-mt-6 pb-8 text-center"><a href="{{ url(tab='kitchens') }}" class="text-xs font-semibold text-brand-700 underline">Show all kitchens</a></p>
+      </div>
+      {% endfor %}
+      <div data-find-none class="hidden rounded-2xl border border-stone-200 bg-white px-4 py-8 text-center text-sm text-stone-500">
+        No kitchen here matches that. Check the spelling, or press Search.
+      </div>
+
+      {# Orders with no kitchen yet, or a kitchen since removed. #}
+      {% for line in others %}
+      <article class="overflow-hidden rounded-2xl border border-dashed border-amber-300 bg-amber-50/50 shadow-card" data-party-kitchen="{{ line.code or line.name }}" data-party-kitchen-none>
+        <div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="min-w-0">
+            <h2 class="text-[15px] font-semibold text-stone-900">{{ line.name }}</h2>
+            <p class="mt-0.5 text-xs text-stone-600">{% if line.outlet_id %}This kitchen was removed; its orders keep its name. Give them another one on the order (Edit details).{% else %}Their address is outside every delivery area, or was not checked yet. Give each one a kitchen on the order (Edit details).{% endif %}</p>
+          </div>
+          <a href="{{ url(tab='orders', view='all', kitchen=line.outlet_id or 'none') }}" class="shrink-0 text-xs font-semibold text-brand-700 underline" data-party-kitchen-orders>View party orders ({{ line.open }} open)</a>
+        </div>
+        {{ party_figures(line) }}
+      </article>
+      {% endfor %}
+    </div>
+
+    {# --- How it works, map and address checker -------------------------- #}
+    <div class="space-y-5 xl:col-span-2">
+      <section class="rounded-2xl border border-stone-200 bg-white p-4 shadow-card" data-party-kitchen-how>
+        <h2 class="text-sm font-semibold text-stone-900">How a party order gets its kitchen</h2>
+        <p class="mt-1 text-xs leading-relaxed text-stone-600">When the customer gives the event address on the party page, the nearest kitchen taking orders whose delivery area covers it gets the order. These are the business's own kitchens, shared with SMO, so a change here (Edit, Pause) serves both. An order's own kitchen is changed on the order (Edit details). Test payments are left out of the paid figures.{% if see_ppp %} <b>PPP owed</b> is the dishes at the party menu's PPP: what the kitchen is paid (Payouts has it by dates).{% endif %}</p>
+        <a href="{{ kitchens_url }}" class="mt-2 inline-block text-xs font-semibold text-brand-700 hover:underline">Open the Kitchens page</a>
+      </section>
+
+      <section class="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">
+        <header class="flex items-center justify-between border-b border-stone-100 px-4 py-3">
+          <h2 class="text-sm font-semibold text-stone-900">Delivery areas</h2>
+          <span class="text-[11px] text-stone-400">kitchens taking orders</span>
+        </header>
+        <div id="kitchen-map" class="h-80 w-full bg-stone-100"></div>
+      </section>
+
+      <section class="rounded-2xl border border-stone-200 bg-white p-4 shadow-card" data-party-kitchen-check>
+        <h2 class="text-sm font-semibold text-stone-900">Check an address</h2>
+        <p class="mt-0.5 text-xs text-stone-500">Which kitchen would a party order for this address go to?</p>
+        <form method="get" action="{{ url() }}" class="mt-3 flex gap-2">
+          <input type="hidden" name="tab" value="kitchens">
+          {% if find %}<input type="hidden" name="find" value="{{ find }}">{% endif %}
+          {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+          <input name="q" value="{{ q }}" placeholder="Street, city and {{ locale.postal_short() }}"
+                 class="min-w-0 flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+          <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Check</button>
+        </form>
+
+        {% if kitchen_check %}
+          {% if kitchen_check.error %}
+          <p class="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{{ kitchen_check.error }}</p>
+          {% else %}
+          <div class="mt-3 rounded-xl px-3 py-2.5 text-sm {{ 'bg-emerald-50 text-emerald-900' if kitchen_check.result.is_serviceable else 'bg-red-50 text-red-900' }}" data-party-kitchen-answer>
+            {% if kitchen_check.result.is_serviceable %}
+              <b>Goes to</b> {{ kitchen_check.result.kitchen_name }}, {{ miles(kitchen_check.result.distance_km) }} {{ locale.distance_unit() }} away.
+            {% else %}
+              <b>No kitchen</b> covers this address: a party order here would need review.
+            {% endif %}
+            <div class="mt-0.5 text-[11px] opacity-70">{{ kitchen_check.point.formatted_address }}</div>
+          </div>
+          <ul class="mt-2 divide-y divide-stone-100 text-xs">
+            {% for row in kitchen_check.rows %}
+            <li class="flex items-center justify-between gap-3 py-2">
+              <span class="font-medium text-stone-800">{{ row.kitchen.name }}</span>
+              <span class="flex items-center gap-3">
+                <span class="tabular-nums text-stone-500">{{ row.miles if row.miles is not none else '—' }} {{ locale.distance_unit() }}</span>
+                {{ ui.badge('Covers it', 'good') if row.serves else ui.badge('Out of area') }}
+              </span>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+        {% endif %}
+      </section>
+    </div>
+  </div>
+{% else %}
+  <div class="rounded-2xl border border-dashed border-stone-300 bg-white px-6 py-16 text-center">
+    <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-50 text-brand-700">
+      <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+    </span>
+    <p class="mt-3 text-sm font-semibold text-stone-900">No kitchens yet</p>
+    <p class="mt-1 text-xs text-stone-500">A party order is given the nearest kitchen whose delivery area covers its address. Set one up first.</p>
+    <a href="{{ url_for('admin_kitchen_new') }}?back={{ kitchens_back | urlencode }}" class="mt-4 inline-block rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Add the first kitchen</a>
+  </div>
+{% endif %}
+</section>
+
+<script>
+  // The list narrows as you type (name, code, street, city, ZIP); Search
+  // still asks the server, so the link can be shared.
+  (() => {
+    const tab = document.querySelector('[data-party-kitchens]');
+    const box = tab && tab.querySelector('input[name="find"]');
+    const cards = tab ? [...tab.querySelectorAll('article[data-find]')] : [];
+    const none = tab && tab.querySelector('[data-find-none]');
+    if (!box || !cards.length) return;
+    const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
+    const apply = () => {
+      const wanted = words(box.value);
+      let seen = 0;
+      cards.forEach(card => {
+        const hit = wanted.every(w => card.dataset.find.includes(w));
+        card.hidden = !hit;
+        if (hit) seen += 1;
+      });
+      if (none) none.classList.toggle('hidden', seen > 0);
+    };
+    box.addEventListener('input', apply);
+    apply();
+  })();
+</script>
+{% if kitchens %}
+<script>
+// Each kitchen taking orders with its delivery circle; the checked address, if any.
+window.__kitchenMapData = {
+  kitchens: [
+    {% for k in taking if k.latitude is not none and k.longitude is not none %}
+    {name: {{ k.name | tojson }}, lat: {{ k.latitude }}, lng: {{ k.longitude }},
+     radiusM: {{ (reach(k) * 1000) if k.service_area_mode != 'zips' else 0 }}},
+    {% endfor %}
+  ],
+  customer: {% if kitchen_check and kitchen_check.point %}{lat: {{ kitchen_check.point.latitude }}, lng: {{ kitchen_check.point.longitude }}}{% else %}null{% endif %},
+};
+</script>
+{% if maps_browser_key %}
+<script>
+window.__sheroKitchensMap = () => {
+  const { kitchens, customer } = window.__kitchenMapData;
+  const map = new google.maps.Map(document.getElementById('kitchen-map'), {
+    center: { lat: 39.2, lng: -76.7 }, zoom: 9, mapTypeControl: false,
+    streetViewControl: false, fullscreenControl: true,
+  });
+  const bounds = new google.maps.LatLngBounds();
+  const info = new google.maps.InfoWindow();
+  kitchens.forEach((k) => {
+    const at = { lat: k.lat, lng: k.lng };
+    const marker = new google.maps.Marker({ map, position: at, title: k.name });
+    marker.addListener('click', () => { info.setContent(k.name); info.open({ map, anchor: marker }); });
+    bounds.extend(at);
+    if (k.radiusM) {
+      const circle = new google.maps.Circle({ map, center: at, radius: k.radiusM, clickable: false,
+        strokeColor: '#0f766e', strokeOpacity: 0.8, strokeWeight: 2, fillColor: '#14b8a6', fillOpacity: 0.1 });
+      bounds.union(circle.getBounds());
+    }
+  });
+  if (customer) {
+    new google.maps.Marker({ map, position: customer, title: 'Checked address',
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#dc2626', fillOpacity: 1,
+              strokeColor: '#fff', strokeWeight: 2 } });
+    bounds.extend(customer);
+  }
+  if (!bounds.isEmpty()) map.fitBounds(bounds, 24);
+};
+(() => {
+  const s = document.createElement('script');
+  s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent({{ maps_browser_key | tojson }}) +
+          '&callback=__sheroKitchensMap&loading=async';
+  s.async = true;
+  s.onerror = () => { document.getElementById('kitchen-map').textContent = 'The map could not load.'; };
+  document.head.appendChild(s);
+})();
+</script>
+{% else %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+(function () {
+  // No Google key: the same map drawn with OpenStreetMap.
+  const { kitchens, customer } = window.__kitchenMapData;
+  const el = document.getElementById('kitchen-map');
+  if (!el || typeof L === 'undefined') { if (el) el.textContent = 'The map could not load.'; return; }
+  const map = L.map(el);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+              { maxZoom: 18, attribution: '&copy; OpenStreetMap' }).addTo(map);
+  const bounds = [];
+  kitchens.forEach((k) => {
+    L.marker([k.lat, k.lng]).addTo(map).bindPopup(k.name);
+    bounds.push([k.lat, k.lng]);
+    if (k.radiusM) {
+      L.circle([k.lat, k.lng], { radius: k.radiusM, color: '#0f766e', weight: 2, fillOpacity: 0.1 }).addTo(map);
+      // The circle's own bounds need a map view first; this box is the same.
+      const box = L.latLng(k.lat, k.lng).toBounds(k.radiusM * 2);
+      bounds.push(box.getNorthEast(), box.getSouthWest());
+    }
+  });
+  if (customer) {
+    L.circleMarker([customer.lat, customer.lng], { radius: 7, color: '#b91c1c', fillOpacity: 0.9 })
+      .addTo(map).bindPopup('Checked address').openPopup();
+    bounds.push([customer.lat, customer.lng]);
+  }
+  if (bounds.length) map.fitBounds(bounds, { padding: [20, 20] }); else map.setView([39.5, -76.6], 9);
+})();
+</script>
+{% endif %}
+{% endif %}
+
+{# ====================================================================================== #}
+{% elif tab == 'payouts' %}
+<section class="space-y-4" data-party-payouts>
+  {% if not see_ppp %}
+  <div class="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center text-sm text-stone-500">Payouts show the PPP, so only admins see them.</div>
+  {% else %}
+  <form method="get" action="{{ url() }}" class="flex flex-wrap items-center gap-2" data-party-payout-dates>
+    <input type="hidden" name="tab" value="payouts">
+    <span class="inline-grid grid-cols-2 gap-0.5 rounded-lg border border-stone-300 bg-white p-0.5 text-xs" role="radiogroup" aria-label="Dates by">
+      {% for key, label in payout_by.items() %}
+      <label class="cursor-pointer">
+        <input type="radio" name="by" value="{{ key }}" class="peer sr-only" {% if by == key %}checked{% endif %} onchange="this.form.requestSubmit()">
+        <span class="block whitespace-nowrap rounded-md px-2.5 py-1 text-center font-semibold text-stone-500 transition hover:text-stone-900 peer-checked:bg-brand-50 peer-checked:text-brand-700 peer-checked:ring-1 peer-checked:ring-brand-200">{{ label }}</span>
+      </label>
+      {% endfor %}
+    </span>
+    <span class="inline-flex items-center gap-1.5">
+      <input type="date" name="from" value="{{ days.from }}" aria-label="From" class="w-36 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+      <span class="text-xs text-stone-400">to</span>
+      <input type="date" name="to" value="{{ days.to }}" aria-label="To" class="w-36 rounded-lg border border-stone-300 px-2 py-1.5 text-sm">
+    </span>
+    <label class="inline-flex items-center gap-1.5 text-xs text-stone-600"><input type="checkbox" name="tests" value="1" {% if with_tests %}checked{% endif %} class="h-3.5 w-3.5 rounded border-stone-300"> With test payments</label>
+    <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Show</button>
+    <a href="{{ url_for('admin_party_payouts_csv') }}?from={{ days.from }}&amp;to={{ days.to }}&amp;by={{ by }}{% if with_tests %}&amp;tests=1{% endif %}" class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50" data-party-payouts-csv>CSV</a>
+  </form>
+
+  <div class="grid grid-cols-2 gap-3 lg:grid-cols-4" data-party-payout-totals>
+    {{ ui.stat('Paid party orders', payout_totals.orders) }}
+    {{ ui.stat('Sales', show(payout_totals.sales), 'what the customers paid') }}
+    {{ ui.stat('Dishes at menu price', show(payout_totals.food)) }}
+    {{ ui.stat('PPP owed to kitchens', show(payout_totals.ppp), (payout_totals.missing ~ ' orders have a dish without a PPP') if payout_totals.missing else 'every dish priced', tone='warn' if payout_totals.missing else 'good') }}
+  </div>
+
+  {% for k in payout_lines %}
+  <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card" data-party-payout-kitchen="{{ k.code or k.name }}">
+    <h3 class="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-100 bg-stone-50 px-5 py-2.5 text-sm font-semibold text-stone-900">
+      <span>{{ k.name }} <span class="font-normal text-stone-500">{{ k.code }}{% if k.city %} · {{ k.city }}{% endif %} · {{ k.paid }} orders</span></span>
+      <span class="tabular-nums">PPP owed {{ show(k.ppp) }}</span>
+    </h3>
+    <table class="w-full min-w-[40rem] text-sm">
+      <thead class="text-left text-xs uppercase tracking-wide text-stone-500"><tr><th class="px-5 py-2 font-medium">Party order</th><th class="py-2 font-medium">Event</th><th class="py-2 font-medium">Paid on</th><th class="py-2 text-right font-medium">Dishes</th><th class="py-2 text-right font-medium">Paid</th><th class="px-5 py-2 text-right font-medium">PPP</th></tr></thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in k.rows %}{% set o = row.order %}
+        <tr><td class="px-5 py-2"><a href="{{ url(order=o.number) }}" class="font-medium text-brand-700 hover:underline">{{ o.number }}</a>{% if o.test_payment %} {{ ui.badge('Test') }}{% endif %}<span class="block text-xs text-stone-500">{{ o.customer_name or o.profile_name or '' }}</span></td>
+          <td class="py-2 text-xs">{{ o.event_date.strftime('%d %b %Y') if o.event_date else '—' }}</td>
+          <td class="py-2 text-xs">{{ local(o.paid_at) }}</td>
+          <td class="py-2 text-right tabular-nums">{{ show(o.dish_total) }}</td>
+          <td class="py-2 text-right tabular-nums">{{ show(o.amount_paid if o.amount_paid is not none else o.total) }}</td>
+          <td class="px-5 py-2 text-right tabular-nums">{{ show(row.ppp) if row.ppp is not none else '—' }}{% if not row.complete %}<span class="block text-xs text-amber-700">a dish has no PPP</span>{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center text-sm text-stone-500" data-party-payouts-empty>No paid party orders in these dates.</div>
+  {% endfor %}
+  {% endif %}
+</section>
+
+{# ====================================================================================== #}
+{% elif tab == 'customers' %}
+<section class="space-y-4" data-party-customers>
+  <form method="get" action="{{ url() }}" class="flex flex-wrap items-center gap-2">
+    <input type="hidden" name="tab" value="customers">
+    <input name="q" value="{{ query }}" placeholder="Name or number" class="w-60 rounded-lg border border-stone-300 px-3 py-1.5 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20">
+    <button class="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm hover:bg-stone-50">Find</button>
+    <span class="text-sm text-stone-500">{{ total }} {{ 'customer' if total == 1 else 'customers' }}</span>
+  </form>
+  {% if editing_customer %}
+  {% set ec = editing_customer %}
+  <form method="post" action="{{ url_for('admin_party_customer') }}" id="customer-form"
+        class="grid scroll-mt-20 gap-4 rounded-2xl border border-brand-200 bg-white p-5 shadow-card ring-4 ring-brand-500/5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end" data-party-customer-form>
+    <div class="sm:col-span-2 lg:col-span-3">
+      <h2 class="text-base font-semibold text-stone-900">Change +{{ ec.number }}</h2>
+      <p class="mt-0.5 text-xs text-stone-500">{% if ec.orders == 1 %}Saved on their party order{% else %}Saved on all {{ ec.orders }} of their party orders{% endif %}. The WhatsApp number stays: it is who they are.</p>
+    </div>
+    <input type="hidden" name="number" value="{{ ec.number }}"><input type="hidden" name="q" value="{{ query }}">
+    {{ input('Name', 'customer_name', ec.customer_name, placeholder=ec.name) }}
+    {{ input('Email', 'email', ec.email, type='email') }}
+    <div class="flex items-center gap-3 sm:col-span-2 lg:col-span-1">
+      <button class="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save</button>
+      <a href="{{ url(tab='customers', q=query) }}" class="text-sm font-medium text-stone-500 hover:text-stone-800">Cancel</a>
+    </div>
+  </form>
+  {% endif %}
+  {% if people %}
+  <div class="overflow-hidden rounded-2xl border border-stone-200/70 bg-white shadow-card">
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[40rem] text-sm" data-party-customer-list>
+        <thead class="border-b border-stone-200 bg-stone-50 text-left text-xs uppercase tracking-wide text-stone-500">
+          <tr><th class="px-4 py-2.5 font-medium">Customer</th><th class="px-4 py-2.5 text-right font-medium">Party orders</th><th class="px-4 py-2.5 text-right font-medium">Paid</th><th class="px-4 py-2.5 text-right font-medium">Spent</th>{% if loyalty_on or points %}<th class="px-4 py-2.5 text-right font-medium">Points</th>{% endif %}<th class="px-4 py-2.5 font-medium">Latest</th><th class="px-4 py-2.5 font-medium">Last active</th><th class="px-4 py-2.5"><span class="sr-only">Delete</span></th></tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for p in people %}
+          <tr class="hover:bg-stone-50" data-party-customer="{{ p.number[-4:] }}">
+            <td class="px-4 py-3"><span class="font-medium text-stone-900">{{ p.name or 'Unknown' }}</span>
+              <a href="{{ url(tab='customers', q=query, edit=p.number, page=pager.number if pager.number > 1 else '') }}#customer-form" class="ml-1 text-xs font-semibold text-brand-700 hover:underline" data-party-customer-edit>Edit</a><span class="block text-xs text-stone-500">+{{ p.number }}{% if p.email %} · {{ p.email }}{% endif %}</span></td>
+            <td class="px-4 py-3 text-right tabular-nums"><a href="{{ url(tab='orders', view='all', q=p.number) }}" class="text-brand-700 hover:underline">{{ p.orders }}</a></td>
+            <td class="px-4 py-3 text-right tabular-nums">{{ p.paid }}</td>
+            <td class="px-4 py-3 text-right tabular-nums">{{ show(p.spent) }}</td>
+            {% if loyalty_on or points %}<td class="px-4 py-3 text-right tabular-nums">{{ '{:,}'.format(points.get(p.number, 0)) }}</td>{% endif %}
+            <td class="px-4 py-3"><a href="{{ url(order=p.latest) }}" class="font-medium text-brand-700 hover:underline">{{ p.latest }}</a><span class="block text-xs text-stone-500">{{ c.STAGES.get(p.stage, p.stage) }}</span></td>
+            <td class="px-4 py-3 text-xs text-stone-600">{{ local(p.last_at) }}</td>
+            <td class="px-4 py-3">
+              {% set who = (p.name ~ ' (+' ~ p.number ~ ')') if p.name else ('+' ~ p.number) %}
+              {% if p.real_paid %}
+              <span class="block text-right text-xs text-stone-400" title="Paid party orders stay for the kitchens' payouts and the sales figures">Has paid orders</span>
+              {% else %}
+              <div class="flex justify-end gap-1.5">
+                {% if zoho_connected %}
+                <form method="post" action="{{ url_for('admin_party_customer_delete') }}" data-busy="Forgetting…" data-party-customer-forget
+                      data-confirm-title="Forget this customer?" data-confirm-ok="Forget completely"
+                      data-confirm="Forget {{ who }} completely? This deletes their {{ p.orders }} party order{{ '' if p.orders == 1 else 's' }}, their chat, food orders and addresses here AND their Lead/Contact in Zoho (kept in Zoho's Recycle Bin for 60 days). The bot will treat their next message as a brand-new lead.">
+                  <input type="hidden" name="number" value="{{ p.number }}"><input type="hidden" name="q" value="{{ query }}"><input type="hidden" name="forget" value="1">
+                  <button title="Forget completely (here and in Zoho)"
+                          class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200 hover:bg-red-50">Forget</button>
+                </form>
+                {% endif %}
+                <form method="post" action="{{ url_for('admin_party_customer_delete') }}" data-busy="Deleting…" data-party-customer-delete
+                      data-confirm-title="Delete this customer?" data-confirm-ok="Delete"
+                      data-confirm="Delete {{ who }}? This deletes their {{ p.orders }} party order{{ '' if p.orders == 1 else 's' }}, their chat, food orders and addresses here, so the bot treats their next message as a brand-new lead. Zoho is not changed. This cannot be undone.">
+                  <input type="hidden" name="number" value="{{ p.number }}"><input type="hidden" name="q" value="{{ query }}">
+                  <button title="Delete" aria-label="Delete {{ who }}"
+                          class="rounded-lg p-1.5 text-stone-400 ring-1 ring-inset ring-stone-200 hover:bg-red-50 hover:text-red-600 hover:ring-red-200">
+                    <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"/></svg>
+                  </button>
+                </form>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="overflow-hidden rounded-2xl border border-stone-200 bg-white" data-party-pager>{{ ui.pager(pager, pager_url) }}</div>
+  {% else %}
+  <div class="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center text-sm text-stone-500" data-party-customers-empty>{% if query %}Nobody matches "{{ query }}".{% else %}No party customers yet.{% endif %}</div>
+  {% endif %}
+  <p class="text-xs text-stone-500"><b>Delete</b> removes everything the bots remember about the number (party orders, chat, food orders, addresses, points, nudges), so their next "Hi" gets the welcome menu as a new lead. <b>Forget</b> also deletes their Lead/Contact in Zoho, so they are not greeted by name. A number with a paid party order can't be deleted.</p>
+</section>
+
+{# Confirms Delete and Forget in the page's own style (as on the Customers page). #}
+<dialog id="party-confirm-dialog" aria-labelledby="party-confirm-title"
+        class="w-[calc(100%-2rem)] max-w-md rounded-2xl border-0 p-0 shadow-xl backdrop:bg-stone-900/50">
+  <div class="p-5">
+    <h2 id="party-confirm-title" class="text-base font-semibold text-stone-900" data-confirm-title>Are you sure?</h2>
+    <p class="mt-2 text-sm text-stone-600" data-confirm-message></p>
+  </div>
+  <div class="flex justify-end gap-2 border-t border-stone-100 bg-stone-50 px-5 py-3">
+    <button type="button" data-confirm-cancel
+            class="min-h-[44px] rounded-lg bg-white px-4 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+    <button type="button" data-confirm-ok
+            class="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2">Confirm</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  const box = document.getElementById('party-confirm-dialog');
+  if (!box) return;
+  let pending = null;
+  box.querySelector('[data-confirm-cancel]').addEventListener('click', () => box.close());
+  box.querySelector('[data-confirm-ok]').addEventListener('click', () => {
+    const form = pending;
+    box.close();
+    if (form) { form.dataset.confirmed = '1'; form.requestSubmit(); }
+  });
+  document.querySelectorAll('[data-party-customers] form[data-confirm]').forEach(form => {
+    form.addEventListener('submit', event => {
+      if (!form.dataset.confirmed) {
+        event.preventDefault();
+        pending = form;
+        box.querySelector('[data-confirm-title]').textContent = form.dataset.confirmTitle || 'Are you sure?';
+        box.querySelector('[data-confirm-message]').textContent = form.dataset.confirm;
+        box.querySelector('[data-confirm-ok]').textContent = form.dataset.confirmOk || 'Confirm';
+        box.showModal();
+        box.querySelector('[data-confirm-cancel]').focus();
+        return;
+      }
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.classList.add('opacity-70', 'cursor-wait');
+      button.textContent = form.dataset.busy;
+    });
+  });
+})();
+</script>
+{% endif %}

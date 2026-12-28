@@ -58,6 +58,9 @@ RETARGETS = {RT_EVENT: "Event details", RT_LOCATION: "Location", RT_MENU: "Menu"
 
 # The nudge rule a stage follows (PartyConfig.nudge_hours keys) and its tag.
 NUDGE_STAGES: dict[str, tuple[str, str]] = {
+    # Tapped Party Order, then quiet before the link (the welcome, the name,
+    # "Shall we plan your event?"): the owner's flow image, B "No response".
+    NEW: ("start", RT_EVENT),
     LINK_SENT: ("details", RT_EVENT),
     DETAILS_PENDING: ("details", RT_EVENT),
     LOCATION_PENDING: ("location", RT_LOCATION),
@@ -66,7 +69,8 @@ NUDGE_STAGES: dict[str, tuple[str, str]] = {
     QUOTE_SENT: ("quote", RT_QUOTE),
     PAYMENT_PENDING: ("payment", RT_PAYMENT),
 }
-NUDGE_RULES = {"details": "Event details pending", "location": "Location pending",
+NUDGE_RULES = {"start": "Not started (quiet after Party Order)",
+               "details": "Event details pending", "location": "Location pending",
                "menu": "Menu not viewed", "cart": "Cart abandoned",
                "quote": "Quote pending (bulk)", "payment": "Payment pending"}
 
@@ -74,13 +78,20 @@ NUDGE_RULES = {"details": "Event details pending", "location": "Location pending
 IDLE, WELCOME, ASK_NAME, PROCEED, ASK_EMAIL = "idle", "welcome", "ask_name", "proceed", "ask_email"
 LATER_WHEN, ON_PAGE, REVIEW, PAY, PAID, FEEDBACK, DONE = (
     "later_when", "on_page", "review", "pay", "paid", "feedback", "done")
+# Later's time of day; after the rating, their review and "shall we save it?".
+LATER_TIME, REVIEW_TEXT, CONSENT = "later_time", "review_text", "consent"
 STEP_LABELS = {IDLE: "nothing", WELCOME: "Start Party Order", ASK_NAME: "their name",
-               PROCEED: "Yes, Proceed / Later / No", ASK_EMAIL: "their email",
+               PROCEED: "Yes, Proceed", ASK_EMAIL: "their email",
                LATER_WHEN: "when to check back", ON_PAGE: "the party page",
                REVIEW: "the executive's quote", PAY: "the payment", PAID: "the event",
-               FEEDBACK: "their feedback", DONE: "nothing"}
+               FEEDBACK: "their feedback", DONE: "nothing",
+               LATER_TIME: "what time to check back", REVIEW_TEXT: "their review",
+               CONSENT: "saving their order"}
 # Steps where what they type is an answer, not a command.
-TYPING_STEPS = (ASK_NAME, ASK_EMAIL, FEEDBACK)
+TYPING_STEPS = (ASK_NAME, ASK_EMAIL, FEEDBACK, REVIEW_TEXT)
+# Steps that wait for the customer before the party page's link: the "start"
+# reminders run only here (an imported lead the bot never wrote to has none).
+START_STEPS = (WELCOME, ASK_NAME, PROCEED, ASK_EMAIL, LATER_WHEN, LATER_TIME)
 
 # --- Fulfilment (after payment) -----------------------------------------------------------
 FULFILMENT: dict[str, str] = {
@@ -99,34 +110,67 @@ class Button:
 
 
 B_START = Button("party:start", "Start Party Order")
+B_TRACK = Button("party:track", "Track Existing Order")
 B_YES = Button("party:yes", "Yes, Proceed")
+# Later and No under "Shall we plan your event?": the owner's flow image (19 Dec
+# 2026) has Yes, Proceed / No / Later. Anand had them taken off on 18 Dec; the
+# Settings switch PartyConfig.proceed_choices puts them on or off. Typed
+# "later" or "no" work either way (LATER_WORDS, NO_WORDS).
 B_LATER = Button("party:later", "Later")
 B_NO = Button("party:no", "No")
 B_SKIP_EMAIL = Button("party:skip_email", "Skip")
 B_TEAM = Button("party:team", "Talk to our team")
+# The team's quote (as in the client's flow image, step 17B): Accept Quote
+# sends Pay Now; Talk to Support is B_TEAM's hand-over under the image's name.
+B_QUOTE_OK = Button("party:quote_ok", "Accept Quote")
+B_QUOTE_CHANGE = Button("party:quote_change", "Request Changes")
+B_SUPPORT = Button(B_TEAM.id, "Talk to Support")
+QUOTE_BUTTONS = (B_QUOTE_OK, B_QUOTE_CHANGE, B_SUPPORT)
 B_PLAN_NEXT = Button("party:start", "Plan next event")
+# Reorder: a new party order with this one's dishes, meals and address (its
+# id names the order: "party:reorder:PO-261219-ABCDE").
+REORDER_PREFIX = "party:reorder:"
+REORDER_TITLE = "Reorder"
 LATER_CHOICES = (Button("party:later:1", "Tomorrow"), Button("party:later:3", "In 3 days"),
                  Button("party:later:7", "Next week"))
+# Later's time of day: the hour the check-in goes (the business's timezone).
+LATER_TIMES = (Button("party:at:10", "Morning (10 AM)"), Button("party:at:14", "Afternoon (2 PM)"),
+               Button("party:at:18", "Evening (6 PM)"))
+B_SKIP_REVIEW = Button("party:review:skip", "Skip")
+B_SAVE_YES = Button("party:save:yes", "Yes, save it")
+B_SAVE_NO = Button("party:save:no", "No, thanks")
 RATINGS = {"great": "Great", "good": "Good", "poor": "Poor"}
 
 OPEN_MENU = "Open Party Menu"
 PAY_NOW = "Pay Now"
 VIEW_QUOTE = "View & Pay"
+PAY_SECURELY = "Pay Securely"
 
 # Typed anywhere in the journey.
+TRACK_WORDS = {"track existing order", "track order", "track my order", "order status",
+               "where is my order", "my order status"}
 TEAM_WORDS = {"help", "agent", "executive", "talk to us", "talk to our team", "call me",
               "human", "support"}
 STOP_WORDS = {"stop", "unsubscribe", "opt out"}
 YES_WORDS = {"yes", "y", "ok", "okay", "proceed", "yes proceed", "sure", "continue"}
 NO_WORDS = {"no", "n", "not now", "no thanks", "cancel"}
 LATER_WORDS = {"later", "maybe later", "remind me", "not today"}
+# Typed instead of tapping the quote's buttons.
+ACCEPT_WORDS = {"accept", "accept quote", "accepted", "approve", "approved", "confirm quote"}
+CHANGE_WORDS = {"request changes", "request change", "change quote", "changes", "change",
+                "revise", "revise quote", "modify"}
 
 # --- Messages: {key: (label for the admin page, default text)} ------------------------------
 TEXTS: dict[str, tuple[str, str]] = {
     "welcome": ("Welcome",
                 "Hi! Welcome to *Shero Party Orders*! 🎉\n"
                 "Plan your event food with authentic Indian cuisine."),
-    "ask_name": ("Asking the name", "Lovely! May I know your name?"),
+    "track": ("Track Existing Order: an order's status",
+              "Your party order *{number}*\n{event}\n\nStatus: *{status}*"),
+    "track_none": ("Track Existing Order: no order yet",
+                   "We couldn't find a party order from this number yet. Tap *Start Party "
+                   "Order* to plan one. 🎉"),
+    "ask_name": ("Asking the name", "May I know your name?"),
     "name_reask": ("Name not understood", "Sorry, I didn't catch that. Please type your name."),
     "proceed": ("Confirming the number",
                 "Thanks {first}! 🙌\nWe'll use this WhatsApp number ({number}) for your party "
@@ -148,9 +192,11 @@ TEXTS: dict[str, tuple[str, str]] = {
                  "No problem, {first}. Whenever you plan an event, just send *Party Order* and "
                  "we'll be here. 🙏"),
     "later_ask": ("They said Later", "Sure! When shall I check back with you?"),
+    "later_time": ("Later: asking the time",
+                   "And what time suits you on {day}?"),
     "later_set": ("Later: the date is set",
-                  "Done! I'll message you on {when}. To start sooner, send *Party Order* any "
-                  "time."),
+                  "Done! I'll message you on {when}. To carry on sooner, send *Party Order* "
+                  "any time."),
     "later_due": ("Later: the check-in",
                   "Hi {first}! You asked me to check back about your party order. Shall we plan "
                   "your event now?"),
@@ -161,9 +207,17 @@ TEXTS: dict[str, tuple[str, str]] = {
                 "Your party order *{number}* is ready ✅\n\n{summary}\n\n*Total: {total}*\n\n"
                 "Tap below to pay securely. The link is valid for {hours} hours."),
     "quote": ("The executive's quote",
-              "Hi {first}, here is the quote for your party order *{number}* 📝\n\n{summary}\n\n"
-              "*Total: {total}*{note}\n\nTap below to confirm and pay. The link is valid for "
-              "{hours} hours."),
+              "Hi {first}, your quote is ready! 📝\nParty order *{number}*\n\n{summary}\n\n"
+              "*Total Amount: {total}*{note}\n\nTap *Accept Quote* to pay, *Request Changes* "
+              "to change something, or *Talk to Support*."),
+    "quote_accepted": ("Quote accepted: the payment link",
+                       "Thank you, {first}! 🎉 Proceed to payment for the approved quote.\n\n"
+                       "Party order *{number}*\n*Total: {total}*\n\nTap below to pay securely. "
+                       "The link is valid for {hours} hours."),
+    "quote_changes": ("Quote: changes asked",
+                      "Sure, {first}. Please type what you'd like to change in your quote "
+                      "(dishes, quantities, date or anything else). Our party team will send "
+                      "you a revised quote here."),
     "pay_again": ("Payment still open",
                   "Your payment link for party order *{number}* is still open ({total}). Tap "
                   "below to pay, or type *help* to talk to our team."),
@@ -182,9 +236,28 @@ TEXTS: dict[str, tuple[str, str]] = {
     "delivered": ("Delivered",
                   "Your party order *{number}* has been delivered. Enjoy your event! 🎉"),
     "feedback_ask": ("Asking for feedback", "How was your party order, {first}?"),
-    "feedback_thanks": ("After the feedback",
-                        "Thank you for your feedback, {first}! 🙏 We've saved your order, so "
-                        "planning your next event takes a minute."),
+    "review_ask": ("Asking for a review",
+                   "Thank you, {first}! 🙏 Would you like to write a short review of the food "
+                   "and service? Just type it here, or tap Skip."),
+    "consent_ask": ("Asking to save the order",
+                    "Shall we save your order details (dishes, quantities and address), so "
+                    "planning your next event or reordering takes a minute?"),
+    "feedback_thanks": ("After the feedback (saved)",
+                        "Thank you for your feedback, {first}! 🙏 We've saved your order: tap "
+                        "*Reorder* any time for the same menu, or *Plan next event*."),
+    "feedback_thanks_unsaved": ("After the feedback (not saved)",
+                                "Thank you for your feedback, {first}! 🙏 Whenever you plan "
+                                "your next event, tap below or send *Party Order*."),
+    "reorder": ("Reorder: the new order",
+                "Welcome back, {first}! 🎉 Your new party order *{number}* has the dishes from "
+                "*{previous}*. Tap below to choose the new date and check everything."),
+    "reorder_none": ("Reorder: nothing saved",
+                     "Sorry, {first}, we don't have that order saved. Tap below to plan a new "
+                     "one."),
+    "unserviceable": ("Location not delivered to",
+                      "Thanks, {first}! We don't deliver to PIN {pin} from our kitchens yet, so "
+                      "our party team will check it for you and reply here shortly. You can "
+                      "keep choosing your dishes meanwhile."),
     "feedback_poor": ("After poor feedback",
                       "I'm sorry to hear that, {first}. Our team will reach out to you to make "
                       "it right."),
@@ -194,7 +267,16 @@ TEXTS: dict[str, tuple[str, str]] = {
     "closed": ("An executive closed it",
                "Your party order request *{number}* has been closed. Send *Party Order* any time "
                "to plan a new event."),
+    "closed_again": ("They wrote after it was closed",
+                     "Your party order *{number}* was closed by our team, {first}. Tap *Start "
+                     "Party Order* to plan a new one, or *Talk to our team*."),
     # The nudges, by rule and by how many went before.
+    "nudge_start_1": ("Reminder: not started",
+                      "Hi {first}, still planning a party? 🎉 We're here to help with the "
+                      "food."),
+    "nudge_start_2": ("Final reminder: not started",
+                      "Hi {first}, just checking in about your party order. Shall we plan your "
+                      "event?"),
     "nudge_details_1": ("Reminder: event details",
                         "Hi {first}, your party page is ready. Add your event date, guests and "
                         "serving time to see the menu. It takes a minute!"),

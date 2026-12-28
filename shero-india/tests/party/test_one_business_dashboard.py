@@ -5,6 +5,8 @@ addresses open SMO India's. Without the setting, nothing changes."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.core import tenants
@@ -39,14 +41,68 @@ def test_without_the_setting_every_business_has_its_tab(client):
     page = client.get(PARTY).text
     assert "data-business-tabs" in page
     assert "SMO US" in page and "Shero Food Training" in page
-    assert all(_links(page, *EVERY_PAGE))
+    assert all(_links(client.get("/dst/admin/menu").text, *EVERY_PAGE))
     assert client.get("/admin/menu").status_code == 200
 
 
 def test_indias_dashboard_keeps_every_one_of_its_pages(client, india_only):
-    page = client.get(PARTY)
+    assert client.get(PARTY).status_code == 200
+    page = client.get("/dst/admin/menu")
     assert page.status_code == 200, page.text[:300]
     assert all(_links(page.text, *EVERY_PAGE))
+
+
+# --- DASHBOARD_PARTY_ONLY: the dashboard is Party Orders alone (india.shero.in) -----------------
+# SMO India's list without Party orders and the Delivery queue (the owner, 16 Dec 2026:
+# Offers, Loyalty, Kitchens, Payouts and Customers are needed too, with party data).
+PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Kitchens",
+                 "Payouts", "Customers", "Bot replies", "Settings"]
+
+
+def _sidebar(html: str) -> list[str]:
+    nav = html.split("<nav", 1)[1].split("Review", 1)[0]
+    return re.findall(r'</svg>\s*([A-Z][A-Za-z ]+?)\s*(?:<span|</a>)', nav)
+
+
+@pytest.fixture
+def party_only(monkeypatch, india_only):
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "dashboard_party_only", True)
+
+
+def test_party_orders_has_its_own_sidebar_with_only_its_pages(client):
+    """Party Orders is a dashboard of its own (the owner's ask, 16 Dec 2026),
+    with the setting or without it."""
+    page = client.get(PARTY).text
+    assert _sidebar(page) == PARTY_SIDEBAR
+    assert "Party Orders India dashboard" in page
+    assert "Delivery queue" not in _sidebar(page)
+    for key in ("offers", "loyalty", "kitchens", "payouts", "customers"):
+        assert client.get(f"{PARTY}?tab={key}").status_code == 200, key
+
+
+@pytest.mark.parametrize("address", ["/dst/admin/", "/admin/", "/admin/sft", "/dst/admin/sft"])
+def test_a_party_only_dashboard_opens_on_party_orders(client, party_only, address):
+    reply = client.get(address)
+    assert reply.status_code == 303, (address, reply.status_code)
+    assert reply.headers["location"] == "/dst/admin/party"
+
+
+@pytest.mark.parametrize("address", ["/dst/admin/menu", "/dst/admin/kitchens",
+                                     "/dst/admin/promotions", PARTY, f"{PARTY}?tab=settings"])
+def test_every_page_of_a_party_only_dashboard_has_party_orders_sidebar(
+        client, party_only, address):
+    page = client.get(address)
+    assert page.status_code == 200, address
+    assert _sidebar(page.text) == PARTY_SIDEBAR, address
+    assert "Party Orders India dashboard" in page.text
+    # SMO's bot badges are the ordering bot's, never shown here.
+    assert "Keywords only" not in page.text
+
+
+def test_signing_in_and_saving_are_left_alone_on_a_party_only_dashboard(client, party_only):
+    assert client.get("/dst/admin/login").status_code == 200
+    assert client.get("/admin/login").status_code == 200
 
 
 def test_the_us_business_and_food_training_have_no_tab(client, india_only):
@@ -96,3 +152,32 @@ def test_a_us_only_dashboard_keeps_food_training_and_drops_india(client, monkeyp
     moved = client.get("/dst/admin/orders")
     assert moved.status_code == 303 and moved.headers["location"] == "/admin/orders"
     assert client.get("/admin/sft").status_code == 200
+
+
+def test_sweet_and_snacks_has_no_tab_unless_it_is_switched_on(client, party_only, monkeypatch):
+    """The owner, 18 Dec 2026: no Sweet & Snacks tab on india.shero.in for now
+    (DASHBOARD_SNACKS_TAB off), so the dashboard looks as it did before. Its
+    pages still open at their own address."""
+    page = client.get(PARTY).text
+    assert "data-business-tabs" not in page
+    assert "/dst/admin/snacks" not in page
+    assert client.get("/dst/admin/snacks").status_code == 200
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "dashboard_snacks_tab", True)
+    page = client.get(PARTY).text
+    assert "data-business-tabs" in page and "/dst/admin/snacks" in page
+
+
+def test_the_s_and_s_tab_can_open_s_and_s_india_s_own_admin(client, party_only, monkeypatch):
+    """The owner, 28 Dec 2026: on india.shero.in only Party Orders and S&S,
+    switching between them; S&S India's admin is the Shero US app's, on this
+    same site (SNACKS_TAB_URL=/sns/admin/)."""
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "snacks_tab_url", "/sns/admin/")
+    page = client.get(PARTY).text
+    bar = page.split("data-business-tabs", 1)[1].split("</nav>", 1)[0]
+    links = re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', bar)
+    assert [(href, name.strip()) for href, name in links] == \
+        [("/dst/admin/party", "Party Orders"), ("/sns/admin/", "S&amp;S India")]
+    assert 'aria-current="page"' in bar.split("/sns/admin/", 1)[0]       # Party Orders is open
+    assert "/dst/admin/snacks" not in bar

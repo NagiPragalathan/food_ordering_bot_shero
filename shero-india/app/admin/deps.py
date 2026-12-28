@@ -57,9 +57,14 @@ async def keep_to_one_business(request: Request) -> None:
     if inner in ("/admin/login", "/admin/logout"):
         return
     on_sft = inner == "/admin/sft" or inner.startswith("/admin/sft/")
+    outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
+    # A Party Orders dashboard (DASHBOARD_PARTY_ONLY): its home is Party
+    # Orders' own Dashboard, not SMO's.
+    if settings.dashboard_party_only and (inner == "/admin" or on_sft):
+        raise HTTPException(status.HTTP_303_SEE_OTHER,
+                            headers={"Location": f"{outer}{home.url_prefix}/admin/party"})
     if here == home and not (on_sft and not home.is_default):
         return
-    outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
     target = "/admin/" if on_sft or inner == "/admin" else inner
     raise HTTPException(status.HTTP_303_SEE_OTHER,
                         headers={"Location": f"{outer}{home.url_prefix}{target}"})
@@ -104,6 +109,12 @@ def render(request: Request, template: str, context: dict[str, Any] | None = Non
         "tenant_tabs": tenant_tabs(request),
         **(context or {}),
     }
+    # On a Party Orders dashboard (DASHBOARD_PARTY_ONLY, india.shero.in) every
+    # page has Party Orders' own sidebar, as its own pages do.
+    if settings.dashboard_party_only and "side_nav" not in payload:
+        from app.party.admin import side_nav
+
+        payload.update(side_nav(request))
     payload["page_comments"] = _comment_mode(request, template, payload.get("current_user"))
     response = templates.TemplateResponse(
         request=request, name=template, context=payload, status_code=status_code
@@ -143,6 +154,8 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     page = request.url.path
     # The page's path without the current business's prefix: /dst/admin/x -> /admin/x.
     inner = page[len(root):] if root and page.startswith(root) else page
+    if settings.dashboard_party_only and (settings.dashboard_snacks_tab or settings.snacks_tab_url.strip()):
+        return _party_only_tabs(request, inner)
     parts = [p for p in inner.split("/") if p]
     inner = "/admin/" + (parts[1] if len(parts) > 1 and parts[0] == "admin" else "")
     outer = root[: len(root) - len(here.url_prefix)] if here.url_prefix else root
@@ -163,6 +176,29 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
         tabs.append({"key": "sft", "name": "Shero Food Training", "active": on_sft,
                      "url": f"{outer}{tenants.DEFAULT.url_prefix}/admin/sft"})
     return tabs
+
+
+# A Party Orders dashboard (DASHBOARD_PARTY_ONLY, india.shero.in) holds two
+# businesses of their own, each with its own sidebar: Party Orders and Sweet &
+# Snacks (app/snacks/). Their tabs sit at the top, as SMO US / SMO India /
+# Shero Food Training do on the main dashboard.
+PARTY_ONLY_TABS = (("party", "Party Orders", "/admin/party"),
+                   ("snacks", "Sweet & Snacks", "/admin/snacks"))
+
+
+def _party_only_tabs(request: Request, inner: str) -> list[dict[str, Any]]:
+    from app.snacks import content as snacks_content
+
+    base = str(request.scope.get("root_path", ""))
+    elsewhere = settings.snacks_tab_url.strip()
+    if elsewhere:
+        # S&S India's own admin (SNACKS_TAB_URL), not this app's snacks pages.
+        return [{"key": "party", "name": "Party Orders", "active": True, "url": f"{base}/admin/party"},
+                {"key": "snacks", "name": "S&S India", "active": False, "url": elsewhere}]
+    on = "snacks" if inner.rstrip("/").startswith("/admin/snacks") else "party"
+    names = {"snacks": snacks_content.title()}
+    return [{"key": key, "name": names.get(key, name), "active": key == on,
+             "url": f"{base}{path}"} for key, name, path in PARTY_ONLY_TABS]
 
 
 def whatsapp_channel() -> dict:

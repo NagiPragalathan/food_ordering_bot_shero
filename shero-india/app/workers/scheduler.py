@@ -135,12 +135,28 @@ def start_scheduler() -> AsyncIOScheduler:
         id="party_nudges", max_instances=1, coalesce=True,
         misfire_grace_time=300,
     )
+    # Sweet & Snacks' recurring cycle (app/snacks/cycles.py): each plan's
+    # review reminder, the cutoff, one payment reminder, unpaid cycles
+    # skipped. Nothing while it is off. On a server with SCHEDULER_JOBS set,
+    # "snacks_cycles" must be listed there to run.
+    add(
+        jobs.run_snack_cycles, IntervalTrigger(minutes=15),
+        id="snacks_cycles", max_instances=1, coalesce=True,
+        misfire_grace_time=600,
+    )
     # Party Orders' Shiprocket riders: where each booked one is, and the
     # customer told when it is picked up and delivered (app/party/delivery.py).
     add(
         jobs.track_party_deliveries, IntervalTrigger(minutes=5),
         id="party_delivery", max_instances=1, coalesce=True,
         misfire_grace_time=300,
+    )
+    # Party Orders into DST India's CRM, under its Party Orders vertical
+    # (app/party/crm.py): each order sent again whenever it changed.
+    add(
+        jobs.sync_party_crm, IntervalTrigger(minutes=1),
+        id="party_crm", only={"dst"}, max_instances=1, coalesce=True,
+        misfire_grace_time=120,
     )
     # Slots only need topping up occasionally; 03:00 UTC is outside service
     # hours for the US east-coast outlets in the spec.
