@@ -77,6 +77,21 @@ In SMO India it is unchanged and still switched off. Kitchens are S&S India's ow
 the team adds them on its dashboard and gives them the Sweets & Snacks cuisine.
 Until one covers the customer's address, the bot has no menu to send.
 
+## Delivery: a day ahead, like Shero US
+
+Sweets are made to order, so S&S delivers the way Shero US does, not the way
+SMO India does. Customers cannot order for "Now". The earliest delivery slot
+starts 24 hours after the order, so the date picker on the ordering page
+starts on that day. After that come the kitchen's 1-hour windows within its
+opening hours. The test kitchen is open 09:00–21:00, the same as the Shero US
+kitchens.
+
+- To change the 24 hours, go to the S&S Settings page and change **Pre-ordering
+  lead time: hours** (`SLOT_MIN_LEAD_HOURS`).
+- To change the delivery windows, go to **Kitchens** and edit each kitchen's
+  opening hours and slot length.
+- To go back to orders for now, set `SNS_INSTANT_ORDERS=true` in `.env`.
+
 ## Setting it up
 
 1. `.env` on the server (see `.env.example`, Sweet & Snacks India section):

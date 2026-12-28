@@ -691,8 +691,11 @@ DstSettings = india_settings("DstSettings", "DST_")
 # and customers, on SMO India's WhatsApp number (tenants.SNS). It sends SMO
 # India's approved templates (dst_...) until SNS_TEMPLATE_PREFIX=sns_ names
 # its own, once Meta has approved them on that number.
+# Owner, 28 Dec 2026: sweets are made to order, so like Shero US it delivers a
+# day ahead - no "Now", the earliest slot SLOT_MIN_LEAD_HOURS (24) after
+# ordering, and the date picker starts there (SNS_INSTANT_ORDERS=true undoes it).
 SnsSettings = india_settings("SnsSettings", "SNS_", business_name="Shero Sweet & Snacks",
-                             order_number_prefix="SNS")
+                             order_number_prefix="SNS", instant_orders=False)
 
 
 # What a second business takes from Shero US unless its own DST_ variable is

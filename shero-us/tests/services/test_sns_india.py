@@ -49,7 +49,7 @@ def test_its_settings_are_smo_indias_with_its_own_prefix(monkeypatch):
     monkeypatch.setenv("SNS_ADMIN_PAGE_ONLY_BOT_REPLY_MODE", "everyone")
     own, dst = SnsSettings(), DstSettings()
     assert (own.currency, own.payment_provider, own.delivery_provider, own.instant_orders) == \
-        ("INR", "razorpay", "own", True)
+        ("INR", "razorpay", "own", False)        # a day ahead, like Shero US (below)
     assert (own.template_prefix, own.order_number_prefix, own.tax_percent, own.bot_reply_mode) == \
         ("dst_", "SNS", 12.0, "everyone")       # SMO India's approved templates
     # SMO India's own are untouched.
@@ -357,3 +357,23 @@ def test_its_pages_ask_for_files_under_its_own_prefix():
         with tenants.use(tenant):
             assert tenants.own_path("/media/abc.jpg") == "/media/abc.jpg"
             assert static_url("css/order.css").startswith("/static/css/order.css?v=")
+
+
+def test_it_delivers_a_day_ahead_like_shero_us(monkeypatch):
+    """Owner, 28 Dec 2026: S&S delivers only 24 hours after ordering, as Shero
+    US does: no "Now", and no slot - so no date in the picker - before then.
+    SMO India keeps its orders for now."""
+    from datetime import datetime, timedelta, timezone
+    from app.services import slots
+    assert SnsSettings().instant_orders is False and DstSettings().instant_orders is True
+    monkeypatch.setenv("SNS_INSTANT_ORDERS", "true")
+    assert SnsSettings().instant_orders is True                     # still a switch in .env
+    monkeypatch.delenv("SNS_INSTANT_ORDERS")
+    now = datetime(2026, 12, 28, 10, tzinfo=timezone.utc)
+    with tenants.use(tenants.SNS):
+        monkeypatch.setattr(settings_for(tenants.SNS), "instant_orders", False)
+        monkeypatch.setattr(settings_for(tenants.SNS), "slot_min_lead_hours", 24.0)
+        assert not slots.instant()
+        assert slots.earliest_bookable(now) == now + timedelta(hours=24)
+        assert not slots.is_bookable(now + timedelta(hours=23), now + timedelta(hours=24), now)
+        assert slots.is_bookable(now + timedelta(hours=24), now + timedelta(hours=25), now)
