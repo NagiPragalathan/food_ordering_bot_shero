@@ -55,6 +55,7 @@
        [('Leads who came in during these dates, of them paid (real payments)', '')], 'Lead to enrolment')}) %}
 {% set order = ['ad-spend', 'leads', 'cpl', 'enrolled', 'revenue', 'cost-per-enrolment', 'roas', 'conversion'] %}
 {{ ov.kpi_rows(cards, order, none, 'data-sft-cards' ~ (' data-marketing-cards' if has_ads else ''), 4) }}
+{% if campaigns %}{{ meta.cards(campaigns, money) }}{% endif %}
 {{ kr.weekly_table(kpi.weeks, 'enrolments', repeat=false, title='Weekly KPIs: lead to enrolment') }}
 
 {# The ad cards cannot be worked out: say why (admins only). #}

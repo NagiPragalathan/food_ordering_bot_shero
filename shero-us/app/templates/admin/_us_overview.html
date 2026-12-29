@@ -6,6 +6,7 @@
    macro so every card reads alike. #}
 
 {% import "admin/_kpi_rates.html" as kr %}
+{% import "admin/_meta_campaigns.html" as camp %}
 
 {% macro pct(value) %}{% if value is none %}—{% else %}{{ '%g' | format(value | float) }}%{% endif %}{% endmacro %}
 
@@ -175,6 +176,7 @@
   {% set _ = cards.update({'repeat-rate': kr.repeat_card(kpi, p.rates.repeat, orders_url ~ '&bucket=completed&customer=existing',
          [('The WhatsApp bot\'s delivered orders, all time', '')])}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
+{% if p.campaigns %}{{ camp.cards(p.campaigns, money) }}{% endif %}
 {{ kr.weekly_table(p.rates.weeks, 'new customers', leads_label='Leads excluding uploads') }}
 
 {{ modules(p, locale, ui, request, current_user) }}

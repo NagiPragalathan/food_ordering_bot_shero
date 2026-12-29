@@ -6,6 +6,7 @@
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_us_overview.html" as ov with context %}
 {% import "admin/_kpi_rates.html" as kr %}
+{% import "admin/_meta_campaigns.html" as camp %}
 
 {% macro block(biz, stats, ads, costs, ui, locale, rng, campaigns=none, request=none, current_user=none) %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
@@ -136,6 +137,7 @@
     {% set _ = cards.update({'repeat-rate': kr.repeat_card(usc.kpi, biz.perf.rates.repeat, orders_url ~ '&repeat=1',
            [('Booked (paid) orders, all time', '')])}) %}
   {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis', split=6) }}
+  {% if biz.perf.campaigns %}{{ camp.cards(biz.perf.campaigns, money) }}{% endif %}
   {{ kr.weekly_table(biz.perf.rates.weeks, 'new orders') }}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}

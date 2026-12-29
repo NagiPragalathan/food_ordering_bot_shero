@@ -356,6 +356,8 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
         "arrange_url": str(request.url_for("admin_kpi_order_save"))
         if user is not None and user.is_admin else None,
         "bot": bot,
+        # Spend and CPL per campaign, under the KPI cards (admins only, as the spend is).
+        "campaigns": s.campaigns if bot and s is not None else None,
         "kpis": performance.kpis(combined, bot, stats.get("total_leads"), spend, cpl_leads),
         "status": status,
         "mix": performance.customer_mix(combined),

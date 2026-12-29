@@ -64,6 +64,18 @@ class Row:
         return self.spend / self.leads if self.spend is not None and self.leads else None
 
     @property
+    def results(self) -> int | None:
+        """Meta's own Results: chats its ads started plus lead forms filled."""
+        if self.conversations is None:
+            return None
+        return self.conversations + (self.form_leads or 0)
+
+    @property
+    def per_result(self) -> Decimal | None:
+        """Ads Manager's Cost per result."""
+        return self.spend / self.results if self.spend is not None and self.results else None
+
+    @property
     def per_paid(self) -> Decimal | None:
         return self.spend / self.paid if self.spend is not None and self.paid else None
 
@@ -86,6 +98,16 @@ class Table:
         if self.as_of is None:
             return ""
         return self.as_of.astimezone(ZoneInfo(settings.report_timezone)).strftime("%I:%M %p").lstrip("0")
+
+    @property
+    def own(self) -> list[Row]:
+        """This business's own campaigns, largest spend first."""
+        return [r for r in self.rows if r.campaign]
+
+    @property
+    def unmatched(self) -> int:
+        """Meta leads in the CPL card's count that no one campaign can claim."""
+        return self.ad_total.leads - sum(r.leads for r in self.own)
 
     @property
     def gap(self) -> int | None:

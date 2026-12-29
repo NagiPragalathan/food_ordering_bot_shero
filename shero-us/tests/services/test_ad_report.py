@@ -20,6 +20,7 @@ from app.db.models import AdminUser, Customer, Order, OrderStage, PaymentStatus,
 from app.db.session import get_session
 from app.services import ad_report, ad_spend, report
 from app.sft import periods
+from tests.services.test_website_orders import api  # noqa: F401  (the US KPI block needs the website)
 
 NOW = datetime.now(timezone.utc)
 
@@ -180,6 +181,54 @@ def test_dashboard_shows_meta_campaigns_next_to_our_leads(session, smo_leads, me
 def test_an_executive_never_sees_the_campaign_table(session, smo_leads, meta):
     page = client(session, "executive").get("/admin/?range=30").text
     assert "data-meta-campaigns" not in page and meta == []
+
+
+def campaign_cards(html: str) -> dict[str, list[str]]:
+    """{campaign: [CPL, spend, leads matched, Meta results]} from the KPI cards."""
+    import re
+    out = {}
+    for card in html.split("data-campaign-card>")[1:]:
+        card = card.split("</article>", 1)[0]
+        name = re.search(r'title="([^"]*)"', card).group(1)
+        out[name] = [" ".join(re.sub(r"<[^>]+>", " ", dd).split())
+                     for dd in re.findall(r"<dd[^>]*>(.*?)</dd>", card, re.S)]
+    return out
+
+
+def test_kpi_cards_show_each_campaigns_spend_and_cpl(session, smo_leads, meta, api):
+    page = client(session).get("/admin/?range=30").text
+    cards = campaign_cards(page)
+    assert set(cards) == {"US_SMO_NJ", "US_SMO_NY"}            # never SFT's
+    cpl, spent, leads, results = cards["US_SMO_NJ"]
+    assert cpl.endswith("20.00") and spent.endswith("60.00") and leads == "3"
+    assert results.startswith("5 at ") and results.endswith("12.00")
+    # Under the KPI cards, above the weekly table.
+    assert page.index("data-perf-kpis") < page.index("data-campaign-cards") < page.index("data-kpi-weeks")
+    assert "could not be tied" not in page
+
+
+def test_an_executive_never_sees_the_campaign_cards(session, smo_leads, sft_leads, meta, api):
+    for url in ("/admin/?range=30", "/admin/sft?tab=overview&range=30"):
+        page = client(session, "executive").get(url).text
+        assert "data-kpi-weeks" in page and "data-campaign-cards" not in page
+
+
+def test_sft_cards_say_how_many_leads_no_campaign_can_claim(session, sft_leads, meta):
+    page = client(session).get("/admin/sft?tab=overview&range=30").text
+    cards = campaign_cards(page)
+    assert set(cards) == {"US_SFT_Leads"} and cards["US_SFT_Leads"][2] == "2"
+    assert "1 more Meta lead could not be tied to one campaign" in page     # the uploaded form lead
+
+
+def test_no_cpl_is_made_up_when_metas_ad_list_is_missing():
+    from app.templating import templates
+    t = ad_report.build(spend(("SMO_A", "100", 4, 1), ("SMO_Off", "0", 0, 0)), {}, [ad_report.Lead("a1", True)])
+    assert t.own[0].results == 5 and t.own[0].per_result == Decimal("20")
+    assert t.own[1].per_result is None and t.unmatched == 1
+    t.ad_map_missing = True
+    html = str(templates.env.get_template("admin/_meta_campaigns.html").module.cards(t, lambda v: f"${v:.2f}"))
+    assert campaign_cards(html) == {"SMO_A": ["—", "$100.00", "—", "5 at $20.00"]}   # an unspent one has no card
+    assert "could not be read" in html
 
 
 def test_refresh_asks_meta_again(session, smo_leads, meta):
