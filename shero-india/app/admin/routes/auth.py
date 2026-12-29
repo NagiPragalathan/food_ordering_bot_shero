@@ -8,7 +8,8 @@ from fastapi import APIRouter, Form, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
-from app.admin.auth import SESSION_COOKIE, authenticate, issue_session
+from app.admin import shared_login
+from app.admin.auth import SESSION_COOKIE, authenticate, get_user, issue_session, read_session
 from app.admin.deps import redirect, render
 from app.core import guards
 from app.core.config import settings
@@ -40,7 +41,17 @@ def login_url(request: Request, next_page: str | None) -> str:
 
 
 @router.get("/login", name="admin_login_form")
-async def login_form(request: Request, next: str = ""):
+async def login_form(request: Request, next: str = "",
+                     session: AsyncSession = Depends(get_primary_session)):
+    # Already signed in here, with the sign-in shared with S&S India: renew
+    # its cookie and go straight back (shared_login.py) - no form to fill.
+    if shared_login.enabled():
+        payload = read_session(request.cookies.get(SESSION_COOKIE))
+        user = await get_user(session, payload.get("id", "")) if payload else None
+        if user is not None and user.is_active:
+            response = redirect(safe_next(next) or str(request.url_for("admin_dashboard")))
+            shared_login.set_cookie(response, user)
+            return response
     return render(request, "admin/login.html", {"current_user": None, "next": safe_next(next)})
 
 
@@ -78,6 +89,7 @@ async def login(
     # Back to the page that asked for the login (e.g. /admin/sft), or the dashboard.
     response = redirect(safe_next(next) or str(request.url_for("admin_dashboard")))
     _set_session_cookie(response, issue_session(user))
+    shared_login.set_cookie(response, user)       # signed in on S&S India too
     return response
 
 
@@ -85,6 +97,7 @@ async def login(
 async def logout(request: Request, next: str = ""):
     response = redirect(login_url(request, next), flash=("success", "Signed out."))
     response.delete_cookie(SESSION_COOKIE)
+    shared_login.clear_cookie(response)           # and out of S&S India
     return response
 
 
