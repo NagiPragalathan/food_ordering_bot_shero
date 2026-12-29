@@ -210,6 +210,7 @@ async def _ad_cards(request, session, current_user: AdminUser, rng: periods.Rang
             for ad_id, source, paid_at, test, amount in rows
             if not analytics.uploaded_list(SftLead(source=source))]
         campaigns = ad_report.build(ads, await ad_spend.ad_campaigns(fresh=fresh), facts)
+        await ad_report.add_adsets(campaigns, rng.first, rng.last, rules, fresh=fresh)
         # The card and the table's "From Meta ads" row divide by one number.
         report.ad_leads = campaigns.ad_total.leads
         costs["per_ad_lead"] = ads.total / report.ad_leads if report.ad_leads else None

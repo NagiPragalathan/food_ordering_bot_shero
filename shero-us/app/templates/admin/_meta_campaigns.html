@@ -87,7 +87,7 @@
    CPL card divides) and Meta's own results beside it. At most six cards; the
    table lower down has every campaign. A page without that table (Party
    Orders) passes table_link=false, and its own `note`. #}
-{% macro cards(t, money, most=6, table_link=true, note=none) %}
+{% macro cards(t, money, most=6, table_link=true, note=none, noun='Paid', revenue=true) %}
 {% set dash = '—' %}
 {% set own = t.own | selectattr('spend') | list %}
 {% if own %}
@@ -125,6 +125,96 @@
     {% else %}CPL = spend ÷ leads matched to the campaign. Meta results are Ads Manager's own count.
     {% if t.unmatched > 0 %}{{ t.unmatched }} more Meta lead{{ 's' if t.unmatched != 1 }} could not be tied to one campaign, so the overall CPL can differ from these.{% endif %}{% endif %}
   </p>
+  {{ adsets(t, shown, money, noun, revenue) }}
 </section>
+{% endif %}
+{% endmacro %}
+
+{# Each campaign's ad sets (owner, 29 Dec 2026: "campaign level and adset
+   level", "in depth"): how they were seen and clicked, Meta's results and
+   what they cost, and the leads each brought. `shown`: the campaigns with a
+   card, in the same order. #}
+{% macro adsets(t, shown, money, noun, revenue) %}
+{% set dash = '—' %}
+{% set num = 'whitespace-nowrap px-2 py-2 text-right tabular-nums' %}
+{% set head = 'whitespace-nowrap px-2 py-2 text-right font-medium' %}
+{% if t.adsets is none %}
+<p class="mt-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-xs text-stone-600" data-adsets-missing>Ad set figures could not be read from Meta just now. Refresh in a few minutes.</p>
+{% elif t.adsets %}
+<div class="mt-3 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card" data-adsets>
+  <header class="border-b border-stone-100 px-4 py-3 sm:px-5">
+    <h3 class="text-sm font-semibold text-stone-900">Ad sets in each campaign</h3>
+    <p class="mt-0.5 text-xs text-stone-500">Highest spend first. Share is of the campaign's spend. Reach is people, so it does not add up across ad sets.</p>
+  </header>
+  <div class="no-scrollbar overflow-x-auto" tabindex="0" role="region" aria-label="Ad sets in each campaign">
+    <table class="w-full text-xs">
+      <thead class="text-stone-500">
+        <tr>
+          <th class="sticky left-0 bg-white py-2 pl-4 pr-2 text-left font-medium sm:pl-5">Ad set</th>
+          <th class="{{ head }}">Spend</th>
+          <th class="{{ head }}">Share</th>
+          <th class="{{ head }}" title="People whose first message came from this ad set's ads">Leads</th>
+          <th class="{{ head }}">CPL</th>
+          <th class="{{ head }}">Meta results</th>
+          <th class="{{ head }}">Cost / result</th>
+          <th class="{{ head }}">Impressions</th>
+          <th class="{{ head }}">Reach</th>
+          <th class="{{ head }}">Link clicks</th>
+          <th class="{{ head }}" title="Link clicks per 100 impressions">CTR</th>
+          <th class="{{ head }}">Cost / click</th>
+          <th class="{{ head }}">{{ noun }}</th>{% if revenue %}<th class="{{ head }} sm:pr-5">Revenue</th>{% endif %}
+        </tr>
+      </thead>
+      {% for c in shown %}
+      {% set sets = t.adsets.get(c.name, []) %}
+      {% set seen = sets | sum(attribute='impressions') %}{% set clicks = sets | sum(attribute='link_clicks') %}
+      {% set placed = sets | sum(attribute='leads') %}
+      {% set known = not t.ad_map_missing and not t.adset_map_missing %}
+      <tbody class="divide-y divide-stone-100 border-t border-stone-200" data-adset-campaign="{{ c.name }}">
+        <tr class="bg-stone-50 font-semibold text-stone-900">
+          <th scope="rowgroup" class="sticky left-0 max-w-[13rem] truncate bg-stone-50 py-2 pl-4 pr-2 text-left font-semibold sm:max-w-[16rem] sm:pl-5" title="{{ c.name }}">{{ c.name }}</th>
+          <td class="{{ num }}">{{ money(c.spend) }}</td>
+          <td class="{{ num }}">100%</td>
+          <td class="{{ num }}">{{ c.leads if not t.ad_map_missing else dash }}</td>
+          <td class="{{ num }}">{{ money(c.per_lead) if c.per_lead is not none and not t.ad_map_missing else dash }}</td>
+          <td class="{{ num }}">{{ c.results if c.results is not none else dash }}</td>
+          <td class="{{ num }}">{{ money(c.per_result) if c.per_result is not none else dash }}</td>
+          <td class="{{ num }}">{{ '{:,}'.format(seen) }}</td>
+          <td class="{{ num }}">{{ dash }}</td>
+          <td class="{{ num }}">{{ '{:,}'.format(clicks) }}</td>
+          <td class="{{ num }}">{{ '%.2f%%' | format(100 * clicks / seen) if seen else dash }}</td>
+          <td class="{{ num }}">{{ money(c.spend / clicks) if clicks else dash }}</td>
+          <td class="{{ num }}">{{ c.paid if not t.ad_map_missing else dash }}</td>
+          {% if revenue %}<td class="{{ num }} sm:pr-5">{{ money(c.revenue) if not t.ad_map_missing else dash }}</td>{% endif %}
+        </tr>
+        {% for a in sets %}
+        <tr class="text-stone-700" data-adset="{{ a.name }}">
+          <td class="sticky left-0 max-w-[13rem] truncate bg-white py-2 pl-8 pr-2 sm:max-w-[16rem]" title="{{ a.name }}">{{ a.name }}</td>
+          <td class="{{ num }}">{{ money(a.spend) }}</td>
+          <td class="{{ num }}">{{ '%.0f%%' | format(100 * a.spend / c.spend) if c.spend else dash }}</td>
+          <td class="{{ num }} font-semibold text-stone-900">{{ a.leads if known else dash }}</td>
+          <td class="{{ num }} font-semibold text-stone-900">{{ money(a.per_lead) if known and a.per_lead is not none else dash }}</td>
+          <td class="{{ num }}">{{ a.results }}</td>
+          <td class="{{ num }}">{{ money(a.per_result) if a.per_result is not none else dash }}</td>
+          <td class="{{ num }}">{{ '{:,}'.format(a.impressions) }}</td>
+          <td class="{{ num }}">{{ '{:,}'.format(a.reach) }}</td>
+          <td class="{{ num }}">{{ '{:,}'.format(a.link_clicks) }}</td>
+          <td class="{{ num }}">{{ '%.2f%%' | format(a.ctr) if a.ctr is not none else dash }}</td>
+          <td class="{{ num }}">{{ money(a.per_click) if a.per_click is not none else dash }}</td>
+          <td class="{{ num }}">{{ a.paid if known else dash }}</td>
+          {% if revenue %}<td class="{{ num }} sm:pr-5">{{ money(a.revenue) if known else dash }}</td>{% endif %}
+        </tr>
+        {% endfor %}
+        {% if known and c.leads > placed %}
+        <tr class="text-stone-500" data-adset-unknown>
+          <td class="sticky left-0 bg-white py-2 pl-8 pr-2">Ad set not known</td>
+          <td colspan="2"></td><td class="{{ num }}">{{ c.leads - placed }}</td><td colspan="{{ 10 if revenue else 9 }}"></td>
+        </tr>
+        {% endif %}
+      </tbody>
+      {% endfor %}
+    </table>
+  </div>
+</div>
 {% endif %}
 {% endmacro %}

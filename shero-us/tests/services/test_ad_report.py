@@ -231,6 +231,68 @@ def test_no_cpl_is_made_up_when_metas_ad_list_is_missing():
     assert "could not be read" in html
 
 
+async def test_ad_sets_split_each_campaigns_figures(monkeypatch):
+    S = ad_spend.AdSet
+    async def adsets(*a, **k):
+        return [S("s1", "Nepali | WA", "C1", Decimal("90"), 1000, 800, 20, 9, 0),
+                S("s2", "Indian | WA", "C1", Decimal("10"), 0, 0, 0, 0, 0),
+                S("s3", "Never ran", "C1"), S("s4", "Asians", "C2", Decimal("5"), 100, 90, 5, 1, 0)]
+    async def ad_adsets():
+        return {"a1": "s1", "a2": "s2"}
+    monkeypatch.setattr(ad_spend, "adsets", adsets)
+    monkeypatch.setattr(ad_spend, "ad_adsets", ad_adsets)
+    L = ad_report.Lead
+    t = ad_report.build(spend(("C1", "100", 9, 0), ("C2", "5", 1, 0)),
+                        {"a1": "C1", "a2": "C1", "old": "C1"},
+                        [L("a1", True, paid=True, revenue=Decimal("30")), L("a1", True), L("a2", True),
+                         L("old", True), L(None, False)])
+    assert t.adsets is None                                   # not asked for yet
+    await ad_report.add_adsets(t, None, None)
+    nepali, indian = t.adsets["C1"]                           # the one that never ran is left out
+    assert (nepali.name, nepali.leads, nepali.paid, nepali.revenue) == ("Nepali | WA", 2, 1, Decimal("30"))
+    assert (nepali.per_lead, nepali.per_result, nepali.ctr, nepali.per_click) == (45, 10, 2.0, Decimal("4.5"))
+    assert (indian.leads, indian.ctr, indian.per_click, indian.per_result) == (1, None, None, None)
+    from app.templating import templates
+    macro = templates.env.get_template("admin/_meta_campaigns.html").module.cards
+    html = str(macro(t, lambda v: f"${v:.2f}"))
+    assert html.count("data-adset=") == 3 and "Never ran" not in html
+    unknown = html.split("data-adset-unknown", 1)[1].split("</tr>", 1)[0]
+    assert ">1</td>" in unknown                               # the lead whose ad has no ad set
+    # Meta refused the ad sets: the campaigns still show, and it says so.
+    async def down(*a, **k):
+        return None
+    monkeypatch.setattr(ad_spend, "adsets", down)
+    t.adsets = None
+    await ad_report.add_adsets(t, None, None)
+    html = str(macro(t, lambda v: f"${v:.2f}"))
+    assert "data-adsets-missing" in html and "data-campaign-card>" in html
+
+
+async def test_ad_sets_are_read_from_meta_for_our_campaigns_only(monkeypatch, meta):
+    asked = []
+    async def fetch(account, params):
+        asked.append(params)
+        return [{"campaign_name": "US_SMO_NJ", "adset_id": "7", "adset_name": "Nepali", "spend": "12.5",
+                 "impressions": "400", "reach": "300", "inline_link_clicks": "8",
+                 "actions": [{"action_type": ad_spend.CONVERSATIONS, "value": "3"}]},
+                {"campaign_name": "US_SFT_Leads", "adset_id": "8", "adset_name": "x", "spend": "99"}]
+    async def ads(account):
+        return [{"id": "111", "campaign": {"name": "US_SMO_NJ"}, "adset": {"id": "7"}}, {"id": "112"}]
+    monkeypatch.setattr(ad_spend, "_fetch", fetch)
+    monkeypatch.setattr(ad_spend, "_fetch_ads", ads)
+    ad_spend._cache.clear()
+    found = await ad_spend.adsets(None, None, "SMO")
+    assert [(a.id, a.name, a.spend, a.impressions, a.link_clicks, a.conversations) for a in found] \
+        == [("7", "Nepali", Decimal("12.5"), 400, 8, 3)]
+    await ad_spend.adsets(None, None, "SMO")
+    assert len(asked) == 1 and asked[0]["level"] == "adset"   # the 10-minute copy
+    assert await ad_spend.ad_adsets() == {"111": "7"}
+    async def broken(account, params):
+        raise RuntimeError("limit")
+    monkeypatch.setattr(ad_spend, "_fetch", broken)
+    assert await ad_spend.adsets(None, None, "SMO", fresh=True) is None
+
+
 def test_refresh_asks_meta_again(session, smo_leads, meta):
     client(session).get("/admin/?range=30")
     asked = len(meta)

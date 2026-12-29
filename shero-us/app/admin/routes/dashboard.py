@@ -287,7 +287,7 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from app.services import ad_spend, performance, rnr, targets
+    from app.services import ad_report, ad_spend, performance, rnr, targets
 
     bot = channel in ("all", "smo", "india")    # India: the bot is its only channel
     stats = s.stats if s is not None else {}
@@ -339,6 +339,9 @@ async def overview(request: Request, session: AsyncSession, first, last, combine
     if bot and s is not None:
         uploaded_rows = await metrics.funnel_counts(session, metrics.uploaded_in(s.rng))
     came = funnel_link(s.rng, False) if s is not None else None
+    if bot and s is not None and s.campaigns is not None and ads is not None:
+        await ad_report.add_adsets(s.campaigns, ads.since, s.rng.last,
+                                   fresh=request.query_params.get("refresh") == "1")
     status = performance.order_status(combined, rows, stats.get("refunded_orders") or 0,
                                       stats.get("refunded") or 0)
     status.update(open_note=extra["open_note"], cancelled_note=extra["cancelled_note"],

@@ -596,7 +596,7 @@
 <div class="mb-5">{{ ov.kpi_rows(cards, order, none, 'data-party-cards', 5 if p.spend is not none else 3) }}</div>
 {% if campaigns %}
 {% set came = campaigns.ad_total %}
-{{ camp.cards(campaigns, show, most=100, table_link=false, note='CPL = spend ÷ people whose first message came from the campaign. %d of these %d started a party order; the CPL card above divides by party leads instead.' | format(came.paid, came.leads)) }}
+{{ camp.cards(campaigns, show, most=100, table_link=false, noun='Party orders', revenue=false, note='CPL = spend ÷ people whose first message came from the campaign. %d of these %d started a party order; the CPL card above divides by party leads instead.' | format(came.paid, came.leads)) }}
 {% endif %}
 {{ kr.weekly_table(rates.weeks, 'first party orders') }}
 

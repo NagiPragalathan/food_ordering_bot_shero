@@ -62,7 +62,7 @@ _ad_map_missing: dict[tuple, bool] = {}
 
 def _ad_map_file(key: tuple):
     from pathlib import Path
-    return Path(AD_MAP_DIR) / f"meta_ad_map_{key[1]}_{key[2]}.json"
+    return Path(AD_MAP_DIR) / f"meta_{key[0]}_{key[1]}_{key[2]}.json"
 
 
 def _save_ad_map(key: tuple, found: dict[str, str]) -> None:
@@ -98,6 +98,20 @@ class Campaign:
     spend: Decimal = Decimal("0")
     # Chats started with the ad (Meta counts within 7 days of the click; one
     # person can start several), and lead-form leads.
+    conversations: int = 0
+    form_leads: int = 0
+
+
+@dataclass
+class AdSet:
+    """One ad set as Meta reports it for the dates."""
+    id: str
+    name: str
+    campaign: str
+    spend: Decimal = Decimal("0")
+    impressions: int = 0
+    reach: int = 0
+    link_clicks: int = 0
     conversations: int = 0
     form_leads: int = 0
 
@@ -245,6 +259,54 @@ async def daily(first: date, last: date, rules: str | None = None, *,
     return out
 
 
+async def adsets(first: date | None, last: date | None, rules: str | None = None, *,
+                 fresh: bool = False) -> list[AdSet] | None:
+    """The ad sets of this business's campaigns for the dates, largest spend
+    first, cached as spend() is. None: not set up, or Meta could not be read
+    (the page then says so; the campaigns above still show)."""
+    if not configured():
+        return None
+    account = _account()
+    today = datetime.now(ZoneInfo(settings.report_timezone)).date()
+    rules = rules if rules is not None else settings.meta_ads_campaign_match
+    key = ("adsets", tenants.current().key, account, rules, first, last)
+    hit = _cache.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return hit[1]  # type: ignore[return-value]
+    params = {"level": "adset", "limit": "500",
+              "fields": "campaign_name,adset_id,adset_name,spend,impressions,reach,inline_link_clicks,actions"}
+    if first is None and last is None:
+        params["date_preset"] = "maximum"
+    else:
+        params["time_range"] = json.dumps({"since": (first or date(2015, 1, 1)).isoformat(),
+                                           "until": min(last or today, today).isoformat()})
+    try:
+        rows = await _fetch(account, params)
+        found = [AdSet(id=str(r.get("adset_id") or ""), name=r.get("adset_name") or "",
+                       campaign=r.get("campaign_name") or "", spend=Decimal(str(r.get("spend") or "0")),
+                       impressions=int(r.get("impressions") or 0), reach=int(r.get("reach") or 0),
+                       link_clicks=int(r.get("inline_link_clicks") or 0),
+                       conversations=_action(r, CONVERSATIONS), form_leads=_action(r, *FORM_LEADS))
+                 for r in rows if r.get("adset_id") and matches(r.get("campaign_name") or "", rules)]
+    except Exception as exc:  # the ad sets are left out; the page still loads
+        log.warning("ad_sets_failed", account=account, error=str(exc)[:300])
+        return None
+    found.sort(key=lambda a: -a.spend)
+    _cache[key] = (time.monotonic(), found)  # type: ignore[assignment]
+    return found
+
+
+async def ad_adsets() -> dict[str, str]:
+    """Every ad in the account as its ad set's id: kept with ad_campaigns()'s
+    list (one ask of Meta gives both). Empty when it is not known."""
+    if not configured():
+        return {}
+    await ad_campaigns()
+    key = ("adset_map", tenants.current().key, _account())
+    hit = _cache.get(key)
+    return hit[1] if hit and hit[1] else _load_ad_map(key)  # type: ignore[return-value]
+
+
 async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
     """Every ad that ever ran in the account, as its campaign's name, so a
     lead's ad (the ad id its first message carried) finds its campaign. Read
@@ -272,8 +334,14 @@ async def ad_campaigns(*, fresh: bool = False) -> dict[str, str]:
              for r in rows if r.get("id")}
     _cache[key] = (time.monotonic(), found)  # type: ignore[assignment]
     _ad_map_missing[key] = False
+    sets = {str(r["id"]): str((r.get("adset") or {}).get("id") or "")
+            for r in rows if r.get("id") and (r.get("adset") or {}).get("id")}
+    sets_key = ("adset_map", *key[1:])
+    _cache[sets_key] = (time.monotonic(), sets)  # type: ignore[assignment]
     if found:
         _save_ad_map(key, found)
+    if sets:
+        _save_ad_map(sets_key, sets)
     return found
 
 
@@ -282,9 +350,9 @@ async def _fetch(account: str, params: dict[str, str]) -> list[dict]:
 
 
 async def _fetch_ads(account: str) -> list[dict]:
-    """Every ad in the account with its campaign's name (any status)."""
+    """Every ad in the account with its campaign's name and ad set (any status)."""
     return await _get(account, "ads", {
-        "fields": "id,campaign{name}", "limit": "500",
+        "fields": "id,campaign{name},adset{id}", "limit": "500",
         "filtering": json.dumps([{"field": "effective_status", "operator": "IN",
                                   "value": AD_STATUSES}])}, pages=60)
 

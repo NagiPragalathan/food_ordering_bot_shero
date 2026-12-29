@@ -81,8 +81,31 @@ class Row:
 
 
 @dataclass
+class AdSetRow(Row):
+    """One ad set of a campaign, with how its ads were seen and clicked."""
+    impressions: int = 0
+    reach: int = 0
+    link_clicks: int = 0
+
+    @property
+    def ctr(self) -> float | None:
+        """Link clicks per 100 times shown."""
+        return 100 * self.link_clicks / self.impressions if self.impressions else None
+
+    @property
+    def per_click(self) -> Decimal | None:
+        return self.spend / self.link_clicks if self.spend is not None and self.link_clicks else None
+
+
+@dataclass
 class Table:
     rows: list[Row] = field(default_factory=list)
+    # The leads the table was built from, and (add_adsets) each campaign's ad
+    # sets by its name; None: not asked for, or Meta could not be read.
+    leads: list[Lead] = field(default_factory=list)
+    adsets: dict[str, list[AdSetRow]] | None = None
+    # Meta's ad -> ad set list is not known: no lead can be put on an ad set.
+    adset_map_missing: bool = False
     total: Row = field(default_factory=lambda: Row("All leads", False))
     ad_total: Row = field(default_factory=lambda: Row("From Meta ads (every row but the last)", True))
     as_of: datetime | None = None
@@ -155,7 +178,7 @@ def build(ads: ad_spend.Spend, ad_map: dict[str, str], leads: list[Lead]) -> Tab
 
     order = [OTHER_CAMPAIGN, AD_NOT_FOUND, NO_AD_ID, UPLOADED, NO_AD]
     table = Table(rows=list(own.values()) + [extra[n] for n in order if n in extra],
-                  as_of=ads.as_of, settling=ads.settling,
+                  leads=list(leads), as_of=ads.as_of, settling=ads.settling,
                   has_forms=any(c.form_leads for c in ads.rows))
     ad_total = table.ad_total
     ad_total.spend, ad_total.conversations, ad_total.form_leads = (
@@ -174,3 +197,27 @@ def build(ads: ad_spend.Spend, ad_map: dict[str, str], leads: list[Lead]) -> Tab
         table.total.revenue += row.revenue
     table.total.spend = ads.total
     return table
+
+
+async def add_adsets(table: Table, first, last, rules: str | None = None, *, fresh: bool = False) -> None:
+    """Put each campaign's ad sets on the table (Table.adsets): Meta's figures
+    for the same dates next to the leads each one brought, matched by the ad
+    their first message carried, as the campaigns are."""
+    found = await ad_spend.adsets(first, last, rules, fresh=fresh)
+    if found is None:
+        return
+    ad_map = await ad_spend.ad_adsets()
+    by_id = {a.id: AdSetRow(a.name, True, a.spend, a.conversations, a.form_leads, impressions=a.impressions,
+                            reach=a.reach, link_clicks=a.link_clicks) for a in found}
+    for lead in table.leads:
+        row = by_id.get(ad_map.get(lead.ad_id or "", ""))
+        if row is not None:
+            row.leads += 1
+            row.paid += int(lead.paid)
+            row.revenue += lead.revenue if lead.paid else Decimal("0")
+    table.adset_map_missing = not ad_map and any(lead.ad_id for lead in table.leads)
+    table.adsets = {}
+    for a in found:                       # largest spend first
+        row = by_id[a.id]
+        if row.spend or row.leads:        # one that did nothing in these dates is left out
+            table.adsets.setdefault(a.campaign, []).append(row)

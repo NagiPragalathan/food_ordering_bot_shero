@@ -314,6 +314,7 @@ async def meta_campaigns(session, spend, first: date | None, last: date | None, 
     table = ad_report.build(spend, ad_map, [
         ad_report.Lead(ad, True, paid=phone10(number) in started) for ad, number in people])
     table.ad_map_missing = meta_ads.ad_map_missing()
+    await ad_report.add_adsets(table, first, last, PARTY_CAMPAIGNS, fresh=fresh)
     return table
 
 
