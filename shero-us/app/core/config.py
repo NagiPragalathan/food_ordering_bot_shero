@@ -241,6 +241,13 @@ class Settings(BaseSettings):
     # --- Admin dashboard -----------------------------------------------------
     admin_session_secret: str = ""
     admin_session_hours: int = 12
+    # Sign in on another app instead (app/admin/shared_login.py). S&S India
+    # sets SNS_SHARED_LOGIN_URL=/dst/admin/login: Party Orders India's login,
+    # which owns the accounts, and SNS_SHARED_LOGIN_SECRET to the same value
+    # as that app's SHARED_LOGIN_SECRET. Both set: its pages take that sign-in
+    # and no other. Unset (Shero US, SMO India): its own logins, as before.
+    shared_login_url: str = ""
+    shared_login_secret: str = ""
     # Fernet key encrypting secrets saved through the Settings page.
     settings_encryption_key: str = ""
     # Bootstrap login, used once to create the first admin user.

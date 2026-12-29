@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Form, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
+from app.admin import shared_login
 from app.admin.auth import authenticate, issue_session, session_cookie
 from app.admin.deps import redirect, render
 from app.core import guards
@@ -33,14 +34,23 @@ def safe_next(value: str | None) -> str | None:
     return value
 
 
+def _home(request: Request) -> str:
+    """This business's dashboard, as a path (/sns/admin/)."""
+    return urlsplit(str(request.url_for("admin_dashboard"))).path
+
+
 def login_url(request: Request, next_page: str | None) -> str:
-    url = str(request.url_for("admin_login_form"))
     page = safe_next(next_page)
+    if shared_login.enabled():      # S&S India: Party Orders India's login page
+        return shared_login.login_url(page or _home(request))
+    url = str(request.url_for("admin_login_form"))
     return f"{url}?{urlencode({'next': page})}" if page else url
 
 
 @router.get("/login", name="admin_login_form")
 async def login_form(request: Request, next: str = ""):
+    if shared_login.enabled():
+        return redirect(login_url(request, next))
     return render(request, "admin/login.html", {"current_user": None, "next": safe_next(next)})
 
 
@@ -53,6 +63,8 @@ async def login(
     # One login for both businesses, kept in Shero US's database.
     session: AsyncSession = Depends(get_primary_session),
 ):
+    if shared_login.enabled():      # never checked here: Party Orders India owns the accounts
+        return redirect(login_url(request, next))
     tries = f"{guards.client_of(request)}|{(email or '').strip().lower()[:200]}"
     wait = guards.LOGINS.blocked(tries)
     if wait:
@@ -83,6 +95,11 @@ async def login(
 
 @router.get("/logout", name="admin_logout")
 async def logout(request: Request, next: str = ""):
+    if shared_login.enabled():
+        # Party Orders India's sign-out ends both; this page's copy goes now.
+        response = redirect(shared_login.logout_url(safe_next(next) or _home(request)))
+        response.delete_cookie(shared_login.COOKIE, path=request.scope.get("root_path") or "/")
+        return response
     response = redirect(login_url(request, next), flash=("success", "Signed out."))
     response.delete_cookie(session_cookie())
     return response
