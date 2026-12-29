@@ -655,9 +655,9 @@ async def _dish(session: AsyncSession, sku: str) -> MenuItem:
 
 
 def _us_only() -> None:
-    """The per-kitchen dish switch is Shero USA's (SMO US); SMO India's
-    kitchens take their dishes from the Shero POS."""
-    if not tenants.current().is_default:
+    """The per-kitchen dish switch is Shero USA's (SMO US, and S&S USA at
+    /ssus/ops/...); SMO India's kitchens take their dishes from the Shero POS."""
+    if tenants.current().india:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not available for this business.")
 
 

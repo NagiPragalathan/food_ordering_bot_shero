@@ -28,7 +28,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.db.models import ConversationStep, Customer, DeliverySlot, LeadStage, OrderStage
 from app.db.session import get_session
-from app.services import addresses, crm_sync, delivery_address, media_thumbs
+from app.services import addresses, crm_sync, delivery_address, guest_links, media_thumbs
 from app.services import cart as cart_service
 from app.services import kitchen as kitchen_service
 from app.services import menu as menu_service
@@ -101,6 +101,10 @@ async def _page(request: Request, token: str, session: AsyncSession,
                 template: str) -> HTMLResponse:
     customer = await _customer(session, token)
     if customer is None:
+        # S&S USA's customer on SMO US's View Menu button: its own menu page.
+        guest = await guest_links.owner_of_customer(order_link.read_token(token))
+        if guest is not None:
+            return guest_links.send_on(request, guest)
         return _expired(request)
 
     kitchen = await kitchen_service.kitchen_for(session, customer)

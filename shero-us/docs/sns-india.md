@@ -64,8 +64,8 @@ On india.shero.in, only `/sns/*` comes to this app. The site's root belongs to t
 Shero-India app, so `/media/x.jpg` there is a 404 and `/static/css/order.css` is
 that app's own, different, stylesheet. S&S India's pages (the menu link and the
 dashboard) therefore ask for their stylesheets, logo, favicons and dish photos under
-`/sns/...`. `tenants.own_path()` adds the prefix for a business running on
-another's channel. It is used by `static_url()` and by the menu's `image_url` /
+`/sns/...`. `tenants.own_path()` adds the prefix for a business on a site of
+its own (`Tenant.own_site`; S&S USA, on smo.shero.us, has none). It is used by `static_url()` and by the menu's `image_url` /
 `thumb_url`. Shero US and SMO India keep their root paths.
 
 ## Its menu

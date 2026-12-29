@@ -45,6 +45,7 @@ DEFAULTS: dict[str, dict[str, dict[str, str]]] = {
                      "sft": {"conversion": "10"}},
     tenants.DST.key: {"smo": {"conversion": "3", "repeat": "10"}},
     tenants.SNS.key: {"smo": {"conversion": "3", "repeat": "10"}},
+    tenants.SSUS.key: {"smo": {"conversion": "5", "repeat": "30"}},
 }
 TENTH = Decimal("0.1")
 WEEKS = 8

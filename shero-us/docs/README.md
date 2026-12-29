@@ -15,6 +15,7 @@ Start here.
 | [kpis.md](kpis.md) | New customer conversion % and repeat rate % on every dashboard: how each is worked out, the targets, the weekly table |
 | [dst-india.md](dst-india.md) | DST India, the second business: its own tab, database, Razorpay payments and own delivery staff; setting it up |
 | [sns-india.md](sns-india.md) | Sweet & Snacks India, the third business: SMO India's flow with its own menu and kitchens, on SMO India's number; setting it up |
+| [sns-usa.md](sns-usa.md) | Sweet & Snacks USA, the fourth business: SMO US's flow with its own menu and kitchens, on SMO US's number and login; setting it up |
 | [analytics-gtm.md](analytics-gtm.md) | Google Tag Manager on the customer pages: which pages, the setting, turning it off |
 | [zoho-setup.md](zoho-setup.md) | What the Zoho admin needs to create — fields, picklists, the Orders module |
 | [whatsapp-templates.md](whatsapp-templates.md) | The 10 templates to submit for Meta approval |

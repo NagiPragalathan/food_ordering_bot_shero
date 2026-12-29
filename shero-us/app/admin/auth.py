@@ -34,7 +34,7 @@ def own_cookie(name: str) -> str:
     from app.core import tenants
 
     here = tenants.current()
-    return f"{name}_{here.key}" if here.channel_of else name
+    return f"{name}_{here.key}" if here.own_site else name
 
 
 def session_cookie() -> str:

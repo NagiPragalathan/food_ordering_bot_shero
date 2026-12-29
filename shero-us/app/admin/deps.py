@@ -14,7 +14,7 @@ from app import templating
 from app.admin import shared_login
 from app.admin.auth import get_user, own_cookie, read_session, session_cookie
 from app.core import locale, tenants
-from app.core.config import settings
+from app.core.config import settings, settings_for
 from app.db.models import AdminUser
 from app.db.session import get_primary_session
 from app.services import allowlist, page_comments, reply_triggers
@@ -138,7 +138,7 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
         inner == "/admin/party" or (inner == "/admin/notifications" and area == "party"))
     if on_sft or on_party:
         inner = "/admin/"
-    if here.channel_of:
+    if here.own_site:
         # A business on its own site (S&S India on india.shero.in): only what
         # lives on that site (owner, 28 Dec 2026: "in India there is only Party
         # Order and the S&S, use only both in the tab"): its own businesses,
@@ -146,12 +146,15 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
         # site (INDIA_PARTY_ADMIN_PATH). No SMO US, SMO India, SFT, Party Orders US.
         tabs = [{"key": t.key, "name": t.name, "active": t == here,
                  "url": f"{outer}{t.url_prefix}{inner}"}
-                for t in tenants.enabled() if t.channel_of]
+                for t in tenants.enabled() if t.own_site]
         tabs.append({"key": "party-india", "name": "Party Orders India", "active": False,
                      "url": INDIA_PARTY_ADMIN_PATH})
         return tabs
     tabs = []
-    for tenant in tenants.enabled():
+    # The US businesses first (SMO US, S&S USA side by side), then India's.
+    for tenant in sorted(tenants.enabled(), key=lambda t: t.india):
+        if tenant != here and not getattr(settings_for(tenant), "show_tab", True):
+            continue    # S&S USA until SSUS_SHOW_TAB=true: on its own pages only
         tabs.append({"key": tenant.key, "name": tenant.name,
                      "active": tenant == here and not on_sft and not on_party,
                      "url": f"{_site(request, tenant, here)}{outer}{tenant.url_prefix}{inner}"})
@@ -168,11 +171,11 @@ def _site(request: Request, tenant: tenants.Tenant, here: tenants.Tenant) -> str
     dashboard is on india.shero.in (its SNS_PUBLIC_BASE_URL), the others on
     Shero US's own site: between those, a tab must name the other site, or it
     would open Shero-India's own pages under the same path."""
-    if not (here.channel_of or tenant.channel_of):
+    if not (here.own_site or tenant.own_site):
         return ""
     from app.core.config import settings_for
 
-    owner = tenant if tenant.channel_of else tenants.DEFAULT
+    owner = tenant if tenant.own_site else tenants.DEFAULT
     scheme, _, rest = settings_for(owner).public_base_url.partition("://")
     host = rest.split("/", 1)[0]
     if not host or host == request.url.netloc:

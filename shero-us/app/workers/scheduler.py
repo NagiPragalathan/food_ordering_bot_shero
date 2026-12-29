@@ -40,6 +40,7 @@ def start_scheduler() -> AsyncIOScheduler:
     INDIA = {t.key for t in tenants.ALL if t.india}         # noqa: N806
     POS = {t.key for t in tenants.ALL if t.uses_pos}        # noqa: N806
     CRM = {t.key for t in tenants.ALL if t.own_crm}         # noqa: N806
+    US_BUSINESSES = {t.key for t in tenants.ALL if not t.india}  # noqa: N806
 
     def add(job, trigger, *, id: str, only: set[str] | None = None, **options) -> None:
         """One scheduler job per business. Shero US keeps the job's own id,
@@ -131,10 +132,10 @@ def start_scheduler() -> AsyncIOScheduler:
         misfire_grace_time=60,
     )
     # Uber's courier: picked up / delivered move the order on (dispatch.track).
-    # Shero US only: DST India's own riders and Shiprocket are not Uber.
+    # The US businesses (SMO US, S&S USA): India's own riders are not Uber.
     add(
         jobs.track_couriers, IntervalTrigger(minutes=1),
-        id="courier_tracking", only={"us"}, max_instances=1, coalesce=True,
+        id="courier_tracking", only=US_BUSINESSES, max_instances=1, coalesce=True,
         misfire_grace_time=120,
     )
     # Shiprocket / Shadowfax (SMO India's own riders): a delivered order moves

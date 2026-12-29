@@ -245,7 +245,7 @@ MAX_REPEAT_DAYS = 90
 def _repeat_days(india: int, us: int):
     """The client's suggested wait (retention templates doc, 19 Dec 2026):
     3 and 5 days after delivery in India, 5-7 days in the USA."""
-    return lambda: us if tenants.current().is_default else india
+    return lambda: india if tenants.current().india else us
 
 
 class RepeatNudge(BaseModel):

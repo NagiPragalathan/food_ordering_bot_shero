@@ -12,10 +12,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenants
+from app.core.config import settings
 from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import Customer, Order
-from app.db.session import get_session
+from app.db.session import get_session, session_scope
 from app.integrations.stripe_gw.checkout import verify_webhook
 from app.services import orders as order_service
 from app.services import payments
@@ -65,10 +67,38 @@ async def stripe_webhook(
     if party_payments.is_party(obj):
         return await party_payments.handle_stripe(session, event_type, obj)
 
-    order = await _find_order(session, obj)
-    if order is None:
+    result = await _for_order(session, event_type, obj)
+    if result.get("reason") == "order not found":
+        # A business on this Stripe account (S&S USA on SMO US's) has one
+        # webhook address, this one: its orders are looked for in its own database.
+        for guest in _guests_on_this_account():
+            with tenants.use(guest):
+                async with session_scope() as own:
+                    found = await _for_order(own, event_type, obj)
+            if found.get("reason") != "order not found":
+                return {**found, "business": guest.key}
         # Not ours, or a test event fired from the Stripe dashboard.
         log.warning("stripe_webhook_no_order", type=event_type)
+    return result
+
+
+def _guests_on_this_account() -> list:
+    """The businesses on this business's number that use its Stripe account."""
+    here_key = settings.stripe_secret_key
+    found = []
+    for guest in tenants.enabled():
+        if guest.channel_of != tenants.current().key:
+            continue
+        with tenants.use(guest):
+            if settings.stripe_secret_key == here_key:
+                found.append(guest)
+    return found
+
+
+async def _for_order(session: AsyncSession, event_type: str, obj: dict) -> dict:
+    """The event, for an order in this business's database."""
+    order = await _find_order(session, obj)
+    if order is None:
         return {"status": "ignored", "reason": "order not found"}
 
     # A top-up (dishes added to a paid order by the team: services/order_edit):

@@ -4,7 +4,7 @@ the delivery (the client: invoices only after delivery, not on placing)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.db.models import Customer, Order, Outlet, PaymentStatus
 from app.db.session import get_session
-from app.services import receipts
+from app.services import guest_links, receipts
 
 log = get_logger(__name__)
 router = APIRouter(tags=["receipts"])
@@ -27,10 +27,15 @@ NOT_YET = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 
 
 @router.get("/receipt/{token}")
-async def download_receipt(token: str, session: AsyncSession = Depends(get_session)):
+async def download_receipt(request: Request, token: str,
+                           session: AsyncSession = Depends(get_session)):
     order_number = receipts.read_token(token)
     if order_number is None:
         raise HTTPException(status_code=404, detail="Invoice not found.")
+    # S&S USA's order (SSU-...) on SMO US's invoice button: its own invoice.
+    guest = guest_links.owner_of_order_number(order_number)
+    if guest is not None:
+        return guest_links.send_on(request, guest)
     order = (await session.execute(
         select(Order).where(Order.order_number == order_number))).scalar_one_or_none()
     # One answer for a missing and an unpaid order, so the link says nothing.

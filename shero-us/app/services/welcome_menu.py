@@ -215,11 +215,10 @@ def clean_label(raw: str) -> str:
 
 def goes_to_options() -> dict[str, str]:
     """Where a button may go for this business: SFT is Shero US's alone; a
-    business on this number (S&S India on SMO India's), when it is set up."""
+    business on this number (S&S India on SMO India's, S&S USA on SMO US's),
+    when it is set up."""
     here = tenants.current()
-    if here.is_default:
-        return dict(GOES_TO)
-    options = {k: v for k, v in GOES_TO.items() if k != SFT}
+    options = dict(GOES_TO) if here.is_default else {k: v for k, v in GOES_TO.items() if k != SFT}
     for other in tenants.enabled():
         if other.channel_of == here.key:
             options[TENANT + other.key] = f"{other.name} (its own bot)"

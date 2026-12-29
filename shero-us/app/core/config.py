@@ -673,12 +673,33 @@ class IndiaSettings(Settings):
         return (init_settings, env_settings, _OwnDotEnv(settings_cls), file_secret_settings)
 
 
-def india_settings(name: str, prefix: str, **defaults) -> type[IndiaSettings]:
-    """IndiaSettings for one business: its .env prefix ("DST_"), its own
+class GuestUsSettings(Settings):
+    """A US business on Shero US's WhatsApp number (S&S USA): Shero US's
+    defaults - USD, Stripe, Uber, a day ahead - read from its own prefixed
+    variables only, taking Shero US's shared values (SHARED_FIELDS) and its
+    number, Stripe and Uber accounts (HOST_FIELDS, US_HOST_FIELDS) unless set
+    for itself. No Zoho of its own until its Settings page connects one."""
+
+    zoho_required: bool = False
+    enabled: bool = False
+    # Its tab on SMO US's dashboard (owner, 29 Dec 2026: "don't add the tab for
+    # now"). Off: its dashboard is still at /ssus/admin/, and its tab shows on
+    # its own pages only. <PREFIX>SHOW_TAB=true puts it beside SMO US.
+    show_tab: bool = False
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
+                                   dotenv_settings, file_secret_settings):
+        return (init_settings, env_settings, _OwnDotEnv(settings_cls), file_secret_settings)
+
+
+def business_settings(base: type[Settings], name: str, prefix: str,
+                      **defaults) -> type[Settings]:
+    """`base` for one business: its .env prefix ("DST_"), its own
     ADMIN_PAGE_ONLY fields under that prefix, and any defaults of its own."""
     namespace: dict = {
         "__module__": __name__,
-        "__doc__": f"{name}: every {prefix} variable in .env, on IndiaSettings.",
+        "__doc__": f"{name}: every {prefix} variable in .env, on {base.__name__}.",
         "model_config": SettingsConfigDict(env_prefix=prefix, env_file=".env",
                                            env_file_encoding="utf-8", extra="ignore",
                                            case_sensitive=False),
@@ -688,9 +709,14 @@ def india_settings(name: str, prefix: str, **defaults) -> type[IndiaSettings]:
         namespace[field] = Field(default=default,
                                  validation_alias=f"{prefix}ADMIN_PAGE_ONLY_{field.upper()}")
     for field, default in defaults.items():
-        namespace["__annotations__"][field] = IndiaSettings.model_fields[field].annotation
+        namespace["__annotations__"][field] = base.model_fields[field].annotation
         namespace[field] = default
-    return type(name, (IndiaSettings,), namespace)
+    return type(name, (base,), namespace)
+
+
+def india_settings(name: str, prefix: str, **defaults) -> type[IndiaSettings]:
+    """IndiaSettings for one business (business_settings on IndiaSettings)."""
+    return business_settings(IndiaSettings, name, prefix, **defaults)
 
 
 DstSettings = india_settings("DstSettings", "DST_")
@@ -703,6 +729,16 @@ DstSettings = india_settings("DstSettings", "DST_")
 # ordering, and the date picker starts there (SNS_INSTANT_ORDERS=true undoes it).
 SnsSettings = india_settings("SnsSettings", "SNS_", business_name="Shero Sweet & Snacks",
                              order_number_prefix="SNS", instant_orders=False)
+# Sweet & Snacks USA (tenants.SSUS, owner 29 Dec 2026): SMO US's flow with its
+# own menu, kitchens, orders and customers, on SMO US's WhatsApp number. Two of
+# SMO US's steps lead to the shero.us website, which does not sell sweets and
+# snacks: "Veg or Non-veg?" (Non-veg goes to the website) and the Order Now
+# website button after sign-up. S&S USA goes straight to its own menu instead
+# (SSUS_ASK_VEG_FIRST / SSUS_STRAIGHT_TO_MENU change either).
+SsusSettings = business_settings(GuestUsSettings, "SsusSettings", "SSUS_",
+                                 business_name="Shero Sweet & Snacks",
+                                 order_number_prefix="SSU", ask_veg_first=False,
+                                 straight_to_menu=True)
 
 
 # What a second business takes from Shero US unless its own DST_ variable is
@@ -731,8 +767,14 @@ HOST_FIELDS: tuple[str, ...] = (
     "shadowfax_token", "shadowfax_base_url", "shadowfax_webhook_token", "shadowfax_order_type",
 )
 
+# ...and on Shero US's number, its Stripe and Uber accounts too (S&S USA).
+US_HOST_FIELDS: tuple[str, ...] = (
+    "stripe_secret_key", "stripe_publishable_key", "stripe_webhook_secret",
+    "uber_customer_id", "uber_client_id", "uber_client_secret",
+)
+
 SETTINGS_CLASSES: dict[str, type[Settings]] = {"us": Settings, "dst": DstSettings,
-                                                 "sns": SnsSettings}
+                                                 "sns": SnsSettings, "ssus": SsusSettings}
 
 
 def tenant_database_url(shared_url: str, key: str) -> str:
@@ -787,8 +829,9 @@ def build_settings(tenant) -> Settings:
     if tenant.channel_of:
         from app.core import tenants
 
-        host = settings_for(tenants.by_key(tenant.channel_of))
-        for name in HOST_FIELDS:
+        host_tenant = tenants.by_key(tenant.channel_of)
+        host = settings_for(host_tenant)
+        for name in HOST_FIELDS + (US_HOST_FIELDS if host_tenant.is_default else ()):
             if name not in own.model_fields_set:
                 setattr(own, name, getattr(host, name))
     return own

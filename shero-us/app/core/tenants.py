@@ -1,4 +1,5 @@
-"""The businesses this one service runs: Shero US and DST India.
+"""The businesses this one service runs: Shero US, SMO India (DST), S&S India
+and S&S USA.
 
 Each business is a complete, separate copy of the bot - its own WhatsApp
 number, database, settings, menu, kitchens, orders, customers, nudges,
@@ -53,6 +54,10 @@ class Tenant:
     # Set up only when its own variable says so (SNS_ENABLED or
     # SNS_DATABASE_URL), not just because a SQLite file could be made.
     opt_in: bool = False
+    # Served on a site of its own, beside another app (S&S India on
+    # india.shero.in): its own login cookie, its own tabs, its files under its
+    # prefix. S&S USA shares Shero US's site, login and tabs (own_site False).
+    own_site: bool = False
 
     @property
     def is_default(self) -> bool:
@@ -69,9 +74,15 @@ US = Tenant(key="us", name="SMO US", url_prefix="", env_prefix="")
 DST = Tenant(key="dst", name="SMO India", url_prefix="/dst", env_prefix="DST_",
              india=True, uses_pos=True, own_crm=True)
 SNS = Tenant(key="sns", name="S&S India", url_prefix="/sns", env_prefix="SNS_",
-             india=True, channel_of="dst", opt_in=True)
+             india=True, channel_of="dst", opt_in=True, own_site=True)
+# Sweet & Snacks USA (owner, 29 Dec 2026): SMO US's flow exactly - Stripe,
+# Uber, a day ahead - with its own menu, kitchens, orders and customers, on
+# SMO US's WhatsApp number (its welcome menu hands over the chats that pick
+# it), at smo.shero.us/ssus with the same login and tabs as SMO US.
+SSUS = Tenant(key="ssus", name="S&S USA", url_prefix="/ssus", env_prefix="SSUS_",
+              channel_of="us", opt_in=True)
 
-ALL: tuple[Tenant, ...] = (US, DST, SNS)
+ALL: tuple[Tenant, ...] = (US, DST, SNS, SSUS)
 DEFAULT = US
 BY_KEY: dict[str, Tenant] = {t.key: t for t in ALL}
 
@@ -92,7 +103,7 @@ def own_path(path: str) -> str:
     ask under their own prefix. The others keep the root path they always had.
     """
     tenant = current()
-    if tenant.channel_of and path.startswith("/") and not path.startswith(tenant.url_prefix + "/"):
+    if tenant.own_site and path.startswith("/") and not path.startswith(tenant.url_prefix + "/"):
         return tenant.url_prefix + path
     return path
 

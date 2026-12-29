@@ -152,8 +152,9 @@ async def test_each_business_has_its_own_scheduled_jobs():
     sft = {"sft_nudges", "sft_crm"}
     # Party Orders' follow-ups: Shero US only on this server (app/party/).
     party = {"party_nudges"}
-    # Following Uber's courier: Shero US only (DST India has no Uber).
-    uber = {"courier_tracking"}
+    # Following Uber's courier: the US businesses only (India has no Uber).
+    uber = {"courier_tracking"} | {f"{t.key}_courier_tracking" for t in tenants.enabled()
+                                   if not t.india and not t.is_default}
     # The team's notifications (services/notify.py): one job for every business.
     # Conversion events to Meta (services/capi.py): one job per business.
     capi = {"capi"} | {f"{t.key}_capi" for t in tenants.enabled() if not t.is_default}

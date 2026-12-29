@@ -27,7 +27,7 @@ from app.db.models import Customer, PaymentStatus
 from app.db.session import get_session
 from app.integrations import payment_gateway
 from app.integrations.razorpay_gw import checkout as razorpay_checkout
-from app.services import gtm, order_link
+from app.services import gtm, guest_links, order_link
 from app.services import orders as order_service
 from app.services import payments
 from app.services.slots import as_utc
@@ -192,10 +192,15 @@ async def _mock_order(session: AsyncSession, order_number: str):
 
 @router.get("/{order_number}")
 async def redirect_to_checkout(
+    request: Request,
     order_number: str,
     session: AsyncSession = Depends(get_session),
 ):
     """Resolve the short link to the live checkout URL (Stripe or Razorpay)."""
+    # S&S USA's order (SSU-...) on SMO US's Pay Now button: its own pay page.
+    guest = guest_links.owner_of_order_number(order_number)
+    if guest is not None:
+        return guest_links.send_on(request, guest)
     top_up = TOP_UP_RE.match(order_number.upper())
     if top_up:
         # Dishes the team added to a paid order (services/order_edit): its own link.
