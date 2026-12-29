@@ -1,0 +1,95 @@
+{# Conversations and follow-ups (party/chats.py, services/chats.py), the same
+   on every dashboard's Conversations tab (client review, 28 Dec 2026): each
+   customer with their chat and follow-ups. `v` is a chats.View; `dates`: false
+   where the page has its own date bar (SFT). Reading only. #}
+{% macro section(v, ui, url_with, dates=true) %}
+{% if v %}
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" id="conversations" data-chats>
+  <header class="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <h2 class="text-sm font-semibold">Follow-ups in these dates</h2>
+    <p class="text-xs text-stone-500">{{ v.on_record }}{% if v.more %} <a class="font-medium text-brand-700 underline" href="{{ v.more }}">All follow-ups</a>{% endif %}</p>
+  </header>
+  <div class="grid grid-cols-2 gap-3 px-5 py-4 lg:grid-cols-5" data-chats-stats>
+    {% for label, value, note, tone in v.stats %}{{ ui.stat(label, value, note, tone) }}{% endfor %}
+  </div>
+
+  <details class="border-t border-stone-100"><summary class="cursor-pointer px-5 py-3 text-sm font-semibold text-stone-900 hover:bg-stone-50">Wording and results of each follow-up message</summary>
+  {% if v.messages %}
+  <div class="no-scrollbar overflow-x-auto">
+    <table class="w-full text-sm" data-chats-messages>
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-400">
+        <tr><th class="px-5 py-2 font-medium">Message</th><th class="px-3 py-2 text-right font-medium">Sent</th>
+          {% if v.delivery %}<th class="px-3 py-2 text-right font-medium">Delivered</th>{% endif %}
+          <th class="px-3 py-2 text-right font-medium">Not delivered</th><th class="px-3 py-2 text-right font-medium">Replied</th></tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for m in v.messages %}
+        <tr class="align-top">
+          <td class="px-5 py-2.5"><div class="font-medium text-stone-900">{{ m.name }}</div>
+            {% if m.text %}<div class="mt-0.5 whitespace-pre-line break-words text-xs text-stone-600">{{ m.text }}</div>{% endif %}</td>
+          <td class="px-3 py-2.5 text-right tabular-nums">{{ m.sent }}</td>
+          {% if v.delivery %}<td class="px-3 py-2.5 text-right tabular-nums">{{ m.delivered }}</td>{% endif %}
+          <td class="px-3 py-2.5 text-right tabular-nums">{{ m.not_delivered }}</td>
+          <td class="px-3 py-2.5 text-right tabular-nums">{{ m.replied }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}{{ ui.empty('No follow-ups in these dates.') }}{% endif %}
+  </details>
+</section>
+
+<form method="get" class="mb-3 flex flex-wrap items-center gap-2" data-chats-filter>
+  {% for key, value in v.keep.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+  {{ ui.search('q', v.ask.query, 'Customer name or phone') }}
+  {% if dates %}
+  <label class="flex items-center gap-2 text-xs text-stone-500">Dates
+    <select name="range" onchange="this.form.querySelectorAll('[type=date]').forEach(d => d.value = ''); this.form.requestSubmit()"
+            class="rounded-lg border border-stone-300 bg-white py-2 pl-3 pr-8 text-sm text-stone-700">
+      {% if v.rng.key == 'custom' %}<option value="custom" selected>Picked dates</option>{% endif %}
+      {% for key, label in v.presets.items() %}<option value="{{ key }}"{% if key == v.rng.key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+  <input type="date" name="from" aria-label="From" value="{{ v.rng.first.isoformat() if v.rng.key == 'custom' and v.rng.first else '' }}" class="rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800">
+  <input type="date" name="to" aria-label="To" value="{{ v.rng.last.isoformat() if v.rng.key == 'custom' and v.rng.last else '' }}" class="rounded-lg border border-stone-300 px-2 py-1.5 text-xs text-stone-800">
+  {% endif %}
+  <button class="rounded-lg bg-brand-600 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-700">Show</button>
+</form>
+{% set items = [] %}
+{% for key, label, count in v.tabs %}{% set _ = items.append((label, count, url_with(show=key), key == v.ask.show, 'default')) %}{% endfor %}
+<div class="mb-3">{{ ui.tabs(items) }}</div>
+
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-chats-customers>
+  {% if v.note %}<p class="px-5 py-3 text-xs text-stone-500">{{ v.note }}</p>{% endif %}
+  {% for c in v.chats %}
+  <details class="border-t border-stone-100" data-chat>
+    <summary class="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm hover:bg-stone-50">
+      <span><b class="font-semibold text-stone-900">{{ c.name }}</b> <span class="font-mono text-xs text-stone-500">+{{ c.number }}</span> {{ ui.badge(c.stage) if c.stage }}</span>
+      <span class="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+        {% if c.person.wrote or c.person.replied %}{{ ui.badge('Wrote ' ~ c.person.wrote if c.person.wrote else 'Replied', 'good') }}{% endif %}
+        {% if c.person.sent %}{{ ui.badge(c.person.sent ~ (' follow-up' if c.person.sent == 1 else ' follow-ups')) }}{% endif %}
+        {% if c.person.missed %}{{ ui.badge(c.person.missed ~ ' not delivered', 'bad') }}{% endif %}
+        <span>last {{ c.last }}</span></span>
+    </summary>
+    <div class="space-y-2 bg-stone-50 px-5 py-4">
+      {% if c.earlier %}<p class="text-xs text-stone-500">{{ c.earlier }} earlier not shown.</p>{% endif %}
+      {% for l in c.lines %}
+      {% if l.side == 'note' %}
+      <p class="text-center text-xs {{ 'text-red-600' if l.bad else 'text-stone-500' }}">{{ l.when }} · {{ l.note }}: {{ l.text }}</p>
+      {% else %}
+      <div class="flex {{ 'justify-end' if l.side == 'us' }}">
+        <div class="max-w-xl rounded-xl border px-3 py-2 text-sm {{ 'border-red-200 bg-red-50' if l.bad else ('border-emerald-200 bg-emerald-50' if l.side == 'us' else 'border-stone-200 bg-white') }}">
+          <div class="text-[11px] font-semibold text-stone-500">{{ 'Shero' if l.side == 'us' else c.name }} · {{ l.when }}{% if l.note %} · {{ l.note }}{% endif %}</div>
+          <div class="mt-0.5 whitespace-pre-line break-words text-stone-900">{{ l.text }}</div>
+        </div>
+      </div>
+      {% endif %}
+      {% endfor %}
+      {% if c.link %}<a class="inline-block text-xs font-semibold text-brand-700 underline" href="{{ c.link }}">Open this customer</a>{% endif %}
+    </div>
+  </details>
+  {% else %}{{ ui.empty('No customers to show for these dates and filters.') }}{% endfor %}
+  {{ ui.pager(v.page, url_with) }}
+</section>
+{% endif %}
+{% endmacro %}

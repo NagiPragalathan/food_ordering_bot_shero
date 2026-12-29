@@ -85,6 +85,9 @@
 
 {% block actions %}
   {% if tab == 'dashboard' and rng is defined %}
+  <a href="{{ url_for('admin_party_report') }}?by={{ by }}{% for k, v in rng.query().items() %}&amp;{{ k }}={{ v }}{% endfor %}" data-party-report
+     title="These dates as a spreadsheet: the Dashboard's figures, and the orders and leads behind them"
+     class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-brand-700">Download report</a>
   <a href="{{ url_for('admin_party_export') }}?view=paid&amp;from={{ days.from }}&amp;to={{ days.to }}&amp;by={{ by }}" data-party-download
      title="The confirmed orders of these dates, as a CSV"
      class="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50">
@@ -606,6 +609,11 @@
 {# ====================================================================================== #}
 {% elif tab == 'dashboard' %}
 {% include "admin/_party_dashboard.html" %}
+
+{# ====================================================================================== #}
+{% elif tab == 'chats' %}
+{% import "admin/_chats.html" as ch %}
+{{ ch.section(chats, ui, url_with) }}
 
 {# ====================================================================================== #}
 {% elif tab == 'orders' %}

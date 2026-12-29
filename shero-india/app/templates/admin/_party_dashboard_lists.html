@@ -1,0 +1,153 @@
+{# The end of Party Orders' Dashboard, as on SMO India's: how the leads
+   converted, the menu charts, the cuisines chosen, the paid orders still to
+   deliver and the recent ones. `d.more` from party/dashboard_more.py.
+   Included by _party_dashboard.html, whose names it uses. #}
+{% set m = d.more %}
+{% set menu_url = url(tab='menu') %}
+{% macro bar_row(label, value, bar, href=None) %}
+  <{{ 'a' if href else 'div' }}{% if href %} href="{{ href }}"{% endif %} class="-mx-1 block rounded-lg px-1 py-0.5{% if href %} hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500{% endif %}" data-menu-bar>
+    <div class="mb-1 flex items-baseline justify-between gap-3 text-xs">
+      <span class="truncate font-medium text-stone-700" title="{{ label }}">{{ label }}</span>
+      <span class="whitespace-nowrap tabular-nums text-stone-500">{{ value }}</span>
+    </div>
+    <div class="h-2.5 overflow-hidden rounded-full bg-stone-100"><div class="h-full rounded-full bg-brand-500" style="width: {{ bar }}%"></div></div>
+  </{{ 'a' if href else 'div' }}>
+{% endmacro %}
+
+{# --- Conversion ------------------------------------------------------------------- #}
+<h3 class="{{ group_label }} mt-6">Conversion and spend</h3>
+<div class="mb-5 grid grid-cols-2 gap-3 sm:gap-4 {{ 'lg:grid-cols-4' if d.spend is not none else 'lg:grid-cols-2' }}" data-party-conversion>
+  {{ ui.stat('Converted', m.buyers, 'customers who paid: %d new, %d had paid before' | format(m.buyers_new, m.buyers - m.buyers_new), icon='M5 13l4 4L19 7') }}
+  {{ ui.stat('Lead conversion', '%.1f%%' | format(100 * m.people_paid / m.people) if m.people else dash_mark, '%d of %d people who came in on these dates have paid so far' | format(m.people_paid, m.people), 'good' if m.people_paid else 'default', icon='M3 17l6-6 4 4 8-8M15 7h6v6') }}
+  {% if d.spend is not none %}
+  {{ ui.stat('Total marketing spend', show(m.marketing) if m.marketing is not none else dash_mark, 'ad spend + discount given' if m.marketing is not none else ('pick whole months: spend is entered by month' if d.spend.partial else 'no ad spend in rupees for these dates'), icon='M12 3v18M17 7.5c0-1.9-2.2-3.5-5-3.5s-5 1.6-5 3.5 2.2 3.5 5 3.5 5 1.6 5 3.5-2.2 3.5-5 3.5-5-1.6-5-3.5') }}
+  {{ ui.stat('Cost per order', d.spend.money(d.spend.per_order) if d.spend.per_order is not none else dash_mark, 'ad spend ÷ %d leads of these dates who paid' | format(funnel.paid), icon='M3 3h2l2 12h11l2-8H6') }}
+  {% endif %}
+</div>
+
+{# --- The menu --------------------------------------------------------------------- #}
+<h3 class="{{ group_label }} mt-6">Menu</h3>
+<div class="grid gap-5 lg:grid-cols-5" data-party-menu-charts>
+  <div class="lg:col-span-2" data-menu-live>
+    {% call ui.card('Live dishes by cuisine', 'Dishes on sale on the party menu now; open a cuisine to see them') %}
+    <a href="{{ menu_url }}" class="mb-4 flex items-baseline gap-2 rounded-lg hover:text-brand-700" data-menu-total>
+      <span class="text-2xl font-semibold tabular-nums text-stone-900">{{ m.live.live }}</span>
+      <span class="text-xs text-stone-500">live dish{{ '' if m.live.live == 1 else 'es' }} · {{ m.live.cuisines }} cuisine{{ '' if m.live.cuisines == 1 else 's' }} · {{ m.live.categories }} categor{{ 'y' if m.live.categories == 1 else 'ies' }}</span>
+    </a>
+    {% if m.live.rows %}<div class="space-y-3">{% for row in m.live.rows %}{{ bar_row(row.name, row.live, row.bar, url(tab='menu', cuisine=row.slug)) }}{% endfor %}</div>
+    {% else %}{{ ui.empty('No dishes on the party menu yet.') }}{% endif %}
+    {% endcall %}
+  </div>
+
+  <section id="dishes" class="{{ box }} scroll-mt-24 lg:col-span-3" data-party-dishes>
+    {{ dc.head('Most ordered dishes', 'Confirmed orders, ' ~ order_dates ~ ((' · %d sold · %s in dishes' | format(m.dishes.quantity, show(m.dishes.revenue))) if m.dishes.rows else '')) }}
+    {% if m.dishes.rows %}
+    <div class="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-stone-100 px-5 py-2.5" role="group" aria-label="Cuisine" data-dish-chips>
+      <button type="button" data-dish-chip="" aria-pressed="true" class="shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ring-1 transition bg-brand-600 text-white ring-brand-600">All cuisines</button>
+      {% for group in m.dishes.cuisines %}
+      <button type="button" data-dish-chip="{{ group.name }}" aria-pressed="false" class="shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ring-1 transition bg-white text-stone-700 ring-stone-200">{{ group.name }} <span class="font-normal opacity-80">{{ group.quantity }}</span></button>
+      {% endfor %}
+    </div>
+    <div class="no-scrollbar overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-500">
+        <tr><th class="px-5 py-2 font-semibold">Dish</th><th class="px-3 py-2 font-semibold"><span class="sr-only">Quantity as a bar</span></th>
+          {% for head in ('Qty sold', 'Orders', 'Revenue') %}<th class="whitespace-nowrap px-3 py-2 text-right font-semibold last:pr-5">{{ head }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100">
+        {% for row in m.dishes.rows %}
+        <tr data-dish-row="{{ row.cuisine }}" title="{{ row.name }}: {{ dc.pct(row.share) }} of the dishes' amount" {% if loop.index > 10 %}hidden{% endif %}>
+          <td class="px-5 py-2">{% if row.slug %}<a href="{{ url(tab='menu', cuisine=row.slug, q=row.name) }}" class="font-medium text-stone-800 hover:text-brand-700 hover:underline">{{ row.name }}</a>{% else %}<span class="font-medium text-stone-600">{{ row.name }}</span>{% endif %}
+            <span class="block text-[11px] text-stone-500">{{ row.cuisine }}</span></td>
+          <td class="px-3 py-2" style="width: 25%"><div class="h-2.5 min-w-[4rem] overflow-hidden rounded-full bg-stone-100"><div class="h-full rounded-full bg-brand-500" style="width: {{ row.bar }}%"></div></div></td>
+          <td class="px-3 py-2 text-right font-semibold tabular-nums text-stone-900">{{ row.quantity }}</td>
+          <td class="px-3 py-2 text-right tabular-nums text-stone-600">{{ row.orders }}</td>
+          <td class="whitespace-nowrap px-3 py-2 pr-5 text-right tabular-nums text-stone-900">{{ show(row.revenue) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="border-t border-stone-100 px-5 py-3 text-xs text-stone-500">A dish's sizes are counted together. Revenue is its price × quantity, before discounts and fees.
+      <button type="button" data-dish-all class="ml-2 font-semibold text-brand-700 hover:underline" hidden>Show all</button></p>
+    <script>
+      (function () {
+        const box = document.currentScript.closest('[data-party-dishes]');
+        const rows = Array.from(box.querySelectorAll('[data-dish-row]')), more = box.querySelector('[data-dish-all]');
+        const on = ['bg-brand-600', 'text-white', 'ring-brand-600'], off = ['bg-white', 'text-stone-700', 'ring-stone-200'];
+        let pick = '', all = false;
+        function show() {
+          const found = rows.filter(function (r) { return !pick || r.dataset.dishRow === pick; });
+          rows.forEach(function (r) { r.hidden = true; });
+          found.forEach(function (r, i) { r.hidden = !all && i >= 10; });
+          more.hidden = all || found.length <= 10;
+          more.textContent = 'Show all ' + found.length;
+        }
+        box.querySelectorAll('[data-dish-chip]').forEach(function (chip) {
+          chip.addEventListener('click', function () {
+            pick = chip.dataset.dishChip; all = false;
+            box.querySelectorAll('[data-dish-chip]').forEach(function (b) {
+              const here = b === chip;
+              b.setAttribute('aria-pressed', String(here));
+              on.forEach(function (k) { b.classList.toggle(k, here); });
+              off.forEach(function (k) { b.classList.toggle(k, !here); });
+            });
+            show();
+          });
+        });
+        more.addEventListener('click', function () { all = true; show(); });
+        show();
+      })();
+    </script>
+    {% else %}
+    <div class="p-5">{{ ui.empty('No dishes on confirmed orders in these dates.') }}</div>
+    {% endif %}
+  </section>
+</div>
+
+{# --- Cuisine chosen, needs attention, recent orders --------------------------------- #}
+{% macro order_row(o, right, note) %}
+<li class="flex items-start justify-between gap-3 px-5 py-3">
+  <div class="min-w-0">
+    <a href="{{ url(order=o.number) }}" class="font-semibold text-brand-700 hover:underline">{{ o.number }}</a>
+    <span class="text-stone-700">· {{ o.customer_name or o.profile_name or 'Unknown' }}</span>
+    {% if o.test_payment %}{{ ui.badge('Test payment', 'warn') }}{% endif %}
+    <span class="block truncate text-xs text-stone-500">{{ note }}</span>
+  </div>
+  <div class="shrink-0 text-right">{{ right }}</div>
+</li>
+{% endmacro %}
+<div class="mt-5 grid gap-5 lg:grid-cols-2">
+  <section class="{{ box }}" data-party-chosen>
+    {{ dc.head('Cuisine chosen', 'What the leads of these dates picked before the menu; one can pick several') }}
+    <div class="p-5">
+      {% if m.chosen %}<div class="space-y-3">{% for row in m.chosen %}{{ bar_row(row.name, row.count, row.bar) }}{% endfor %}</div>
+      {% if m.chosen_none %}<p class="mt-3 text-xs text-stone-500">{{ m.chosen_none }} picked none, or did not get that far.</p>{% endif %}
+      {% else %}{{ ui.empty('No cuisine chosen in these dates.') }}{% endif %}
+    </div>
+  </section>
+
+  <section class="{{ box }}" data-party-to-deliver>
+    {{ dc.head('Needs attention', 'Paid party orders not delivered yet, the nearest event first, whatever the dates' ~ (' · %d in all' | format(m.to_deliver_total) if m.to_deliver_total > m.to_deliver | length else '')) }}
+    {% if m.to_deliver %}
+    <ul class="divide-y divide-stone-100 text-sm">
+      {% for o in m.to_deliver %}
+      {{ order_row(o, ui.badge(c.FULFILMENT.get(o.fulfilment, 'No kitchen update'), 'info' if o.fulfilment else 'warn'),
+                   (o.event_date.strftime('%a %d %b %Y') if o.event_date else 'No event date') ~ (' · ' ~ o.outlet_name if o.outlet_name else '')) }}
+      {% endfor %}
+    </ul>
+    {% else %}<div class="p-5">{{ ui.empty('Every paid party order is delivered.') }}</div>{% endif %}
+  </section>
+</div>
+
+<section class="{{ box }} mt-5" data-party-recent>
+  {{ dc.head('Recent orders', 'The newest party orders started in these dates') }}
+  {% if m.recent %}
+  <ul class="divide-y divide-stone-100 text-sm">
+    {% for o in m.recent %}
+    {% set right %}{{ ui.badge(c.STAGES.get(o.stage, o.stage), stage_tone(o)) }}<span class="mt-1 block text-xs tabular-nums text-stone-500">{{ show(o.amount_paid) if o.paid_at else (show(o.total) if o.total else dash_mark) }}</span>{% endset %}
+    {{ order_row(o, right, local(o.created_at) ~ (' · ' ~ o.event_type if o.event_type else '') ~ (' · event ' ~ o.event_date.strftime('%d %b %Y') if o.event_date else '')) }}
+    {% endfor %}
+  </ul>
+  {% else %}<div class="p-5">{{ ui.empty('No party orders started in these dates.') }}</div>{% endif %}
+</section>

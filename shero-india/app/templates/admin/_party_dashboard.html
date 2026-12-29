@@ -8,6 +8,7 @@
 {% import "admin/_dash_cards.html" as dc %}
 {% import "admin/_kpi_rates.html" as kr %}
 {% import "admin/_rnr.html" as rc %}
+{% import "admin/_party_kpi_rows.html" as kb %}
 {% set d = dash %}
 {% set box = 'min-w-0 rounded-2xl border border-stone-200/70 bg-white shadow-card' %}
 {% set group_label = 'mb-2 text-xs font-semibold uppercase tracking-wider text-stone-500' %}
@@ -98,17 +99,8 @@
         ('Delivery fees in it', show(d.delivery), 'sub'), ('Tax in it', show(d.tax), 'sub')], tone='good', dates=order_dates)}) %}
 {% set _ = cards.update({'conversion': kr.conversion_card(dc.kpi, d.conversion, 'new customers', paid_url, [], leads_word='leads excluding uploads', new_note='first paid party order', dates=range_text)}) %}
 {% set _ = cards.update({'repeat-rate': kr.repeat_card(dc.kpi, d.repeat_rate, url(tab='customers'), [('Paid party orders, test payments left out', '')])}) %}
-{% if d.spend is not none %}
-{% set rows = [['ad-spend', 'leads', 'cpl', 'confirmed', 'delivered', 'new-orders'], ['repeat-orders', 'revenue', 'roas', 'cost-per-order', 'conversion', 'repeat-rate']] %}
-{% else %}
-{% set rows = [['leads', 'confirmed', 'delivered', 'revenue'], ['new-orders', 'repeat-orders', 'conversion', 'repeat-rate']] %}
-{% endif %}
-<div class="mb-5 space-y-3 sm:space-y-4" data-party-kpis>
-  {% for row in rows %}
-  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ 'lg:grid-cols-6' if row | length == 6 else 'lg:grid-cols-4' }}">
-    {% for key in row %}{{ cards[key] }}{% endfor %}
-  </div>
-  {% endfor %}
+<div class="mb-5" data-party-kpis>
+{{ kb.kpi_rows(cards, d.kpi_order, arrange_url, split=6 if d.spend is not none else 4) }}
 </div>
 
 {{ kr.weekly_table(d.weeks, 'new customers', leads_label='Leads excluding uploads') }}
@@ -374,14 +366,7 @@
   {% endfor %}
 </div>
 
-{# --- More detail --------------------------------------------------------------------------------- #}
-<h3 class="{{ group_label }} mt-6">More detail</h3>
-<div class="mb-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4" data-party-more>
-  {{ dc.kpi('open', 'Open leads', kpis.open, 'not paid yet', url(tab='orders', **open_days), [('Open party orders, not paid', kpis.open)], dates=open_dates) }}
-  {{ dc.kpi('pending', 'Waiting for payment', kpis.pending, 'Pay Now sent', url(tab='orders', view=c.PAYMENT_PENDING, **open_days), [('Open orders with Pay Now sent, not paid', kpis.pending)], dates=open_dates) }}
-  {{ dc.kpi('average', 'Average order', show(d.average) if d.average is not none else dash_mark, 'per confirmed order', paid_url, [('Revenue', kpis.revenue), ('÷ confirmed orders', d.confirmed), ('= Average order', show(d.average) if d.average is not none else dash_mark)], dates=order_dates) }}
-  {{ dc.kpi('discount', 'Discount given', kpis.discount, 'coupons and quotes, paid orders', paid_url, [('Taken off the confirmed orders', kpis.discount)], dates=order_dates) }}
-</div>
+{% include "admin/_party_dashboard_more.html" %}
 
 {# The funnel (the owner's flow image), reports.funnel: counted on the orders
    started between the dates, whatever the dates above count by. Each card
@@ -436,6 +421,24 @@
   </div>
 </section>
 {% endif %}
+
+{# --- Stuck orders ----------------------------------------------------------------------------------- #}
+<section class="{{ box }} mt-3" data-party-stuck>
+  {{ dc.head('Stuck orders', 'Confirmed orders in these dates that need a look: the event is today or tomorrow with no kitchen update, or its day has passed and it is not marked delivered') }}
+  {% if d.more.stuck %}
+  <ul class="divide-y divide-stone-100 text-sm">
+    {% for row in d.more.stuck[:20] %}
+    <li class="flex items-start justify-between gap-3 px-5 py-3">
+      <div class="min-w-0"><a href="{{ url(order=row.order.number) }}" class="font-semibold text-brand-700 hover:underline">{{ row.order.number }}</a>
+        <span class="text-stone-700">· {{ row.order.customer_name or row.order.profile_name or 'Unknown' }}</span>
+        <span class="block text-xs text-red-700">{{ row.why }}</span></div>
+      <span class="shrink-0 text-xs text-stone-500">{{ row.order.event_date.strftime('%a %d %b') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if d.more.stuck | length > 20 %}<p class="border-t border-stone-100 px-5 py-3 text-xs text-stone-500">and {{ d.more.stuck | length - 20 }} more</p>{% endif %}
+  {% else %}<p class="px-5 py-3 text-xs text-stone-500">Nothing is stuck.</p>{% endif %}
+</section>
 
 {# --- Google Ads: the campaigns, or what was typed in while it is not connected. Admins only. -------- #}
 {% if ads is not none %}
@@ -492,3 +495,5 @@
 {% endif %}
 </div>
 {% endif %}
+
+{% include "admin/_party_dashboard_lists.html" %}

@@ -1,0 +1,39 @@
+{# More detail on Party Orders' Dashboard: SMO India's cards of the same name,
+   on the party orders' own figures (`d.more`, party/dashboard_more.py).
+   Included by _party_dashboard.html, whose names it uses. #}
+{% set m = d.more %}
+<style>
+  [data-party-more] [data-us-card] > a { padding: .625rem .75rem 1.6rem; border-radius: .75rem; }
+  [data-party-more] [data-us-card] > a > div:first-child { min-height: 0; -webkit-line-clamp: 1; font-size: 12px; line-height: 1rem; }
+  [data-party-more] [data-us-card] > a > div:nth-child(2) { margin-top: .125rem; font-size: 1.25rem; line-height: 1.75rem; }
+  [data-party-more] [data-us-card] [data-kpi-short] { min-height: 0; -webkit-line-clamp: 2; font-size: 11px; line-height: .9rem; }
+  [data-party-more] [data-us-card] [data-kpi-details] { bottom: .3rem; left: .75rem; }
+</style>
+<h3 class="{{ group_label }} mt-6">More detail</h3>
+<div class="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5" data-party-more>
+  {% set to_order = '%.1f%%' | format(100 * d.confirmed / d.own_leads) if d.own_leads else dash_mark %}
+  {{ dc.kpi('lead-to-order', 'Leads → orders', to_order, '%d orders ÷ %d leads' | format(d.confirmed, d.own_leads), paid_url,
+       [('Confirmed orders', d.confirmed), ('÷ leads excluding uploads', d.own_leads), ('= Leads to orders', to_order),
+        ('Orders of these dates over the leads who came in on them; a buyer can be an earlier lead. Lead conversion, below, follows these leads only', '')], dates=range_text) }}
+  {{ dc.kpi('average', 'Average order', show(d.average) if d.average is not none else dash_mark, 'per confirmed order', paid_url, [('Revenue', kpis.revenue), ('÷ confirmed orders', d.confirmed), ('= Average order', show(d.average) if d.average is not none else dash_mark)], dates=order_dates) }}
+  {{ dc.kpi('open', 'Open leads', kpis.open, 'not paid yet', url(tab='orders', **open_days), [('Open party orders, not paid', kpis.open)], dates=open_dates) }}
+  {{ dc.kpi('pending', 'Waiting for payment', kpis.pending, 'Pay Now sent', url(tab='orders', view=c.PAYMENT_PENDING, **open_days), [('Open orders with Pay Now sent, not paid', kpis.pending)], dates=open_dates) }}
+  {{ dc.kpi('unpaid', 'Not paid', m.unpaid.count, show(m.unpaid.amount), leads_url,
+       [('Still open', m.unpaid.count - m.unpaid.closed), ('Closed without paying', m.unpaid.closed), ('= Never paid', m.unpaid.count), ('What they came to', show(m.unpaid.amount)),
+        ('Party orders started in these dates that got as far as dishes or a quote; never in orders or revenue', '')],
+       tone='warn' if m.unpaid.count else 'default', dates=lead_dates) }}
+  {{ dc.kpi('kitchen', 'Time to kitchen', span(m.kitchen.median), 'payment → first kitchen update', paid_url,
+       [('Middle time from payment to the first kitchen update', span(m.kitchen.median)), ('Orders with a kitchen update', m.kitchen.count), ('Slowest', span(m.kitchen.slowest)),
+        ('A party is booked days ahead, so this can be long. Counted from the updates the team marks on the order', '')], dates=order_dates) }}
+  {{ dc.kpi('to-deliver', 'Still to deliver', m.waiting.count, 'paid, not delivered', paid_url,
+       [('No kitchen update yet', m.waiting.no_update)] + m.waiting.steps + [('= Still to deliver', m.waiting.count)], tone='warn' if m.waiting.count else 'default', dates=order_dates) }}
+  {{ dc.kpi('discount', 'Discount given', kpis.discount, 'coupons and quotes, paid orders', paid_url, [('Taken off the confirmed orders', kpis.discount), ('Delivery fees charged', show(d.delivery)), ('Tax', show(d.tax))], dates=order_dates) }}
+  {% set billed = m.dish_total - d.discount + d.delivery + d.tax %}
+  {{ dc.kpi('dishes', 'Dishes sold', m.dishes.quantity, 'dish price %s' | format(show(m.dish_total)), '#dishes',
+       [('Dishes', show(m.dish_total)), ('− Discounts', show(d.discount)), ('+ Delivery fees', show(d.delivery)), ('+ Tax', show(d.tax))]
+       + ([('Paid more or less than billed', show(d.revenue - billed))] if d.revenue != billed else [])
+       + [('= Revenue', kpis.revenue), ('A custom menu quoted as one amount has no dishes to count', '')], dates=order_dates) }}
+  {{ dc.kpi('repeat', 'Repeat customers', m.repeat_customers, '2+ paid party orders', url(tab='customers'),
+       [('Paid in these dates, with 2 or more paid party orders in all', m.repeat_customers), ('Customers who paid in these dates', m.buyers)], dates=order_dates) }}
+</div>
+<p class="mb-5 mt-2 px-1 text-xs text-stone-500" data-party-no-refunds>Refunds are made in Razorpay and are not recorded on a party order, and a paid party order cannot be cancelled here, so neither has a card.</p>

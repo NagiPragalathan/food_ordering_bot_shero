@@ -30,9 +30,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import listing
-from app.db.models import PartyOrder
+from app.db.models import AppSetting, PartyOrder
 from app.party import content as c
-from app.party import imports, orders, reports, rules
+from app.party import dashboard_more, imports, orders, reports, rules
 from app.party import menu as party_menu
 from app.services import kpi_rates, rnr
 
@@ -47,6 +47,9 @@ OFF_MENU = "Dishes no longer on the menu"
 STEPS = (("Started a party order", c.NEW), ("Party link sent", c.LINK_SENT),
          ("Event and location given", c.MENU_VIEWED), ("Cart created", c.CART),
          ("Quote or Pay Now sent", c.QUOTE_SENT), ("Paid", None))
+# The KPI cards in their usual order, before an admin arranges them.
+KPI_KEYS = ("ad-spend", "leads", "cpl", "confirmed", "delivered", "new-orders", "repeat-orders",
+            "revenue", "roas", "cost-per-order", "conversion", "repeat-rate")
 # The steps the day-wise table has a column for, by their place in STEPS.
 DAY_STEPS = {2: "Event given", 3: "Cart", 5: "Paid so far"}
 
@@ -93,6 +96,37 @@ def source_of(raw: str | None) -> str:
     if raw == imports.SOURCE or raw.startswith(f"{imports.SOURCE}:"):
         return UPLOADED
     return raw or "WhatsApp"
+
+
+def kpi_order(saved) -> list[str]:
+    """The team's saved order of the KPI cards: known cards once each; one
+    added since goes last."""
+    picked = [key for key in dict.fromkeys(saved or []) if key in KPI_KEYS]
+    return picked + [key for key in KPI_KEYS if key not in picked]
+
+
+# The saved order is a setting of its own, apart from the party settings
+# (PARTY_CONFIG): arranging the Dashboard never writes what the other tabs use.
+KPI_ORDER_KEY = "PARTY_DASHBOARD_KPI_ORDER"
+
+
+async def _order_row(session: AsyncSession) -> AppSetting | None:
+    return (await session.execute(
+        select(AppSetting).where(AppSetting.key == KPI_ORDER_KEY))).scalar_one_or_none()
+
+
+async def load_kpi_order(session: AsyncSession) -> list[str]:
+    row = await _order_row(session)
+    return kpi_order((row.value or "").split(",") if row else [])
+
+
+async def save_kpi_order(session: AsyncSession, keys: list[str], actor: str) -> None:
+    row = await _order_row(session)
+    if row is None:
+        row = AppSetting(key=KPI_ORDER_KEY, is_secret=False)
+        session.add(row)
+    row.value, row.updated_by = ",".join(keys), actor
+    await session.flush()
 
 
 def ratio(a, b) -> Decimal | None:
@@ -314,7 +348,13 @@ async def build(session: AsyncSession, cfg, *, first: date | None, last: date | 
     paged = listing.Page.of(page, DAYS_A_PAGE, len(days))
     money_sums = lambda group: sum((amount(order) for order in group), ZERO)  # noqa: E731
     sources = _sources(leads)
+    menu = await party_menu.load(session)
     return {
+        "more": await dashboard_more.build(
+            session, confirmed=confirmed, paid=paid, firsts=firsts, leads=leads, came=came,
+            spend=spend, same_money=not (spend and spend["live"]) or gads["same"], menu=menu,
+            today=today),
+        "kpi_order": await load_kpi_order(session),
         "leads": len(leads), "own_leads": len(own), "uploaded": len(leads) - len(own),
         "sources": sources, "leads_paid": sum(lead.paid for lead in leads),
         "confirmed": len(confirmed), "revenue": revenue,
@@ -336,8 +376,9 @@ async def build(session: AsyncSession, cfg, *, first: date | None, last: date | 
                                   conversion_target=cfg.target_conversion,
                                   repeat_target=cfg.target_repeat),
         "rnr": _run_rate(paid, first, last, today, cfg, tz),
-        "cuisines": _cuisines(confirmed, await party_menu.load(session)),
+        "cuisines": _cuisines(confirmed, menu),
         "days": days[paged.offset:paged.offset + paged.size], "days_page": paged,
+        "all_days": days,
         "day_steps": DAY_STEPS,
         "day_totals": {
             "leads": len(leads), "booked": sum(d["row"].booked for d in days),

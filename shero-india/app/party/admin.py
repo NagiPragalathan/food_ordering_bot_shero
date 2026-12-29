@@ -58,7 +58,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,9 +71,9 @@ from app.core.exceptions import PaymentError
 from app.core.logging import get_logger
 from app.db.models import AdminUser, PartyEvent, PartyOrder
 from app.db.session import get_session
-from app.party import (config, coupons, dashboard, delivery, editing, flow, imports,
-                       kitchen_views, loyalty, nudge_views, nudges, orders, payments,
-                       reports, rules, sending)
+from app.party import (config, coupons, dashboard, dashboard_report, delivery,
+                       editing, flow, imports, kitchen_views, loyalty, nudge_views, nudges,
+                       orders, payments, reports, rules, sending)
 from app.party import offers as party_offers
 from app.party import menu as party_menu
 from app.party import sessions as meal_sessions
@@ -94,7 +94,7 @@ router = APIRouter(prefix="/party", tags=["admin"])
 # are its sidebar, in this order, and nothing of SMO's - only the pages a
 # party order needs. "messages" is everything the bot says (Bot replies).
 TABS = {"dashboard": "Dashboard", "menu": "Menu", "orders": "Orders", "offers": "Offers",
-        "loyalty": "Loyalty", "nudges": "Nudges", "kitchens": "Kitchens", "payouts": "Payouts",
+        "loyalty": "Loyalty", "nudges": "Nudges", "chats": "Conversations", "kitchens": "Kitchens", "payouts": "Payouts",
         "customers": "Customers", "messages": "Bot replies", "settings": "Settings"}
 # The sidebar's icons: the same drawings as SMO's pages of the same name.
 ICONS = {
@@ -109,6 +109,7 @@ ICONS = {
                  "000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8",
     "nudges": "M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.7V5a2 2 0 10-4 0v.3A6 6 0 006 "
               "11v3.2a2 2 0 01-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9",
+    "chats": "M8 10h8M8 14h5M21 12a8 8 0 01-8 8H4l1.6-3.2A8 8 0 1121 12z",
     "messages": "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4",
     "settings": "M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 "
                 "2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 "
@@ -301,6 +302,34 @@ async def _count(session, *conditions) -> int:
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
 
 
+def _dash_range(cfg, key: str | None, day_from: str, day_to: str, asked_by: str):
+    """The Dashboard's dates and what they count by, for the page and its
+    report alike. From-To without a range is a link from before the ranges:
+    those meant the event date."""
+    first, last = event_days(day_from, day_to)
+    rng = periods.resolve(key or (periods.CUSTOM if first or last else None),
+                          day_from, day_to, tz=cfg.timezone, default="all")
+    if asked_by in DATE_BY:
+        return rng, asked_by
+    return rng, "event" if (day_from or day_to) and not key else "paid"
+
+
+async def _dash_figures(session, cfg, current_user, *, first, last, by, real, today, page=None):
+    """dashboard.build with what it needs: (figures, funnel, gads, ads)."""
+    # The funnel row (the owner's flow image): counted on the orders
+    # started between the same dates, whatever the dates count by.
+    funnel = await reports.funnel(session, first, last, cfg.tz)
+    # Google Ads spend, live when connected, else typed in by hand:
+    # admins only, never an executive.
+    gads = await google_ads_cards(first, last, today) if current_user.is_admin else None
+    ads = ad_spend(cfg, first, last) if current_user.is_admin else None
+    dash = await dashboard.build(
+        session, cfg, first=first, last=last, by=by, real=real,
+        came=reports.created_between(first, last, cfg.tz), today=today, funnel=funnel,
+        gads=gads, ads=ads, page=page)
+    return dash, funnel, gads, ads
+
+
 @router.get("", name="admin_party")
 async def party_page(request: Request, tab: str = "", order: str = "", view: str = "",
                      q: str = "", page: int = 1,
@@ -376,13 +405,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             # The header's range (?range=today, 7, month ...), as SMO India's.
             # From-To without ?range= are links from before it. The day paid
             # is the usual basis; those older links meant the event date.
-            rng = periods.resolve(request.query_params.get("range")
-                                  or (periods.CUSTOM if first or last else None),
-                                  day_from, day_to, tz=cfg.timezone, default="all")
+            rng, by = _dash_range(cfg, request.query_params.get("range"), day_from, day_to,
+                                  asked_by)
             first, last = rng.first, rng.last
-            if asked_by not in DATE_BY:
-                by = "event" if (day_from or day_to) and not request.query_params.get(
-                    "range") else "paid"
             context.update(rng=rng, presets=periods.PRESETS)
         between = _between(first, last, by, cfg.tz)
         open_ = PartyOrder.closed_at.is_(None)
@@ -449,19 +474,14 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                 PartyOrder.event_date >= today,
                 PartyOrder.event_date <= today + timedelta(days=UPCOMING_DAYS))
             .order_by(PartyOrder.event_date, PartyOrder.serving_time).limit(10))).scalars().all()
-        # The funnel row (the owner's flow image): counted on the orders
-        # started between the same dates, whatever the dates count by.
-        funnel = await reports.funnel(session, first, last, cfg.tz)
-        # Google Ads spend, live when connected, else typed in by hand:
-        # admins only, never an executive.
-        gads = (await google_ads_cards(first, last, today)
-                if current_user.is_admin else None)
-        ads = ad_spend(cfg, first, last) if current_user.is_admin else None
-        context["dash"] = await dashboard.build(
-            session, cfg, first=first, last=last, by=by, real=real,
-            came=reports.created_between(first, last, cfg.tz), today=today, funnel=funnel,
-            gads=gads, ads=ads, page=request.query_params.get("days_page"))
+        context["dash"], funnel, gads, ads = await _dash_figures(
+            session, cfg, current_user, first=first, last=last, by=by, real=real, today=today,
+            page=request.query_params.get("days_page"))
         context.update(
+            # "Arrange cards": admins only, saved for everyone (save_kpi_order).
+            arrange_url=(str(request.url_for("admin_party_kpi_order"))
+                         if current_user.is_admin else ""),
+            span=reports.duration,
             days_url=lambda **kw: listing.url_with(
                 request, days_page=kw.get("page")) + "#day-wise",
             waiting=waiting, waiting_total=await _count(
@@ -484,6 +504,15 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             {"key": key, "label": date.fromisoformat(f"{key}-01").strftime("%b %Y"),
              "now": key == rules.today(cfg).strftime("%Y-%m"), **cfg.targets.get(key, {})}
             for key in targets.form_months(rules.today(cfg))]
+    elif tab == "chats":
+        from app.party import chats
+        ask = chats.Ask.of(request)
+        context.update(
+            chats=await chats.party(
+                session, periods.resolve(ask.range, ask.first, ask.last, tz=cfg.timezone, default="all"), ask,
+                stages=c.STAGES, link=lambda number: _url(request, order=number),
+                more=_url(request, tab="nudges", part="sent")),
+            url_with=lambda **kw: listing.url_with(request, **kw))
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
                                              lead_flow=lead_flow, page=page,
@@ -761,6 +790,64 @@ async def save_ad_spend(request: Request, session: AsyncSession = Depends(get_se
     shown = date.fromisoformat(f"{month}-01").strftime("%b %Y")
     return redirect(back, flash=("success", f"Saved the Google Ads spend for {shown}."
                                  if amount > 0 else f"Removed the Google Ads spend for {shown}."))
+
+
+@router.post("/kpi-order", name="admin_party_kpi_order")
+async def save_kpi_order(request: Request, session: AsyncSession = Depends(get_session),
+                         current_user: AdminUser = Depends(require_admin)):
+    """The KPI cards as an admin arranged them, for everyone on this
+    dashboard. JSON {"order": [card keys]} or {"reset": true}."""
+    if not current_user.is_admin:
+        return JSONResponse({"ok": False, "error": "Only an admin can arrange the cards."},
+                            status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    keys = [] if isinstance(body, dict) and body.get("reset") else (
+        body.get("order") if isinstance(body, dict) else None)
+    known = (isinstance(keys, list) and all(isinstance(key, str) for key in keys)
+             and len(set(keys)) == len(keys) and set(keys) <= set(dashboard.KPI_KEYS))
+    if not known or (not keys and not body.get("reset")):
+        return JSONResponse({"ok": False, "error": "Not saved: the cards sent are not this "
+                                                   "dashboard's."}, status_code=400)
+    await dashboard.save_kpi_order(session, keys, current_user.email)
+    log.info("party_kpi_order_saved", order=",".join(keys) or "default", by=current_user.email)
+    return JSONResponse({"ok": True, "order": dashboard.kpi_order(keys)})
+
+
+@router.get("/report.xlsx", name="admin_party_report")
+async def download_report(range_key: str = Query("", alias="range"),
+                          day_from: str = Query("", alias="from"),
+                          day_to: str = Query("", alias="to"), by: str = "",
+                          session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    """The Dashboard's figures for its dates and the orders and leads behind
+    them, as a spreadsheet (party/dashboard_report.py)."""
+    cfg = await config.load(session)
+    rng, by = _dash_range(cfg, range_key, day_from, day_to, by)
+    first, last = rng.first, rng.last
+    real = [PartyOrder.paid_at.is_not(None), PartyOrder.test_payment.is_(False),
+            *_between(first, last, by, cfg.tz)]
+    dash, *_ = await _dash_figures(session, cfg, current_user, first=first, last=last, by=by,
+                                   real=real, today=datetime.now(cfg.tz).date())
+
+    async def rows(where, *order_by):
+        return (await session.execute(
+            select(PartyOrder).where(*where).order_by(*order_by))).scalars().all()
+    dates = (f"{first:%d %b %Y}" if first else "The first order") + " to " + (
+        f"{last:%d %b %Y}" if last else "today")
+    made = dashboard_report.workbook(
+        dash, title=c.title(), cfg=cfg, admin=current_user.is_admin,
+        dates=f"{rng.label} · {dates}" if first or last else rng.label,
+        basis={"paid": "On the day paid", "event": "On the event date",
+               "lead": "On the day the lead came in"}[by],
+        confirmed=await rows(real, PartyOrder.paid_at, PartyOrder.number),
+        leads=await rows(reports.created_between(first, last, cfg.tz), PartyOrder.created_at))
+    name = "party-report" + (f"-{first}" if first else "") + (f"-to-{last}" if last else "")
+    return Response(made, media_type="application/vnd.openxmlformats-officedocument."
+                                     "spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
 
 
 @router.post("/targets", name="admin_party_targets")

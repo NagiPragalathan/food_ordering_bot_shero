@@ -55,7 +55,7 @@ def test_indias_dashboard_keeps_every_one_of_its_pages(client, india_only):
 # --- DASHBOARD_PARTY_ONLY: the dashboard is Party Orders alone (india.shero.in) -----------------
 # SMO India's list without Party orders and the Delivery queue (the owner, 16 Dec 2026:
 # Offers, Loyalty, Kitchens, Payouts and Customers are needed too, with party data).
-PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Kitchens",
+PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Conversations", "Kitchens",
                  "Payouts", "Customers", "Bot replies", "Settings"]
 
 

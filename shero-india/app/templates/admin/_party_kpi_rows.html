@@ -1,0 +1,154 @@
+{# The KPI cards in the team's order, with "Arrange cards" (drag, or the
+   arrows) for an admin, as on SMO India's Dashboard. The order is saved for
+   everyone by party/admin.py save_kpi_order. `cards`: {key: the card's HTML};
+   a key in `order` with no card is skipped. #}
+{% macro kpi_rows(cards, order, arrange_url, extra_attr='', split=5) %}
+{# `split`: cards in the first row; the rest go in the second. #}
+{% set cols = {3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6'} %}
+{% set order = order | select('in', cards) | list %}
+<div class="space-y-3 sm:space-y-4" data-us-cards data-perf-kpis data-kpi-board data-kpi-split="{{ split }}" {{ extra_attr }}
+     {% if arrange_url %}data-save-url="{{ arrange_url }}"{% endif %}>
+  {% if arrange_url %}
+  <div class="flex flex-wrap items-center justify-end gap-2 text-xs" data-kpi-tools>
+    <span class="hidden text-stone-600" style="margin-right: auto" data-kpi-hint>Drag a card to its place, or use its arrows. Saved for everyone on this dashboard.</span>
+    <span class="hidden font-semibold" role="status" aria-live="polite" data-kpi-status></span>
+    <button type="button" data-kpi-arrange class="rounded-lg px-3 py-1.5 font-semibold text-brand-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Arrange cards</button>
+    <button type="button" data-kpi-reset class="hidden rounded-lg px-3 py-1.5 font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Reset to default</button>
+    <button type="button" data-kpi-cancel class="hidden rounded-lg px-3 py-1.5 font-semibold text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+    <button type="button" data-kpi-save class="hidden rounded-lg bg-brand-600 px-3 py-1.5 font-semibold text-white hover:bg-brand-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Save order</button>
+  </div>
+  {% endif %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[split] }}" data-kpi-row="1">
+    {% for key in order[:split] %}{{ cards[key] }}{% endfor %}
+  </div>
+  {% if order[split:] %}
+  <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 {{ cols[[order[split:] | length, 3] | max] if order[split:] | length <= 7 else cols[5] }}" data-kpi-row="2">
+    {% for key in order[split:] %}{{ cards[key] }}{% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% if arrange_url %}
+<script>
+  (function () {
+    const board = document.currentScript.previousElementSibling;
+    if (!board || !board.hasAttribute('data-kpi-board')) return;
+    const rows = [board.querySelector('[data-kpi-row="1"]'), board.querySelector('[data-kpi-row="2"]')];
+    const $ = function (sel) { return board.querySelector(sel); };
+    const cards = function () { return Array.from(board.querySelectorAll('[data-kpi-row] > [data-us-card]')); };
+    const keys = function () { return cards().map(function (c) { return c.dataset.usCard; }); };
+    let editing = false, start = keys(), dragged = null;
+
+    // The first row's cards (data-kpi-split), the rest in the second, whatever the order.
+    const split = Number(board.dataset.kpiSplit) || 5;
+    function flow(list) {
+      list.forEach(function (card, i) { rows[i < split ? 0 : 1].appendChild(card); });
+    }
+    function move(card, by) {
+      const list = cards(), i = list.indexOf(card), j = i + by;
+      if (j < 0 || j >= list.length) return;
+      list.splice(i, 1);
+      list.splice(j, 0, card);
+      flow(list);
+      card.querySelector('[data-kpi-move="' + (by < 0 ? 'left' : 'right') + '"]').focus();
+    }
+    function say(text, bad) {
+      const s = $('[data-kpi-status]');
+      s.textContent = text;
+      s.className = 'font-semibold ' + (bad ? 'text-red-700' : 'text-emerald-700');
+    }
+    function tools(on) {
+      editing = on;
+      ['[data-kpi-reset]', '[data-kpi-cancel]', '[data-kpi-save]', '[data-kpi-hint]'].forEach(function (sel) {
+        $(sel).classList.toggle('hidden', !on);
+      });
+      $('[data-kpi-arrange]').classList.toggle('hidden', on);
+      cards().forEach(function (card) {
+        card.draggable = on;
+        card.style.cursor = on ? 'move' : '';
+        card.querySelector('a').classList.toggle('ring-2', on);
+        card.querySelector('a').classList.toggle('ring-brand-500', on);
+        let bar = card.querySelector('[data-kpi-mover]');
+        if (on && !bar) {
+          const name = card.querySelector('a > div').textContent.trim();
+          bar = document.createElement('div');
+          bar.setAttribute('data-kpi-mover', '');
+          bar.className = 'absolute right-2 z-10 flex gap-1';
+          bar.style.top = '.5rem';
+          bar.innerHTML = '<button type="button" data-kpi-move="left" class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-stone-700 shadow ring-1 ring-stone-200 hover:bg-stone-50">&larr;</button>' +
+                          '<button type="button" data-kpi-move="right" class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-stone-700 shadow ring-1 ring-stone-200 hover:bg-stone-50">&rarr;</button>';
+          bar.children[0].setAttribute('aria-label', 'Move ' + name + ' earlier');
+          bar.children[1].setAttribute('aria-label', 'Move ' + name + ' later');
+          bar.children[0].addEventListener('click', function (e) { e.preventDefault(); move(card, -1); });
+          bar.children[1].addEventListener('click', function (e) { e.preventDefault(); move(card, 1); });
+          card.appendChild(bar);
+        }
+        if (bar) bar.classList.toggle('hidden', !on);
+      });
+    }
+    // While arranging, a card is not a link (a click would leave the page).
+    board.addEventListener('click', function (e) {
+      if (editing && e.target.closest('[data-us-card] a')) e.preventDefault();
+    }, true);
+    board.addEventListener('dragstart', function (e) {
+      const card = e.target.closest && e.target.closest('[data-us-card]');
+      if (!editing || !card) return;
+      dragged = card;
+      card.classList.add('opacity-50');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.usCard);
+    });
+    board.addEventListener('dragover', function (e) {
+      if (!editing || !dragged) return;
+      const over = e.target.closest('[data-us-card]');
+      e.preventDefault();
+      if (!over || over === dragged) return;
+      const list = cards(), r = over.getBoundingClientRect();
+      list.splice(list.indexOf(dragged), 1);
+      const at = list.indexOf(over) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+      list.splice(at, 0, dragged);
+      flow(list);
+    });
+    board.addEventListener('drop', function (e) { if (editing) e.preventDefault(); });
+    board.addEventListener('dragend', function () {
+      if (dragged) dragged.classList.remove('opacity-50');
+      dragged = null;
+    });
+    function post(body) {
+      return fetch(board.dataset.saveUrl, {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      }).then(function (r) { return r.json().then(function (d) { return {ok: r.ok && d.ok, data: d}; }); });
+    }
+    $('[data-kpi-arrange]').addEventListener('click', function () { start = keys(); say('', false); tools(true); });
+    $('[data-kpi-cancel]').addEventListener('click', function () {
+      const byKey = {};
+      cards().forEach(function (c) { byKey[c.dataset.usCard] = c; });
+      flow(start.map(function (k) { return byKey[k]; }));
+      tools(false);
+    });
+    $('[data-kpi-save]').addEventListener('click', function () {
+      const button = this;
+      button.disabled = true;
+      post({order: keys()}).then(function (res) {
+        button.disabled = false;
+        if (!res.ok) { say(res.data.error || 'Not saved. Try again.', true); return; }
+        start = keys();
+        tools(false);
+        say('Order saved for everyone.', false);
+      }).catch(function () { button.disabled = false; say('Not saved: the server could not be reached.', true); });
+    });
+    $('[data-kpi-reset]').addEventListener('click', function () {
+      post({reset: true}).then(function (res) {
+        if (!res.ok) { say(res.data.error || 'Not reset. Try again.', true); return; }
+        const byKey = {};
+        cards().forEach(function (c) { byKey[c.dataset.usCard] = c; });
+        flow(res.data.order.map(function (k) { return byKey[k]; }).filter(Boolean));
+        start = keys();
+        tools(false);
+        say('Default order back for everyone.', false);
+      }).catch(function () { say('Not reset: the server could not be reached.', true); });
+    });
+  })();
+</script>
+{% endif %}
+{% endmacro %}

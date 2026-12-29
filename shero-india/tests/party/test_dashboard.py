@@ -5,12 +5,15 @@ month's spend."""
 
 from __future__ import annotations
 
+import io
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 import pytest_asyncio
+from openpyxl import load_workbook
+from sqlalchemy import select
 
 from app.db.models import PartyOrder
 from app.party import config, dashboard, reports, rules
@@ -171,3 +174,155 @@ async def test_open_leads_are_not_a_false_zero_by_the_day_paid(session, cfg, mar
     assert _card(page, "Open leads") == "2"                    # Deepa, and one uploaded
     link = page.split('data-party-stages', 1)[1].split("</div>", 1)[0]
     assert "by=lead" in link
+
+
+# --- what SMO India's Dashboard has besides (party/dashboard_more.py) ---------------
+
+@pytest_asyncio.fixture
+async def dishes(session, cfg, march):
+    """A two-dish party menu, and dishes on Asha's March order and in Deepa's cart."""
+    from app.party import menu as party_menu
+    from app.party import orders
+    menu = party_menu.PartyMenu(dishes=[
+        party_menu.Dish(code="P1", name="Idli", cuisine="South Indian", sizes=[
+            party_menu.Size(label="50 pcs", price=500), party_menu.Size(label="100 pcs", price=900)]),
+        party_menu.Dish(code="P2", name="Paneer", cuisine="North Indian", sizes=[
+            party_menu.Size(label="Tray", price=700, on_menu=False)])])
+    await party_menu.save(session, menu, "test")
+
+    def line(code, quantity, price):
+        return {"retailer_id": code, "name": code, "quantity": quantity, "unit_price": price}
+    found = {o.whatsapp_number: o for o in (await session.execute(
+        select(PartyOrder).where(PartyOrder.created_at >= at(1)))).scalars()}
+    asha, chitra, deepa = (found[n] for n in ("9876540001", "919876540003", "919876540004"))
+    asha.items = [line("P1-50-pcs", 2, 500), line("P1-100-pcs", 1, 900), line("GONE", 1, 100)]
+    asha.dish_total, asha.fulfilment = Decimal(2000), "preparing"
+    asha.cuisines, deepa.cuisines = ["South Indian", "North Indian"], ["South Indian"]
+    deepa.items, deepa.total = [line("P1-50-pcs", 1, 500)], Decimal(0)
+    asha.discount = Decimal(100)
+    for order_, minutes in ((asha, 90), (chitra, 30)):
+        # A later update, and a note by hand, are not the first kitchen update.
+        for after, text in ((minutes, "Preparing (by Meena)"), (minutes + 60, "Packed (by Meena)"),
+                            (1, "Assigned to Meena")):
+            event = await orders.event(session, order_, "team", text)
+            event.at = order_.paid_at + timedelta(minutes=after)
+    await session.flush()
+    return found
+
+
+async def test_more_detail(session, cfg, dishes):
+    d = await built(session, cfg)
+    more = d["more"]
+    assert more["unpaid"] == {"count": 2, "amount": Decimal("1500.00"), "closed": 0}
+    assert (more["kitchen"]["count"], more["kitchen"]["median"], more["kitchen"]["slowest"]) \
+        == (2, 60, 90)
+    # To deliver: Asha (preparing), Chitra and the uploaded one have no update.
+    assert more["waiting"]["count"] == 3 and more["waiting"]["no_update"] == 2
+    assert dict(more["waiting"]["steps"])["Preparing"] == 1
+    assert (more["buyers"], more["buyers_new"], more["repeat_customers"]) == (4, 3, 1)
+    # Lead conversion is over people, without uploads and test payments.
+    assert (more["people_paid"], more["people"]) == (3, 5)
+    assert [(r["order"].whatsapp_number, r["why"]) for r in more["stuck"]] \
+        == [("919876540003", "Event day passed, not marked delivered")]
+
+
+async def test_an_event_tomorrow_with_no_kitchen_update_is_stuck(session, cfg, dishes):
+    asha = dishes["9876540001"]
+    asha.event_date = TODAY + timedelta(days=1)
+    await session.flush()
+    stuck = (await built(session, cfg))["more"]["stuck"]
+    assert asha not in [r["order"] for r in stuck]                 # the kitchen has started
+    asha.fulfilment = None
+    await session.flush()
+    stuck = (await built(session, cfg))["more"]["stuck"]
+    assert [r["why"] for r in stuck if r["order"] is asha] \
+        == ["Event is tomorrow, no kitchen update yet"]
+
+
+async def test_the_menu_charts(session, cfg, dishes):
+    more = (await built(session, cfg))["more"]
+    sold = more["dishes"]
+    assert [(r["name"], r["quantity"], r["orders"], r["revenue"]) for r in sold["rows"]] == [
+        ("Idli", 3, 1, Decimal("1900.00")), ("GONE", 1, 1, Decimal("100.00"))]
+    assert sold["quantity"] == 4 and sum(g["quantity"] for g in sold["cuisines"]) == 4
+    assert {r["name"]: r["live"] for r in more["live"]["rows"]} == {
+        "South Indian": 1, "North Indian": 0}
+    assert [(r["name"], r["count"]) for r in more["chosen"]] == [
+        ("South Indian", 2), ("North Indian", 1)]
+
+
+async def test_marketing_spend_needs_a_whole_spend(session, cfg, dishes):
+    cfg.ad_spend = {"2031-03": Decimal("5000")}
+    ads = {"months": ["Mar 2031"], "total": Decimal("5000"), "entered": []}
+    assert (await built(session, cfg, ads=ads))["more"]["marketing"] == Decimal("5100")
+    week = await built(session, cfg, date(2031, 3, 3), date(2031, 3, 9), ads=ads)
+    assert week["more"]["marketing"] is None
+    assert (await built(session, cfg))["more"]["marketing"] is None
+
+
+async def test_the_page_has_every_section(session, cfg, dishes, client):
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{MARCH}").text
+    for part in ("data-party-more", "data-party-stuck", "data-party-conversion", "data-menu-live",
+                 "data-party-dishes", "data-party-chosen", "data-party-to-deliver",
+                 "data-party-recent", "data-kpi-arrange", "data-party-report"):
+        assert part in page, part
+    assert _card(page, "Not paid") == "2" and _card(page, "Time to kitchen") == "1 h"
+    assert _card(page, "Dishes sold") == "4" and _card(page, "Repeat customers") == "1"
+    login(client, "executive")
+    page = client.get(f"{PAGE}?{MARCH}").text
+    assert "data-party-conversion" in page
+    for hidden in ("Total marketing spend", "data-kpi-arrange", "Cost per order"):
+        assert hidden not in page, hidden
+
+
+async def test_an_admin_arranges_the_cards_for_everyone(session, cfg, march, client):
+    def shown(page):
+        return re.findall(r'data-us-card="([^"]+)"', page.split("data-party-kpis", 1)[1])
+    login(client, "admin")
+    assert shown(client.get(PAGE).text)[:2] == ["ad-spend", "leads"]
+    order_ = ["revenue", *(k for k in dashboard.KPI_KEYS if k != "revenue")]
+    saved = client.post(f"{PAGE}/kpi-order", json={"order": order_})
+    assert saved.json() == {"ok": True, "order": order_}
+    assert shown(client.get(PAGE).text)[:2] == ["revenue", "ad-spend"]
+    for bad in ({"order": ["revenue", "revenue"]}, {"order": ["nope"]}, {"order": []},
+                {"order": [["x"]]}, {}, []):
+        assert client.post(f"{PAGE}/kpi-order", json=bad).status_code == 400
+    login(client, "executive")
+    assert client.post(f"{PAGE}/kpi-order", json={"reset": True}).status_code == 403
+    assert shown(client.get(PAGE).text)[:2] == ["revenue", "leads"]          # and no spend cards
+    # Kept apart from the party settings the other tabs use.
+    assert "kpi_order" not in (await config.load(session, fresh=True)).model_dump()
+    login(client, "admin")
+    assert client.post(f"{PAGE}/kpi-order", json={"reset": True}).json()["order"] \
+        == list(dashboard.KPI_KEYS)
+
+
+async def test_the_report_adds_up_to_the_cards(session, cfg, dishes, client):
+    dishes["9876540001"].customer_name = "=1+1\x07"
+    await session.flush()
+    login(client, "admin")
+    answer = client.get(f"{PAGE}/report.xlsx?{MARCH}&by=paid")
+    assert answer.status_code == 200 and "party-report-2031-03-01" in \
+        answer.headers["content-disposition"]
+    book = load_workbook(io.BytesIO(answer.content))
+    summary = {r[0]: r[1] for r in book["Summary"].iter_rows(min_row=9, values_only=True)}
+    assert (summary["Total leads"], summary["Confirmed orders"], summary["Revenue"]) == (7, 4, 10000)
+    assert "Ad spend" in summary
+    head, *rows = book["Orders"].iter_rows(values_only=True)
+    paid = head.index("Paid")
+    assert len(rows) == 5 and sum(r[paid] for r in rows[:-1]) == rows[-1][paid] == 10000
+    names = [cell for cell in book["Orders"]["C"] if cell.value == "=1+1"]
+    assert len(names) == 1 and names[0].data_type == "s"                    # text, not a formula
+    assert book["Leads"].max_row == 8
+    login(client, "executive")
+    book = load_workbook(io.BytesIO(client.get(f"{PAGE}/report.xlsx?{MARCH}").content))
+    text = " ".join(str(v) for s in book for r in s.iter_rows(values_only=True) for v in r)
+    for hidden in ("Ad spend", "ROAS", "CPL"):
+        assert not re.search(rf"\b{hidden}\b", text.replace("not in the CPL", "")), hidden
+
+
+async def test_an_empty_dashboard_and_report(session, cfg, client):
+    login(client, "admin")
+    assert "Nothing is stuck" in client.get(PAGE).text
+    assert client.get(f"{PAGE}/report.xlsx").status_code == 200
