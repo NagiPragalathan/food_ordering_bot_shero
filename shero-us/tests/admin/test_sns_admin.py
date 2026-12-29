@@ -35,7 +35,8 @@ def test_every_smo_india_page_exists_for_sns(admin, section):  # noqa: F811
 
 def test_its_sidebar_is_smo_indias_without_the_pos(admin):  # noqa: F811
     dst, sns = sidebar(admin.get("/dst/admin/").text), sidebar(admin.get("/sns/admin/").text)
-    assert [x for x in dst if x not in sns] == ["Shero POS"]
+    # Conversations is on SMO US, SMO India, SFT and Party Orders only.
+    assert [x for x in dst if x not in sns] == ["Conversations", "Shero POS"]
     assert [x for x in sns if x not in dst] == []
 
 
