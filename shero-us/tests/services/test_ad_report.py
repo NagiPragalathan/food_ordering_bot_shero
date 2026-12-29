@@ -265,6 +265,9 @@ async def test_ad_sets_split_each_campaigns_figures(monkeypatch):
     assert t.place(nepali.runs[1]) == (60, 40)
     assert "left: 60.00%; width: 40.00%" in html and "Ran 01 Dec to 03 Dec, 07 Dec to 10 Dec" in html
     assert html.count("data-adset-bar=") == 3 and html.count("data-adset-timeline") == 3
+    # Each campaign opens and closes on its own, open to begin with.
+    assert html.count("<details open") == html.count("data-adset-chart=") == 2
+    assert html.count("<details") == html.count("</details>") == html.count("</summary>") == 3
     t.span = None                                             # days not read: no timeline, bars stay
     bare = str(macro(t, lambda v: f"${v:.2f}"))
     assert "data-adset-timeline" not in bare and bare.count("data-adset-bar=") == 3
