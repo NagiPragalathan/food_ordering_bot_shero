@@ -40,6 +40,9 @@ def static_url(path: str) -> str:
 templates.env.globals["locale"] = locale
 templates.env.globals["tenant_settings"] = settings
 templates.env.globals["static_url"] = static_url
+# A stored path (/media/x.jpg) under the business's own prefix where its site's
+# root is not ours (S&S India on india.shero.in: /sns/media/x.jpg).
+templates.env.globals["own_path"] = tenants.own_path
 # Google Tag Manager: only the customer pages call these, never the dashboard.
 templates.env.globals["gtm_head"] = gtm.head
 templates.env.globals["gtm_body"] = gtm.body

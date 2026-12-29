@@ -253,7 +253,7 @@
         <div class="px-5 py-3 hover:bg-stone-50/60">
           <div class="flex flex-wrap items-center gap-3">
             {% if item.image_url %}
-              <img src="{{ item.image_url }}" alt="" loading="lazy"
+              <img src="{{ own_path(item.image_url) }}" alt="" loading="lazy"
                    class="h-10 w-10 shrink-0 rounded-lg object-cover">
             {% else %}
               <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg

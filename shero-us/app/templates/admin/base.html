@@ -88,7 +88,7 @@
     <div class="flex items-center gap-2 px-3 pb-2 pt-3">
       <a href="{{ side_home if side_home is defined and side_home else url_for('admin_dashboard') }}"
          class="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-stone-100">
-        <img src="/static/brand/shero-logo-192.png" alt="" width="36" height="36"
+        <img src="{{ static_url('brand/shero-logo-192.png') }}" alt="" width="36" height="36"
              class="h-9 w-9 shrink-0 rounded-lg ring-1 ring-stone-200">
         <span class="min-w-0">
           <span class="block truncate text-sm font-semibold text-stone-900">Shero Home Food</span>
@@ -159,7 +159,7 @@
         <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <a href="{{ side_home if side_home is defined and side_home else url_for('admin_dashboard') }}" class="flex min-w-0 items-center gap-2">
-        <img src="/static/brand/shero-logo-192.png" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-md ring-1 ring-stone-200">
+        <img src="{{ static_url('brand/shero-logo-192.png') }}" alt="" width="28" height="28" class="h-7 w-7 shrink-0 rounded-md ring-1 ring-stone-200">
         <span class="truncate text-sm font-semibold text-stone-900">{% if side_title is defined and side_title %}{{ side_title }}{% else %}{{ tenant.name if tenant is defined else 'Shero' }}{% endif %} Admin</span>
       </a>
     </div>

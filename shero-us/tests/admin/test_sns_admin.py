@@ -96,3 +96,24 @@ def test_the_kitchen_map_falls_back_to_the_free_map(admin, monkeypatch):  # noqa
     monkeypatch.setattr(settings_for(tenants.SNS), "google_maps_browser_key", "")
     page = admin.get("/sns/admin/kitchens/new").text
     assert "if (!key) { useFreeMap(); return; }" in page and "map needs GOOGLE_MAPS_BROWSER_KEY" not in page
+
+
+async def test_its_menu_photos_and_logo_load_from_its_own_path(admin, session):  # noqa: F811
+    """29 Dec 2026: on india.shero.in, /media/... is the Shero-India app's (a 404);
+    S&S India's admin menu asks for /sns/media/... (and its logo under /sns)."""
+    from decimal import Decimal
+
+    from app.db.models import Category, Cuisine, MenuItem
+
+    cuisine = Cuisine(name="Sweets & Snacks", slug="sweets-snacks")
+    category = Category(cuisine=cuisine, name="Ladoo", slug="ladoo")
+    session.add_all([cuisine, category, MenuItem(
+        category=category, retailer_id="rava-ladoo", name="Rava Ladoo", price=Decimal("144"),
+        image_url="/media/ad5f3b6551f75406.jpg")])
+    await session.flush()
+    sns = admin.get("/sns/admin/menu").text
+    assert 'src="/sns/media/ad5f3b6551f75406.jpg"' in sns
+    assert 'src="/sns/static/brand/shero-logo-192.png' in sns
+    us = admin.get("/admin/menu").text                                 # SMO US unchanged
+    assert 'src="/media/ad5f3b6551f75406.jpg"' in us
+    assert 'src="/static/brand/shero-logo-192.png' in us
