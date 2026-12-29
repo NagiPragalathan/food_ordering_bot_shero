@@ -552,6 +552,7 @@
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_us_overview.html" as ov with context %}
 {% import "admin/_kpi_rates.html" as kr %}
+{% import "admin/_meta_campaigns.html" as camp %}
 {% set p = perf %}
 {% set lead_days = dict(days, by='lead') %}
 {% set money = show %}
@@ -593,6 +594,10 @@
 {% set _ = cards.update({'run-rate': ov.run_rate_kpi(usc.kpi, run_pace, show, 'Confirmed orders', 'orders')}) %}
 {% set order = ['ad-spend', 'leads', 'cpl', 'confirmed', 'revenue', 'cost-per-order', 'roas', 'conversion', 'repeat-rate', 'run-rate', 'pending', 'executive'] %}
 <div class="mb-5">{{ ov.kpi_rows(cards, order, none, 'data-party-cards', 5 if p.spend is not none else 3) }}</div>
+{% if campaigns %}
+{% set came = campaigns.ad_total %}
+{{ camp.cards(campaigns, show, most=100, table_link=false, note='CPL = spend ÷ people whose first message came from the campaign. %d of these %d started a party order; the CPL card above divides by party leads instead.' | format(came.paid, came.leads)) }}
+{% endif %}
 {{ kr.weekly_table(rates.weeks, 'first party orders') }}
 
 <div class="mb-5 flex flex-wrap gap-1.5 text-xs" data-party-stages>

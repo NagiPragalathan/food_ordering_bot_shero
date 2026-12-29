@@ -199,19 +199,21 @@ def date_by(value: str | None) -> str:
     return value if value in DATE_BY else "event"
 
 
+def _day_start(day: date, tz) -> datetime:
+    """A local day's first moment in `tz`, in UTC."""
+    return datetime.combine(day, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
+
+
 def _between(first: date | None, last: date | None, by: str = "event", tz=None) -> list:
     """Party orders whose event (or payment, `by="paid"`, on local days in `tz`)
     falls between the two dates, both included; an open end is no limit."""
     where = []
     if by in ("paid", "lead"):
         column = PartyOrder.paid_at if by == "paid" else PartyOrder.created_at
-
-        def start(day: date) -> datetime:
-            return datetime.combine(day, datetime.min.time(), tzinfo=tz).astimezone(timezone.utc)
         if first:
-            where.append(column >= start(first))
+            where.append(column >= _day_start(first, tz))
         if last:
-            where.append(column < start(last + timedelta(days=1)))
+            where.append(column < _day_start(last + timedelta(days=1), tz))
         return where
     if first:
         where.append(PartyOrder.event_date >= first)
@@ -283,6 +285,36 @@ async def meta_spend(first: date | None, last: date | None, *, fresh: bool = Fal
     if not meta_ads.configured():
         return None
     return await meta_ads.spend(first, last, rules=PARTY_CAMPAIGNS, fresh=fresh)
+
+
+async def meta_campaigns(session, spend, first: date | None, last: date | None, tz, *,
+                         fresh: bool = False):
+    """Spend and CPL per Party campaign (ad_report.Table, for the campaign
+    cards): the people whose first message came from its ads in these dates,
+    whether or not they went on to start a party order (`paid` on each row
+    counts those who did). None when Meta is not set up or could not be read."""
+    from app.db.models import Customer
+    from app.services import ad_report
+    from app.services.kpi_rates import phone10
+
+    if spend is None or spend.error is not None:
+        return None
+    ad_map = await meta_ads.ad_campaigns(fresh=fresh)
+    own = {row.name for row in spend.rows}
+    ids = [ad for ad, campaign in ad_map.items() if campaign in own]
+    where = [Customer.ad_id.in_(ids)]
+    if first:
+        where.append(Customer.created_at >= _day_start(first, tz))
+    if last:
+        where.append(Customer.created_at < _day_start(last + timedelta(days=1), tz))
+    people = (await session.execute(select(Customer.ad_id, Customer.whatsapp_number)
+                                    .where(*where))).all() if ids else []
+    started = {phone10(n) for n in (await session.execute(
+        select(PartyOrder.whatsapp_number))).scalars()} if people else set()
+    table = ad_report.build(spend, ad_map, [
+        ad_report.Lead(ad, True, paid=phone10(number) in started) for ad, number in people])
+    table.ad_map_missing = meta_ads.ad_map_missing()
+    return table
 
 
 def performance(leads: int, converted: int, paid: int, revenue: Decimal, google, meta) -> dict:
@@ -497,6 +529,8 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
             meta_ads=(await meta_spend(first, last,
                                        fresh=request.query_params.get("refresh") == "1")
                       if current_user.is_admin else None))
+        context["campaigns"] = await meta_campaigns(session, context["meta_ads"], first, last, cfg.tz,
+                                                    fresh=request.query_params.get("refresh") == "1")
         # The SMO US card rows (owner, 18 Dec 2026: every dashboard laid out as
         # SMO US's): leads by the day they came in, what they cost, how many paid.
         came = _between(first, last, "lead", cfg.tz)

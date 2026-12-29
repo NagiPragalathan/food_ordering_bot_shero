@@ -14,6 +14,7 @@ from app.admin.deps import require_admin
 from app.db.models import AdminUser, PartyOrder
 from app.party import config, rules
 from tests.party.test_admin import PAGE, _card, _settings_form
+from tests.services.test_ad_report import campaign_cards
 
 NOW = datetime.now(timezone.utc)
 EVENT = date(2031, 3, 7)
@@ -127,6 +128,47 @@ async def test_admin_sees_meta_spend_on_party_campaigns_only(session, cfg, clien
     assert "data-party-meta-spend" in page
     assert _card(page, "Ad spend (Meta, Party campaigns)") == rules.show(Decimal("100.00"))
     assert "Party Order WA-02" in page and "SMO -03 WA" not in page
+
+
+async def _from_ads(session, rows) -> None:
+    """People whose first message came from an ad: (phone, ad id, when)."""
+    from app.db.models import Customer
+    for phone, ad, when in rows:
+        session.add(Customer(whatsapp_number=phone, lead_source="Meta Ad", ad_id=ad, created_at=when))
+    await session.flush()
+
+
+async def test_campaign_cards_count_who_each_party_campaign_brought(session, cfg, party_orders, client,
+                                                                    meta, monkeypatch):
+    async def ad_map(**_):
+        return {"a1": "Party Order WA-02", "a2": "Party Whatsapp -01", "s1": "SMO -03 WA"}
+    monkeypatch.setattr(meta, "ad_campaigns", ad_map)
+    inside, outside = datetime(2031, 3, 7, 12, tzinfo=timezone.utc), datetime(2031, 3, 9, 12, tzinfo=timezone.utc)
+    await _from_ads(session, [
+        ("919876511100", "a1", inside),            # the only one with a party order
+        ("919000000001", "a1", inside), ("919000000002", "a1", outside),
+        ("919000000003", "s1", inside)])           # SMO's ad: never here
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{DAYS}").text
+    cards = campaign_cards(page)
+    assert list(cards) == ["Party Whatsapp -01", "Party Order WA-02"]       # largest spend first
+    assert cards["Party Order WA-02"][:3] == [rules.show(Decimal("20")), rules.show(Decimal("40")), "2"]
+    assert cards["Party Whatsapp -01"][0] == "—" and cards["Party Whatsapp -01"][2] == "0"
+    assert "1 of these 2 started a party order" in page
+    assert 'href="#meta-campaigns"' not in page.split("data-campaign-cards", 1)[1].split("</section>", 1)[0]
+    # All dates: the third person counts too.
+    assert campaign_cards(client.get(PAGE).text)["Party Order WA-02"][2] == "3"
+    login(client, "executive")
+    assert "data-campaign-cards" not in client.get(f"{PAGE}?{DAYS}").text
+
+
+async def test_no_campaign_cards_when_meta_cannot_be_read(session, cfg, client, meta, monkeypatch):
+    async def broken(account, params):
+        raise RuntimeError("down")
+    monkeypatch.setattr(meta, "_fetch", broken)
+    login(client, "admin")
+    page = client.get(f"{PAGE}?{DAYS}")
+    assert page.status_code == 200 and "data-campaign-cards" not in page.text
 
 
 async def test_an_executive_never_sees_meta_spend(session, cfg, client, meta):
