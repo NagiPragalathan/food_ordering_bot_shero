@@ -29,7 +29,7 @@ from app.core.config import settings
 from app.integrations.geo.geocoder import GeoPoint, geocode_address, reverse_geocode
 from app.pos import live as pos_live
 from app.pos import stores as pos_stores
-from app.services import catalogue_sync, kitchen_admin, slots, zoho_connect
+from app.services import catalogue_sync, kitchen_admin, kitchen_dishes, slots, zoho_connect
 from app.services import kitchen as kitchen_service
 from app.services.settings_store import save_many
 
@@ -197,7 +197,11 @@ async def edit_kitchen(
         return redirect(_back(request, back), flash=("error", "That kitchen no longer exists."))
     # SMO India: a kitchen that is a Shero POS store may be using the POS's hours.
     store = await pos_live.store_of(session, kitchen.id) if tenants.current().uses_pos else None
+    # Dishes switched on/off at this kitchen through the Ops API (Shero USA's
+    # system), read-only. Not in Shero POS mode, where the POS decides.
+    dishes = None if pos_live.enabled() else await kitchen_dishes.by_section(session, kitchen)
     return _form(request, current_user, kitchen, pos_store=store, back=safe_next(back),
+                 kitchen_dishes=dishes,
                  pos_hours_in_use=bool(store and store.operating_hours is not None
                                        and pos_live.uses_pos_hours()))
 

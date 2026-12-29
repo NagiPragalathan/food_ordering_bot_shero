@@ -101,6 +101,29 @@ address picker use the free OpenStreetMap map instead. It has the same search,
 pin, drag, "Use my location" and delivery circle. The searches always go
 through the server's own geocoder.
 
+## Signing in: one login with Party Orders India
+
+S&S India's admin takes Party Orders India's sign-in (owner, 29 Dec 2026).
+Party Orders India (shero-india, `/dst/admin`) owns the accounts, so there is
+one place to add a user, remove one or change a password, and it applies to
+both dashboards.
+
+- `/sns/admin/login` and `/sns/admin/logout` send you to `/dst/admin/login` and
+  `/dst/admin/logout`. Signing out of either ends both.
+- Signing in there sets `shero_shared_admin`: a signed cookie, path `/sns`,
+  that lasts an hour. S&S India's pages accept it and nothing else. After half
+  an hour, opening a page goes back through Party Orders India's login. That
+  login renews the cookie without showing a form while you're signed in there,
+  so a removed account or a new password reaches S&S India within the hour.
+  Form posts are never sent back, so nothing typed is lost.
+- The user isn't stored here. Its email, name and role come from the cookie,
+  and an "executive" stays an executive.
+- Set in `.env`: `SNS_SHARED_LOGIN_URL=/dst/admin/login`, and
+  `SNS_SHARED_LOGIN_SECRET` equal to Party Orders India's `SHARED_LOGIN_SECRET`.
+  Without both, S&S India uses Shero US's logins as before. Shero US and SMO
+  India always keep their own.
+- Code: `app/admin/shared_login.py`, and its twin in shero-india.
+
 ## Setting it up
 
 1. `.env` on the server (see `.env.example`, Sweet & Snacks India section):

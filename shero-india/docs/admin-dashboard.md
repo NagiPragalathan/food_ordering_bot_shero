@@ -23,6 +23,25 @@ The first account is created on startup from `ADMIN_BOOTSTRAP_EMAIL` and
 Passwords are stored as Argon2 hashes and can never be read back. Sessions are
 signed cookies that expire after `ADMIN_SESSION_HOURS` (default 12).
 
+### One sign-in with S&S India
+
+On india.shero.in, Party Orders India (this app) and S&S India (the Shero US
+app, `/sns/admin`) share one sign-in. **The accounts live here.** Add, remove or
+change a password here and it applies to both. S&S India has no logins of its
+own: its login and sign-out pages send you to this app's.
+
+- Signing in here also sets a cookie that only S&S India's pages receive
+  (`shero_shared_admin`, path `/sns`, signed, lasts an hour). S&S India comes
+  back here for a fresh one after half an hour. You don't see that while
+  you're signed in here, but a removed account or a new password reaches S&S
+  India within the hour.
+- Signing out of either signs out of both.
+- Turn it on with `SHARED_LOGIN_SECRET` in this app's `.env`, and the same
+  value as `SNS_SHARED_LOGIN_SECRET` (plus `SNS_SHARED_LOGIN_URL=/dst/admin/login`)
+  in the Shero US app's `.env`. `SHARED_LOGIN_PATH` defaults to `/sns`. With no
+  secret, it's off and nothing changes.
+- Code: `app/admin/shared_login.py` here, and its twin in shero-us.
+
 ---
 
 ## Dashboard

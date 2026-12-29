@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import templating
+from app.admin import shared_login
 from app.admin.auth import get_user, own_cookie, read_session, session_cookie
 from app.core import locale, tenants
 from app.core.config import settings
@@ -36,7 +37,22 @@ async def require_admin(
     """Resolve the signed session cookie to a live, active admin user.
 
     One login for both businesses: the users are in Shero US's database,
-    whichever business's pages are open."""
+    whichever business's pages are open. S&S India takes Party Orders India's
+    sign-in instead (shared_login.py)."""
+    if shared_login.enabled():
+        found = shared_login.read(request.cookies.get(shared_login.COOKIE))
+        if found is None:
+            raise NotAuthenticated
+        user, age = found
+        # Half an hour on: back through Party Orders India's login for a fresh
+        # one (no form while signed in there). Never on a form post, which
+        # would lose what was typed: the token is good for the full hour.
+        if age > shared_login.REFRESH_AFTER and request.method == "GET":
+            raise NotAuthenticated
+        await page_comments.refresh_reviewers(session)
+        request.state.admin_user = user
+        return user
+
     payload = read_session(request.cookies.get(session_cookie()))
     if not payload:
         raise NotAuthenticated
