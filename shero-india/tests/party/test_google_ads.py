@@ -197,6 +197,36 @@ async def test_connecting_with_a_service_account(session, cfg, client, own, goog
     assert not own.google_ads_customer_id and not own.google_ads_credentials_json
 
 
+async def test_the_save_is_committed_before_google_is_asked(
+        session, cfg, client, own, google, monkeypatch):
+    """SQLite has one writer: an open save would hold up every other write
+    for as long as Google takes to answer."""
+    order, commit = [], session.commit
+
+    async def committed():
+        await commit()
+        order.append("commit")
+
+    def answer(request):
+        order.append("google")
+        return httpx.Response(200, json=[{"results": [row("Party", 1_000_000)]}])
+    monkeypatch.setattr(session, "commit", committed)
+    google.post(google_ads.TOKEN_URL).mock(side_effect=lambda request: (
+        order.append("google"), httpx.Response(200, json={"access_token": "at"}))[1])
+    google.post(SEARCH).mock(side_effect=answer)
+    login(client, "admin")
+    client.post(f"{PAGE}/google-ads", data={"customer_id": "1234567890", "credentials": USER})
+    assert order == ["commit", "google", "google"]
+
+
+async def test_disconnecting_asks_first(session, cfg, client, connected, google):
+    login(client, "admin")
+    page = client.get(f"{PAGE}?tab=settings").text
+    before, dialog = page.split('<dialog id="google-ads-disconnect"')
+    assert 'name="disconnect"' not in before
+    assert 'name="disconnect"' in dialog.split("</dialog>")[0]
+
+
 @pytest.mark.parametrize("form", [
     {"customer_id": "12345", "credentials": USER},
     {"customer_id": "1234567890", "login_customer_id": "abc", "credentials": USER},

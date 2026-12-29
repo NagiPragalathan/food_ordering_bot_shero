@@ -447,7 +447,7 @@
     <p class="mt-0.5 text-xs text-stone-500">{{ '{:,}'.format(gads.report.impressions) }} impressions · {{ '{:,}'.format(gads.report.clicks) }} clicks · {{ gads.per_click }} a click · conversions are Google's own count{% if gads.other %} · {{ gads.other }} more was spent on campaigns not counted here{% endif %}</p>
   </div>
   {% if gads.report.campaigns %}
-  <div class="overflow-x-auto">
+  <div class="no-scrollbar overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-xs text-stone-500"><tr>
         <th class="px-5 py-2 font-medium">Campaign</th>

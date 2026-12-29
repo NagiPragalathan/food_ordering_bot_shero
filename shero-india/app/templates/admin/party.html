@@ -911,9 +911,25 @@
       <span class="mt-1 block text-xs text-stone-500">A service account's key file, once its email is added in Google Ads under Admin &gt; Access and security with Read only access. Stored encrypted and never shown again.</span></label>
     <div class="flex flex-wrap items-center gap-3 lg:col-span-2">
       <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save and test</button>
-      {% if connected %}<button name="disconnect" value="1" class="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Disconnect</button>{% endif %}
+      {% if connected %}<button type="button" onclick="document.getElementById('google-ads-disconnect').showModal()" class="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Disconnect</button>{% endif %}
     </div>
   </form>
+  {% if connected %}
+  {# In the page's own style, as the Customers tab's (_party_more.html). #}
+  <dialog id="google-ads-disconnect" aria-labelledby="google-ads-disconnect-title"
+          class="w-[calc(100%-2rem)] max-w-md rounded-2xl border-0 p-0 shadow-xl backdrop:bg-stone-900/50">
+    <div class="p-5">
+      <h2 id="google-ads-disconnect-title" class="text-base font-semibold text-stone-900">Disconnect Google Ads?</h2>
+      <p class="mt-2 text-sm text-stone-600">The saved credentials and account IDs are erased, and the Dashboard goes back to the spend entered by hand. Connecting again needs the credentials file.</p>
+    </div>
+    <form method="post" action="{{ url_for('admin_party_google_ads') }}" class="flex justify-end gap-2 border-t border-stone-100 bg-stone-50 px-5 py-3">
+      <button type="button" autofocus onclick="this.closest('dialog').close()"
+              class="min-h-[44px] rounded-lg bg-white px-4 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+      <button name="disconnect" value="1"
+              class="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2">Disconnect</button>
+    </form>
+  </dialog>
+  {% endif %}
   {% endcall %}
 </div>
 {% endif %}
