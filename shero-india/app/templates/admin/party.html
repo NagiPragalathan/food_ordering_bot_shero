@@ -571,6 +571,7 @@
     {{ ui.stat('Cost per lead', gads.per_lead, 'spend ÷ ' ~ funnel.leads ~ ' leads started, from anywhere') }}
     {{ ui.stat('Cost per order', gads.per_order, 'spend ÷ ' ~ funnel.paid ~ ' of those leads that paid') }}
     {{ ui.stat('ROAS', gads.roas, gads.takings ~ ' from those orders ÷ spend') }}
+    <p class="col-span-2 text-xs text-stone-500 lg:col-span-5" data-party-google-ads-basis>Cost per lead, cost per order and ROAS count orders by the day the lead started, not by event date or paid date.</p>
   </div>
   {% elif ads is not none %}
   <div data-party-ad-spend>
@@ -601,7 +602,7 @@
     <p class="mt-0.5 text-xs text-stone-500">{{ '{:,}'.format(gads.report.impressions) }} impressions · {{ '{:,}'.format(gads.report.clicks) }} clicks · {{ gads.per_click }} a click · conversions are Google's own count{% if gads.other %} · {{ gads.other }} more was spent on campaigns not counted here{% endif %}</p>
   </div>
   {% if gads.report.campaigns %}
-  <div class="overflow-x-auto">
+  <div class="no-scrollbar overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-xs text-stone-500"><tr>
         <th class="px-5 py-2 font-medium">Campaign</th>
@@ -987,9 +988,25 @@
       <span class="mt-1 block text-xs text-stone-500">A service account's key file, once its email is added in Google Ads under Admin &gt; Access and security with Read only access. Stored encrypted and never shown again.</span></label>
     <div class="flex flex-wrap items-center gap-3 lg:col-span-2">
       <button class="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">Save and test</button>
-      {% if connected %}<button name="disconnect" value="1" class="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Disconnect</button>{% endif %}
+      {% if connected %}<button type="button" onclick="document.getElementById('google-ads-disconnect').showModal()" class="rounded-lg border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50">Disconnect</button>{% endif %}
     </div>
   </form>
+  {% if connected %}
+  {# In the page's own style, as the Customers tab's (_party_more.html). #}
+  <dialog id="google-ads-disconnect" aria-labelledby="google-ads-disconnect-title"
+          class="w-[calc(100%-2rem)] max-w-md rounded-2xl border-0 p-0 shadow-xl backdrop:bg-stone-900/50">
+    <div class="p-5">
+      <h2 id="google-ads-disconnect-title" class="text-base font-semibold text-stone-900">Disconnect Google Ads?</h2>
+      <p class="mt-2 text-sm text-stone-600">The saved credentials and account IDs are erased, and the Dashboard goes back to the spend entered by hand. Connecting again needs the credentials file.</p>
+    </div>
+    <form method="post" action="{{ url_for('admin_party_google_ads') }}" class="flex justify-end gap-2 border-t border-stone-100 bg-stone-50 px-5 py-3">
+      <button type="button" autofocus onclick="this.closest('dialog').close()"
+              class="min-h-[44px] rounded-lg bg-white px-4 text-sm font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">Cancel</button>
+      <button name="disconnect" value="1"
+              class="min-h-[44px] rounded-lg bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2">Disconnect</button>
+    </form>
+  </dialog>
+  {% endif %}
   {% endcall %}
 </div>
 {% endif %}

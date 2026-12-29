@@ -770,6 +770,9 @@ async def save_google_ads(request: Request, session: AsyncSession = Depends(get_
             " ".join(str(form.get("campaign_match") or "").split())))), updated_by=current_user.email)
     except (ValueError, google_ads.GoogleAdsError, settings_store.SecretsUnavailable) as exc:
         return redirect(back, flash=("error", f"Not saved: {exc}"))
+    # Before Google is asked: SQLite has one writer, and until this is
+    # committed every other write (messages, orders) waits for Google's answer.
+    await session.commit()
     google_ads.clear_cache()
     log.info("party_google_ads_saved", account=account, by=current_user.email)
     today = rules.today(await config.load(session))
