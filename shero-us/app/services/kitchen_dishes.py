@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import KitchenDishOff, MenuItem, Outlet
+from app.db.models import Category, Cuisine, KitchenDishOff, MenuItem, Outlet
 
 
 @dataclass(frozen=True)
@@ -141,3 +141,42 @@ async def missing_message(session: AsyncSession, dishes: list[str],
     return ("Sorry, no single kitchen that delivers to you has everything in your cart right now. "
             "Please remove a dish or two and try again.")
 
+
+
+# --- the kitchen page's "Dishes at this kitchen" (admin, read-only) ------------------------
+@dataclass(frozen=True)
+class KitchenDish:
+    """One dish as the kitchen page lists it."""
+    sku: str
+    name: str
+    global_available: bool       # the dish's own switch (PUT /ops/menu/{sku})
+    off_here: bool               # switched off at this kitchen (PUT /ops/kitchens/{code}/menu)
+    off_since: object | None     # when it was switched off here
+
+    @property
+    def status(self) -> str:
+        """off_here | off_all | on: what a customer of this kitchen gets."""
+        if self.off_here:
+            return "off_here"
+        return "on" if self.global_available else "off_all"
+
+
+async def by_section(session: AsyncSession,
+                     outlet: Outlet) -> list[tuple[str, list[KitchenDish]]]:
+    """Every dish, grouped "Cuisine · Section" in menu order, with this
+    kitchen's switch: what Shero USA's system has sent, for the team to see."""
+    off = dict((await session.execute(
+        select(KitchenDishOff.menu_item_id, KitchenDishOff.created_at)
+        .where(KitchenDishOff.outlet_id == outlet.id))).all())
+    rows = await session.execute(
+        select(MenuItem, Category.name, Cuisine.name)
+        .join(Category, Category.id == MenuItem.category_id)
+        .join(Cuisine, Cuisine.id == Category.cuisine_id)
+        .order_by(Cuisine.position, Cuisine.name, Category.position, Category.name,
+                  MenuItem.position, MenuItem.name))
+    groups: dict[str, list[KitchenDish]] = {}
+    for item, section, cuisine in rows:
+        groups.setdefault(f"{cuisine} · {section}", []).append(KitchenDish(
+            item.retailer_id, item.name, bool(item.is_available),
+            item.id in off, off.get(item.id)))
+    return list(groups.items())
