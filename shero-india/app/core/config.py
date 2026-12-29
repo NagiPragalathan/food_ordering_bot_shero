@@ -117,6 +117,12 @@ class Settings(BaseSettings):
     # there is only Party Order and the S&S, use only both in the tab").
     # Set (e.g. /sns/admin/): the tab shows, named S&S India, and opens there.
     snacks_tab_url: str = ""
+    # One sign-in with S&S India (app/admin/shared_login.py, owner 29 Dec
+    # 2026): the same value as SNS_SHARED_LOGIN_SECRET in the Shero US app's
+    # .env. Unset: off, and signing in works as before.
+    shared_login_secret: str = ""
+    # S&S India's pages on this site: the only path that sign-in's cookie is sent to.
+    shared_login_path: str = "/sns"
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
 
@@ -553,7 +559,8 @@ class DstSettings(Settings):
 # set: one Gallabox account, one admin sign-in, one server.
 SHARED_FIELDS: tuple[str, ...] = (
     "app_env", "log_level", "enable_scheduler", "scheduler_jobs", "dashboard_only",
-    "dashboard_party_only", "dashboard_snacks_tab", "snacks_tab_url", "vercel",
+    "dashboard_party_only", "dashboard_snacks_tab", "snacks_tab_url",
+    "shared_login_secret", "shared_login_path", "vercel",
     "cron_secret",
     "blob_read_write_token", "media_dir",
     "gallabox_api_key", "gallabox_api_secret", "gallabox_account_id",
