@@ -398,12 +398,12 @@ async def kpi_block(session: AsyncSession, combined, channel: str, leads: int | 
     first, last = kpi_rates.weeks_span(today)
     span = periods.resolve("custom", first.isoformat(), last.isoformat(), tz=settings.report_timezone)
     leads_by_day = {d["day"]: d["leads"] for d in await metrics.daily(session, span)}
+    weeks = kpi_rates.weekly(history, leads_by_day, zone=zone, today=today,
+                             conversion_target=goal.get("conversion"), repeat_target=goal.get("repeat"))
     return {
         "conversion": kpi_rates.Rate(new, leads, goal.get("conversion")) if leads is not None else None,
         "repeat": kpi_rates.repeat_rate(history, goal.get("repeat")),
-        "weeks": kpi_rates.weekly(history, leads_by_day, zone=zone, today=today,
-                                  conversion_target=goal.get("conversion"),
-                                  repeat_target=goal.get("repeat")),
+        "weeks": kpi_rates.with_repeat_targets_then(weeks), "business": tenants.current().key,
         "unit": "delivered" if metrics.on_delivery() else "paid",
     }
 

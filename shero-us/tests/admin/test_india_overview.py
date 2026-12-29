@@ -101,6 +101,8 @@ async def test_india_conversion_is_new_customers_first_orders_over_leads(admin, 
     assert len(re.findall(r'data-us-card="([a-z-]+)"', second)) == 6
     assert "lg:grid-cols-6" in block.split('data-kpi-row="2"', 1)[0][-200:]
     assert "data-kpi-weeks" in block
+    table = block.split("data-kpi-weeks", 1)[1].split("</section>", 1)[0]
+    assert ["Target %" in table, "Conversion %" in table, "Actual repeat rate" in table] == [True] * 3
 
 
 async def test_india_uploaded_leads_have_their_own_funnel(admin, december, session):  # noqa: F811

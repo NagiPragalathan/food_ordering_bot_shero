@@ -136,7 +136,12 @@
     {% set _ = cards.update({'repeat-rate': kr.repeat_card(usc.kpi, biz.perf.rates.repeat, orders_url ~ '&repeat=1',
            [('Booked (paid) orders, all time', '')])}) %}
   {{ ov.kpi_rows(cards, biz.perf.kpi_order, biz.perf.arrange_url, 'data-biz-kpis', split=6) }}
+  {# SMO India as SMO US (client, 28 Dec 2026); S&S India keeps its own. #}
+  {% if biz.perf.rates.business == 'dst' %}
+  {{ kr.weekly_leads_table(biz.perf.rates.weeks, new_note='first order paid in this week') }}
+  {% else %}
   {{ kr.weekly_table(biz.perf.rates.weeks, 'new orders') }}
+  {% endif %}
 
   {{ ov.modules(biz.perf, locale, ui, request, current_user) }}
 

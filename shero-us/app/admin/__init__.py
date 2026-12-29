@@ -6,7 +6,7 @@ from app.party import admin as party_admin
 from app.pos import admin as pos_admin
 from app.sft import admin as sft_admin
 
-from app.admin.routes import (all_orders, auth, bot_replies, customers, dashboard, deliveries,
+from app.admin.routes import (all_orders, auth, bot_replies, chats, customers, dashboard, deliveries,
                                feedback,
                                imports, kitchens, loyalty, menu, notifications, nudges,
                                order_alerts, order_edit, orders,
@@ -31,6 +31,7 @@ router.include_router(settings.router)
 router.include_router(order_alerts.router)
 router.include_router(targets.router)
 router.include_router(nudges.router)
+router.include_router(chats.router)
 router.include_router(feedback.router)
 # The team's notifications: the bell on every page (services/notify.py).
 router.include_router(notifications.router)

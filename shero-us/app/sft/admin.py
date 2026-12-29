@@ -66,14 +66,14 @@ def us_only() -> None:
 
 router = APIRouter(prefix="/sft", tags=["admin"], dependencies=[Depends(us_only)])
 
-TABS = {"overview": "Overview", "leads": "Leads", "customers": "Customers",
+TABS = {"overview": "Overview", "leads": "Leads", "chats": "Conversations", "customers": "Customers",
         "nudges": "Nudges", "offers": "Offers", "replies": "Bot replies", "chat": "Test chat",
         "settings": "Settings"}
 # Tabs folded into others: Payments is part of Customers, the Journey's
 # messages are Bot replies' "What the bot says", Templates is in Nudges.
 MOVED = {"payments": "customers", "journey": "replies", "templates": "nudges"}
 # The tabs with a date range, and the range each starts on.
-RANGED = {"overview": "30", "leads": "all", "customers": "all", "nudges": "all"}
+RANGED = {"overview": "30", "leads": "all", "customers": "all", "nudges": "all", "chats": "all"}
 # The ranged tabs whose figures can count by conversion date or by the day the
 # lead came in (?by=, periods.BASES). Customers already counts by payment date.
 COUNT_BY = {"overview", "leads", "customers", "nudges"}
@@ -165,7 +165,7 @@ async def sft_page(request: Request, tab: str = "overview", page: int | str | No
         # Ad clicks neither bot recognised: shown on every SFT page until placed.
         "unknown_ads": ad_clicks.pending(cfg),
     }
-    build = {"overview": _overview, "leads": _leads,
+    build = {"overview": _overview, "leads": _leads, "chats": _chats,
              "customers": _customers, "nudges": _nudges, "offers": _offers,
              "replies": _replies, "chat": _chat, "settings": _settings}.get(tab)
     if build is not None:
@@ -233,6 +233,18 @@ async def _overview(request, session, cfg, rng, page, url) -> dict:
             "kpi": await _kpi_block(session, report),
             "rnr": await _run_rate(session, rng),
             "targets_href": _url(request, "settings") + "#targets"}
+
+
+async def _chats(request, session, cfg, rng, page, url) -> dict:
+    """Every lead's conversation and follow-ups (services/chats.py)."""
+    from app.party.chats import Ask
+    from app.services import chats
+
+    return {"chats": await chats.sft(
+                session, rng, Ask.of(request), stages=c.STAGES,
+                link=lambda lead_id: str(request.url_for("admin_sft_lead", lead_id=lead_id)),
+                more=_url(request, "nudges", section="sent", **rng.query())),
+            "url_with": partial(listing.url_with, request)}
 
 
 async def _kpi_block(session, report) -> dict:

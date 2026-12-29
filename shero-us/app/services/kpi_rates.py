@@ -46,6 +46,12 @@ DEFAULTS: dict[str, dict[str, dict[str, str]]] = {
     tenants.DST.key: {"smo": {"conversion": "3", "repeat": "10"}},
     tenants.SNS.key: {"smo": {"conversion": "3", "repeat": "10"}},
 }
+# Repeat targets that applied before today's (client, 28 Dec 2026: "15% from
+# 1st Nov to 27th Dec and 30% from 28th Dec"): business -> (first day, last
+# day, target). After the last day the target is the Settings page's.
+EARLIER_REPEAT: dict[str, list[tuple[date, date, Decimal]]] = {
+    tenants.US.key: [(date(2026, 11, 1), date(2026, 12, 27), Decimal(15))],
+}
 TENTH = Decimal("0.1")
 WEEKS = 8
 
@@ -238,6 +244,25 @@ def weekly(history: dict[str, list[datetime]], leads_by_day: dict[date, int], *,
             "conversion": Rate(new, leads, conversion_target),
             "repeat": repeat_rate(history, repeat_target, upto) if with_repeat else None,
         })
+    return rows
+
+
+def repeat_target_on(day: date, now: Decimal | None) -> Decimal | None:
+    """The repeat rate target that applied on `day`: an earlier one, none
+    before the first of them, else `now` (the Settings page's)."""
+    earlier = EARLIER_REPEAT.get(tenants.current().key, [])
+    for first, last, target in earlier:
+        if first <= day <= last:
+            return target
+    return None if earlier and day < earlier[0][0] else now
+
+
+def with_repeat_targets_then(rows: list[dict]) -> list[dict]:
+    """weekly() rows, each week's repeat rate against the target that applied
+    at its end (repeat_target_on) rather than today's."""
+    for row in rows:
+        rate = row["repeat"]
+        row["repeat"] = Rate(rate.part, rate.whole, repeat_target_on(row["end"], rate.target))
     return rows
 
 

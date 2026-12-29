@@ -27,7 +27,7 @@ def admin(session):
     return TestClient(app, follow_redirects=False)
 
 
-TABS = ["overview", "leads", "customers", "nudges", "offers", "replies", "chat", "settings"]
+TABS = ["overview", "leads", "chats", "customers", "nudges", "offers", "replies", "chat", "settings"]
 
 
 @pytest.mark.parametrize("tab", TABS)

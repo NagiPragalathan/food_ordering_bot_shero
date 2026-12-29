@@ -93,3 +93,23 @@ def test_settings_card_lists_each_dashboard(monkeypatch):
     rows = target_routes.kpi_card()["rows"]
     assert [(r["key"], r["conversion"], r["repeat"], r["has_repeat"]) for r in rows] == \
         [("smo", "5", "30", True), ("party", "", "10", True), ("sft", "10", "", False)]
+
+
+def test_the_us_repeat_target_changes_on_28_december():
+    """Client, 28 Dec 2026: "15% from 1st Nov to 27th Dec and 30% from 28th Dec"."""
+    from app.core import tenants
+
+    now = Decimal(30)
+    assert [kpi_rates.repeat_target_on(d, now) for d in (
+        date(2026, 10, 31), date(2026, 11, 1), date(2026, 12, 27), date(2026, 12, 28))] == [None, 15, 15, 30]
+    with tenants.use(tenants.DST):
+        assert kpi_rates.repeat_target_on(date(2026, 12, 1), Decimal(10)) == 10      # SMO India: as set
+
+
+def test_each_week_s_repeat_rate_is_held_against_the_target_of_then():
+    history = kpi_rates._group([("5550000001", utc(2026, 12, 15)), ("5550000002", utc(2026, 12, 16)),
+                                ("5550000001", utc(2026, 12, 22))])
+    rows = kpi_rates.with_repeat_targets_then(kpi_rates.weekly(
+        history, {}, zone="UTC", today=date(2026, 12, 29), conversion_target=Decimal(5),
+        repeat_target=Decimal(30), weeks=3))
+    assert [(r["repeat"].target, r["repeat"].text) for r in rows] == [(30, "50.0%"), (15, "50.0%"), (15, "0.0%")]

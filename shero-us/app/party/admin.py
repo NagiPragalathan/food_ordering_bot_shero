@@ -94,7 +94,7 @@ router = APIRouter(prefix="/party", tags=["admin"], dependencies=[Depends(_serve
 # are its sidebar, in this order, and nothing of SMO's - only the pages a
 # party order needs. "messages" is everything the bot says (Bot replies).
 TABS = {"dashboard": "Dashboard", "menu": "Menu", "orders": "Orders", "offers": "Offers",
-        "loyalty": "Loyalty", "nudges": "Nudges", "kitchens": "Kitchens", "payouts": "Payouts",
+        "loyalty": "Loyalty", "nudges": "Nudges", "chats": "Conversations", "kitchens": "Kitchens", "payouts": "Payouts",
         "customers": "Customers", "messages": "Bot replies", "settings": "Settings"}
 # The sidebar's icons: the same drawings as SMO's pages of the same name.
 ICONS = {
@@ -109,6 +109,7 @@ ICONS = {
                  "000 7zM21 19v-1a4 4 0 00-3-3.9M15.5 3.1a3.5 3.5 0 010 6.8",
     "nudges": "M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.7V5a2 2 0 10-4 0v.3A6 6 0 006 "
               "11v3.2a2 2 0 01-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9",
+    "chats": "M8 10h8M8 14h5M21 12a8 8 0 01-8 8H4l1.6-3.2A8 8 0 1121 12z",
     "messages": "M21 12a8 8 0 01-11.6 7.1L3 21l1.9-6.4A8 8 0 1121 12zM9 12l2 2 4-4",
     "settings": "M10.3 4.3a2 2 0 013.4 0l.5.9a2 2 0 002 1l1 .1a2 2 0 011.7 2.9l-.5.9a2 2 0 000 "
                 "2l.5.9a2 2 0 01-1.7 2.9l-1 .1a2 2 0 00-2 1l-.5.9a2 2 0 01-3.4 0l-.5-.9a2 2 0 "
@@ -534,6 +535,15 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                 .where(*so_far))).one()
             run_pace = targets.pace(since, upto, n, Decimal(kept or 0), {}, today=today)
         context["run_pace"] = run_pace
+    elif tab == "chats":
+        from app.party import chats
+        ask = chats.Ask.of(request)
+        context.update(
+            chats=await chats.party(
+                session, periods.resolve(ask.range, ask.first, ask.last, tz=cfg.timezone, default="all"), ask,
+                stages=c.STAGES, link=lambda number: _url(request, order=number),
+                more=_url(request, tab="nudges", part="sent")),
+            url_with=lambda **kw: listing.url_with(request, **kw))
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
                                              lead_flow=lead_flow, page=page,

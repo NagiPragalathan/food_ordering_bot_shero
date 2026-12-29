@@ -692,6 +692,11 @@
 </div>
 
 {# ====================================================================================== #}
+{% elif tab == 'chats' %}
+{% import "admin/_chats.html" as ch %}
+{{ ch.section(chats, ui, url_with) }}
+
+{# ====================================================================================== #}
 {% elif tab == 'orders' %}
 <div class="mb-4 flex flex-wrap items-center gap-2">
   {% for key, label in views.items() %}

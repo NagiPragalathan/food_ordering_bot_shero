@@ -27,7 +27,7 @@
 {% endmacro %}
 
 {# The numbers shared every week: newest week first. #}
-{% macro weekly_table(weeks, new_label='new orders', repeat=true, title='Weekly KPIs', leads_label='Leads') %}
+{% macro weekly_table(weeks, new_label='new orders', repeat=true, title='Weekly KPIs') %}
 <section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-kpi-weeks>
   <header class="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
     <h2 class="text-sm font-semibold">{{ title }}</h2>
@@ -36,7 +36,7 @@
   <div class="overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-left text-[11px] uppercase tracking-wide text-stone-400">
-        <tr><th class="px-5 py-2 font-medium">Week</th><th class="px-3 py-2 text-right font-medium">{{ leads_label }}</th>
+        <tr><th class="px-5 py-2 font-medium">Week</th><th class="px-3 py-2 text-right font-medium">Leads</th>
             <th class="px-3 py-2 text-right font-medium">{{ new_label | capitalize }}</th>
             <th class="px-3 py-2 text-right font-medium">Conversion</th><th class="px-3 py-2 text-right font-medium">Target</th>
             {% if repeat %}<th class="px-3 py-2 text-right font-medium">Repeat rate</th><th class="px-5 py-2 text-right font-medium">Target</th>{% endif %}</tr>
@@ -52,6 +52,49 @@
           {% if repeat %}
           <td class="px-3 py-2 text-right font-semibold {{ {'good': 'text-emerald-700', 'warn': 'text-amber-700'}.get(w.repeat.tone, 'text-stone-800') }}" title="{{ w.repeat.part }} of {{ w.repeat.whole }} customers">{{ w.repeat.text }}</td>
           <td class="px-5 py-2 text-right text-stone-500">{{ ('%g%%' | format(w.repeat.target | float)) if w.repeat.target is not none else '—' }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endmacro %}
+
+{# The weekly table of SMO US, SMO India and SFT (client, 28 Dec 2026): leads
+   without existing or uploaded people, conversion against target, repeat rate
+   against target (not for SFT: a course is bought once). #}
+{% macro weekly_leads_table(weeks, new_word='new customers', new_note='first WhatsApp order delivered in this week', repeat=true, left_out='Uploaded leads') %}
+{% set th = 'px-3 py-2 text-right align-bottom font-medium' %}
+{% set td = 'px-3 py-2 text-right' %}
+{% set tones = {'good': 'text-emerald-700', 'warn': 'text-amber-700'} %}
+<section class="mb-5 overflow-hidden rounded-xl border border-stone-200 bg-white" data-kpi-weeks>
+  <header class="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3">
+    <h2 class="text-sm font-semibold">Weekly KPIs</h2>
+    <p class="text-xs text-stone-500">Monday to Sunday. {{ left_out }} are left out. Conversion = {{ new_word }} ÷ leads that week.{% if repeat %} Repeat rate as it stood at the week's end.{% endif %}</p>
+  </header>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-left text-[11px] uppercase tracking-wide text-stone-400">
+        <tr><th class="px-5 py-2 align-bottom font-medium">Week</th>
+            <th class="{{ th }}">Total leads</th>
+            <th class="{{ th }}" title="First messaged the bot in this week">New leads</th>
+            <th class="{{ th }}">Target %</th>
+            <th class="{{ th }}" title="{{ new_word | capitalize }} ({{ new_note }}) ÷ this week's leads">Conversion %</th>
+            {% if repeat %}<th class="{{ th }}">Target repeat rate</th>
+            <th class="{{ th }}">Actual repeat rate</th>{% endif %}</tr>
+      </thead>
+      <tbody class="divide-y divide-stone-100 tabular-nums">
+        {% for w in weeks %}
+        <tr data-week="{{ w.start.isoformat() }}">
+          <td class="whitespace-nowrap px-5 py-2 text-stone-700">{{ w.start.strftime('%d %b') }} – {{ w.end.strftime('%d %b') }}{% if w.so_far %} <span class="text-[11px] text-brand-700">so far</span>{% endif %}</td>
+          <td class="{{ td }} font-semibold text-stone-800">{{ w.leads }}</td>
+          <td class="{{ td }}">{{ w.leads }}</td>
+          <td class="{{ td }} text-stone-500">{{ ('%g%%' | format(w.conversion.target | float)) if w.conversion.target is not none else '—' }}</td>
+          <td class="{{ td }} font-semibold {{ tones.get(w.conversion.tone, 'text-stone-800') }}" title="{{ w.new }} {{ new_word }} of {{ w.leads }} leads">{{ w.conversion.text }}</td>
+          {% if repeat %}
+          <td class="{{ td }} text-stone-500">{{ ('%g%%' | format(w.repeat.target | float)) if w.repeat.target is not none else '—' }}</td>
+          <td class="{{ td }} font-semibold {{ tones.get(w.repeat.tone, 'text-stone-800') }}" title="{{ w.repeat.part }} of {{ w.repeat.whole }} customers">{{ w.repeat.text }}</td>
           {% endif %}
         </tr>
         {% endfor %}

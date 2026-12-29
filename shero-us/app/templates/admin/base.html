@@ -55,6 +55,10 @@
 {% if tenant is defined and tenant.uses_pos %}
   {% set nav = nav + [('admin_pos', 'Shero POS', 'M4 5h16v11H4zM8 20h8M12 16v4')] %}
 {% endif %}
+{# Conversations (routes/chats.py): SMO US and SMO India, after Nudges. #}
+{% if tenant is defined and tenant.key in ('us', 'dst') %}
+  {% set nav = nav[:6] + [('admin_chats', 'Conversations', 'M8 10h8M8 14h5M21 12a8 8 0 01-8 8H4l1.6-3.2A8 8 0 1121 12z')] + nav[6:] %}
+{% endif %}
 {# SMO US: every channel's orders in one list (WhatsApp, website, party). #}
 {% if tenant is defined and tenant.key == 'us' %}
   {% set nav = nav[:3] + [('admin_all_orders', 'All orders', 'M4 6h16M4 12h16M4 18h16M8 3v18')] + nav[3:] %}

@@ -55,7 +55,7 @@ def test_both_businesses_have_tabs_and_each_opens_the_same_section(admin):
 # Party Orders' own pages, SMO's list without Party orders and the Uber queue
 # (the owner, 16 Dec 2026: Offers, Loyalty, Kitchens, Payouts and Customers are
 # needed too, with party orders' own data).
-PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Kitchens",
+PARTY_SIDEBAR = ["Dashboard", "Menu", "Orders", "Offers", "Loyalty", "Nudges", "Conversations", "Kitchens",
                  "Payouts", "Customers", "Bot replies", "Settings"]
 
 

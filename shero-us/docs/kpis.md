@@ -14,6 +14,18 @@ Monday to Sunday, newest first. Each row has the week's leads, its first
 orders, its conversion, and the repeat rate as it stood at the end of that
 week. This is the table to share every week.
 
+On **SMO US**, **SMO India** and **SFT** the weekly table has these columns (28 Dec 2026).
+Each keeps its own targets; SFT has no repeat rate, and its conversion is enrolments ÷ leads:
+
+| Column | What it counts |
+|---|---|
+| Total leads | The week's leads, uploaded and existing people left out (so the same as New leads) |
+| New leads | People who first messaged the bot that week |
+| Target % | The conversion target (Settings, KPI targets): 5% SMO US, 3% SMO India, 10% SFT |
+| Conversion % | New customers (first WhatsApp order delivered that week; SMO India: paid) ÷ that week's leads |
+| Target repeat rate | SMO India 10%. SMO US 15% from 1 Nov to 27 Dec 2026; from 28 Dec, the target in Settings (30%) |
+| Actual repeat rate | The repeat rate as it stood at the end of that week |
+
 ## Where they appear
 
 | Dashboard | Conversion counts | Repeat rate counts | Default targets |

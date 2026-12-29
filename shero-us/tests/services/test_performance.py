@@ -682,3 +682,14 @@ async def test_each_details_total_is_the_card_s_number(session, everything):
 
 async def test_the_repeat_rate_details_do_not_claim_the_picked_dates(session, everything):
     assert "data-kpi-dates>Full order history<" in _panel(_page(session), "repeat-rate")
+
+
+async def test_the_weekly_table_has_the_client_s_columns(session, everything):
+    """Client, 28 Dec 2026: no existing or uploaded leads, conversion % against 5%."""
+    table = _page(session).split("data-kpi-weeks", 1)[1].split("</section>", 1)[0]
+    heads = [h.strip() for h in re.findall(r"<th[^>]*>([^<]*)</th>", table)]
+    assert heads == ["Week", "Total leads", "New leads", "Target %", "Conversion %",
+                     "Target repeat rate", "Actual repeat rate"]
+    for row in table.split("data-week=")[1:]:
+        cells = [c.strip() for c in re.findall(r"<td[^>]*>([^<]*)", row.split("</tr>", 1)[0])]
+        assert cells[1] == cells[2] and cells[3] == "5%" and (cells[4] == "—" or cells[4].endswith("%"))

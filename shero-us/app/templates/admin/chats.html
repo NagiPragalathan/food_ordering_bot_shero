@@ -1,0 +1,11 @@
+{% extends "admin/base.html" %}
+{% import "admin/_macros.html" as ui %}
+{% import "admin/_chats.html" as ch %}
+{% block title %}Conversations{% endblock %}
+{% block heading %}Conversations{% endblock %}
+{% block subheading %}
+<p class="text-xs text-stone-500">Each customer's WhatsApp chat and the follow-ups they were sent, newest first.</p>
+{% endblock %}
+{% block content %}
+{{ ch.section(chats, ui, url_with) }}
+{% endblock %}

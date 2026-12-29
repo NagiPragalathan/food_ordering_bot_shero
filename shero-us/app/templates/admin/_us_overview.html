@@ -175,7 +175,7 @@
   {% set _ = cards.update({'repeat-rate': kr.repeat_card(kpi, p.rates.repeat, orders_url ~ '&bucket=completed&customer=existing',
          [('The WhatsApp bot\'s delivered orders, all time', '')])}) %}
 {{ kpi_rows(cards, p.kpi_order, p.arrange_url, split=6) }}
-{{ kr.weekly_table(p.rates.weeks, 'new customers', leads_label='Leads excluding uploads') }}
+{{ kr.weekly_leads_table(p.rates.weeks) }}
 
 {{ modules(p, locale, ui, request, current_user) }}
 {% endmacro %}
