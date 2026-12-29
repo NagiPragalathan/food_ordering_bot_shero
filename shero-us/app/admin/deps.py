@@ -153,6 +153,10 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     tabs = []
     # The US businesses first (SMO US, S&S USA side by side), then India's.
     for tenant in sorted(tenants.enabled(), key=lambda t: t.india):
+        if tenant.own_site:
+            # S&S India lives on india.shero.in: its tab is there, never on
+            # smo.shero.us's dashboards (owner, 29 Dec 2026).
+            continue
         if tenant != here and not getattr(settings_for(tenant), "show_tab", True):
             continue    # S&S USA until SSUS_SHOW_TAB=true: on its own pages only
         tabs.append({"key": tenant.key, "name": tenant.name,

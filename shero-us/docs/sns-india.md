@@ -11,7 +11,7 @@ india.shero.in, which stays switched off.
 
 |  | SMO India | S&S India |
 |---|---|---|
-| Admin pages | `/dst/admin/` | `/sns/admin/`, the **S&S India** tab; on `https://india.shero.in/sns/admin/` |
+| Admin pages | `/dst/admin/` | `https://india.shero.in/sns/admin/` only: its tab is on india.shero.in's dashboards, never on smo.shero.us's (owner, 29 Dec 2026) |
 | Database | `data/shero_dst.db` | `data/shero_sns.db` (its own) |
 | Menu and kitchens | its own | **its own, empty at first**: the team adds them on its Menu and Kitchens pages |
 | WhatsApp number | the DST INDIA channel | **the same number**: SMO India hands it the chats that pick it |

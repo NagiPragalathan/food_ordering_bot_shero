@@ -62,13 +62,14 @@ def test_its_admin_shows_only_its_own_site_and_the_pos_pages_are_not_its(admin):
     assert "data-pos-card" not in settings_page
 
 
-def test_its_tab_names_its_own_site_from_another(admin, monkeypatch):  # noqa: F811
+def test_its_tab_is_never_on_smo_shero_us(admin, monkeypatch):  # noqa: F811
+    """Owner, 29 Dec 2026: S&S India's tab is on india.shero.in only - never on
+    smo.shero.us's dashboards (SMO US, SMO India, SFT, Party Orders)."""
     monkeypatch.setattr(settings_for(tenants.SNS), "public_base_url", "https://india.shero.in/sns")
     monkeypatch.setattr(settings_for(tenants.US), "public_base_url", "https://smo.shero.us")
-    from_dst = dict((name, href) for href, name, _ in tabs(admin.get("/dst/admin/orders").text))
-    sns_tab = from_dst.get("S&amp;S India") or from_dst.get("S&S India")
-    assert sns_tab == "https://india.shero.in/sns/admin/orders"
-    assert from_dst["SMO US"] == "/admin/orders"                       # as before
+    for page in ("/admin/orders", "/dst/admin/orders", "/admin/party", "/admin/sft"):
+        names = [n.replace("&amp;", "&") for _, n, _ in tabs(admin.get(page).text)]
+        assert "S&S India" not in names and "SMO US" in names, page
     # From S&S's own admin, only S&S and Party Orders India (28 Dec 2026, above).
     assert [n for _, n, _ in tabs(admin.get("/sns/admin/orders").text)][1:] == ["Party Orders India"]
 
