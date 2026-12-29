@@ -21,8 +21,10 @@ Overview (sft/admin), and the Download report's "Meta campaigns" rows.
 
 from __future__ import annotations
 
+import asyncio
+
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -86,6 +88,8 @@ class AdSetRow(Row):
     impressions: int = 0
     reach: int = 0
     link_clicks: int = 0
+    # When it ran: (first day, last day) of each unbroken run of days with spend.
+    runs: list[tuple[date, date]] = field(default_factory=list)
 
     @property
     def ctr(self) -> float | None:
@@ -104,6 +108,8 @@ class Table:
     # sets by its name; None: not asked for, or Meta could not be read.
     leads: list[Lead] = field(default_factory=list)
     adsets: dict[str, list[AdSetRow]] | None = None
+    # The first and last day of the ad sets' timeline; None: not known, no timeline.
+    span: tuple[date, date] | None = None
     # Meta's ad -> ad set list is not known: no lead can be put on an ad set.
     adset_map_missing: bool = False
     total: Row = field(default_factory=lambda: Row("All leads", False))
@@ -122,6 +128,12 @@ class Table:
             return ""
         return self.as_of.astimezone(ZoneInfo(settings.report_timezone)).strftime("%I:%M %p").lstrip("0")
 
+    def place(self, run: tuple[date, date]) -> tuple[float, float]:
+        """Where a run sits on the timeline: its left edge and width, in %."""
+        start, end = self.span or run
+        days = (end - start).days + 1
+        return 100 * (run[0] - start).days / days, 100 * ((run[1] - run[0]).days + 1) / days
+
     @property
     def own(self) -> list[Row]:
         """This business's own campaigns, largest spend first."""
@@ -138,6 +150,17 @@ class Table:
         if self.ad_total.conversations is None:
             return None
         return self.ad_total.conversations - self.ad_total.leads
+
+
+def runs(days: list[date]) -> list[tuple[date, date]]:
+    """Days in order as unbroken runs: (first, last) of each."""
+    out: list[tuple[date, date]] = []
+    for day in days:
+        if out and day - out[-1][1] == timedelta(days=1):
+            out[-1] = (out[-1][0], day)
+        else:
+            out.append((day, day))
+    return out
 
 
 def row_of(lead: Lead, ad_map: dict[str, str], own) -> tuple[str, str]:
@@ -203,12 +226,17 @@ async def add_adsets(table: Table, first, last, rules: str | None = None, *, fre
     """Put each campaign's ad sets on the table (Table.adsets): Meta's figures
     for the same dates next to the leads each one brought, matched by the ad
     their first message carried, as the campaigns are."""
-    found = await ad_spend.adsets(first, last, rules, fresh=fresh)
+    found, days = await asyncio.gather(ad_spend.adsets(first, last, rules, fresh=fresh),
+                                       ad_spend.adset_days(first, last, rules, fresh=fresh))
     if found is None:
         return
+    every = [d for spent in (days or {}).values() for d in spent]
+    if every:       # the dates asked for; a range open at an end stops where the ads do
+        table.span = (min(first or min(every), min(every)), max(every))
     ad_map = await ad_spend.ad_adsets()
     by_id = {a.id: AdSetRow(a.name, True, a.spend, a.conversations, a.form_leads, impressions=a.impressions,
-                            reach=a.reach, link_clicks=a.link_clicks) for a in found}
+                            reach=a.reach, link_clicks=a.link_clicks, runs=runs((days or {}).get(a.id, [])))
+             for a in found}
     for lead in table.leads:
         row = by_id.get(ad_map.get(lead.ad_id or "", ""))
         if row is not None:

@@ -4,7 +4,7 @@ brought, on the SMO dashboards, the SFT Overview and the Download report."""
 from __future__ import annotations
 
 import io
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -241,6 +241,9 @@ async def test_ad_sets_split_each_campaigns_figures(monkeypatch):
         return {"a1": "s1", "a2": "s2"}
     monkeypatch.setattr(ad_spend, "adsets", adsets)
     monkeypatch.setattr(ad_spend, "ad_adsets", ad_adsets)
+    async def adset_days(*a, **k):
+        return {"s1": [date(2026, 12, d) for d in (1, 2, 3, 7, 8, 9, 10)], "s2": [date(2026, 12, 6)]}
+    monkeypatch.setattr(ad_spend, "adset_days", adset_days)
     L = ad_report.Lead
     t = ad_report.build(spend(("C1", "100", 9, 0), ("C2", "5", 1, 0)),
                         {"a1": "C1", "a2": "C1", "old": "C1"},
@@ -256,6 +259,15 @@ async def test_ad_sets_split_each_campaigns_figures(monkeypatch):
     macro = templates.env.get_template("admin/_meta_campaigns.html").module.cards
     html = str(macro(t, lambda v: f"${v:.2f}"))
     assert html.count("data-adset=") == 3 and "Never ran" not in html
+    # The timeline: 10 days, one bar per unbroken run.
+    assert t.span == (date(2026, 12, 1), date(2026, 12, 10))
+    assert nepali.runs == [(date(2026, 12, 1), date(2026, 12, 3)), (date(2026, 12, 7), date(2026, 12, 10))]
+    assert t.place(nepali.runs[1]) == (60, 40)
+    assert "left: 60.00%; width: 40.00%" in html and "Ran 01 Dec to 03 Dec, 07 Dec to 10 Dec" in html
+    assert html.count("data-adset-bar=") == 3 and html.count("data-adset-timeline") == 3
+    t.span = None                                             # days not read: no timeline, bars stay
+    bare = str(macro(t, lambda v: f"${v:.2f}"))
+    assert "data-adset-timeline" not in bare and bare.count("data-adset-bar=") == 3
     unknown = html.split("data-adset-unknown", 1)[1].split("</tr>", 1)[0]
     assert ">1</td>" in unknown                               # the lead whose ad has no ad set
     # Meta refused the ad sets: the campaigns still show, and it says so.

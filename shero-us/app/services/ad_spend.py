@@ -296,6 +296,40 @@ async def adsets(first: date | None, last: date | None, rules: str | None = None
     return found
 
 
+async def adset_days(first: date | None, last: date | None, rules: str | None = None, *,
+                     fresh: bool = False) -> dict[str, list[date]] | None:
+    """ad set id -> the days (Meta's) it spent on in the dates, in order: the
+    timeline of when each ran. Cached as spend() is. None: not set up, or
+    Meta could not be read (the timeline is then left out)."""
+    if not configured():
+        return None
+    account = _account()
+    today = datetime.now(ZoneInfo(settings.report_timezone)).date()
+    rules = rules if rules is not None else settings.meta_ads_campaign_match
+    key = ("adset_days", tenants.current().key, account, rules, first, last)
+    hit = _cache.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return hit[1]  # type: ignore[return-value]
+    params = {"level": "adset", "fields": "campaign_name,adset_id,spend", "time_increment": "1", "limit": "500"}
+    if first is None and last is None:
+        params["date_preset"] = "maximum"
+    else:
+        params["time_range"] = json.dumps({"since": (first or date(2015, 1, 1)).isoformat(),
+                                           "until": min(last or today, today).isoformat()})
+    days: dict[str, set[date]] = {}
+    try:
+        for r in await _fetch(account, params):
+            if (r.get("adset_id") and r.get("date_start") and Decimal(str(r.get("spend") or "0")) > 0
+                    and matches(r.get("campaign_name") or "", rules)):
+                days.setdefault(str(r["adset_id"]), set()).add(date.fromisoformat(r["date_start"]))
+    except Exception as exc:  # no timeline; the rest of the page still loads
+        log.warning("adset_days_failed", account=account, error=str(exc)[:300])
+        return None
+    found = {k: sorted(v) for k, v in days.items()}
+    _cache[key] = (time.monotonic(), found)  # type: ignore[assignment]
+    return found
+
+
 async def ad_adsets() -> dict[str, str]:
     """Every ad in the account as its ad set's id: kept with ad_campaigns()'s
     list (one ask of Meta gives both). Empty when it is not known."""
