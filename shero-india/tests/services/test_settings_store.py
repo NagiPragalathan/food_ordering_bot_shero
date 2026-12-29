@@ -223,6 +223,9 @@ def test_every_grouped_field_is_editable():
                       "BOT_REPLY_TRIGGER", "BOT_TRIGGER_KEYWORDS", "BOT_WELCOME_MENU",
                       "ORDER_ALERT_NUMBERS", "ASK_CUSTOMER_EMAIL", "TEST_PAYMENTS",
                       "INTEGRATION_API_KEY",             # the Integration API card
+                      # Party Orders' Settings tab, the Google Ads card
+                      "GOOGLE_ADS_CUSTOMER_ID", "GOOGLE_ADS_LOGIN_CUSTOMER_ID",
+                      "GOOGLE_ADS_CAMPAIGN_MATCH", "GOOGLE_ADS_CREDENTIALS_JSON",
                       "SFT_PLATFORM_WEBHOOK_SECRET"}     # SFT Settings' course platform card
 
 
@@ -233,7 +236,7 @@ def test_every_editable_key_is_a_real_setting():
 
 
 def test_credentials_are_marked_secret():
-    for key in ("ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN"):
+    for key in ("ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN", "GOOGLE_ADS_CREDENTIALS_JSON"):
         assert EDITABLE_KEYS[key][1] is True, f"{key} should be stored encrypted"
 
 

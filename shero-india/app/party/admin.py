@@ -81,7 +81,8 @@ from app.party import content as c
 from app.party import wa_templates
 from app.party import crm as party_crm
 from app.party.config import MODES, PartyConfigError
-from app.services import customer_admin, media, media_thumbs, promotions
+from app.services import (customer_admin, google_ads, media, media_thumbs, promotions,
+                          settings_store)
 from app.sft import periods
 
 log = get_logger(__name__)
@@ -266,6 +267,35 @@ def ad_spend(cfg, first: date | None, last: date | None) -> dict:
             "entered": sorted(cfg.ad_spend.items(), reverse=True)}
 
 
+async def google_ads_cards(first: date | None, last: date | None, today: date,
+                           funnel: dict) -> dict | None:
+    """Google Ads' live figures for the dates, beside the party orders started
+    in them. None when Google Ads is not connected. The orders and revenue are
+    of every lead started in the dates, whichever way it came: nothing on a
+    WhatsApp chat says which ad was clicked."""
+    found = await google_ads.report(first, last, today)
+    if found is None:
+        return None
+    # An ad account in another currency: its own code, and nothing divided
+    # into rupees.
+    same = not found.currency or found.currency == settings.currency
+
+    def money(amount) -> str:
+        return rules.show(amount) if same else f"{found.currency} {amount:,.2f}"
+
+    def each(count) -> str:
+        return money(found.spend / Decimal(str(count))) if count and found.spend else "—"
+
+    return {
+        "report": found, "error": found.error, "money": money, "spend": money(found.spend),
+        "other": money(found.other) if found.other else "",
+        "per_click": each(found.clicks), "per_lead": each(funnel["leads"]),
+        "per_order": each(funnel["paid"]),
+        "roas": (f"{Decimal(funnel['takings']) / found.spend:.2f}x"
+                 if same and found.spend else "—"),
+        "takings": rules.show(funnel["takings"])}
+
+
 async def _count(session, *conditions) -> int:
     return await session.scalar(
         select(func.count()).select_from(PartyOrder).where(*conditions)) or 0
@@ -402,6 +432,9 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                 PartyOrder.event_date >= today,
                 PartyOrder.event_date <= today + timedelta(days=UPCOMING_DAYS))
             .order_by(PartyOrder.event_date, PartyOrder.serving_time).limit(10))).scalars().all()
+        # The funnel row (the owner's flow image): counted on the orders
+        # started between the same dates, whatever the dates count by.
+        funnel = await reports.funnel(session, first, last, cfg.tz)
         context.update(
             waiting=waiting, waiting_total=await _count(
                 session, open_, PartyOrder.needs_executive.is_(True)),
@@ -417,10 +450,11 @@ async def party_page(request: Request, tab: str = "", order: str = "", view: str
                 "revenue": rules.show(revenue),
                 "discount": rules.show(discount),
             },
-            # The funnel row (the owner's flow image): counted on the orders
-            # started between the same dates, whatever the dates count by.
-            funnel=await reports.funnel(session, first, last, cfg.tz),
-            # Google Ads spend typed in by hand: admins only, never an executive.
+            funnel=funnel,
+            # Google Ads spend, live when connected, else typed in by hand:
+            # admins only, never an executive.
+            gads=(await google_ads_cards(first, last, today, funnel)
+                  if current_user.is_admin else None),
             ads=ad_spend(cfg, first, last) if current_user.is_admin else None)
     elif tab == "nudges":
         context.update(await _nudges_context(request, session, cfg, part, status=status,
@@ -699,6 +733,57 @@ async def save_ad_spend(request: Request, session: AsyncSession = Depends(get_se
     shown = date.fromisoformat(f"{month}-01").strftime("%b %Y")
     return redirect(back, flash=("success", f"Saved the Google Ads spend for {shown}."
                                  if amount > 0 else f"Removed the Google Ads spend for {shown}."))
+
+
+@router.post("/google-ads", name="admin_party_google_ads")
+async def save_google_ads(request: Request, session: AsyncSession = Depends(get_session),
+                          current_user: AdminUser = Depends(require_admin)):
+    """Connect Google Ads: save the account and credentials, then read the
+    last 30 days once to say whether it works. "Disconnect" clears them."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Admins only")
+    form = await request.form()
+    back = _url(request, tab="settings")
+    # The credentials first: with no encryption key they are refused, and then
+    # nothing else is saved either.
+    keys = ("GOOGLE_ADS_CREDENTIALS_JSON", "GOOGLE_ADS_CUSTOMER_ID",
+            "GOOGLE_ADS_LOGIN_CUSTOMER_ID", "GOOGLE_ADS_CAMPAIGN_MATCH")
+    if form.get("disconnect") == "1":
+        await settings_store.save_many(session, dict.fromkeys(keys, ""), allow_blank=set(keys),
+                                       updated_by=current_user.email)
+        google_ads.clear_cache()
+        return redirect(back, flash=("success", "Google Ads is disconnected."))
+
+    account = google_ads.customer_id(str(form.get("customer_id") or ""))
+    typed_manager = str(form.get("login_customer_id") or "").strip()
+    manager = google_ads.customer_id(typed_manager)
+    pasted = str(form.get("credentials") or "").strip()
+    try:
+        if not account or (typed_manager and not manager):
+            raise ValueError("a Google Ads customer ID has 10 digits, like 123-456-7890.")
+        if pasted:
+            google_ads.credentials(pasted)
+        elif not settings.google_ads_credentials_json:
+            raise ValueError("paste the credentials JSON.")
+        await settings_store.save_many(session, dict(zip(keys, (
+            pasted, account, manager,
+            " ".join(str(form.get("campaign_match") or "").split())))), updated_by=current_user.email)
+    except (ValueError, google_ads.GoogleAdsError, settings_store.SecretsUnavailable) as exc:
+        return redirect(back, flash=("error", f"Not saved: {exc}"))
+    # Before Google is asked: SQLite has one writer, and until this is
+    # committed every other write (messages, orders) waits for Google's answer.
+    await session.commit()
+    google_ads.clear_cache()
+    log.info("party_google_ads_saved", account=account, by=current_user.email)
+    today = rules.today(await config.load(session))
+    found = await google_ads.report(today - timedelta(days=29), today, today)
+    if found is None or found.error:
+        return redirect(back, flash=("error", "Saved, but Google Ads cannot be read yet. "
+                                              f"{found.error if found else ''}"))
+    count = len(found.campaigns)
+    return redirect(back, flash=("success", f"Google Ads is connected: {count} "
+                                            f"campaign{'' if count == 1 else 's'} ran in the "
+                                            "last 30 days."))
 
 
 def _nudge_range(request: Request, cfg) -> periods.Range:

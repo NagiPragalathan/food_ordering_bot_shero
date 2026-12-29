@@ -179,6 +179,17 @@ class Settings(BaseSettings):
     meta_capi_dataset_id: str = ""
     meta_capi_test_code: str = ""
 
+    # --- Google Ads spend on Party Orders' dashboard (app/services/google_ads.py) ---
+    # Set on Party Orders' Settings tab, or here (DST_ for India). The ad
+    # account's customer ID, the manager account's when access comes through
+    # one, words in the names of the campaigns that count (comma-separated;
+    # empty: all), and the credentials file's JSON on one line.
+    google_ads_customer_id: str = ""
+    google_ads_login_customer_id: str = ""
+    google_ads_campaign_match: str = ""
+    google_ads_credentials_json: str = ""
+    google_ads_api_version: str = "v26"
+
     # --- Shero Training course platform (Shero Food Training, Shero US) -------
     # The secret its payment webhook checks (x-webhook-secret), from Shero.
     # Pasted on SFT's Settings page; empty: no course accounts are made.
