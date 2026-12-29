@@ -559,6 +559,25 @@ open time means the day runs past midnight (`18:00` to `01:00`).
 (for example the ordering page header before an address is chosen). Saving a
 kitchen also updates its Zoho Vendor when Zoho is connected.
 
+### Dishes at this kitchen
+
+At the bottom of an existing kitchen's page (the **Dishes at this kitchen ↓**
+link in the summary jumps there). It lists every dish, grouped by cuisine and
+section, and shows what a customer of **this** kitchen can order:
+
+| Status | Meaning |
+|---|---|
+| **OFF at this kitchen** | Switched off for this kitchen only by Shero USA's system (`PUT /ops/kitchens/{code}/menu` or `.../menu/{sku}`). Shows when it was switched off. Other kitchens still sell it. |
+| **OFF everywhere** | The dish's own switch is off (`PUT /ops/menu/{sku}`, or the Menu page). No kitchen sells it. |
+| **ON** | Customers of this kitchen can order it. |
+
+Filters (Off at this kitchen, Off everywhere, On, All) and a search box narrow
+the list. It opens on **Off at this kitchen** when any dish is off here.
+The section is read-only: Shero USA's system makes the changes, so the two
+never disagree. It's hidden in SMO India's Shero POS mode, where the POS's
+stock decides instead. Code: `services/kitchen_dishes.by_section`,
+`templates/admin/_kitchen_dishes.html`.
+
 ### When the kitchen hears about an order
 
 New paid orders notify the assigned kitchen immediately using its **Kitchen WhatsApp** number and the `shero_kitchen_order` template: the order code, delivery slot, kitchen and dishes with quantities. The partner never gets the customer's name, number or address, nor the amount (Shero arranges the delivery). Approve this template in Gallabox so notifications reach partners outside an active chat window; until it is approved, the kitchen gets the team's `shero_new_order_alert` with the customer, amount and address shown as "-".
