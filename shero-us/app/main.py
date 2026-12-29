@@ -9,6 +9,7 @@ finishes handing over access.
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from app.api.routes import (cron, health, integration, integration_crm, media_th
                             order_addresses, order_web, receipts, pay, webhooks_gallabox,
                             webhooks_razorpay, webhooks_shadowfax, webhooks_stripe)
 from app.core.http_cache import ImmutableStaticFiles
-from app import connector, connector_oauth
+from app import connector, connector_gallabox, connector_oauth
 from app.core import guards, tenants
 from app.core.config import settings
 from app.core.exceptions import IntegrationError, SheroError
@@ -50,6 +51,9 @@ log = get_logger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 # The read-only MCP connector at /mcp, for Claude and other MCP clients.
 MCP = connector.Server()
+# The Gallabox-only one, a private link per person (app/connector_gallabox.py).
+GALLABOX_MCP = connector_gallabox.Server()
+logging.getLogger("uvicorn.access").addFilter(connector_gallabox.HideLinks())
 
 DESCRIPTION = """
 WhatsApp ordering bot for Shero Home Food.
@@ -94,7 +98,7 @@ async def lifespan(app: FastAPI):
         log.info("scheduler_disabled_on_this_instance")
 
     # The MCP connector's session manager (app/connector.py), for the app's life.
-    async with MCP.running():
+    async with MCP.running(), GALLABOX_MCP.running():
         yield
 
     shutdown_scheduler()
@@ -139,6 +143,7 @@ async def _fresh_settings(request, call_next):
 app.add_middleware(guards.CrossSiteGuard)
 # /mcp: the MCP connector, behind its own bearer tokens (app/connector.py).
 app.add_middleware(connector.Connector, server=MCP)
+app.add_middleware(connector_gallabox.Door, server=GALLABOX_MCP)
 app.add_middleware(tenants.TenantPathMiddleware)
 
 app.include_router(health.router)
