@@ -6,7 +6,12 @@ the SMO US "Whole US business" row reads, on this business's own rules.
   (metrics.paid_in), so the two never disagree.
 - Of the booked: where each one is now (paid, not sent to the kitchen yet;
   sent to the kitchen; out for delivery; delivered; cancelled or refunded).
-- Revenue: what the booked orders kept (total minus any part refund).
+- Revenue: what the orders delivered in the dates kept (total minus any part
+  refund), on the day delivered, whenever they were paid (owner, 31 Dec 2026:
+  "revenue supposed to show based on the delivered date"; metrics.revenue_in).
+  A paid order that was cancelled or is still on its way is not revenue.
+- Booked value: what the booked orders kept, on the day paid: the average
+  order and the new and repeat orders' amounts.
 - Not paid: placed in the dates and never paid (link sent, expired or the
   order cancelled before paying), never in orders or revenue.
 - New or existing customer: the customer had a real paid order before this
@@ -63,7 +68,15 @@ def phone10(raw: str | None) -> str:
 @dataclass
 class Figures:
     booked: int = 0
+    booked_value: Decimal = ZERO       # what the booked orders kept
+    # Revenue: the orders delivered in the dates, whenever they were paid.
     revenue: Decimal = ZERO
+    revenue_orders: int = 0
+    revenue_refunded: Decimal = ZERO   # the part refunds, fees and tax of those orders
+    revenue_fees: Decimal = ZERO
+    revenue_tax: Decimal = ZERO
+    earlier_orders: int = 0            # of them, those paid outside these dates
+    earlier_revenue: Decimal = ZERO
     discount: Decimal = ZERO
     delivery_fees: Decimal = ZERO
     tax: Decimal = ZERO
@@ -72,7 +85,7 @@ class Figures:
     refunded: Decimal = ZERO
     new_customers: int = 0
     existing_customers: int = 0
-    new_revenue: Decimal = ZERO        # booked orders' revenue, first paid orders
+    new_revenue: Decimal = ZERO        # booked orders' value, first paid orders
     existing_revenue: Decimal = ZERO
     now_at: dict = field(default_factory=lambda: {key: 0 for key, _, _ in NOW_AT})
     unpaid: int = 0
@@ -90,8 +103,14 @@ class Figures:
         return self.now_at["waiting"] + self.now_at["kitchen"] + self.now_at["on_the_way"]
 
     @property
+    def booked_not_revenue(self) -> Decimal:
+        """Booked in the dates and not delivered in them: cancelled, or still to
+        be delivered. booked_value - this + earlier_revenue = revenue."""
+        return self.booked_value - (self.revenue - self.earlier_revenue)
+
+    @property
     def average(self) -> Decimal | None:
-        return (self.revenue / self.booked).quantize(Decimal("0.01")) if self.booked else None
+        return (self.booked_value / self.booked).quantize(Decimal("0.01")) if self.booked else None
 
     @property
     def kitchen_median(self) -> int | None:
@@ -108,6 +127,7 @@ class Booked:
     figures: Figures
     orders: list = field(default_factory=list)       # [{order, customer, now_at, kitchen_minutes, type}]
     attention: list = field(default_factory=list)    # [{order, kind, text}]
+    delivered: list = field(default_factory=list)    # the revenue's orders: [{order, revenue, day, cuisine}]
 
 
 def now_at(order: Order) -> str:
@@ -137,7 +157,7 @@ async def load(session, rng: periods.Range, now: datetime | None = None) -> Book
     for o, c in found:
         f.booked += 1
         refund = Decimal(o.refund_amount or 0)
-        f.revenue += Decimal(o.total or 0) - refund
+        f.booked_value += Decimal(o.total or 0) - refund
         f.refunded += refund
         f.discount += Decimal(o.discount or 0)
         f.delivery_fees += Decimal(o.delivery_fee or 0) + Decimal(o.extra_fees or 0)
@@ -175,6 +195,24 @@ async def load(session, rng: periods.Range, now: datetime | None = None) -> Book
             out.attention.append({"order": o, "kind": "overdue",
                                   "text": "Paid, not marked delivered after its slot"
                                   + (f" (courier: {courier})" if courier else "")})
+    # Revenue: delivered in these dates, whenever paid.
+    booked_ids = {o.id for o, _ in found}
+    rev_rng = metrics.revenue_range(rng)
+    for o, when in (await session.execute(
+            select(Order, metrics.revenue_day()).where(*metrics.revenue_in(rng))
+            .order_by(metrics.revenue_day()))).all():
+        refund = Decimal(o.refund_amount or 0)
+        kept = Decimal(o.total or 0) - refund
+        f.revenue_orders += 1
+        f.revenue += kept
+        f.revenue_refunded += refund
+        f.revenue_fees += Decimal(o.delivery_fee or 0) + Decimal(o.extra_fees or 0)
+        f.revenue_tax += Decimal(o.tax or 0)
+        if o.id not in booked_ids:
+            f.earlier_orders += 1
+            f.earlier_revenue += kept
+        out.delivered.append({"order": o, "revenue": kept,
+                              "day": rev_rng.day_of(when) if when is not None else None})
     # Placed in these dates and never paid.
     unpaid = (await session.execute(
         select(Order.total).where(
@@ -183,15 +221,15 @@ async def load(session, rng: periods.Range, now: datetime | None = None) -> Book
             *rng.where(Order.created_at)))).scalars().all()
     f.unpaid = len(unpaid)
     f.unpaid_total = sum((Decimal(t or 0) for t in unpaid), ZERO)
-    # Each booked order's cuisine: the menu tab of most of its dishes (by amount).
-    ids = {str(line.get("retailer_id")) for row in out.orders for line in (row["order"].items or [])
+    # Each delivered order's cuisine: the menu tab of most of its dishes (by amount).
+    ids = {str(line.get("retailer_id")) for row in out.delivered for line in (row["order"].items or [])
            if line.get("retailer_id")}
     tabs = dict((await session.execute(
         select(MenuItem.retailer_id, Cuisine.name)
         .join(Category, Category.id == MenuItem.category_id)
         .join(Cuisine, Cuisine.id == Category.cuisine_id)
         .where(MenuItem.retailer_id.in_(ids)))).all()) if ids else {}
-    for row in out.orders:
+    for row in out.delivered:
         row["cuisine"] = cuisine_of(row["order"].items or [], tabs)
     return out
 
@@ -221,9 +259,10 @@ def combined(booked: Booked, first, last):
     """The booked orders in the shape the Dashboard's performance modules
     read (all_orders.Combined), on this business's rules: every order here is
     a paid order (booked); "completed" is delivered, "open" still on its way,
-    "cancelled" cancelled or refunded after paying; revenue is what every
-    booked order kept (the KPI row's Revenue), new and existing as booked.
-    Days are the day paid, this business's time."""
+    "cancelled" cancelled or refunded after paying, new and existing as
+    booked, on the day paid. Revenue, per day and per cuisine too, is the KPI
+    row's: the orders delivered in the dates, on the day delivered. This
+    business's time."""
     from datetime import timedelta as _td
 
     from app.services import all_orders
@@ -238,14 +277,15 @@ def combined(booked: Booked, first, last):
     cuisines: dict[str, list] = {}
     per_day: dict = {}
     for row in booked.orders:
+        d = per_day.setdefault(row["day"], all_orders.Figures())
+        d.orders += 1
+        if row["now_at"] == "delivered":
+            d.completed += 1
+    for row in booked.delivered:
         c = cuisines.setdefault(row["cuisine"], [0, ZERO])
         c[0] += 1
         c[1] += row["revenue"]
-        d = per_day.setdefault(row["day"], all_orders.Figures())
-        d.orders += 1
-        d.revenue += row["revenue"]
-        if row["now_at"] == "delivered":
-            d.completed += 1
+        per_day.setdefault(row["day"], all_orders.Figures()).revenue += row["revenue"]
     by_cuisine = [{"cuisine": k, "orders": v[0], "revenue": v[1].quantize(Decimal("0.01"))}
                   for k, v in cuisines.items()]
     days = []

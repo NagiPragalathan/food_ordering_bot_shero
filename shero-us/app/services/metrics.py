@@ -15,7 +15,9 @@ The meanings, once:
     settings.order_timezone (US Eastern), as the shero.us website's Order
     Management counts them. Paid but not delivered yet is "awaiting
     delivery"; never paid is "unpaid".
-  - "paid" (SMO India): real paid orders on the day paid.
+  - "paid" (SMO India): real paid orders on the day paid. Its revenue is
+    still earned on delivery (settings.revenue_basis; owner, 31 Dec 2026): the
+    delivered orders' money on the day delivered, whenever they were paid.
   Either way no test-page payments, and revenue is what was kept after part
   refunds. Owner, 16 Dec 2026: revenue is earned on delivery, so the
   Dashboard counts as the website does.
@@ -103,6 +105,33 @@ def delivery_day():
     return func.coalesce(Order.delivered_at, Order.slot_starts_at)
 
 
+def revenue_on_delivery() -> bool:
+    """Revenue counts on the day delivered, whatever day the orders count on."""
+    return on_delivery() or settings.revenue_basis == "delivered"
+
+
+def delivered() -> list:
+    """A real paid order that was delivered (whenever)."""
+    return [*real_paid(), Order.stage == str(OrderStage.DELIVERED)]
+
+
+def revenue_day():
+    """The day an order's revenue counts on."""
+    return delivery_day() if revenue_on_delivery() else paid_on()
+
+
+def revenue_range(rng: periods.Range) -> periods.Range:
+    """The range's days in the timezone revenue is counted in."""
+    return periods.in_zone(rng, settings.order_timezone if revenue_on_delivery() else rng.tz)
+
+
+def revenue_in(rng: periods.Range) -> list:
+    """The orders the range's revenue counts."""
+    if not revenue_on_delivery():
+        return paid_in(rng)
+    return [*delivered(), *revenue_range(rng).where(delivery_day())]
+
+
 def order_day():
     """The day an order counts on, by this business's order basis."""
     return delivery_day() if on_delivery() else paid_on()
@@ -116,7 +145,7 @@ def order_range(rng: periods.Range) -> periods.Range:
 def done() -> list:
     """An order that counts in orders and revenue (whenever): a real paid
     order, and on the delivery basis one that was delivered."""
-    return [*real_paid(), Order.stage == str(OrderStage.DELIVERED)] if on_delivery() else real_paid()
+    return delivered() if on_delivery() else real_paid()
 
 
 def orders_in(rng: periods.Range) -> list:
@@ -199,7 +228,8 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     joined = joined_in(rng)
 
     paid_orders = await session.scalar(select(func.count(Order.id)).where(*orders))
-    revenue = await session.scalar(select(kept()).where(*orders))
+    revenue_orders, revenue = (await session.execute(
+        select(func.count(Order.id), kept()).where(*revenue_in(rng)))).one()
     # On the day paid, whatever the order basis (the API's paid_orders).
     booked, booked_revenue = (await session.execute(
         select(func.count(Order.id), kept()).where(*paid))).one()
@@ -210,7 +240,7 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
     discount = await session.scalar(select(func.coalesce(func.sum(Order.discount), 0)).where(*orders))
     # The same 30 local days, counted the same way, as the "Last 30 days" range.
     last_30 = periods.resolve("30", tz=settings.report_timezone)
-    revenue_30d = await session.scalar(select(kept()).where(*orders_in(last_30)))
+    revenue_30d = await session.scalar(select(kept()).where(*revenue_in(last_30)))
     # Not in the figures above, so nothing is hidden: paid and waiting to be
     # delivered, and placed but never paid.
     awaiting = unpaid = None
@@ -305,6 +335,13 @@ async def summary(session: AsyncSession, rng: periods.Range, by: str, *,
         stats={
             "paid_orders": int(paid_orders or 0),
             "revenue": Decimal(revenue or 0),
+            # The orders that revenue is from (not paid_orders where revenue
+            # counts on delivery and orders on the day paid: SMO India).
+            "revenue_orders": int(revenue_orders or 0),
+            "revenue_on_delivery": revenue_on_delivery(),
+            # Per order counted, over those same orders' money.
+            "average_order": (Decimal(revenue or 0) if on_delivery() else Decimal(booked_revenue or 0))
+            / paid_orders if paid_orders else None,
             "discount": Decimal(discount or 0),
             "revenue_30d": Decimal(revenue_30d or 0),
             "refunded": Decimal(refunded or 0),
@@ -354,7 +391,8 @@ async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
     # paid_orders / paid_revenue: on the day paid (the business's own days),
     # whatever the order basis: what readers of the list have always had.
     # completed_orders / revenue: on the order basis (SMO US: delivered, on
-    # the delivery day in US Eastern), the Dashboard's own figures.
+    # the delivery day in US Eastern), the Dashboard's own figures. revenue is
+    # on the day delivered in SMO India too (revenue_in).
     # total_leads: with the uploaded people where they count (counts_uploaded).
     days = {d: {"day": d, "leads": 0, "food_leads": 0, "total_leads": 0, "paid_orders": 0, "paid_revenue": Decimal(0),
                 "completed_orders": 0, "revenue": Decimal(0)}
@@ -370,12 +408,15 @@ async def daily(session: AsyncSession, rng: periods.Range) -> list[dict]:
             row = days.get(rng.day_of(created))
             if row is not None:
                 row["total_leads"] += 1
-    ord_rng = order_range(rng)
-    for when, total, refund in await session.execute(
-            select(order_day(), Order.total, Order.refund_amount).where(*orders_in(rng))):
+    ord_rng, rev_rng = order_range(rng), revenue_range(rng)
+    for (when,) in await session.execute(select(order_day()).where(*orders_in(rng))):
         row = days.get(ord_rng.day_of(when))
         if row is not None:
             row["completed_orders"] += 1
+    for when, total, refund in await session.execute(
+            select(revenue_day(), Order.total, Order.refund_amount).where(*revenue_in(rng))):
+        row = days.get(rev_rng.day_of(when))
+        if row is not None:
             row["revenue"] += Decimal(total or 0) - Decimal(refund or 0)
     for when, total, refund in await session.execute(
             select(paid_on(), Order.total, Order.refund_amount).where(*paid_in(rng))):

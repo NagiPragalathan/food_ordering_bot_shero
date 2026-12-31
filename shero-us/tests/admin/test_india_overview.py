@@ -69,9 +69,9 @@ def test_india_modules_add_up_to_its_kpis(admin, december):  # noqa: F811
     assert sum(int(n) for n in re.findall(r'<b class="tabular-nums">(\d+)</b>', mix)) == 2
     assert "booked order" in mix
     total = block.split("data-day-wise", 1)[1].split("data-total-row", 1)[1].split("</tr>", 1)[0]
-    assert ">2<" in total and ">1<" in total and "₹502.00" in total       # booked, delivered, 240 + 262
+    assert ">2<" in total and ">1<" in total and "₹240.00" in total       # booked, delivered, the delivered one's
     cuisines = block.split("data-cuisine-contribution", 1)[1].split("data-day-wise", 1)[0]
-    assert "₹502.00" in cuisines
+    assert "₹240.00" in cuisines
 
 
 async def test_india_conversion_is_new_customers_first_orders_over_leads(admin, december, session):  # noqa: F811
@@ -148,11 +148,11 @@ async def test_india_shows_this_month_s_run_rate_whatever_the_dates(admin, decem
     from app.core.config import settings_for
     from app.services import targets
     from tests.services.test_rnr import _cell, card_of
-    # This month so far, as India counts it: 1-15 Dec of the fixture = 2 booked, Rs 502.
+    # This month so far, as India counts it: 1-15 Dec of the fixture = 2 booked, Rs 240 delivered.
     with tenants.use(tenants.DST):
         rows, _ = await dashboard._india_month_days(session, date(2026, 12, 1), date(2026, 12, 15))
         assert (sum(d["figures"].completed for d in rows), sum(d["figures"].revenue for d in rows)) == \
-            (2, Decimal("502.00"))
+            (2, Decimal("240.00"))
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     month = today.strftime("%Y-%m")
     monkeypatch.setattr(settings_for(tenants.DST), "dashboard_targets",

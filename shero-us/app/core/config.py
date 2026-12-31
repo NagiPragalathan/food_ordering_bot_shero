@@ -96,6 +96,9 @@ class Settings(BaseSettings):
     # in report_timezone.
     order_basis: Literal["paid", "delivered"] = "delivered"
     order_timezone: str = "America/New_York"
+    # The day revenue counts on: "order" = with the orders, on order_basis;
+    # "delivered" = always on the day the order was delivered.
+    revenue_basis: Literal["order", "delivered"] = "order"
     # Who takes the payment, and who carries the food.
     payment_provider: Literal["stripe", "razorpay"] = "stripe"
     delivery_provider: Literal["uber", "own"] = "uber"
@@ -641,9 +644,12 @@ class IndiaSettings(Settings):
     postal_code_digits: int = Field(default=6, ge=3, le=10)
     default_timezone: str = "Asia/Kolkata"
     report_timezone: str = "Asia/Kolkata"
-    # SMO India keeps counting orders on the day paid.
+    # SMO India keeps counting orders on the day paid; its revenue is earned
+    # on delivery (owner, 31 Dec 2026: "revenue supposed to show based on the
+    # delivered date").
     order_basis: Literal["paid", "delivered"] = "paid"
     order_timezone: str = "Asia/Kolkata"
+    revenue_basis: Literal["order", "delivered"] = "delivered"
     # Kitchen partners see the dishes, not the PPP (owner, 18 Dec 2026).
     kitchen_alert_ppp: bool = False
     payment_provider: Literal["stripe", "razorpay"] = "razorpay"

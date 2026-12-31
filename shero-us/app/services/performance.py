@@ -161,7 +161,8 @@ def days(combined: Combined, leads_by_day: dict[date, int] | None,
         booked, delivered = (f.orders, f.completed) if f else (0, 0)
         revenue = f.revenue if f else ZERO
         steps = (steps_by_day or {}).get(day, {}) if steps_by_day is not None else None
-        if not (booked or delivered or leads or spend or any((steps or {}).values())):
+        # revenue alone: an order paid on an earlier day, delivered on this one.
+        if not (booked or delivered or revenue or leads or spend or any((steps or {}).values())):
             continue
         out.append({"day": day, "spend": spend, "leads": leads, "steps": steps,
                     "cpl": ratio(spend, cpl_leads) if spend and cpl_leads else None,

@@ -497,13 +497,15 @@ async def report(date_range: str | None = Query(None, alias="range"),
         # US: delivered, on the delivery day, US Eastern).
         "order_basis": st["order_basis"], "orders_timezone": st["order_timezone"],
         "completed_orders": st["paid_orders"],
+        # The orders "revenue" is from: delivered in the range, whenever paid.
+        "revenue_orders": st["revenue_orders"],
         "paid_revenue": _money(st["booked_revenue"]),
         "awaiting_delivery": ({"orders": st["awaiting_orders"], "total": _money(st["awaiting_total"])}
                               if delivered else None),
         "unpaid": ({"orders": st["unpaid_orders"], "total": _money(st["unpaid_total"])}
                    if delivered else None),
         "paid_orders": st["booked_orders"], "revenue": _money(st["revenue"]),
-        "average_order": _money(st["revenue"] / st["paid_orders"]) if st["paid_orders"] else None,  # completed
+        "average_order": _money(st["average_order"]),  # per completed order
         "discounts": _money(st["discount"]),
         "refunded": _money(st["refunded"]), "refunded_orders": st["refunded_orders"],
         "converted": st["converted"],
@@ -548,10 +550,14 @@ async def report(date_range: str | None = Query(None, alias="range"),
             "unpaid": "Placed in the range (US Eastern) and never paid; never counted",
             "revenue": ("What the completed orders kept: total minus any part refund, on the "
                         "delivery day" if delivered else
+                        "What the orders delivered in the range kept (revenue_orders of them): total "
+                        "minus any part refund, on the day delivered, whenever they were paid; "
+                        "paid_revenue is the same money on the day paid" if st["revenue_on_delivery"] else
                         "What the paid orders kept: total minus any part refund"),
             "daily": ("leads, paid_orders and paid_revenue on the business's own days (day paid); "
                       "completed_orders and revenue on the delivery day (US Eastern)" if delivered
-                      else "the business's own days"),
+                      else "the business's own days: orders on the day paid, revenue on the day delivered"
+                      if st["revenue_on_delivery"] else "the business's own days"),
             "refunded": "Money given back on real payments, on the day it went back",
             "converted": "Customers with a real paid order: by converted, those who paid in the "
                          "range whenever they came in; by lead, the range's leads who have paid",

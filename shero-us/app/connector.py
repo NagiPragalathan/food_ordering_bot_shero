@@ -198,7 +198,9 @@ def _tools() -> MCPServer:
         SMO US counts orders and revenue on DELIVERY: completed orders (paid
         and delivered) on their delivery day in US Eastern time, as the
         shero.us website does, with awaiting_delivery and unpaid beside them;
-        leads stay on Pacific days. SMO India counts orders on the day paid.
+        leads stay on Pacific days. SMO India counts orders on the day paid and
+        revenue on the day DELIVERED (revenue_orders: how many orders it is
+        from); paid_revenue is what the orders paid in the range came to.
         Use this for any "how many leads / orders / revenue" question."""
         return await _get(business, "/report", range=date_range, by=count_by,
                           **{"from": date_from, "to": date_to})

@@ -110,6 +110,10 @@ async def workbook(session: AsyncSession, rng: periods.Range, by: str, *,
     wb = Workbook()
     _summary(wb, s, zone)
     await _orders(wb, session, rng, zone)
+    if metrics.revenue_on_delivery() and not metrics.on_delivery():
+        # SMO India: revenue is from the orders delivered in the dates, not the
+        # paid ones above, so its orders get their own sheet.
+        await _orders(wb, session, rng, zone, revenue=True)
     await _repeat_customers(wb, session, rng, zone)
     await _leads(wb, session, rng, zone)
     await _refunds(wb, session, rng, zone)
@@ -139,7 +143,8 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
     basis = ("By conversion date: each sale and each step on the day it happened, "
              "whenever the lead came in") if s.by_event else \
             ("By the date leads came in (orders and revenue by "
-              + ("delivery day)" if delivered else "payment date)")
+              + ("delivery day)" if delivered else
+                 "payment date and delivery date)" if st["revenue_on_delivery"] else "payment date)")
              if rng.first or rng.last else "All time")
     made = datetime.now(zone).strftime("%Y-%m-%d %H:%M")
     for row in ([f"{tenants.current().name} report"], ["Dates", f"{rng.label} · {dates}"],
@@ -157,7 +162,8 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
     for c in range(1, 4):
         ws.cell(row=header, column=c).font, ws.cell(row=header, column=c).fill = HEAD, HEAD_FILL
 
-    avg = st["revenue"] / st["paid_orders"] if st["paid_orders"] else None
+    avg = st["average_order"]
+    by_delivery = st["revenue_on_delivery"] and not delivered      # SMO India
     orders_label = "Completed orders" if delivered else "Paid orders"
     orders_how = ("Real paid orders that were delivered, each on its delivery day (US Eastern), "
                   "as the shero.us website counts them (Orders sheet, Counted on). Test payments, "
@@ -183,8 +189,11 @@ def _summary(wb: Workbook, s: metrics.Summary, zone: ZoneInfo) -> None:
             "not counted in Leads, conversion or cost per lead")),
         (orders_label, st["paid_orders"], "int", orders_how),
         ("Revenue", _num(st["revenue"]), "money",
+         f"What the {st['revenue_orders']} order(s) delivered in these dates kept, on the day delivered, "
+         "whenever they were paid: total minus any part refund (Revenue sheet, Kept column)" if by_delivery else
          f"What the {orders_label.lower()} kept: total minus any part refund (Orders sheet, Kept column)"),
-        ("Average order", _num(avg), "money", f"Revenue / {orders_label}"),
+        ("Average order", _num(avg), "money",
+         "What the paid orders kept (Orders sheet) / Paid orders" if by_delivery else f"Revenue / {orders_label}"),
         ("Discounts given", _num(st["discount"]), "money",
          f"Coupons and loyalty the {orders_label.lower()} were given (Orders sheet, Discount column)"),
         ("Refunded", _num(st["refunded"]), "money",
@@ -259,8 +268,13 @@ def _items(items: list) -> tuple[int, str]:
     return count, ", ".join(f"{int(i.get('quantity') or 1)}× {i.get('name') or '?'}" for i in lines)
 
 
-async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo) -> None:
-    sheet = _Sheet(wb, "Orders", [
+async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone: ZoneInfo,
+                  revenue: bool = False) -> None:
+    """The orders the figures count; `revenue`: those the Revenue is from."""
+    counted, day, on_delivery = (
+        (metrics.revenue_in(rng), metrics.revenue_day(), metrics.revenue_on_delivery()) if revenue else
+        (metrics.orders_in(rng), metrics.order_day(), metrics.on_delivery()))
+    sheet = _Sheet(wb, "Revenue" if revenue else "Orders", [
         ("Order", "text", 14), ("Paid at", "when", 17), ("Customer", "text", 22),
         ("WhatsApp", "text", 16), ("Came in", "when", 17), ("Came in (group)", "text", 14),
         ("Came from", "text", 12), ("Ad", "text", 26), ("Customer's order", "text", 10),
@@ -275,8 +289,8 @@ async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone:
         select(Order, Customer, Outlet.name)
         .join(Customer, Customer.id == Order.customer_id)
         .outerjoin(Outlet, Outlet.id == Order.outlet_id)
-        .where(*metrics.orders_in(rng)).order_by(metrics.order_day(), Order.order_number))).all()
-    count_zone = ZoneInfo(metrics.order_range(rng).tz)
+        .where(*counted).order_by(day, Order.order_number))).all()
+    count_zone = ZoneInfo((metrics.revenue_range if revenue else metrics.order_range)(rng).tz)
     history = await _paid_counts(session, list({c.id for _, c, _ in rows}))
     country = locations.country_code()
     totals = {"discount": Decimal(0), "total": Decimal(0), "refund": Decimal(0), "kept": Decimal(0)}
@@ -296,7 +310,7 @@ async def _orders(wb: Workbook, session: AsyncSession, rng: periods.Range, zone:
             count, what, _num(o.dish_total), _num(o.delivery_fee), _num(o.tax),
             _num(o.discount), o.promo_code or "", _num(o.total), _num(refund) if refund else None,
             _num(kept), o.stage,
-            _local((o.delivered_at or o.slot_starts_at) if metrics.on_delivery()
+            _local((o.delivered_at or o.slot_starts_at) if on_delivery
                    else (o.paid_at or o.created_at), count_zone),
         ])
         totals["discount"] += Decimal(o.discount or 0)

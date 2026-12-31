@@ -222,16 +222,15 @@ async def _us_month_days(session, channel: str, first, today):
 
 def booked_days(days: list[dict]) -> list[dict]:
     """SMO India's day rows for the RNR card, counting booked (paid) orders as
-    its Booked Orders and Revenue cards do: every booked order, not only the
-    delivered ones (28 Dec 2026: it showed 10 delivered beside the revenue of
-    11 booked)."""
+    its Booked Orders card does; the revenue is its Revenue card's, on the day
+    delivered (owner, 31 Dec 2026)."""
     from dataclasses import replace
 
     return [{**d, "figures": replace(d["figures"], completed=d["figures"].orders)} for d in days]
 
 
 async def _india_month_days(session, first, today):
-    """SMO India this month so far day by day (paid days), for the RNR card."""
+    """SMO India this month so far day by day, for the RNR card."""
     rng = periods.resolve("custom", first.isoformat(), today.isoformat(), tz=settings.report_timezone)
     return booked_days(business_orders.combined(await business_orders.load(session, rng), first, today).by_day), None
 
@@ -429,7 +428,7 @@ async def business_block(request: Request, session: AsyncSession, rng: periods.R
     if rng.last:
         days["to"] = rng.last.isoformat()
     alerts_page = listing.Page.of(request.query_params.get("alerts_page"), 10, len(booked.attention))
-    seen = sorted(d for d in (row["day"] for row in booked.orders) if d)
+    seen = sorted(d for d in (row["day"] for row in [*booked.orders, *booked.delivered]) if d)
     first = rng.first or (seen[0] if seen else None)
     last = rng.last or (seen[-1] if seen else None)
     if first is None:
@@ -447,6 +446,7 @@ async def business_block(request: Request, session: AsyncSession, rng: periods.R
     return {"figures": booked.figures, "orders": booked.orders, "now_at": business_orders.NOW_AT,
             "perf": perf, "combined": combined,
             "orders_query": urlencode(days),
+            "revenue_query": urlencode({**days, "date": "delivery", "stage": str(OrderStage.DELIVERED)}),
             "placed_query": urlencode({**days, "date": "ordered"}),
             "leads_query": urlencode({**rng.query(), "date": "came", "origin": "messaged"}),
             "alert_rows": booked.attention[alerts_page.offset:alerts_page.offset + alerts_page.size],
@@ -461,14 +461,14 @@ def india_words(request: Request, orders_query: str, placed_query: str, f) -> di
     notes = [(str(request.url_for("admin_orders")) + "?" + placed_query + "&stage=Pending%20Payment",
               f"Not paid: {f.unpaid} placed, never paid ({locale.money(f.unpaid_total)})")] if f.unpaid else []
     if f.refunded:
-        notes.append(("", f"Part refunds taken off: {locale.money(f.refunded)}"))
+        notes.append(("", f"Part refunds on booked orders: {locale.money(f.refunded)}"))
     return {
         "links": {"open": orders + "&stage=Sent%20to%20Kitchen", "cancelled": orders + "&stage=Cancelled",
                   "new": orders, "existing": orders + "&repeat=1"},
         "words": {"mix": "Booked orders: the customer's first paid order, or ordered before (matched on the phone)",
                   "order": "booked order", "none": "No booked orders in these dates.",
-                  "cuisine": "Booked orders, by the menu tab most of each order's amount went to",
-                  "days": "Orders and revenue on the day paid (India time)"},
+                  "cuisine": "Orders delivered in these dates, by the menu tab most of each order's amount went to",
+                  "days": "Booked and Delivered: the orders paid that day; Revenue on the day delivered (India time)"},
         "open_note": f"{f.now_at['waiting']} waiting for the kitchen · {f.now_at['kitchen']} at the kitchen"
                      f" · {f.now_at['on_the_way']} out for delivery",
         "cancelled_note": f"{f.now_at['cancelled']} cancelled or refunded after paying",

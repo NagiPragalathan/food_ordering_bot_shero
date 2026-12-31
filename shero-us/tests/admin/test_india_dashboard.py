@@ -80,7 +80,8 @@ async def test_booked_delivered_and_the_rest_count_the_paid_days(session, decemb
         booked = await business_orders.load(session, rng, now=utc(2026, 12, 16, 12))
     f = booked.figures
     assert (f.booked, f.delivered, f.not_delivered) == (2, 1, 1)
-    assert f.revenue == Decimal("502")
+    assert f.booked_value == Decimal("502")
+    assert f.revenue == Decimal("240")             # the delivered one alone
     assert (f.unpaid, f.unpaid_total) == (1, Decimal("183"))
     # The customer paid in November, so DONE-1 is an existing customer's;
     # STUCK-1 is another phone's first order.
@@ -177,7 +178,7 @@ async def test_roas_and_leads_to_orders(admin, session, monkeypatch, customer, o
                              lead_source="WhatsApp", stage_timestamps={"New Enquiry": day.isoformat()}))
     await session.flush()
     await _order(session, customer, outlet, "DST-ROAS-1", paid=utc(2026, 12, 6, 6),
-                 created=utc(2026, 12, 6, 6), stage=OrderStage.DELIVERED, total="600")
+                 created=utc(2026, 12, 6, 6), delivered=utc(2026, 12, 6, 8), stage=OrderStage.DELIVERED, total="600")
     with tenants.use(tenants.DST):
         monkeypatch.setattr(settings, "meta_ads_account_id", "act_278974773282719")
         monkeypatch.setattr(settings, "meta_ads_token", "test-token-000000")

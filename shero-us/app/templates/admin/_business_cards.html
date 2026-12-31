@@ -1,7 +1,8 @@
 {# The SMO India Dashboard's KPI row (services/business_orders.py), the way
    SMO US's "Whole US business" row reads: ad spend, leads split by source,
    CPL, orders booked and delivered, and the rest. Orders count on the day
-   paid (India time), the same orders as the Dashboard's paid orders. `biz`
+   paid (India time), the same orders as the Dashboard's paid orders; revenue
+   on the day delivered (owner, 31 Dec 2026). `biz`
    comes from admin/routes/dashboard.py; the card is _us_channels.kpi. #}
 {% import "admin/_us_channels.html" as usc with context %}
 {% import "admin/_us_overview.html" as ov with context %}
@@ -13,12 +14,13 @@
 {% set f = biz.figures %}
 {% set money = locale.money %}
 {% set orders_url = url_for('admin_orders') ~ '?' ~ biz.orders_query %}
+{% set revenue_url = url_for('admin_orders') ~ '?' ~ biz.revenue_query %}
 {% set zone = biz.tz.split('/')[-1] | replace('_', ' ') %}
 <section class="mb-6" data-biz-cards>
   <div class="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
     <div>
       <h3 class="{{ group_label }} !mb-0">Orders and leads</h3>
-      <p class="mt-0.5 text-xs text-stone-500">WhatsApp bot · orders counted on the day paid, leads on the day they first messaged · {{ zone }} time (IST)</p>
+      <p class="mt-0.5 text-xs text-stone-500">WhatsApp bot · orders counted on the day paid, revenue on the day delivered, leads on the day they first messaged · {{ zone }} time (IST)</p>
     </div>
     <a href="{{ orders_url }}" data-biz-orders-link
        class="whitespace-nowrap text-xs font-semibold text-brand-700 hover:text-brand-800 focus-visible:underline">Orders →</a>
@@ -104,22 +106,27 @@
     {% set _ = cards.update({'new-orders': usc.kpi('new-orders', 'New Orders', f.new_customers,
            ('%s · %s of booked' | format(money(f.new_revenue), ov.pct(biz.perf.mix.new.share))) if f.booked else 'first paid order',
            orders_url,
-           [("Booked orders that were the customer's first paid order", f.new_customers), ('Their revenue', money(f.new_revenue)),
+           [("Booked orders that were the customer's first paid order", f.new_customers), ('What they paid', money(f.new_revenue)),
             ('Repeat orders', f.existing_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent')}) %}
     {% set _ = cards.update({'repeat-orders': usc.kpi('repeat-orders', 'Repeat Orders', f.existing_customers,
            ('%s · %s of booked' | format(money(f.existing_revenue), ov.pct(biz.perf.mix.existing.share))) if f.booked else 'ordered before',
            orders_url ~ '&repeat=1',
-           [('Booked orders of customers who had a paid order before', f.existing_customers), ('Their revenue', money(f.existing_revenue)),
+           [('Booked orders of customers who had a paid order before', f.existing_customers), ('What they paid', money(f.existing_revenue)),
             ('First orders', f.new_customers), ('Matched on the last 10 digits of the phone', '')], tone='accent')}) %}
-    {% set _ = cards.update({'revenue': usc.kpi('revenue', 'Revenue', money(f.revenue), 'booked orders', orders_url,
-           [('What the booked orders kept', money(f.revenue)), ('Part refunds taken off', money(f.refunded)),
-            ('Delivery fees in it', money(f.delivery_fees)), ('Tax in it', money(f.tax))], tone='good')}) %}
-    {# ROAS: what the booked orders brought in for each rupee spent on Meta ads
+    {% set _ = cards.update({'revenue': usc.kpi('revenue', 'Revenue', money(f.revenue), '%d delivered in these dates' | format(f.revenue_orders), revenue_url,
+           [('Booked orders (paid in these dates)', money(f.booked_value)),
+            ('− Not delivered in these dates, or cancelled', money(f.booked_not_revenue)),
+            ('+ Paid before, delivered in these dates (%d)' | format(f.earlier_orders), money(f.earlier_revenue)),
+            ('= Revenue', money(f.revenue)),
+            ('Part refunds taken off', money(f.revenue_refunded)),
+            ('Delivery fees in it', money(f.revenue_fees)), ('Tax in it', money(f.revenue_tax)),
+            ('Counted on the day delivered, whenever it was paid', '')], tone='good')}) %}
+    {# ROAS: what the delivered orders brought in for each rupee spent on Meta ads
        (owner, 17 Dec 2026: "revenue divided by ad spend"). #}
     {% set roas = (f.revenue / ads.total) if has_ads and ads.total else none %}
     {% set _ = cards.update({'roas': usc.kpi('roas', 'ROAS', ('%.2f×' | format(roas)) if roas is not none else '—',
            (money(roas) ~ ' back per ₹1 of ads') if roas is not none else 'revenue ÷ ad spend', '#meta-campaigns',
-           [('Revenue (booked orders)', money(f.revenue)), ('÷ Ad spend', money(ads.total) if has_ads else '—'),
+           [('Revenue (orders delivered in these dates)', money(f.revenue)), ('÷ Ad spend', money(ads.total) if has_ads else '—'),
             ('= ROAS', ('%.2f×' | format(roas)) if roas is not none else '—'),
             ('Above 1× the ads paid for themselves in revenue (before food and delivery costs)', '')],
            tone='good' if roas is not none and roas >= 1 else ('warn' if roas is not none else 'default'))}) %}
@@ -155,7 +162,7 @@
             ('Orders paid in these dates over leads who first messaged in them; a buyer can be an earlier lead (Lead conversion, below, follows these leads only)', '')],
            tone='accent') }}
     {{ usc.kpi('average', 'Average order', money(f.average) if f.average is not none else '—', 'per booked order', orders_url,
-           [('Revenue', money(f.revenue)), ('÷ orders booked', f.booked)]) }}
+           [('What the booked orders paid', money(f.booked_value)), ('÷ orders booked', f.booked)]) }}
     {{ usc.kpi('unpaid', 'Not paid', f.unpaid, money(f.unpaid_total), url_for('admin_orders') ~ '?' ~ biz.placed_query ~ '&stage=Pending%20Payment',
            [('Placed in these dates, never paid', '%d · %s' | format(f.unpaid, money(f.unpaid_total))),
             ('Payment link expired, or cancelled before paying; never in orders or revenue', '')],
@@ -175,7 +182,7 @@
            [('Discounts', money(f.discount)), ('Delivery fees charged', money(f.delivery_fees)), ('Tax', money(f.tax))]) }}
     {{ usc.kpi('dishes', 'Dishes sold', f.items, 'list price %s' | format(money(f.mrp)), orders_url,
            [('List price', money(f.mrp)), ('− Discounts', money(f.discount)), ('+ Delivery fees', money(f.delivery_fees)),
-            ('+ Tax', money(f.tax)), ('− Part refunds', money(f.refunded)), ('= Revenue', money(f.revenue))]) }}
+            ('+ Tax', money(f.tax)), ('− Part refunds', money(f.refunded)), ('= What the booked orders paid', money(f.booked_value))]) }}
     {{ usc.kpi('repeat', 'Repeat customers', stats.repeat, '2+ paid orders', url_for('admin_customers') ~ '?activity=repeat',
            [('Paid in these dates, with 2 or more paid orders in all', stats.repeat)]) }}
   </div>

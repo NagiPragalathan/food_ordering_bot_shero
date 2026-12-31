@@ -11,7 +11,7 @@
 {% if rng.key != 'all' %}
 <p class="mt-0.5 text-xs text-stone-500" data-dashboard-showing>
   Showing <b class="font-semibold text-stone-700">{{ rng.label }}</b>{% if rng.key != 'custom' and rng.first %} · {{ rng.first.strftime('%d %b') }}{% if rng.last != rng.first %} – {{ rng.last.strftime('%d %b %Y') }}{% else %} {{ rng.first.strftime('%Y') }}{% endif %}{% endif %}
-  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (orders and revenue by ' ~ ('delivery day' if stats.order_basis == 'delivered' else 'payment date') ~ ')' }}</span>
+  · <span data-dashboard-basis>{{ 'by conversion date' if by == 'converted' else 'by the date leads came in (' ~ ('orders and revenue by delivery day' if stats.order_basis == 'delivered' else 'orders by payment date, revenue by delivery date' if stats.revenue_on_delivery else 'orders and revenue by payment date') ~ ')' }}</span>
   <a href="{{ request.url.path }}" class="ml-1 font-semibold text-brand-700 hover:underline">Clear</a>
 </p>
 {% endif %}
