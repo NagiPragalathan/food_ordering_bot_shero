@@ -125,8 +125,9 @@ class Settings(BaseSettings):
     shared_login_path: str = "/sns"
     public_base_url: str = "http://localhost:8000"
     pay_redirect_base_url: str = "http://localhost:8000"
-    # Google Tag Manager on the customer pages (services/gtm.py); blank = off.
-    gtm_id: str = "GTM-MT6FFJZV"
+    # Google Tag Manager on the customer pages (services/gtm.py): one or more
+    # container ids, comma-separated; blank = off.
+    gtm_id: str = "GTM-MT6FFJZV,GTM-N6T2SV8Q"
 
     # --- Database ------------------------------------------------------------
     # Any Postgres URL works (postgres://, postgresql://, ?sslmode=require as
