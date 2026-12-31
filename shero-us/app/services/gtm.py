@@ -3,10 +3,16 @@ party and SFT pages, the payment pages), so the team can see who opens them
 and what they do there.
 
 Only the customer pages: the dashboard is staff, not customers, and would
-spoil the numbers. The container id is a setting (`GTM_ID`, `DST_GTM_ID`,
-`SNS_GTM_ID`); blank turns the tag off for that business.
+spoil the numbers. The container ids are a setting (`GTM_ID`, `DST_GTM_ID`,
+`SNS_GTM_ID`), comma-separated when more than one container is on the
+pages; blank turns the tag off for that business.
 
-The id goes into a <script>, so anything that is not a plain GTM id is
+Two by default: GTM-MT6FFJZV (the shero.us website team's container) and
+GTM-N6T2SV8Q ("Shero WhatsApp Menu Pages" in Shero's own Tag Manager,
+digital@shero.in, sending to Google Analytics G-0M43XYRM7D). Several
+containers share one dataLayer, as Google documents.
+
+Each id goes into a <script>, so anything that is not a plain GTM id is
 refused rather than written into the page.
 """
 
@@ -37,24 +43,33 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
 <!-- End Google Tag Manager (noscript) -->"""
 
 
+def container_ids() -> list[str]:
+    """This business's GTM ids, in order, each once; an invalid one is left
+    out (and logged), never written into the page. [] when it is off."""
+    ids: list[str] = []
+    for part in (getattr(settings, "gtm_id", "") or "").split(","):
+        value = part.strip().upper()
+        if not value:
+            continue
+        if not GTM_ID.match(value):
+            log.warning("gtm_id_invalid_not_added", length=len(value))
+            continue
+        if value not in ids:
+            ids.append(value)
+    return ids
+
+
 def container_id() -> str:
-    """This business's GTM id, or "" when it is off or not a valid id."""
-    value = (getattr(settings, "gtm_id", "") or "").strip().upper()
-    if not value:
-        return ""
-    if not GTM_ID.match(value):
-        log.warning("gtm_id_invalid_not_added", length=len(value))
-        return ""
-    return value
+    """The first GTM id, or "" when it is off."""
+    ids = container_ids()
+    return ids[0] if ids else ""
 
 
 def head() -> Markup:
-    """The <script> part: as high in <head> as possible."""
-    value = container_id()
-    return Markup(HEAD.format(id=value)) if value else Markup("")
+    """The <script> parts: as high in <head> as possible."""
+    return Markup("\n".join(HEAD.format(id=value) for value in container_ids()))
 
 
 def body() -> Markup:
-    """The <noscript> part: right after <body> opens."""
-    value = container_id()
-    return Markup(BODY.format(id=value)) if value else Markup("")
+    """The <noscript> parts: right after <body> opens."""
+    return Markup("\n".join(BODY.format(id=value) for value in container_ids()))
