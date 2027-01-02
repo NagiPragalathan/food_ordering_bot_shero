@@ -181,3 +181,21 @@ def test_the_s_and_s_tab_can_open_s_and_s_india_s_own_admin(client, party_only, 
         [("/dst/admin/party", "Party Orders"), ("/sns/admin/", "S&amp;S India")]
     assert 'aria-current="page"' in bar.split("/sns/admin/", 1)[0]       # Party Orders is open
     assert "/dst/admin/snacks" not in bar
+
+
+@pytest.mark.parametrize("snacks", ["", "/sns/admin/"])
+def test_party_orders_us_has_a_tab_once_its_address_is_set(client, party_only, monkeypatch, snacks):
+    """Asked 2 Jan 2027. A link to the US site's own party dashboard."""
+    us = "https://smo.shero.us/admin/party"
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "snacks_tab_url", snacks)
+    assert "Party Orders US" not in client.get(PARTY).text
+    for tenant in (tenants.DEFAULT, tenants.DST):
+        monkeypatch.setattr(settings_for(tenant), "party_us_tab_url", us)
+    bar = client.get(PARTY).text.split("data-business-tabs", 1)[1].split("</nav>", 1)[0]
+    assert [(href, name.strip()) for href, name in
+            re.findall(r'<a href="([^"]+)"[^>]*>([^<]+)</a>', bar)] == [
+        ("/dst/admin/party", "Party Orders India"), (us, "Party Orders US"),
+        *([("/sns/admin/", "S&amp;S India")] if snacks else [])]
+    assert bar.count('aria-current="page"') == 1
+    assert 'aria-current="page"' in bar.split(us, 1)[0]                  # India's is open
