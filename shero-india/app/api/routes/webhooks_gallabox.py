@@ -20,7 +20,7 @@ from app.core.security import verify_gallabox_token
 from app.db.session import get_session, session_scope
 from app.integrations.gallabox import channel
 from app.schemas.inbound import parse_inbound
-from app.services import allowlist, reply_triggers, welcome_menu
+from app.services import allowlist, opt_out, reply_triggers, welcome_menu
 from app.services.conversation.engine import handle_event, remember_ad_click
 from app.services.nudges import delivery
 from app.party import router as party_router
@@ -69,6 +69,16 @@ async def gallabox_webhook(
     event = parse_inbound(body)
     event_name = request.headers.get("x-event-name") or str(body.get("event") or "")
 
+    # STOP means stop (services/opt_out.py): checked before any flow, on any
+    # of our numbers, so neither SFT, Party Orders, a bot nor another business
+    # answers it, and an opted-out number's messages reach none of them.
+    if event.is_actionable and not delivery.is_status_event(event_name, body):
+        owner = channel.tenant_for(event)
+        if owner is not None or await _on_sft_number(session, event):
+            stopped = await opt_out.intercept(session, event, reply_tenant=owner)
+            if stopped is not None:
+                return stopped
+
     # Shero Food Training (app/sft/) first: its own number, or a chat that
     # asks for it on Shero US's. Off, or not SFT's: it changes nothing here.
     if tenants.current().is_default and not delivery.is_status_event(event_name, body):
@@ -95,6 +105,15 @@ async def gallabox_webhook(
             async with session_scope() as own_session:
                 return await _handle(body, event, event_name, own_session)
     return await _handle(body, event, event_name, session)
+
+
+async def _on_sft_number(session: AsyncSession, event) -> bool:
+    """On Shero Food Training's own WhatsApp number (when it has one)."""
+    if not tenants.current().is_default:
+        return False
+    from app.sft import config as sft_config
+
+    return sft.on_sft_channel(event, await sft_config.load(session))
 
 
 async def _handle(body: dict, event, event_name: str, session: AsyncSession) -> dict:

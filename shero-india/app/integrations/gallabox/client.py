@@ -59,6 +59,15 @@ class GallaboxClient(ApiClient):
 
     # -- core send ------------------------------------------------------------
     async def _send(self, to: str, whatsapp_block: dict, *, name: str | None = None) -> dict:
+        # Every message from every flow passes here: a number that said STOP
+        # gets nothing (services/opt_out.py). Imported here: opt_out reads the
+        # database models, which must not load with this client.
+        from app.services import opt_out
+
+        if await opt_out.blocked(to):
+            log.info("whatsapp_not_sent_opted_out", to=mask_phone(to),
+                     kind=whatsapp_block.get("type"))
+            raise opt_out.OptedOut(to)
         payload = {
             "channelId": channel_id(),
             "channelType": "whatsapp",
@@ -123,11 +132,14 @@ class GallaboxClient(ApiClient):
         # Imported here: template_status reads the template list through
         # this client, so importing it at module level would be circular.
         from app.integrations.gallabox import fallback, template_status
+        from app.services.opt_out import OptedOut
 
         payload = render(spec, *values, button_value=button_value)  # validates the values
         if await template_status.is_approved(spec.name):
             try:
                 return await self._send(to, payload)
+            except OptedOut:
+                raise                     # said STOP: no text version either
             except IntegrationError as exc:
                 log.error("template_send_failed_using_text", template=spec.name,
                           error=str(exc))

@@ -185,3 +185,7 @@ row. At most 300 messages go per run.
 The settings are one JSON setting, `NUDGE_RULES`. The earlier nudges
 feature (campaigns, the 54-message library, follow-up journeys) was removed
 on 31 Oct 2026; migration `0017_remove_nudges` dropped its tables.
+
+## STOP
+
+STOP (or Stop Messages, Stop promotions) now stops every message from every flow, not only nudges, and is handled before the nudge replies see it: see [opt-out.md](opt-out.md).

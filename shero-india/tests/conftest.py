@@ -165,6 +165,17 @@ def _templates_approved(monkeypatch):
     monkeypatch.setattr(template_status, "is_approved", approved)
 
 
+@pytest.fixture(autouse=True)
+def _no_opt_outs():
+    """Every test starts with nobody opted out, and never reads a real database
+    for the list (services/opt_out.py)."""
+    from app.services import opt_out
+
+    opt_out.reset(loaded=True)
+    yield
+    opt_out.reset(loaded=True)
+
+
 @pytest_asyncio.fixture
 async def session() -> AsyncGenerator[AsyncSession, None]:
     """A fresh empty database per test."""
