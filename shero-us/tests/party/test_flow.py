@@ -187,3 +187,51 @@ async def test_stop_ends_the_reminders(session, cfg, rec):
     order = await to_link(session, cfg)
     assert await say(session, cfg, "STOP") == "stopped"
     assert order.opted_out and order.retarget_tag == c.RT_SUPPRESSED
+
+
+# -- questions the bot can't answer (client, 29 Dec 2026: "Sorry, I do not understand") -------
+async def test_a_question_at_the_welcome_offers_the_team_not_the_same_card(session, cfg, rec):
+    await say(session, cfg, "Party Order")
+    rec.clear()
+    assert await say(session, cfg, "How many people can be served per tray size?") \
+        == "question: team offered"
+    kind, body, buttons = rec.last()
+    assert kind == "buttons" and "Talk to our team" in body and "Welcome" not in body
+    assert [t for _, t in buttons] == ["Start Party Order", "Talk to our team"]
+
+    # Asking again: a person answers, not the bot.
+    assert await say(session, cfg, "Are you based in Baltimore?") == "question: to the team"
+    order = await _order(session)
+    assert order.with_team and "party team" in rec.last()[1]
+    assert await say(session, cfg, "hello?") == "with team"     # the bot stays quiet
+
+
+async def test_the_journey_still_starts_after_a_question(session, cfg, rec):
+    await say(session, cfg, "Party Order")
+    await say(session, cfg, "What are your menu options and prices?")
+    assert await say(session, cfg, button="party:start", title="Start Party Order") == "asked name"
+
+
+async def test_a_thank_you_at_the_welcome_gets_no_reply(session, cfg, rec):
+    await say(session, cfg, "Party Order")
+    rec.clear()
+    assert await say(session, cfg, "Got it") == "thanked: no reply"
+    assert rec.sent == []
+
+
+async def test_a_short_unexpected_reply_still_gets_the_step_again(session, cfg, rec):
+    await say(session, cfg, "party order")
+    await say(session, cfg, button="party:start")
+    await say(session, cfg, "Priya")
+    rec.clear()
+    assert await say(session, cfg, "Biryani") == "asked to proceed"
+    assert rec.last()[1].startswith("Thanks Priya!")
+
+
+async def test_a_question_on_the_page_offers_the_team(session, cfg, rec):
+    await to_link(session, cfg)
+    rec.clear()
+    assert await say(session, cfg, "Can I order for a larger party of 80?") == "question: team offered"
+    kind, body, buttons = rec.last()
+    assert "party page" in body and [t for _, t in buttons] == ["Talk to our team"]
+    assert await say(session, cfg, "ok thanks") == "link sent"   # a thank-you: the link again

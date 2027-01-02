@@ -15,7 +15,10 @@ from __future__ import annotations
 import asyncio
 import sys
 
+from sqlalchemy import select
+
 from app.core import tenants
+from app.db.models import WhatsappOptOut
 from app.db.session import session_scope
 from app.services import opt_out
 from app.services.opt_out_backfill import past_stops
@@ -31,17 +34,32 @@ async def main(apply: bool) -> int:
         for key, number in found.items():
             everyone.setdefault(key, number)
 
-    opt_out.reset(loaded=False)
-    new = [n for n in everyone.values() if not await opt_out.blocked(n)]
-    print(f"Altogether: {len(everyone)}, not on the list yet: {len(new)}")
+    # A number counts as saved only when every business's list has it.
+    listed = await _listed_everywhere()
+    new = [n for k, n in everyone.items() if k not in listed]
+    print(f"Altogether: {len(everyone)}, not on every list yet: {len(new)}")
     if not apply:
         print("Nothing changed. Run with --apply to save them.")
         return 0
-    async with session_scope() as session:
-        for number in new:
+    opt_out.reset(loaded=False)
+    for number in new:
+        # One short session per number: a long one holds an old snapshot of the
+        # database, and once the live app writes, SQLite refuses its writes.
+        async with session_scope() as session:
             await opt_out.record_stop(session, number, word="stop (before 2 Jan 2027)")
-    print(f"Saved {len(new)}.")
-    return 0
+    missing = len([k for k in everyone if k not in await _listed_everywhere()])
+    print(f"Saved {len(new) - missing}." + (f" {missing} still missing: run again." if missing else ""))
+    return 1 if missing else 0
+
+
+async def _listed_everywhere() -> set[str]:
+    """Numbers that are on the opt-out list of every business."""
+    lists = []
+    for tenant in tenants.enabled():
+        with tenants.use(tenant):
+            async with session_scope() as session:
+                lists.append(set((await session.execute(select(WhatsappOptOut.phone_key))).scalars()))
+    return set.intersection(*lists) if lists else set()
 
 
 if __name__ == "__main__":

@@ -16,6 +16,9 @@ from app.services.crm_sync import ensure_record, push_details
 
 log = get_logger(__name__)
 
+# In the conversation context while the customer is changing the name they gave.
+CHANGING_NAME = "changing_name"
+
 
 async def start(ctx: FlowContext) -> None:
     """Steps 2-3: greet by name if we know them, otherwise ask for it.
@@ -38,12 +41,21 @@ async def start(ctx: FlowContext) -> None:
 
 async def handle_name(ctx: FlowContext) -> None:
     """Step 3: capture the name, re-asking if it is empty or nonsense."""
+    if ctx.customer.has_details and not ctx.get(CHANGING_NAME):
+        # Asked once, never answered, and the name came in later (their
+        # WhatsApp profile, a party order, an import): a customer coming back
+        # to order is greeted by name, not asked for it again (client, 29 Dec
+        # 2026). "Change name" asks on purpose, so it still gets the question.
+        log.info("name_known_not_asked_again", customer_id=str(ctx.customer.id))
+        await start(ctx)
+        return
     name = clean_name(ctx.text)
     if name is None:
         await _not_a_name(ctx)
         return
 
     ctx.customer.name = name
+    ctx.drop(CHANGING_NAME)
     ops_webhooks.customer_event(ctx.session, ctx.customer, ops_webhooks.CUSTOMER_NAME_CAPTURED,
                                 {"name": name})
     if not settings.asks_customer_email:
@@ -97,6 +109,7 @@ async def handle_email(ctx: FlowContext) -> None:
     # (bad) email address, and must be treated as one.
     if ctx.event.reply_id == p.CHANGE_NAME:
         await ctx.reply_text(p.ASK_NAME_AGAIN)
+        ctx.put(**{CHANGING_NAME: True})
         ctx.goto(ConversationStep.AWAIT_NAME)
         return
 

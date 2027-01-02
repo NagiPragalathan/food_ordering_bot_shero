@@ -156,3 +156,30 @@ async def test_required_never_shows_skip_and_skip_is_not_an_email(session, outle
     await handle_event(session, text("skip"))
     _, conversation = await _state(session)
     assert conversation.step == ConversationStep.AWAIT_EMAIL
+
+
+# -- a name that came in after the question (client, 29 Dec 2026: reorder asks the name) ---
+async def test_a_name_filled_in_later_is_not_asked_again(session, outlet, menu, bot, no_email):
+    await handle_event(session, text("hi"))                  # asked for the name, no answer
+    customer, conversation = await _state(session)
+    assert conversation.step == ConversationStep.AWAIT_NAME
+    customer.name = "Asha Menon"                             # e.g. from their WhatsApp profile
+    await session.flush()
+
+    bot.clear()
+    await handle_event(session, text("I want to order biryani"))
+    customer, conversation = await _state(session)
+    assert customer.name == "Asha Menon"                     # not replaced by the message
+    assert conversation.step == ConversationStep.MAIN_MENU
+    assert not any("name" in m.body.lower() and "?" in m.body for m in bot.sent)
+    assert any("Asha" in m.body for m in bot.sent)           # greeted by name
+
+
+async def test_change_name_still_asks_for_the_name(session, outlet, menu, bot, optional):
+    await handle_event(session, text("hi"))
+    await handle_event(session, text("Asha Menon"))
+    await handle_event(session, reply(p.CHANGE_NAME))
+    assert bot.last().body == p.ASK_NAME_AGAIN
+    await handle_event(session, text("Asha Nair"))
+    customer, conversation = await _state(session)
+    assert customer.name == "Asha Nair" and conversation.step == ConversationStep.AWAIT_EMAIL

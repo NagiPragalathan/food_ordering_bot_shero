@@ -133,6 +133,9 @@ STOP_WORDS = {"stop", "unsubscribe", "opt out"}
 YES_WORDS = {"yes", "y", "ok", "okay", "proceed", "yes proceed", "sure", "continue"}
 NO_WORDS = {"no", "n", "not now", "no thanks", "cancel"}
 LATER_WORDS = {"later", "maybe later", "remind me", "not today"}
+# A thank-you, not a request: at the welcome it gets no reply.
+THANKS_WORDS = {"thanks", "thank you", "thankyou", "thank u", "thx", "ty", "got it", "noted",
+                "ok thanks", "okay thanks", "ok thank you", "thanks a lot", "cool"}
 # Typed instead of tapping the quote's buttons.
 ACCEPT_WORDS = {"accept", "accept quote", "accepted", "approve", "approved", "confirm quote"}
 CHANGE_WORDS = {"request changes", "request change", "change quote", "changes", "change",
@@ -201,6 +204,14 @@ TEXTS: dict[str, tuple[str, str]] = {
     "paid": ("Payment received",
              "Payment received! 🎉\n\n*Party Order ID: {number}*\n{event}\nAmount paid: {total}\n\n"
              "We'll keep you posted here as your order moves along."),
+    "question": ("A question the bot can't answer",
+                 "Thanks {first}! 🙌 Our party team can answer that. Tap *Talk to our team* and "
+                 "an executive will reply here, or tap *Start Party Order* to see the full menu, "
+                 "tray sizes and prices."),
+    "question_on_page": ("A question after the party link",
+                         "Thanks {first}! 🙌 Our party team can answer that. Tap *Talk to our "
+                         "team* and an executive will reply here. The full menu, tray sizes and "
+                         "prices are on your party page (the link above)."),
     "team": ("Handing to the team",
              "I've asked our party team to help, {first}. An executive will reply here shortly."),
     "allocated": ("Kitchen allocated",

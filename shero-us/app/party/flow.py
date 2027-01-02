@@ -22,6 +22,11 @@ bot's answer out.
 
 "help" (or Talk to our team) hands the chat to an executive at any point:
 the bot then says nothing until it is handed back on the admin page.
+
+A typed question at steps 1-3 ("how many people does a tray serve?") gets
+Talk to our team offered (with Start Party Order, or the page's link above);
+a second message the bot can't answer goes to the team by itself. A thank-you
+at the welcome gets no reply. Before, the same card came back every time.
 """
 
 from __future__ import annotations
@@ -51,6 +56,9 @@ FEEDBACK_WAITS = "feedback:waiting"
 LATER_PREFIX = "party:later:"
 LATER_WORDS_DAYS = {"tomorrow": 1, "in 3 days": 3, "3 days": 3, "next week": 7, "in a week": 7,
                     "a week": 7}
+# A typed message this long (or with a "?") is read as a question (_unexpected).
+QUESTION_WORDS = 4
+QUESTION = "question"           # sending.py's `what` for the "ask our team" answer
 
 
 # --- the entry point ---------------------------------------------------------------
@@ -129,7 +137,10 @@ async def handle(session: AsyncSession, ev: InboundEvent, cfg: PartyConfig,
     if keyword:
         if fresh:
             return await welcome(session, order, cfg)
-        return await resume(session, order, cfg)
+        # "Can I order for a larger party?" mentions the keyword but asks
+        # something: the step answers it (_unexpected), not the journey again.
+        if not (_is_question(ev) and not cfg.is_keyword(ev.reply_title or ev.text)):
+            return await resume(session, order, cfg)
 
     handler = STEPS.get(order.step, resume)
     return await handler(session, order, cfg, ev, said)
@@ -263,7 +274,53 @@ async def send_link(session, order, cfg, key: str = "link") -> str:
 async def _at_welcome(session, order, cfg, ev, said) -> str:
     if said in c.YES_WORDS or said == normalise(c.B_START.title):
         return await start(session, order, cfg)
-    return await welcome(session, order, cfg)
+    if not ev.reply_id and said in c.THANKS_WORDS:
+        # "Thanks" / "Got it": sending the welcome card again answers nothing.
+        return "thanked: no reply"
+    return await _unexpected(session, order, cfg, ev, said) or await welcome(session, order, cfg)
+
+
+# --- a message the step has no answer for ---------------------------------------------
+def _is_question(ev: InboundEvent) -> bool:
+    """Typed words that ask something ("how many people does a tray serve?",
+    "are you based in Baltimore"), not a one-word reply."""
+    text = (ev.text or "").strip()
+    return (ev.kind is InboundKind.TEXT and not ev.reply_id
+            and ("?" in text or len(text.split()) >= QUESTION_WORDS))
+
+
+async def _last_sent(session, order) -> str | None:
+    """What the bot sent last in this chat (sending.py records it as `what`)."""
+    from sqlalchemy import select
+
+    from app.db.models import PartyEvent
+
+    data = (await session.execute(
+        select(PartyEvent.data).where(PartyEvent.party_id == order.id, PartyEvent.kind == "sent")
+        .order_by(PartyEvent.at.desc()).limit(1))).scalar_one_or_none()
+    return (data or {}).get("what")
+
+
+async def _unexpected(session, order, cfg, ev, said) -> str | None:
+    """At Start Party Order, Yes Proceed and the party page, a typed message
+    the step cannot answer. Before, the bot sent the same card again however
+    often they asked (the client, 29 Dec 2026: 'Sorry, I do not understand').
+    A question gets the team offered, with the way to the menu and prices; a
+    second message that the bot still can't answer goes to the team, so a
+    person replies. None: nothing special, the step answers as it always has."""
+    if ev.reply_id or ev.kind is not InboundKind.TEXT:
+        return None
+    if await _last_sent(session, order) == QUESTION and said not in c.THANKS_WORDS:
+        await to_team(session, order, cfg, f"Asked a question at {c.STEP_LABELS[order.step]}")
+        return "question: to the team"
+    if not _is_question(ev):
+        return None
+    on_page = order.step == c.ON_PAGE
+    await sending.buttons(
+        session, order, c.say(cfg, "question_on_page" if on_page else "question",
+                              first=orders.first(order)),
+        [c.B_TEAM] if on_page else [c.B_START, c.B_TEAM], what=QUESTION)
+    return "question: team offered"
 
 
 async def _at_name(session, order, cfg, ev, said) -> str:
@@ -289,7 +346,7 @@ async def _at_proceed(session, order, cfg, ev, said) -> str:
                               what="later_ask")
         order.step = c.LATER_WHEN
         return "asked when"
-    return await _after_name(session, order, cfg)
+    return await _unexpected(session, order, cfg, ev, said) or await _after_name(session, order, cfg)
 
 
 async def _declined(session, order, cfg) -> str:
@@ -349,7 +406,8 @@ async def _on_page(session, order, cfg, ev, said) -> str:
     if not ev.reply_id and said in c.NO_WORDS:
         # "No" to a reminder's "are you still planning your order with us?"
         return await _declined(session, order, cfg)
-    return await send_link(session, order, cfg, "link_again")
+    return (await _unexpected(session, order, cfg, ev, said)
+            or await send_link(session, order, cfg, "link_again"))
 
 
 async def _at_pay(session, order, cfg, ev, said) -> str:
