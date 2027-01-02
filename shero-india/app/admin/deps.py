@@ -154,9 +154,7 @@ def tenant_tabs(request: Request) -> list[dict[str, Any]]:
     page = request.url.path
     # The page's path without the current business's prefix: /dst/admin/x -> /admin/x.
     inner = page[len(root):] if root and page.startswith(root) else page
-    if settings.dashboard_party_only and (
-            settings.dashboard_snacks_tab or settings.snacks_tab_url.strip()
-            or settings.party_us_tab_url.strip()):
+    if settings.dashboard_party_only and (settings.dashboard_snacks_tab or settings.snacks_tab_url.strip()):
         return _party_only_tabs(request, inner)
     parts = [p for p in inner.split("/") if p]
     inner = "/admin/" + (parts[1] if len(parts) > 1 and parts[0] == "admin" else "")
@@ -189,18 +187,6 @@ PARTY_ONLY_TABS = (("party", "Party Orders", "/admin/party"),
 
 
 def _party_only_tabs(request: Request, inner: str) -> list[dict[str, Any]]:
-    tabs = _india_tabs(request, inner)
-    us = settings.party_us_tab_url.strip()
-    if us:
-        # The US site's party dashboard (PARTY_US_TAB_URL), a link only: none
-        # of its orders or customers are on this server.
-        tabs[0]["name"] = "Party Orders India"
-        tabs.insert(1, {"key": "party-us", "name": "Party Orders US", "active": False, "url": us})
-    return tabs
-
-
-def _india_tabs(request: Request, inner: str) -> list[dict[str, Any]]:
-    """Party Orders first, then Sweet & Snacks when it has a tab."""
     from app.snacks import content as snacks_content
 
     base = str(request.scope.get("root_path", ""))
@@ -209,8 +195,6 @@ def _india_tabs(request: Request, inner: str) -> list[dict[str, Any]]:
         # S&S India's own admin (SNACKS_TAB_URL), not this app's snacks pages.
         return [{"key": "party", "name": "Party Orders", "active": True, "url": f"{base}/admin/party"},
                 {"key": "snacks", "name": "S&S India", "active": False, "url": elsewhere}]
-    if not settings.dashboard_snacks_tab:
-        return [{"key": "party", "name": "Party Orders", "active": True, "url": f"{base}/admin/party"}]
     on = "snacks" if inner.rstrip("/").startswith("/admin/snacks") else "party"
     names = {"snacks": snacks_content.title()}
     return [{"key": key, "name": names.get(key, name), "active": key == on,
